@@ -1,0 +1,1646 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Modular 3D Warehouse Bot Shape &amp; Beacon Visualiser</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      width: 100%;
+      overflow: hidden;
+      background-color: #090d14;
+      color: #e6edf3;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    }
+
+    /* Clean, solid-background visible code editor */
+    .code-font {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 13px;
+      line-height: 1.55;
+      tab-size: 2;
+      -moz-tab-size: 2;
+    }
+
+    #codeEditor {
+      background-color: #0d1117;
+      color: #e6edf3;
+      caret-color: #58a6ff;
+      border: none;
+      outline: none;
+      resize: none;
+      white-space: pre;
+      overflow-wrap: normal;
+      overflow-x: auto;
+      overflow-y: auto;
+    }
+    #codeEditor::selection {
+      background-color: rgba(56, 139, 253, 0.35);
+    }
+
+    #lineGutter {
+      background-color: #0a0e14;
+      color: #484f58;
+      user-select: none;
+      overflow: hidden;
+      white-space: pre;
+      text-align: right;
+    }
+
+    /* Subtle dark scrollbars */
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: #0a0e14; }
+    ::-webkit-scrollbar-thumb { background: #21262d; border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: #30363d; }
+
+    /* Custom range sliders */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      background: transparent;
+      cursor: pointer;
+    }
+    input[type="range"]::-webkit-slider-runnable-track {
+      height: 5px;
+      border-radius: 999px;
+      background: #21262d;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #58a6ff;
+      border: 2px solid #0d1117;
+      margin-top: -4.5px;
+      box-shadow: 0 0 8px rgba(88, 166, 255, 0.45);
+    }
+  </style>
+</head>
+<body class="flex flex-col h-screen w-screen overflow-hidden">
+
+  <!-- Top Header Bar -->
+  <header class="h-12 px-3 bg-[#0d1117] border-b border-slate-800 flex items-center justify-between gap-2 shrink-0 z-20">
+    <div class="flex items-center gap-2.5 min-w-0">
+      <div class="w-7 h-7 rounded-lg bg-amber-500/15 border border-amber-500/40 flex items-center justify-center shrink-0">
+        <span class="w-2.5 h-2.5 rounded-sm bg-amber-400 animate-pulse"></span>
+      </div>
+      <h1 class="text-sm font-semibold text-slate-100 truncate">Warehouse Bot 3D Studio</h1>
+      <span id="saveBadge" class="text-[11px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 shrink-0">
+        ● Saved
+      </span>
+    </div>
+
+    <!-- Storage & Export Actions -->
+    <div class="flex items-center gap-1.5 shrink-0">
+      <button id="btnSaveNow" title="Save immediately (Ctrl/Cmd + S)"
+        class="px-2.5 py-1 rounded-md text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">
+        Save
+      </button>
+      <button id="btnExportJson" title="Export all bots & common.js to JSON"
+        class="px-2.5 py-1 rounded-md text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition">
+        Export JSON
+      </button>
+      <button id="btnImportJson" title="Import JSON workspace"
+        class="px-2.5 py-1 rounded-md text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition">
+        Import JSON
+      </button>
+      <input id="fileImportInput" type="file" accept=".json,application/json" class="hidden" />
+      <button id="btnResetAll" title="Clear localStorage and restore defaults"
+        class="px-2.5 py-1 rounded-md text-xs font-medium bg-red-500/15 hover:bg-red-500/25 text-red-300 border border-red-500/35 transition">
+        Reset All
+      </button>
+    </div>
+  </header>
+
+  <!-- Inline Reset Confirmation Modal (No window.confirm) -->
+  <div id="resetAllModal" class="hidden fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+    <div class="bg-[#161b22] border border-slate-700 rounded-xl max-w-sm w-full p-4 shadow-2xl">
+      <h2 class="text-sm font-semibold text-white">Reset Workspace &amp; Clear Storage?</h2>
+      <p class="text-xs text-slate-400 mt-1.5 leading-relaxed">
+        This clears <code class="font-mono text-slate-200">warehouse_bot_studio_v2</code> in <code class="font-mono text-slate-200">localStorage</code>, removes custom bots, and restores <code class="font-mono text-purple-300">common.js</code> and <code class="font-mono text-sky-300">template.js</code>.
+      </p>
+      <div class="flex justify-end gap-2 mt-4">
+        <button id="btnCancelResetAll" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition">Cancel</button>
+        <button id="btnConfirmResetAll" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-red-500 hover:bg-red-400 text-white transition">Confirm Reset</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Banner -->
+  <div id="toastBanner" class="hidden fixed top-14 right-4 z-50 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-900 text-emerald-300 border border-emerald-500/40 shadow-xl"></div>
+
+  <!-- Main Workspace Split -->
+  <main id="workspace" class="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden">
+
+    <!-- LEFT PANE: Modular Code Editor -->
+    <section id="editorPane" class="w-full lg:w-[46%] h-[48%] lg:h-full flex flex-col bg-[#0d1117] border-b lg:border-b-0 lg:border-r border-slate-800 min-w-[300px]">
+
+      <!-- File Tabs Bar (`common.js` + `<botname>.js` tabs) -->
+      <div class="bg-[#090d14] border-b border-slate-800 px-2 pt-1.5 flex items-center justify-between gap-2 shrink-0">
+        <div id="fileTabsContainer" class="flex items-center gap-1 overflow-x-auto min-w-0 pb-1.5">
+          <!-- Populated dynamically -->
+        </div>
+
+        <button id="btnOpenNewBot" title="Create a new <botname>.js file"
+          class="mb-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/35 shrink-0 transition">
+          + New Bot
+        </button>
+      </div>
+
+      <!-- Inline New Bot Name Bar -->
+      <div id="newBotBar" class="hidden px-3 py-2 bg-[#161b22] border-b border-emerald-500/40 flex items-center gap-2 shrink-0">
+        <span class="text-xs font-mono text-emerald-300 shrink-0">New bot name:</span>
+        <input id="newBotInput" type="text" placeholder="e.g. fix, clean, cone" maxlength="24"
+          class="flex-1 min-w-0 px-2.5 py-1 rounded bg-[#0d1117] border border-slate-700 text-xs font-mono text-white focus:outline-none focus:border-emerald-400" />
+        <button id="btnCreateBotConfirm" class="px-2.5 py-1 rounded text-xs font-semibold bg-emerald-500 hover:bg-emerald-400 text-slate-950 transition">Create</button>
+        <button id="btnCreateBotCancel" class="px-2 py-1 rounded text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 transition">Cancel</button>
+      </div>
+
+      <!-- Inline Rename Bot Bar -->
+      <div id="renameBotBar" class="hidden px-3 py-2 bg-[#161b22] border-b border-sky-500/40 flex items-center gap-2 shrink-0">
+        <span class="text-xs font-mono text-sky-300 shrink-0">Rename bot:</span>
+        <input id="renameBotInput" type="text" maxlength="24"
+          class="flex-1 min-w-0 px-2.5 py-1 rounded bg-[#0d1117] border border-slate-700 text-xs font-mono text-white focus:outline-none focus:border-sky-400" />
+        <button id="btnRenameConfirm" class="px-2.5 py-1 rounded text-xs font-semibold bg-sky-500 hover:bg-sky-400 text-slate-950 transition">Rename</button>
+        <button id="btnRenameCancel" class="px-2 py-1 rounded text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 transition">Cancel</button>
+      </div>
+
+      <!-- Sub-toolbar for Active File -->
+      <div class="h-9 px-3 bg-[#121721] border-b border-slate-800/90 flex items-center justify-between gap-2 shrink-0">
+        <div class="flex items-center gap-2 min-w-0">
+          <span id="activeFnLabel" class="text-xs font-mono text-sky-300 truncate">templateBotShape(f, beacon, lit)</span>
+          <span id="compileStatusBadge" class="text-[11px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 shrink-0">
+            ● Ready
+          </span>
+        </div>
+
+        <div id="botFileActions" class="flex items-center gap-1 shrink-0">
+          <button id="btnDuplicateBot" class="px-2 py-0.5 rounded text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition" title="Duplicate active bot">
+            Duplicate
+          </button>
+          <button id="btnRenameBot" class="px-2 py-0.5 rounded text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition" title="Rename bot & shape function">
+            Rename
+          </button>
+          <button id="btnDeleteBot" class="px-2 py-0.5 rounded text-xs font-medium bg-red-500/15 hover:bg-red-500/25 text-red-300 border border-red-500/35 transition" title="Delete active bot">
+            Delete
+          </button>
+          <button id="btnCopyCode" class="px-2 py-0.5 rounded text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition" title="Copy file text">
+            Copy
+          </button>
+        </div>
+
+        <div id="commonFileActions" class="hidden flex items-center gap-1 shrink-0">
+          <button id="btnResetCommon" class="px-2.5 py-0.5 rounded text-xs font-medium bg-purple-500/15 hover:bg-purple-500/25 text-purple-300 border border-purple-500/35 transition">
+            Reset common.js
+          </button>
+          <button id="btnCopyCommon" class="px-2 py-0.5 rounded text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition">
+            Copy
+          </button>
+        </div>
+      </div>
+
+      <!-- Solid Visible Code Editor + Synchronized Line Number Gutter -->
+      <div class="flex-1 flex min-h-0 overflow-hidden bg-[#0d1117]">
+        <div id="lineGutter" class="code-font py-3 px-3 border-r border-slate-800/80 shrink-0">1</div>
+        <textarea id="codeEditor" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"
+          class="code-font flex-1 w-full h-full py-3 px-3 select-text"></textarea>
+      </div>
+
+      <!-- Live Syntax/Runtime Error Banner -->
+      <div id="errorBanner" class="hidden px-3 py-2 bg-red-950/95 border-t border-red-500/50 text-red-200 text-xs font-mono flex items-start gap-2 shrink-0">
+        <span class="text-red-400 font-bold shrink-0">ERR:</span>
+        <div id="errorBannerText" class="flex-1 break-words"></div>
+      </div>
+
+      <!-- Shape Tuple Reference Footer -->
+      <div class="px-3 py-1.5 bg-[#090d14] border-t border-slate-800 text-[11px] font-mono text-slate-400 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <span><span class="text-slate-300">parts:</span> [u, v, hl, hw, z0, z1, color, emissive, tag, yaw]</span>
+        <span class="text-slate-500">u:fwd(+X) · v:lat(+Z) · z:up(+Y)</span>
+      </div>
+    </section>
+
+    <!-- Draggable Split Divider -->
+    <div id="splitResizer" class="hidden lg:flex w-1.5 bg-slate-900 hover:bg-sky-500/50 cursor-col-resize items-center justify-center transition-colors z-10">
+      <div class="w-0.5 h-8 bg-slate-700 rounded-full"></div>
+    </div>
+
+    <!-- RIGHT PANE: Three.js 3D Viewport & Controls -->
+    <section id="viewportPane" class="flex-1 h-[52%] lg:h-full flex flex-col bg-[#080b11] relative min-w-0">
+
+      <!-- Top Viewport Controls: State Selector & Camera Presets -->
+      <div class="p-2 bg-[#0d1117]/95 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 shrink-0 z-10">
+        <div class="flex flex-wrap items-center gap-1.5" id="stateSelectorGroup">
+          <button data-mode="off" class="mode-btn px-2.5 py-1.5 rounded-lg text-xs font-medium border transition flex items-center gap-1.5">
+            <span class="w-2 h-2 rounded-full bg-slate-500"></span>
+            Off
+          </button>
+          <button data-mode="work" class="mode-btn px-2.5 py-1.5 rounded-lg text-xs font-medium border transition flex items-center gap-1.5">
+            <span class="w-2 h-2 rounded-full bg-amber-400"></span>
+            Work
+          </button>
+          <button data-mode="right-of-way" class="mode-btn px-2.5 py-1.5 rounded-lg text-xs font-medium border transition flex items-center gap-1.5">
+            <span class="w-2 h-2 rounded-full bg-blue-400"></span>
+            Right-of-Way
+          </button>
+          <button data-mode="flee" class="mode-btn px-2.5 py-1.5 rounded-lg text-xs font-medium border transition flex items-center gap-1.5">
+            <span class="w-2 h-2 rounded-full bg-red-500"></span>
+            Flee
+          </button>
+        </div>
+
+        <!-- Camera Preset Buttons -->
+        <div class="flex items-center gap-1 bg-slate-900 p-1 rounded-lg border border-slate-800">
+          <button data-cam="iso" class="cam-btn px-2 py-1 rounded text-[11px] font-medium text-slate-300 hover:bg-slate-800 transition">3/4 Iso</button>
+          <button data-cam="front" class="cam-btn px-2 py-1 rounded text-[11px] font-medium text-slate-300 hover:bg-slate-800 transition">Front</button>
+          <button data-cam="side" class="cam-btn px-2 py-1 rounded text-[11px] font-medium text-slate-300 hover:bg-slate-800 transition">Side</button>
+          <button data-cam="top" class="cam-btn px-2 py-1 rounded text-[11px] font-medium text-slate-300 hover:bg-slate-800 transition">Top</button>
+          <button data-cam="reset" class="cam-btn px-2 py-1 rounded text-[11px] font-medium text-sky-300 hover:bg-slate-800 transition">Reset View</button>
+        </div>
+      </div>
+
+      <!-- 3D WebGL Canvas Container -->
+      <div id="canvasContainer" class="relative flex-1 w-full h-full min-h-0 overflow-hidden cursor-grab active:cursor-grabbing">
+        <!-- Hover Part Inspector Tooltip -->
+        <div id="partTooltip" class="hidden pointer-events-none absolute z-20 px-2.5 py-1.5 rounded-lg bg-slate-950/95 border border-slate-700 shadow-xl text-xs font-mono text-slate-200">
+          <div class="flex items-center gap-2">
+            <span id="tipColorBox" class="w-2.5 h-2.5 rounded-sm border border-white/25"></span>
+            <span id="tipHeader" class="font-semibold text-white">Part #0</span>
+            <span id="tipTagBadge" class="text-[10px] px-1.5 py-0.2 rounded bg-slate-800 text-sky-300"></span>
+          </div>
+          <div id="tipDetails" class="text-[11px] text-slate-400 mt-1"></div>
+        </div>
+
+        <!-- Telemetry & Controls Hint Overlay -->
+        <div class="pointer-events-none absolute top-3 left-3 flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
+          <span class="px-2 py-1 rounded bg-slate-950/75 border border-slate-800/80 text-slate-300">h: <strong id="hudHeight" class="text-white">0.00m</strong></span>
+          <span class="px-2 py-1 rounded bg-slate-950/75 border border-slate-800/80 text-slate-300">meshes: <strong id="hudCount" class="text-sky-300">0</strong></span>
+        </div>
+
+        <div class="pointer-events-none absolute bottom-3 left-3 text-[11px] font-mono text-slate-400 bg-slate-950/75 px-2.5 py-1 rounded-md border border-slate-800/80">
+          Left-drag: Orbit · Right-drag: Pan · Scroll: Zoom
+        </div>
+      </div>
+
+      <!-- Bottom Viewport Controls: Unfold, Blink & Display Toggles -->
+      <div class="p-2 bg-[#0d1117]/95 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2 shrink-0 z-10">
+
+        <!-- Unfold `f` Slider & Auto Toggle -->
+        <div class="flex items-center gap-2 bg-slate-900 px-2.5 py-1.5 rounded-lg border border-slate-800">
+          <label for="sliderUnfold" class="text-xs font-mono text-slate-400">
+            Unfold <span class="text-slate-200 font-semibold">f</span>:
+          </label>
+          <input id="sliderUnfold" type="range" min="0" max="1" step="0.01" value="1" class="w-20 sm:w-24" />
+          <span id="labelUnfold" class="text-xs font-mono text-sky-400 w-8 text-right">1.00</span>
+          <button id="btnAutoUnfold" class="px-2 py-0.5 rounded text-[11px] font-medium border transition">
+            Auto
+          </button>
+        </div>
+
+        <!-- Blink Play/Pause, Step & Speed -->
+        <div class="flex items-center gap-2 bg-slate-900 px-2.5 py-1.5 rounded-lg border border-slate-800">
+          <button id="btnBlinkPlayPause" class="px-2 py-0.5 rounded text-[11px] font-medium border transition">
+            Pause
+          </button>
+          <button id="btnBlinkStep" class="px-2 py-0.5 rounded text-[11px] font-mono bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 transition" title="Step alternating blink phase">
+            Step (lit: true)
+          </button>
+          <label for="sliderSpeed" class="text-xs font-mono text-slate-400">Speed:</label>
+          <input id="sliderSpeed" type="range" min="0.5" max="8" step="0.5" value="3" class="w-16 sm:w-20" />
+          <span id="labelSpeed" class="text-xs font-mono text-amber-400 w-10">3.0Hz</span>
+        </div>
+
+        <!-- Display Toggles -->
+        <div class="flex items-center gap-1.5">
+          <button id="btnToggleGrid" class="px-2.5 py-1.5 rounded-lg text-xs font-medium border transition">Grid</button>
+          <button id="btnToggleAxes" class="px-2.5 py-1.5 rounded-lg text-xs font-medium border transition">Axes</button>
+          <button id="btnToggleBeam" class="px-2.5 py-1.5 rounded-lg text-xs font-medium border transition">Beam</button>
+          <button id="btnToggleWireframe" class="px-2.5 py-1.5 rounded-lg text-xs font-medium border transition">Wireframe</button>
+        </div>
+      </div>
+
+    </section>
+  </main>
+
+  <script>
+    // =========================================================================
+    // 1. PREDEFINED SHARED LIBRARY (`common.js`) & BOT TEMPLATE GENERATOR
+    // =========================================================================
+    const STORAGE_KEY = 'warehouse_bot_studio_v2';
+
+    const DEFAULT_COMMON_CODE = `// Shared library available automatically to all <botname>.js modules
+export const BEACON_COLORS = {
+  work: '#ffaa00',           // amber: going to work or actively working
+  'right-of-way': '#2b8cff', // blue: requesting / holding right-of-way
+  flee: '#ff3b30',           // red: fleeing
+  off: '#485258',            // unlit housing when no work
+};
+
+export const lerp = (a, b, t) => a + (b - a) * t;
+export const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+export const smooth = (t) => {
+  const x = clamp(t, 0, 1);
+  return x * x * (3 - 2 * x);
+};
+
+export function beaconState(bot, hasWork = false) {
+  if (bot?.state === 'flee') {
+    return { mode: 'flee', color: BEACON_COLORS.flee, flash: true, emissive: true };
+  }
+  if (bot?.state === 'right-of-way' || bot?.rightOfWay) {
+    return { mode: 'right-of-way', color: BEACON_COLORS['right-of-way'], flash: true, emissive: true };
+  }
+  if (hasWork || bot?.task) {
+    return { mode: 'work', color: BEACON_COLORS.work, flash: true, emissive: true };
+  }
+  return { mode: 'off', color: BEACON_COLORS.off, flash: false, emissive: false };
+}
+
+export function beaconPartStyle(beacon, lit = true) {
+  if (!beacon || beacon.mode === 'off' || !beacon.emissive) {
+    return [BEACON_COLORS.off, false];
+  }
+  const on = !beacon.flash || lit;
+  return on ? [beacon.color, true] : [BEACON_COLORS.off, false];
+}`;
+
+    function sanitizeBotSlug(rawName) {
+      let cleaned = String(rawName || '')
+        .trim()
+        .replace(/\.js$/i, '')
+        .replace(/BotShape$/i, '')
+        .replace(/Bot$/i, '')
+        .replace(/[^a-zA-Z0-9_]+/g, '_')
+        .replace(/^_+|_+$/g, '');
+      if (!cleaned) cleaned = 'custom';
+      if (/^[0-9]/.test(cleaned)) cleaned = 'bot_' + cleaned;
+      return cleaned;
+    }
+
+    function toCamelIdentifier(slug) {
+      const parts = slug.split('_').filter(Boolean);
+      if (!parts.length) return 'template';
+      return parts[0].charAt(0).toLowerCase() + parts[0].slice(1) +
+        parts.slice(1).map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join('');
+    }
+
+    function createBotShapeTemplate(slug) {
+      const camel = toCamelIdentifier(slug);
+      const fnName = `${camel}BotShape`;
+      return `import { BEACON_COLORS, beaconPartStyle, lerp } from './common.js';
+
+// Parts format: [u, v, hl, hw, z0, z1, color, emissive, tag, yawOffset]
+export function ${fnName}(f, beacon = null, lit = true) {
+  const parts = [];
+  const wheels = [];
+  const lift = lerp(0.0, 0.24, f); // Telescopes upward as unfold \`f\` goes 0 -> 1
+
+  // 1. Base chassis & side drive rollers
+  parts.push([0, 0, 0.34, 0.23, 0.05, 0.22, '#272c33']);
+  for (const side of [-1, 1]) {
+    wheels.push([0.16, side * 0.25, 0.085, 0.03, 0.085, '#181b1e']);
+    wheels.push([-0.16, side * 0.25, 0.085, 0.03, 0.085, '#181b1e']);
+  }
+
+  // 2. Telescoping center mast & upper body shell
+  parts.push([0, 0, 0.13, 0.13, 0.21, 0.30 + lift, '#475569']);
+  parts.push([0, 0, 0.29, 0.22, 0.28 + lift, 0.52 + lift, '#e4e7e3']);
+
+  // 3. Front visor bezel & glowing cyan eyes
+  const eyeZ0 = 0.36 + lift, eyeZ1 = 0.45 + lift;
+  parts.push([0.294, 0, 0.005, 0.17, eyeZ0 - 0.02, eyeZ1 + 0.02, '#14181a']);
+  for (const side of [-1, 1]) {
+    parts.push([0.301, side * 0.08, 0.004, 0.04, eyeZ0, eyeZ1, '#78e5f4', true, 'visor']);
+  }
+
+  // 4. Roof status light-bar: scaling non-lit center divider & alternating left/right pods
+  const hl = lerp(0.05, 0.07, f);
+  const midHw = lerp(0.02, 0.048, f);
+  const barSpan = lerp(0.14, 0.36, f);
+  const sideHw = Math.max(0.045, (barSpan - midHw) / 2);
+  const sideOff = midHw + sideHw;
+  const bz0 = 0.51 + lift;
+  const bz1 = 0.58 + lift + lerp(0.0, 0.025, f);
+
+  parts.push([0, 0, hl * 0.85, midHw, bz0, bz1, BEACON_COLORS.off, false, 'beacon']);
+  for (const side of [-1, 1]) {
+    const sideLit = side > 0 ? lit : !lit;
+    const [bColor, bEmissive] = beaconPartStyle(beacon, sideLit);
+    parts.push([0, side * sideOff, hl, sideHw, bz0, bz1, bColor, bEmissive, 'beacon']);
+  }
+
+  return { h: bz1, parts, wheels, beamZ: f > 0.15 ? 0.28 + lift : 0 };
+}`;
+    }
+
+    function makeDefaultTemplateBot() {
+      return {
+        id: 'bot_template',
+        slug: 'template',
+        fileName: 'template.js',
+        code: createBotShapeTemplate('template'),
+      };
+    }
+
+    // =========================================================================
+    // 2. APPLICATION STATE & LOCALSTORAGE PERSISTENCE
+    // =========================================================================
+    const MODE_CONFIG = {
+      off: { targetUnfold: 0.0, showBeam: false },
+      work: { targetUnfold: 1.0, showBeam: true },
+      'right-of-way': { targetUnfold: 0.35, showBeam: false },
+      flee: { targetUnfold: 0.0, showBeam: false },
+    };
+
+    const state = {
+      commonCode: DEFAULT_COMMON_CODE,
+      bots: [makeDefaultTemplateBot()],
+      activeTabId: 'bot_template', // 'common' or a bot.id
+      mode: 'work',
+      f: 1.0,
+      autoUnfold: true,
+      paused: false,
+      manualLit: true,
+      speedHz: 3.0,
+      showGrid: true,
+      showAxes: false,
+      showBeam: true,
+      wireframe: false,
+      compiledFn: null,
+      compiledFnName: 'templateBotShape',
+      lastRenderSignature: '',
+    };
+
+    function getActiveBot() {
+      if (state.activeTabId === 'common') return null;
+      return state.bots.find((b) => b.id === state.activeTabId) || state.bots[0];
+    }
+
+    const saveBadge = document.getElementById('saveBadge');
+    let saveDebounce = null;
+
+    function persistState(immediate = false) {
+      clearTimeout(saveDebounce);
+      const commit = () => {
+        try {
+          const payload = {
+            version: 2,
+            commonCode: state.commonCode,
+            bots: state.bots,
+            activeTabId: state.activeTabId,
+            mode: state.mode,
+            f: state.f,
+            autoUnfold: state.autoUnfold,
+            paused: state.paused,
+            speedHz: state.speedHz,
+            showGrid: state.showGrid,
+            showAxes: state.showAxes,
+            showBeam: state.showBeam,
+            wireframe: state.wireframe,
+          };
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+          const t = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+          saveBadge.textContent = `● Saved ${t}`;
+          saveBadge.className = 'text-[11px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 shrink-0';
+        } catch {
+          saveBadge.textContent = '▲ Storage Error';
+          saveBadge.className = 'text-[11px] font-mono px-2 py-0.5 rounded-full bg-red-500/15 text-red-300 border border-red-500/35 shrink-0';
+        }
+      };
+
+      if (immediate) {
+        commit();
+      } else {
+        saveBadge.textContent = '● Saving...';
+        saveBadge.className = 'text-[11px] font-mono px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 shrink-0';
+        saveDebounce = setTimeout(commit, 280);
+      }
+    }
+
+    function restoreStateFromStorage() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return false;
+        const data = JSON.parse(raw);
+        if (!data || !Array.isArray(data.bots) || data.bots.length === 0) return false;
+
+        state.commonCode = typeof data.commonCode === 'string' ? data.commonCode : DEFAULT_COMMON_CODE;
+        state.bots = data.bots.map((b, idx) => {
+          const slug = sanitizeBotSlug(b.slug || b.fileName || `bot_${idx + 1}`);
+          return {
+            id: String(b.id || `bot_${Date.now()}_${idx}`),
+            slug,
+            fileName: `${slug}.js`,
+            code: typeof b.code === 'string' ? b.code : createBotShapeTemplate(slug),
+          };
+        });
+        state.activeTabId = (data.activeTabId === 'common' || state.bots.some((b) => b.id === data.activeTabId))
+          ? data.activeTabId
+          : state.bots[0].id;
+        if (data.mode && MODE_CONFIG[data.mode]) state.mode = data.mode;
+        if (typeof data.f === 'number') state.f = Math.max(0, Math.min(1, data.f));
+        if (typeof data.autoUnfold === 'boolean') state.autoUnfold = data.autoUnfold;
+        if (typeof data.paused === 'boolean') state.paused = data.paused;
+        if (typeof data.speedHz === 'number') state.speedHz = Math.max(0.5, Math.min(8, data.speedHz));
+        if (typeof data.showGrid === 'boolean') state.showGrid = data.showGrid;
+        if (typeof data.showAxes === 'boolean') state.showAxes = data.showAxes;
+        if (typeof data.showBeam === 'boolean') state.showBeam = data.showBeam;
+        if (typeof data.wireframe === 'boolean') state.wireframe = data.wireframe;
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    // =========================================================================
+    // 3. SANITIZATION & LIVE COMPILATION OF `common.js` + `<botname>.js`
+    // =========================================================================
+    const errorBanner = document.getElementById('errorBanner');
+    const errorBannerText = document.getElementById('errorBannerText');
+    const compileStatusBadge = document.getElementById('compileStatusBadge');
+    const activeFnLabel = document.getElementById('activeFnLabel');
+
+    // Strips ES module `import ...` lines and `export ` keywords so pasted repo files evaluate cleanly
+    function stripModuleSyntax(src) {
+      return src
+        .replace(/^\s*import\s+[\s\S]*?from\s+['"][^'"]+['"]\s*;?\s*$/gm, '')
+        .replace(/^\s*import\s+['"][^'"]+['"]\s*;?\s*$/gm, '')
+        .replace(/\bexport\s+default\s+/g, '')
+        .replace(/\bexport\s+(?=(?:function|const|let|var|class)\b)/g, '');
+    }
+
+    function detectShapeFunction(code, fallbackSlug) {
+      const m1 = [...code.matchAll(/\bfunction\s+([a-zA-Z_$][\w$]*BotShape)\s*\(/g)];
+      if (m1.length) return m1[m1.length - 1][1];
+      const m2 = [...code.matchAll(/\b(?:const|let|var)\s+([a-zA-Z_$][\w$]*BotShape)\s*=/g)];
+      if (m2.length) return m2[m2.length - 1][1];
+      const m3 = [...code.matchAll(/\bfunction\s+([a-zA-Z_$][\w$]*Shape)\s*\(/g)];
+      if (m3.length) return m3[m3.length - 1][1];
+      return `${toCamelIdentifier(fallbackSlug)}BotShape`;
+    }
+
+    function compileCurrentCode() {
+      const bot = getActiveBot() || state.bots[0];
+      if (!bot) return;
+
+      const cleanCommon = stripModuleSyntax(state.commonCode);
+      const cleanBot = stripModuleSyntax(bot.code);
+      const fnName = detectShapeFunction(cleanBot, bot.slug);
+
+      try {
+        const evaluator = new Function(
+          `"use strict";
+          ${cleanCommon}
+          ${cleanBot}
+          if (typeof ${fnName} !== 'function') {
+            throw new Error('Function "${fnName}(f, beacon, lit)" is not defined.');
+          }
+          return { fn: ${fnName}, beaconState: typeof beaconState === 'function' ? beaconState : null };`
+        );
+
+        const result = evaluator();
+        const testBeacon = result.beaconState
+          ? result.beaconState({ state: state.mode }, state.mode === 'work')
+          : { mode: state.mode, color: '#ffaa00', flash: true, emissive: true };
+
+        const probe = result.fn(0.5, testBeacon, true);
+        if (!probe || typeof probe !== 'object' || !Array.isArray(probe.parts)) {
+          throw new Error(`${fnName}() must return an object containing a "parts" array.`);
+        }
+
+        state.compiledFn = result.fn;
+        state.compiledBeaconState = result.beaconState;
+        state.compiledFnName = fnName;
+        state.lastRenderSignature = '';
+
+        if (state.activeTabId !== 'common') {
+          activeFnLabel.textContent = `${fnName}(f, beacon, lit)`;
+        }
+        errorBanner.classList.add('hidden');
+        compileStatusBadge.textContent = '● Live Sync';
+        compileStatusBadge.className = 'text-[11px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 shrink-0';
+      } catch (err) {
+        const lineMatch = String(err.stack || '').match(/<anonymous>:(\d+):(\d+)/);
+        const locHint = lineMatch ? ` (line ~${Math.max(1, Number(lineMatch[1]) - 2)})` : '';
+        errorBannerText.textContent = `${err.name}${locHint}: ${err.message}`;
+        errorBanner.classList.remove('hidden');
+        compileStatusBadge.textContent = '▲ Error (Last Mesh Kept)';
+        compileStatusBadge.className = 'text-[11px] font-mono px-2 py-0.5 rounded-full bg-red-500/15 text-red-300 border border-red-500/35 shrink-0';
+      }
+    }
+
+    // =========================================================================
+    // 4. SOLID VISIBLE EDITOR, GUTTER & TAB MANAGEMENT
+    // =========================================================================
+    const codeEditor = document.getElementById('codeEditor');
+    const lineGutter = document.getElementById('lineGutter');
+    const fileTabsContainer = document.getElementById('fileTabsContainer');
+    const botFileActions = document.getElementById('botFileActions');
+    const commonFileActions = document.getElementById('commonFileActions');
+
+    function updateLineGutter() {
+      const lines = codeEditor.value.split('\n').length;
+      let out = '';
+      for (let i = 1; i <= lines; i++) out += (i === 1 ? '' : '\n') + i;
+      lineGutter.textContent = out;
+    }
+
+    codeEditor.addEventListener('scroll', () => {
+      lineGutter.scrollTop = codeEditor.scrollTop;
+    });
+
+    function renderFileTabs() {
+      fileTabsContainer.innerHTML = '';
+
+      // 1. Predefined `common.js` tab
+      const commonActive = state.activeTabId === 'common';
+      const commonBtn = document.createElement('button');
+      commonBtn.className = commonActive
+        ? 'px-2.5 py-1 rounded-md text-xs font-mono font-medium bg-[#161b22] text-purple-300 border border-purple-500/50 shrink-0 flex items-center gap-1.5'
+        : 'px-2.5 py-1 rounded-md text-xs font-mono font-medium bg-[#0d1117] text-slate-400 hover:text-slate-200 border border-slate-800 shrink-0 flex items-center gap-1.5 transition';
+      commonBtn.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-purple-400"></span>common.js`;
+      commonBtn.addEventListener('click', () => switchTab('common'));
+      fileTabsContainer.appendChild(commonBtn);
+
+      // 2. `<botname>.js` tabs
+      for (const bot of state.bots) {
+        const isActive = state.activeTabId === bot.id;
+        const tabBtn = document.createElement('button');
+        tabBtn.className = isActive
+          ? 'px-2.5 py-1 rounded-md text-xs font-mono font-medium bg-[#161b22] text-sky-300 border border-sky-500/50 shrink-0 flex items-center gap-1.5'
+          : 'px-2.5 py-1 rounded-md text-xs font-mono font-medium bg-[#0d1117] text-slate-400 hover:text-slate-200 border border-slate-800 shrink-0 flex items-center gap-1.5 transition';
+        tabBtn.innerHTML = `<span class="w-1.5 h-1.5 rounded-full ${isActive ? 'bg-sky-400' : 'bg-slate-600'}"></span>${bot.fileName}`;
+        tabBtn.addEventListener('click', () => switchTab(bot.id));
+        fileTabsContainer.appendChild(tabBtn);
+      }
+    }
+
+    function loadActiveTabIntoEditor() {
+      if (state.activeTabId === 'common') {
+        codeEditor.value = state.commonCode;
+        activeFnLabel.textContent = 'Shared Helpers & BEACON_COLORS';
+        botFileActions.classList.add('hidden');
+        commonFileActions.classList.remove('hidden');
+      } else {
+        const bot = getActiveBot();
+        codeEditor.value = bot.code;
+        const fnName = detectShapeFunction(stripModuleSyntax(bot.code), bot.slug);
+        activeFnLabel.textContent = `${fnName}(f, beacon, lit)`;
+        commonFileActions.classList.add('hidden');
+        botFileActions.classList.remove('hidden');
+      }
+      updateLineGutter();
+      codeEditor.scrollTop = 0;
+      lineGutter.scrollTop = 0;
+    }
+
+    function switchTab(tabId, shouldSave = true) {
+      state.activeTabId = tabId;
+      renderFileTabs();
+      loadActiveTabIntoEditor();
+      compileCurrentCode();
+      if (shouldSave) persistState(false);
+    }
+
+    let compileDebounce = null;
+    codeEditor.addEventListener('input', () => {
+      if (state.activeTabId === 'common') {
+        state.commonCode = codeEditor.value;
+      } else {
+        const bot = getActiveBot();
+        if (bot) bot.code = codeEditor.value;
+      }
+      updateLineGutter();
+      persistState(false);
+      clearTimeout(compileDebounce);
+      compileDebounce = setTimeout(compileCurrentCode, 150);
+    });
+
+    // Tab indentation & Ctrl/Cmd+S shortcut inside textarea
+    codeEditor.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        clearTimeout(compileDebounce);
+        compileCurrentCode();
+        persistState(true);
+        showToast('Saved to localStorage');
+        return;
+      }
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        const start = codeEditor.selectionStart;
+        const end = codeEditor.selectionEnd;
+        codeEditor.value = codeEditor.value.substring(0, start) + '  ' + codeEditor.value.substring(end);
+        codeEditor.selectionStart = codeEditor.selectionEnd = start + 2;
+        if (state.activeTabId === 'common') {
+          state.commonCode = codeEditor.value;
+        } else {
+          getActiveBot().code = codeEditor.value;
+        }
+        updateLineGutter();
+        persistState(false);
+        clearTimeout(compileDebounce);
+        compileDebounce = setTimeout(compileCurrentCode, 150);
+      }
+    });
+
+    // Global Ctrl/Cmd+S
+    window.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        clearTimeout(compileDebounce);
+        compileCurrentCode();
+        persistState(true);
+        showToast('Saved to localStorage');
+      }
+    });
+
+    // + New Bot Lifecycle
+    const newBotBar = document.getElementById('newBotBar');
+    const newBotInput = document.getElementById('newBotInput');
+    document.getElementById('btnOpenNewBot').addEventListener('click', () => {
+      renameBotBar.classList.add('hidden');
+      newBotBar.classList.remove('hidden');
+      newBotInput.value = '';
+      newBotInput.focus();
+    });
+    document.getElementById('btnCreateBotCancel').addEventListener('click', () => {
+      newBotBar.classList.add('hidden');
+    });
+    function confirmCreateNewBot() {
+      let baseSlug = sanitizeBotSlug(newBotInput.value || 'custom');
+      let slug = baseSlug;
+      let counter = 2;
+      while (state.bots.some((b) => b.slug.toLowerCase() === slug.toLowerCase())) {
+        slug = `${baseSlug}_${counter++}`;
+      }
+      const newBot = {
+        id: `bot_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        slug,
+        fileName: `${slug}.js`,
+        code: createBotShapeTemplate(slug),
+      };
+      state.bots.push(newBot);
+      newBotBar.classList.add('hidden');
+      switchTab(newBot.id, true);
+      persistState(true);
+      showToast(`Created ${newBot.fileName}`);
+    }
+    document.getElementById('btnCreateBotConfirm').addEventListener('click', confirmCreateNewBot);
+    newBotInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') confirmCreateNewBot();
+      if (e.key === 'Escape') newBotBar.classList.add('hidden');
+    });
+
+    // Duplicate Active Bot
+    document.getElementById('btnDuplicateBot').addEventListener('click', () => {
+      const src = getActiveBot();
+      if (!src) return;
+      let baseSlug = `${src.slug}_copy`;
+      let slug = baseSlug;
+      let counter = 2;
+      while (state.bots.some((b) => b.slug.toLowerCase() === slug.toLowerCase())) {
+        slug = `${baseSlug}_${counter++}`;
+      }
+      const oldFn = `${toCamelIdentifier(src.slug)}BotShape`;
+      const newFn = `${toCamelIdentifier(slug)}BotShape`;
+      const clonedCode = src.code.replace(new RegExp(`\\b${oldFn}\\b`, 'g'), newFn);
+
+      const copyBot = {
+        id: `bot_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        slug,
+        fileName: `${slug}.js`,
+        code: clonedCode,
+      };
+      state.bots.push(copyBot);
+      switchTab(copyBot.id, true);
+      persistState(true);
+      showToast(`Duplicated as ${copyBot.fileName}`);
+    });
+
+    // Rename Active Bot (updates fileName + <oldName>BotShape -> <newName>BotShape)
+    const renameBotBar = document.getElementById('renameBotBar');
+    const renameBotInput = document.getElementById('renameBotInput');
+    document.getElementById('btnRenameBot').addEventListener('click', () => {
+      const bot = getActiveBot();
+      if (!bot) return;
+      newBotBar.classList.add('hidden');
+      renameBotInput.value = bot.slug;
+      renameBotBar.classList.remove('hidden');
+      renameBotInput.focus();
+      renameBotInput.select();
+    });
+    document.getElementById('btnRenameCancel').addEventListener('click', () => {
+      renameBotBar.classList.add('hidden');
+    });
+    function confirmRenameBot() {
+      const bot = getActiveBot();
+      if (!bot) return;
+      let newSlug = sanitizeBotSlug(renameBotInput.value);
+      if (state.bots.some((b) => b.id !== bot.id && b.slug.toLowerCase() === newSlug.toLowerCase())) {
+        showToast(`"${newSlug}.js" already exists`);
+        return;
+      }
+      const oldFn = detectShapeFunction(stripModuleSyntax(bot.code), bot.slug);
+      const newFn = `${toCamelIdentifier(newSlug)}BotShape`;
+      bot.slug = newSlug;
+      bot.fileName = `${newSlug}.js`;
+      bot.code = bot.code.replace(new RegExp(`\\b${oldFn}\\b`, 'g'), newFn);
+
+      renameBotBar.classList.add('hidden');
+      renderFileTabs();
+      loadActiveTabIntoEditor();
+      compileCurrentCode();
+      persistState(true);
+      showToast(`Renamed to ${bot.fileName}`);
+    }
+    document.getElementById('btnRenameConfirm').addEventListener('click', confirmRenameBot);
+    renameBotInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') confirmRenameBot();
+      if (e.key === 'Escape') renameBotBar.classList.add('hidden');
+    });
+
+    // Delete Active Bot (restores fresh template.js if last bot is removed)
+    document.getElementById('btnDeleteBot').addEventListener('click', () => {
+      const bot = getActiveBot();
+      if (!bot) return;
+      const deletedName = bot.fileName;
+      state.bots = state.bots.filter((b) => b.id !== bot.id);
+      if (state.bots.length === 0) {
+        const fresh = makeDefaultTemplateBot();
+        state.bots.push(fresh);
+        switchTab(fresh.id, true);
+        persistState(true);
+        showToast(`Deleted ${deletedName} · Restored template.js`);
+      } else {
+        switchTab(state.bots[state.bots.length - 1].id, true);
+        persistState(true);
+        showToast(`Deleted ${deletedName}`);
+      }
+    });
+
+    // Reset common.js & Copy helpers
+    document.getElementById('btnResetCommon').addEventListener('click', () => {
+      state.commonCode = DEFAULT_COMMON_CODE;
+      loadActiveTabIntoEditor();
+      compileCurrentCode();
+      persistState(true);
+      showToast('Restored default common.js');
+    });
+
+    function copyEditorText() {
+      codeEditor.select();
+      try {
+        document.execCommand('copy');
+        showToast('Copied to clipboard');
+      } catch {
+        showToast('Press Ctrl/Cmd + C to copy');
+      }
+      window.getSelection()?.removeAllRanges();
+    }
+    document.getElementById('btnCopyCode').addEventListener('click', copyEditorText);
+    document.getElementById('btnCopyCommon').addEventListener('click', copyEditorText);
+
+    // Save Now, Export JSON, Import JSON & Reset All
+    document.getElementById('btnSaveNow').addEventListener('click', () => {
+      persistState(true);
+      showToast('Saved to localStorage');
+    });
+
+    document.getElementById('btnExportJson').addEventListener('click', () => {
+      const data = {
+        version: 2,
+        exportedAt: new Date().toISOString(),
+        commonCode: state.commonCode,
+        bots: state.bots,
+        activeTabId: state.activeTabId,
+        mode: state.mode,
+        f: state.f,
+      };
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `warehouse-bots-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast('Exported JSON workspace');
+    });
+
+    const fileImportInput = document.getElementById('fileImportInput');
+    document.getElementById('btnImportJson').addEventListener('click', () => {
+      fileImportInput.value = '';
+      fileImportInput.click();
+    });
+
+    fileImportInput.addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const parsed = JSON.parse(String(reader.result || '{}'));
+          if (!Array.isArray(parsed.bots) || parsed.bots.length === 0) {
+            throw new Error('JSON must include a non-empty "bots" array.');
+          }
+          if (typeof parsed.commonCode === 'string') {
+            state.commonCode = parsed.commonCode;
+          }
+          state.bots = parsed.bots.map((b, i) => {
+            const slug = sanitizeBotSlug(b.slug || b.fileName || `bot_${i + 1}`);
+            return {
+              id: String(b.id || `imp_${Date.now()}_${i}`),
+              slug,
+              fileName: `${slug}.js`,
+              code: typeof b.code === 'string' ? b.code : createBotShapeTemplate(slug),
+            };
+          });
+          const nextTab = (parsed.activeTabId === 'common' || state.bots.some((b) => b.id === parsed.activeTabId))
+            ? parsed.activeTabId
+            : state.bots[0].id;
+          switchTab(nextTab, true);
+          persistState(true);
+          showToast(`Imported ${state.bots.length} bot file(s)`);
+        } catch (err) {
+          errorBannerText.textContent = `Import failed: ${err.message}`;
+          errorBanner.classList.remove('hidden');
+        }
+      };
+      reader.readAsText(file);
+    });
+
+    const resetAllModal = document.getElementById('resetAllModal');
+    document.getElementById('btnResetAll').addEventListener('click', () => resetAllModal.classList.remove('hidden'));
+    document.getElementById('btnCancelResetAll').addEventListener('click', () => resetAllModal.classList.add('hidden'));
+    document.getElementById('btnConfirmResetAll').addEventListener('click', () => {
+      resetAllModal.classList.add('hidden');
+      try { localStorage.removeItem(STORAGE_KEY); } catch {}
+      state.commonCode = DEFAULT_COMMON_CODE;
+      const fresh = makeDefaultTemplateBot();
+      state.bots = [fresh];
+      state.activeTabId = fresh.id;
+      state.mode = 'work';
+      state.f = 1.0;
+      state.autoUnfold = true;
+      state.paused = false;
+      state.speedHz = 3.0;
+      state.showGrid = true;
+      state.showAxes = false;
+      state.showBeam = true;
+      state.wireframe = false;
+      syncAllViewportUi();
+      switchTab(fresh.id, false);
+      persistState(true);
+      showToast('Workspace reset to defaults');
+    });
+
+    function showToast(msg) {
+      const el = document.getElementById('toastBanner');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(el._t);
+      el._t = setTimeout(() => el.classList.add('hidden'), 2200);
+    }
+
+    // =========================================================================
+    // 5. THREE.JS r128 SCENE & CUSTOM SMOOTH ORBIT CAMERA (NO EXTERNAL CONTROLS)
+    // =========================================================================
+    const container = document.getElementById('canvasContainer');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#090d14');
+    scene.fog = new THREE.FogExp2('#090d14', 0.04);
+
+    const camera = new THREE.PerspectiveCamera(42, container.clientWidth / container.clientHeight, 0.05, 100);
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(container.clientWidth, container.clientHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    container.appendChild(renderer.domElement);
+
+    // Custom spherical orbit + pan camera controller
+    const orbit = {
+      target: new THREE.Vector3(0, 0.42, 0),
+      spherical: new THREE.Spherical(2.2, Math.PI * 0.36, Math.PI * 0.25),
+      targetSpherical: new THREE.Spherical(2.2, Math.PI * 0.36, Math.PI * 0.25),
+      desiredTarget: new THREE.Vector3(0, 0.42, 0),
+      dragging: false,
+      mode: 'rotate', // 'rotate' | 'pan'
+      lastX: 0,
+      lastY: 0,
+    };
+
+    function updateCameraFromOrbit(immediate = false) {
+      const damp = immediate ? 1 : 0.16;
+      orbit.spherical.radius += (orbit.targetSpherical.radius - orbit.spherical.radius) * damp;
+      orbit.spherical.phi += (orbit.targetSpherical.phi - orbit.spherical.phi) * damp;
+      orbit.spherical.theta += (orbit.targetSpherical.theta - orbit.spherical.theta) * damp;
+      orbit.target.lerp(orbit.desiredTarget, damp);
+
+      const offset = new THREE.Vector3().setFromSpherical(orbit.spherical);
+      camera.position.copy(orbit.target).add(offset);
+      camera.lookAt(orbit.target);
+    }
+
+    container.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    container.addEventListener('pointerdown', (e) => {
+      orbit.dragging = true;
+      orbit.mode = (e.button === 2 || e.shiftKey) ? 'pan' : 'rotate';
+      orbit.lastX = e.clientX;
+      orbit.lastY = e.clientY;
+      container.setPointerCapture(e.pointerId);
+    });
+
+    container.addEventListener('pointermove', (e) => {
+      if (orbit.dragging) {
+        const dx = e.clientX - orbit.lastX;
+        const dy = e.clientY - orbit.lastY;
+        orbit.lastX = e.clientX;
+        orbit.lastY = e.clientY;
+
+        if (orbit.mode === 'rotate') {
+          orbit.targetSpherical.theta -= dx * 0.0075;
+          orbit.targetSpherical.phi = Math.max(0.06, Math.min(Math.PI * 0.49, orbit.targetSpherical.phi - dy * 0.0075));
+        } else {
+          const panScale = orbit.targetSpherical.radius * 0.0014;
+          const right = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 0);
+          const up = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 1);
+          orbit.desiredTarget.addScaledVector(right, -dx * panScale);
+          orbit.desiredTarget.addScaledVector(up, dy * panScale);
+        }
+      }
+      handleHoverRaycast(e);
+    });
+
+    container.addEventListener('pointerup', () => { orbit.dragging = false; });
+    container.addEventListener('pointerleave', () => {
+      orbit.dragging = false;
+      partTooltip.classList.add('hidden');
+    });
+
+    container.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const factor = e.deltaY > 0 ? 1.1 : 0.9;
+      orbit.targetSpherical.radius = Math.max(0.45, Math.min(14, orbit.targetSpherical.radius * factor));
+    }, { passive: false });
+
+    function setCameraPreset(preset) {
+      const box = new THREE.Box3().setFromObject(botGroup);
+      const topY = Number.isFinite(box.max.y) && box.max.y > 0.1 ? box.max.y : 0.85;
+      const midY = topY * 0.5;
+      const dist = Math.max(1.6, topY * 1.65);
+
+      orbit.desiredTarget.set(0, midY, 0);
+      if (preset === 'iso' || preset === 'reset') {
+        orbit.targetSpherical.set(dist, Math.PI * 0.36, Math.PI * 0.25);
+      } else if (preset === 'front') {
+        orbit.targetSpherical.set(dist, Math.PI * 0.46, Math.PI * 0.5);
+      } else if (preset === 'side') {
+        orbit.targetSpherical.set(dist, Math.PI * 0.46, 0);
+      } else if (preset === 'top') {
+        orbit.targetSpherical.set(dist * 1.15, 0.08, Math.PI * 0.5);
+      }
+    }
+
+    document.querySelectorAll('.cam-btn').forEach((btn) => {
+      btn.addEventListener('click', () => setCameraPreset(btn.dataset.cam));
+    });
+
+    // Studio Lighting
+    scene.add(new THREE.HemisphereLight('#dce8ff', '#1e2430', 0.95));
+
+    const keyLight = new THREE.DirectionalLight('#ffffff', 1.55);
+    keyLight.position.set(4, 7, 5);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.set(1024, 1024);
+    keyLight.shadow.camera.near = 0.5;
+    keyLight.shadow.camera.far = 20;
+    const d = 3.5;
+    keyLight.shadow.camera.left = -d;
+    keyLight.shadow.camera.right = d;
+    keyLight.shadow.camera.top = d;
+    keyLight.shadow.camera.bottom = -d;
+    scene.add(keyLight);
+
+    const rimLight = new THREE.DirectionalLight('#60a5fa', 0.6);
+    rimLight.position.set(-4, 3, -4);
+    scene.add(rimLight);
+
+    const beaconGlowLight = new THREE.PointLight('#ffaa00', 0, 2.2, 2);
+    scene.add(beaconGlowLight);
+
+    // Floor, Grid, Forward Arrow & Axes
+    const floorMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(24, 24),
+      new THREE.MeshStandardMaterial({ color: '#0f141e', roughness: 0.85, metalness: 0.1 })
+    );
+    floorMesh.rotation.x = -Math.PI / 2;
+    floorMesh.receiveShadow = true;
+    scene.add(floorMesh);
+
+    const gridHelper = new THREE.GridHelper(12, 24, '#2b3547', '#18202e');
+    gridHelper.position.y = 0.001;
+    scene.add(gridHelper);
+
+    const axesHelper = new THREE.AxesHelper(1.1);
+    axesHelper.position.y = 0.004;
+    scene.add(axesHelper);
+
+    const fwdChevron = new THREE.ArrowHelper(
+      new THREE.Vector3(1, 0, 0),
+      new THREE.Vector3(0.45, 0.005, 0),
+      0.35,
+      0x38bdf8,
+      0.1,
+      0.065
+    );
+    scene.add(fwdChevron);
+
+    // Bot Mesh Groups & Tractor Beam Cone
+    const botGroup = new THREE.Group();
+    scene.add(botGroup);
+
+    const wireframeGroup = new THREE.Group();
+    scene.add(wireframeGroup);
+
+    const beamGroup = new THREE.Group();
+    const beamConeGeo = new THREE.CylinderGeometry(0.09, 0.42, 1, 24, 1, true);
+    beamConeGeo.translate(0, -0.5, 0);
+    const beamConeMat = new THREE.MeshBasicMaterial({
+      color: '#4ade80',
+      transparent: true,
+      opacity: 0.16,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const beamCone = new THREE.Mesh(beamConeGeo, beamConeMat);
+    beamGroup.add(beamCone);
+
+    const beamRingGeo = new THREE.RingGeometry(0.08, 0.42, 28);
+    beamRingGeo.rotateX(-Math.PI / 2);
+    const beamRingMat = new THREE.MeshBasicMaterial({
+      color: '#4ade80',
+      transparent: true,
+      opacity: 0.22,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const beamRing = new THREE.Mesh(beamRingGeo, beamRingMat);
+    beamRing.position.y = 0.003;
+    beamGroup.add(beamRing);
+    scene.add(beamGroup);
+
+    const materialCache = new Map();
+    function getPartMaterial(colorStr, emissive) {
+      const key = `${colorStr}|${emissive ? 1 : 0}`;
+      if (materialCache.has(key)) return materialCache.get(key);
+      const isEm = Boolean(emissive);
+      const mat = new THREE.MeshStandardMaterial({
+        color: colorStr || '#cccccc',
+        roughness: isEm ? 0.25 : 0.45,
+        metalness: isEm ? 0.05 : 0.15,
+        emissive: isEm ? new THREE.Color(colorStr || '#ffffff') : new THREE.Color('#000000'),
+        emissiveIntensity: isEm ? 1.4 : 0,
+      });
+      materialCache.set(key, mat);
+      return mat;
+    }
+
+    const wireMat = new THREE.LineBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.45 });
+
+    function clearGroup(grp) {
+      while (grp.children.length > 0) {
+        const c = grp.children[0];
+        if (c.geometry) c.geometry.dispose();
+        grp.remove(c);
+      }
+    }
+
+    function pushMesh(geo, mat, pos, rot, meta) {
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(...pos);
+      if (rot) mesh.rotation.set(...rot);
+      mesh.castShadow = !meta.emissive;
+      mesh.receiveShadow = true;
+      mesh.userData = meta;
+      botGroup.add(mesh);
+
+      if (state.wireframe) {
+        const edges = new THREE.EdgesGeometry(geo);
+        const lines = new THREE.LineSegments(edges, wireMat);
+        lines.position.copy(mesh.position);
+        lines.rotation.copy(mesh.rotation);
+        wireframeGroup.add(lines);
+      }
+    }
+
+    function rebuildBot3D(f, lit) {
+      if (!state.compiledFn) return;
+      const beacon = state.compiledBeaconState
+        ? state.compiledBeaconState({ state: state.mode }, state.mode === 'work')
+        : { mode: state.mode, color: '#ffaa00', flash: true, emissive: true };
+
+      let shape;
+      try {
+        shape = state.compiledFn(f, beacon, lit);
+      } catch (err) {
+        errorBannerText.textContent = `${err.name}: ${err.message}`;
+        errorBanner.classList.remove('hidden');
+        return;
+      }
+      if (!shape || !Array.isArray(shape.parts)) return;
+
+      clearGroup(botGroup);
+      clearGroup(wireframeGroup);
+
+      let activeBeaconCol = null;
+      let activeBeaconY = (shape.h ?? 0.6) + 0.12;
+      let meshCount = 0;
+
+      // 1. Cuboid `parts`: [u, v, hl, hw, z0, z1, color, emissive, tag, yawOffset]
+      shape.parts.forEach((p, idx) => {
+        if (!Array.isArray(p) || p.length < 7) return;
+        const [u, v, hl, hw, z0, z1, color, emissive = false, tag = '', yawOffset = 0] = p;
+        const geo = new THREE.BoxGeometry(Math.max(0.001, hl * 2), Math.max(0.001, z1 - z0), Math.max(0.001, hw * 2));
+        const mat = getPartMaterial(color, emissive);
+        pushMesh(
+          geo,
+          mat,
+          [u, (z0 + z1) / 2, v],
+          [0, yawOffset || 0, 0],
+          {
+            emissive: Boolean(emissive),
+            header: `Part #${idx} (${color}${emissive ? ' · emissive' : ''})`,
+            tag,
+            details: `u:${u.toFixed(2)} v:${v.toFixed(2)} z:[${z0.toFixed(2)}..${z1.toFixed(2)}] hl:${hl.toFixed(2)} hw:${hw.toFixed(2)}`,
+          }
+        );
+        meshCount++;
+
+        if (tag === 'beacon' && emissive) {
+          activeBeaconCol = color;
+          activeBeaconY = z1 + 0.12;
+        }
+      });
+
+      // 2. Optional `wheels`: [u, v, radius, width, z, color]
+      if (Array.isArray(shape.wheels)) {
+        shape.wheels.forEach((w, idx) => {
+          if (!Array.isArray(w) || w.length < 6) return;
+          const [u, v, radius, width, z, color] = w;
+          const geo = new THREE.CylinderGeometry(radius, radius, Math.max(0.002, width), 18);
+          geo.rotateX(Math.PI / 2);
+          const mat = getPartMaterial(color, false);
+          pushMesh(
+            geo,
+            mat,
+            [u, z, v],
+            [0, 0, 0],
+            {
+              emissive: false,
+              header: `Wheel #${idx} (${color})`,
+              tag: 'wheel',
+              details: `u:${u.toFixed(2)} v:${v.toFixed(2)} z:${z.toFixed(2)} r:${radius.toFixed(2)} w:${width.toFixed(2)}`,
+            }
+          );
+          meshCount++;
+        });
+      }
+
+      // 3. Optional `cylinders`: [u, v, rTop, rBot, z0, z1, color, emissive, tag]
+      if (Array.isArray(shape.cylinders)) {
+        shape.cylinders.forEach((c, idx) => {
+          if (!Array.isArray(c) || c.length < 7) return;
+          const [u, v, rTop, rBot, z0, z1, color, emissive = false, tag = 'cylinder'] = c;
+          const geo = new THREE.CylinderGeometry(rTop, rBot, Math.max(0.001, z1 - z0), 20);
+          const mat = getPartMaterial(color, emissive);
+          pushMesh(
+            geo,
+            mat,
+            [u, (z0 + z1) / 2, v],
+            [0, 0, 0],
+            {
+              emissive: Boolean(emissive),
+              header: `Cylinder #${idx} (${color}${emissive ? ' · emissive' : ''})`,
+              tag,
+              details: `u:${u.toFixed(2)} v:${v.toFixed(2)} z:[${z0.toFixed(2)}..${z1.toFixed(2)}] rTop:${rTop.toFixed(2)} rBot:${rBot.toFixed(2)}`,
+            }
+          );
+          meshCount++;
+        });
+      }
+
+      if (activeBeaconCol) {
+        beaconGlowLight.color.set(activeBeaconCol);
+        beaconGlowLight.position.set(0, activeBeaconY, 0);
+        beaconGlowLight.intensity = 1.25;
+      } else {
+        beaconGlowLight.intensity = 0;
+      }
+
+      const beamZ = typeof shape.beamZ === 'number' ? shape.beamZ : 0;
+      const showBeamNow = state.showBeam && beamZ > 0.04;
+      beamGroup.visible = showBeamNow;
+      if (showBeamNow) {
+        beamCone.position.set(0, beamZ, 0);
+        beamCone.scale.set(1, beamZ, 1);
+      }
+
+      document.getElementById('hudHeight').textContent = `${(shape.h ?? 0).toFixed(2)}m`;
+      document.getElementById('hudCount').textContent = `${meshCount}`;
+    }
+
+    // =========================================================================
+    // 6. HOVER RAYCASTER INSPECTOR
+    // =========================================================================
+    const raycaster = new THREE.Raycaster();
+    const pointerNdc = new THREE.Vector2();
+    const partTooltip = document.getElementById('partTooltip');
+    const tipColorBox = document.getElementById('tipColorBox');
+    const tipHeader = document.getElementById('tipHeader');
+    const tipTagBadge = document.getElementById('tipTagBadge');
+    const tipDetails = document.getElementById('tipDetails');
+
+    function handleHoverRaycast(e) {
+      if (orbit.dragging) {
+        partTooltip.classList.add('hidden');
+        return;
+      }
+      const rect = container.getBoundingClientRect();
+      pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+
+      raycaster.setFromCamera(pointerNdc, camera);
+      const hits = raycaster.intersectObjects(botGroup.children, false);
+      if (hits.length > 0) {
+        const obj = hits[0].object;
+        const { header, tag, details, emissive } = obj.userData;
+        const hex = '#' + obj.material.color.getHexString();
+        tipColorBox.style.backgroundColor = hex;
+        tipColorBox.style.boxShadow = emissive ? `0 0 8px ${hex}` : 'none';
+        tipHeader.textContent = header;
+        if (tag) {
+          tipTagBadge.textContent = tag;
+          tipTagBadge.classList.remove('hidden');
+        } else {
+          tipTagBadge.classList.add('hidden');
+        }
+        tipDetails.textContent = details;
+
+        partTooltip.classList.remove('hidden');
+        const left = Math.min(rect.width - 260, Math.max(8, e.clientX - rect.left + 14));
+        const top = Math.min(rect.height - 64, Math.max(8, e.clientY - rect.top + 14));
+        partTooltip.style.left = `${left}px`;
+        partTooltip.style.top = `${top}px`;
+      } else {
+        partTooltip.classList.add('hidden');
+      }
+    }
+
+    // =========================================================================
+    // 7. VIEWPORT UI CONTROLS & SPLIT-PANE RESIZER
+    // =========================================================================
+    const modeBtns = document.querySelectorAll('.mode-btn');
+    const sliderUnfold = document.getElementById('sliderUnfold');
+    const labelUnfold = document.getElementById('labelUnfold');
+    const btnAutoUnfold = document.getElementById('btnAutoUnfold');
+    const btnBlinkPlayPause = document.getElementById('btnBlinkPlayPause');
+    const btnBlinkStep = document.getElementById('btnBlinkStep');
+    const sliderSpeed = document.getElementById('sliderSpeed');
+    const labelSpeed = document.getElementById('labelSpeed');
+    const btnToggleGrid = document.getElementById('btnToggleGrid');
+    const btnToggleAxes = document.getElementById('btnToggleAxes');
+    const btnToggleBeam = document.getElementById('btnToggleBeam');
+    const btnToggleWireframe = document.getElementById('btnToggleWireframe');
+
+    function stylePill(btn, active, variant = 'sky') {
+      const styles = {
+        sky: 'bg-sky-500/20 text-sky-300 border-sky-500/40',
+        emerald: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
+        amber: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
+      };
+      btn.classList.remove(
+        'bg-sky-500/20', 'text-sky-300', 'border-sky-500/40',
+        'bg-emerald-500/20', 'text-emerald-300', 'border-emerald-500/40',
+        'bg-amber-500/20', 'text-amber-300', 'border-amber-500/40',
+        'bg-slate-800', 'text-slate-400', 'border-slate-700'
+      );
+      if (active) {
+        btn.classList.add(...styles[variant].split(' '));
+      } else {
+        btn.classList.add('bg-slate-800', 'text-slate-400', 'border-slate-700');
+      }
+    }
+
+    function syncAllViewportUi() {
+      modeBtns.forEach((btn) => {
+        const active = btn.dataset.mode === state.mode;
+        btn.className = active
+          ? 'mode-btn px-2.5 py-1.5 rounded-lg text-xs font-medium border transition flex items-center gap-1.5 bg-slate-800 text-white border-sky-400/70'
+          : 'mode-btn px-2.5 py-1.5 rounded-lg text-xs font-medium border transition flex items-center gap-1.5 bg-slate-900 text-slate-400 border-slate-800 hover:text-slate-200';
+      });
+
+      sliderUnfold.value = state.f.toFixed(2);
+      labelUnfold.textContent = state.f.toFixed(2);
+      stylePill(btnAutoUnfold, state.autoUnfold, 'sky');
+
+      btnBlinkPlayPause.textContent = state.paused ? 'Play' : 'Pause';
+      stylePill(btnBlinkPlayPause, state.paused, 'amber');
+      btnBlinkStep.textContent = `Step (lit: ${state.manualLit})`;
+
+      sliderSpeed.value = state.speedHz;
+      labelSpeed.textContent = `${state.speedHz.toFixed(1)}Hz`;
+
+      gridHelper.visible = state.showGrid;
+      stylePill(btnToggleGrid, state.showGrid, 'sky');
+
+      axesHelper.visible = state.showAxes;
+      stylePill(btnToggleAxes, state.showAxes, 'sky');
+
+      stylePill(btnToggleBeam, state.showBeam, 'emerald');
+
+      wireframeGroup.visible = state.wireframe;
+      stylePill(btnToggleWireframe, state.wireframe, 'sky');
+    }
+
+    modeBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.mode = btn.dataset.mode;
+        state.showBeam = MODE_CONFIG[state.mode].showBeam;
+        state.lastRenderSignature = '';
+        syncAllViewportUi();
+        persistState(false);
+      });
+    });
+
+    sliderUnfold.addEventListener('input', () => {
+      state.f = parseFloat(sliderUnfold.value);
+      state.autoUnfold = false;
+      state.lastRenderSignature = '';
+      syncAllViewportUi();
+      persistState(false);
+    });
+
+    btnAutoUnfold.addEventListener('click', () => {
+      state.autoUnfold = !state.autoUnfold;
+      syncAllViewportUi();
+      persistState(false);
+    });
+
+    btnBlinkPlayPause.addEventListener('click', () => {
+      state.paused = !state.paused;
+      state.lastRenderSignature = '';
+      syncAllViewportUi();
+      persistState(false);
+    });
+
+    btnBlinkStep.addEventListener('click', () => {
+      state.paused = true;
+      state.manualLit = !state.manualLit;
+      state.lastRenderSignature = '';
+      syncAllViewportUi();
+      persistState(false);
+    });
+
+    sliderSpeed.addEventListener('input', () => {
+      state.speedHz = parseFloat(sliderSpeed.value);
+      syncAllViewportUi();
+      persistState(false);
+    });
+
+    btnToggleGrid.addEventListener('click', () => {
+      state.showGrid = !state.showGrid;
+      syncAllViewportUi();
+      persistState(false);
+    });
+
+    btnToggleAxes.addEventListener('click', () => {
+      state.showAxes = !state.showAxes;
+      syncAllViewportUi();
+      persistState(false);
+    });
+
+    btnToggleBeam.addEventListener('click', () => {
+      state.showBeam = !state.showBeam;
+      state.lastRenderSignature = '';
+      syncAllViewportUi();
+      persistState(false);
+    });
+
+    btnToggleWireframe.addEventListener('click', () => {
+      state.wireframe = !state.wireframe;
+      state.lastRenderSignature = '';
+      syncAllViewportUi();
+      persistState(false);
+    });
+
+    // Split-Pane Resizer
+    const splitResizer = document.getElementById('splitResizer');
+    const editorPane = document.getElementById('editorPane');
+    const workspace = document.getElementById('workspace');
+    let resizingSplit = false;
+
+    splitResizer.addEventListener('pointerdown', (e) => {
+      resizingSplit = true;
+      splitResizer.setPointerCapture(e.pointerId);
+    });
+    window.addEventListener('pointermove', (e) => {
+      if (!resizingSplit) return;
+      const rect = workspace.getBoundingClientRect();
+      const pct = Math.min(72, Math.max(24, ((e.clientX - rect.left) / rect.width) * 100));
+      editorPane.style.width = `${pct}%`;
+      handleResize();
+    });
+    window.addEventListener('pointerup', () => { resizingSplit = false; });
+
+    function handleResize() {
+      const w = container.clientWidth;
+      const h = container.clientHeight;
+      if (w <= 0 || h <= 0) return;
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+    }
+    window.addEventListener('resize', handleResize);
+    new ResizeObserver(handleResize).observe(container);
+
+    // =========================================================================
+    // 8. MAIN ANIMATION LOOP & BOOT
+    // =========================================================================
+    let lastFrameTime = performance.now();
+    let clockSec = 0;
+
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const dt = Math.min(0.1, (now - lastFrameTime) / 1000);
+      lastFrameTime = now;
+      clockSec += dt;
+
+      if (state.autoUnfold) {
+        const target = MODE_CONFIG[state.mode].targetUnfold;
+        const diff = target - state.f;
+        if (Math.abs(diff) > 0.001) {
+          const step = Math.sign(diff) * Math.min(Math.abs(diff), dt / 0.65);
+          state.f = Math.max(0, Math.min(1, state.f + step));
+          sliderUnfold.value = state.f.toFixed(2);
+          labelUnfold.textContent = state.f.toFixed(2);
+        }
+      }
+
+      let lit;
+      if (state.paused) {
+        lit = state.manualLit;
+      } else {
+        lit = Math.floor(clockSec * state.speedHz * 2) % 2 === 0;
+        if (lit !== state.manualLit) {
+          state.manualLit = lit;
+          btnBlinkStep.textContent = `Step (lit: ${lit})`;
+        }
+      }
+
+      const activeBotId = getActiveBot()?.id || '';
+      const sig = `${activeBotId}|${state.mode}|${state.f.toFixed(3)}|${lit ? 1 : 0}|${state.showBeam ? 1 : 0}|${state.wireframe ? 1 : 0}`;
+      if (sig !== state.lastRenderSignature) {
+        state.lastRenderSignature = sig;
+        rebuildBot3D(state.f, lit);
+      }
+
+      if (beamGroup.visible) {
+        beamConeMat.opacity = 0.14 + 0.04 * Math.sin(clockSec * 5);
+      }
+
+      updateCameraFromOrbit(false);
+      renderer.render(scene, camera);
+    }
+
+    window.addEventListener('load', () => {
+      const restored = restoreStateFromStorage();
+      syncAllViewportUi();
+      renderFileTabs();
+      loadActiveTabIntoEditor();
+      compileCurrentCode();
+      updateCameraFromOrbit(true);
+      handleResize();
+      if (!restored) {
+        persistState(true);
+      } else {
+        saveBadge.textContent = '● Restored';
+      }
+      requestAnimationFrame(animate);
+    });
+  </script>
+</body>
+</html>

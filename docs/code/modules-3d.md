@@ -22,6 +22,6 @@ On touch, a drag in the GL cabin holds the manual look and suppresses steering-l
 
 The GL cabin forklift's overhead guard has a shaded interior roof panel, visible from underneath.
 
-Botspeak bubbles are drawn by `gl/overlay.js` `drawBotSpeech` over the cabin and overview views while `bot.say` is active. Bots have no headlights. Bot work beacons and proximity-triggered tape-post and cone-top beacons use the shared helpers in `bot.js` (see `modules-modes.md`); `mesh.js`'s `cylinder` accepts an optional emissive flag for flashing post and cone lamps.
+Botspeak bubbles are drawn by `gl/overlay.js` `drawBotSpeech` over the cabin and overview views while `bot.say` is active. Bots have no headlights. All bot beacons, including the righting bot's underside and top lamp, derive their color and emissive blink from `beaconState` and `beaconPartStyle` in `bot/common.js`: amber for work, blue for right-of-way, red for fleeing, and dark while loitering or between flashes. The righting bot's cyan eyes sit on a dark face panel, and its eyes and top-bar details remain lit independently. Proximity-triggered tape-post and cone-top beacons remain separate; `mesh.js`'s `cylinder` accepts an optional emissive flag for flashing post and cone lamps.
 
 The righting bot carries a box that lost its pallet bare (`loose.bare` in `gl/models.js addBox`), while the pallet stays on the floor at its own pose.

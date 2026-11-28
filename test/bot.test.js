@@ -379,7 +379,7 @@ assert.deepEqual(newGame(4, 0).hatch, newGame(4, 0).hatch, 'the hatch is determi
 }
 
 // Bot state machine: priority order, speeds and beacons per state.
-const { stepWorker, PRIORITY, botBeaconTone: tone, botBeaconOn: beaconOn, FL_SPEED } = await import('../js/bot.js');
+const { stepWorker, PRIORITY, beaconState, beaconPartStyle, beaconPulse, BEACON_COLORS, FL_SPEED } = await import('../js/bot.js');
 const solo = (...kinds) => {
   const g = botGame();
   g.stacks = []; flatWorld(g); g.areas = [];
@@ -674,13 +674,13 @@ const loiterStep = (g, kind, dt) => stepWorker(g, g[kind], dt, false, null, null
   lower.task = { key: 'yielding', goal: { x: 14, y: 6 } };
   work(g, 'bot', 0.05);
   assert.equal(asker.state, 'right-of-way', 'blocked on the way to work');
-  assert.equal(tone(g, asker), 'blue');
+  assert.equal(beaconState(asker).color, BEACON_COLORS.rightOfWay);
   loiterStep(g, 'inspector', 0.05);
   assert.notEqual(higher.state, 'flee', 'a higher-priority bot ignores the request');
   loiterStep(g, 'coneBot', 0.05);
   assert.equal(lower.state, 'flee', 'a lower-priority bot flees from the request');
   assert.equal(lower.task, null, 'yielding abandons its task');
-  assert.equal(tone(g, lower), 'red');
+  assert.equal(beaconState(lower).color, BEACON_COLORS.flee);
   const x = lower.x, y = lower.y;
   loiterStep(g, 'coneBot', 0.05);
   assert.ok(Math.hypot(lower.x - x, lower.y - y) <= FL_SPEED * 1.25 * 0.05 + 1e-6, 'flees at 1.25x');
@@ -754,7 +754,7 @@ const loiterStep = (g, kind, dt) => stepWorker(g, g[kind], dt, false, null, null
   loiterStep(g, 'coneBot', 0.05);
   assert.equal(blocker.state, 'flee', 'the blocker is forced to flee');
   assert.equal(blocker.fleeKind, 'bot');
-  assert.equal(tone(g, blocker), 'red');
+  assert.equal(beaconState(blocker).color, BEACON_COLORS.flee);
 }
 
 // The tape bot stops laying tape the moment it flees.
@@ -771,14 +771,19 @@ const loiterStep = (g, kind, dt) => stepWorker(g, g[kind], dt, false, null, null
 {
   const g = solo('inspector');
   g.clock = 0;
-  for (const [state, t, on] of [['flee', 'red', true], ['right-of-way', 'blue', true], ['going-to-work', null, true], ['working', null, true], ['loiter', null, false]]) {
+  for (const [state, color, on] of [
+    ['flee', BEACON_COLORS.flee, true], ['right-of-way', BEACON_COLORS.rightOfWay, true],
+    ['going-to-work', BEACON_COLORS.work, true], ['working', BEACON_COLORS.work, true], ['loiter', BEACON_COLORS.off, false],
+  ]) {
     out(g.inspector, { state });
-    assert.equal(tone(g, g.inspector), t, `${state} beacon tone`);
-    assert.equal(beaconOn(g, g.inspector), on, `${state} beacon`);
+    assert.deepEqual(beaconPartStyle(beaconState(g.inspector), beaconPulse(g)), [color, on], `${state} beacon`);
   }
   g.clock = 0.3;
   out(g.inspector, { state: 'working' });
-  assert.equal(beaconOn(g, g.inspector), false, 'the beacon blinks');
+  assert.deepEqual(beaconPartStyle(beaconState(g.inspector), beaconPulse(g)), [BEACON_COLORS.off, false], 'the beacon blinks');
+  assert.equal(beaconState({ state: 'working', requestingRightOfWay: true }).color, BEACON_COLORS.rightOfWay);
+  assert.equal(beaconState({ state: 'flee', requestingRightOfWay: true }).color, BEACON_COLORS.flee);
+  assert.equal(beaconState(null).mode, 'off');
 }
 
 // Loiter: a bot without a job finds a spot with a line of sight to a forklift, keeps a distance, faces it, and moves at 0.75x.
@@ -793,7 +798,7 @@ const loiterStep = (g, kind, dt) => stepWorker(g, g[kind], dt, false, null, null
       if (first && b.path.length) { first = false; assert.ok(Math.hypot(b.x - 4, b.y - 6) <= FL_SPEED * 0.75 * 0.05 * 2 + 1e-6); }
     }
     assert.equal(b.state, 'loiter');
-    assert.equal(tone(g, b), null, 'no beacon while loitering');
+    assert.equal(beaconState(b).mode, 'off', 'no beacon while loitering');
     assert.ok(truckGap(g, b) >= 2.5, `${kind} keeps its distance`);
     const facing = Math.atan2(g.fl.y - b.y, g.fl.x - 0.7 - b.x);
     assert.ok(Math.abs(Math.atan2(Math.sin(b.a - facing), Math.cos(b.a - facing))) < 0.2, `${kind} watches the forklift`);

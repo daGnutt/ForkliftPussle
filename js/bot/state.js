@@ -9,18 +9,13 @@ export const STATES = ['flee', 'right-of-way', 'going-to-work', 'working', 'loit
 
 // Beacon prisms use the same local dimensions as the shared bot parts.
 export const BOT_BEACONS = {
-  bot: [-0.08, 0, 0.045, 0.06, 0.40, 0.46, '#ef941f'],
-  inspector: [-0.08, 0, 0.045, 0.06, 0.45, 0.51, '#ef941f'],
-  coneBot: [0.13, 0, 0.06, 0.145, 0.60, 0.65, '#ef941f'],
-  tapeBot: [0, 0, 0.055, 0.08, 1.35, 1.43, '#78e5f4'],
+  bot: [-0.08, 0, 0.045, 0.06, 0.40, 0.46],
+  inspector: [-0.08, 0, 0.045, 0.06, 0.45, 0.51],
+  coneBot: [0.13, 0, 0.06, 0.145, 0.60, 0.65],
+  tapeBot: [0, 0, 0.055, 0.08, 1.35, 1.43],
 };
 export const beaconPulse = (g) => Math.floor((g.clock || 0) * 4) % 2 === 0;
-// Beacon: blinking red while fleeing, blinking blue in right-of-way, blinking amber going to and doing work, off while loitering.
-export const STATE_TONE = { flee: 'red', 'right-of-way': 'blue' };
-export const botBeaconTone = (g, b) => !b?.show ? null : STATE_TONE[b.state] || null;
-export const botBeaconOn = (g, b) => b?.show > 0 && (b.state === 'flee' || b.state === 'right-of-way' || b.state === 'going-to-work' || b.state === 'working') && beaconPulse(g);
-export const TONES = { blue: ['#3d8bff', '#1f4fbf'], red: ['#ff3b30', '#a31c14'] };
-export const beaconColor = (color, on, tone = null) => tone ? TONES[tone][on ? 0 : 1] : on ? color === '#ef941f' ? '#ffc45a' : '#c7fbff' : color;
+export const beaconColor = (color, on) => on ? color === '#ef941f' ? '#ffc45a' : '#c7fbff' : color;
 export const proximityBeaconOn = (g, p) => beaconPulse(g)
   && truckCircles(g).some((c) => Math.hypot(p.x - c.x, p.y - c.y) < c.r + 3);
 export const IDLE_SECS = 600, ROW_NEAR = BOT_SPACE + 0.6, YELL_SECS = 0.8, FLEE_BOT_HOLD = 0.5;

@@ -1,18 +1,30 @@
-import { BARREL_COLOR, COLORS, ZONE_COLORS } from '../level.js';
-import { BOGIE, TRUCK_H, truckRoofs, truckPaint, truckGeom, truckFloorArt, rampDecals, numberRects, yardRects, truckBays, animatedDoors } from '../endless.js';
-import { theme } from '../theme.js';
-import { fixBotShape, scanBeam, botDrawPos, CONE_BOT_PARTS, CONE_BOT_WHEELS, TAPE_BOT_PARTS, BOT_BEACONS, botBeaconOn, botBeaconTone, beaconColor, proximityBeaconOn, tapeCorners, tapeLines, tapeDeploying } from '../bot.js';
-import { LEVEL_H } from '../geom.js';
+import {
+  beaconState, beaconPartStyle,
+  beaconColor,
+  BOT_BEACONS, beaconPulse,
+  botDrawPos, CONE_BOT_PARTS, CONE_BOT_WHEELS,
+  fixBotShape,
+  proximityBeaconOn,
+  scanBeam,
+  TAPE_BOT_PARTS,
+  tapeCorners,
+  tapeDeploying,
+  tapeLines
+} from '../bot.js';
+import { decalsEnabled, floorDecals, floorGrateDecal, overheadDecals, skidMark } from '../decals.js';
+import { BALL_DROP, BALL_R, discoBalls, discoOn, discoSources, discoSpots, SPOT_R } from '../disco.js';
+import { animatedDoors, BOGIE, numberRects, rampDecals, TRUCK_H, truckBays, truckFloorArt, truckGeom, truckPaint, truckRoofs, yardRects } from '../endless.js';
 import { FL, toWorld } from '../forklift.js';
-import { decalsEnabled, floorDecals, overheadDecals, floorGrateDecal, skidMark } from '../decals.js';
+import { crashBlink, dropLift, fallView, isGhost, isParked, isSolved, liftedHf, otherTrucksShown, stackZ, truckPopScale, zoneDone, zoneExt, zoneLabelPos } from '../game.js';
+import { LEVEL_H } from '../geom.js';
+import { BARREL_COLOR, COLORS, ZONE_COLORS } from '../level.js';
 import { padPolys } from '../repair.js';
-import { discoOn, discoBalls, discoSources, discoSpots, SPOT_R, BALL_R, BALL_DROP } from '../disco.js';
 import { reverseLight } from '../revlight.js';
-import { zoneDone, zoneExt, zoneLabelPos, isSolved, isParked, otherTrucksShown, isGhost, dropLift, stackZ, fallView, truckPopScale, liftedHf, crashBlink } from '../game.js';
-import { paintWallDecals, chargerDecal } from './wall-decals.js';
-import { Mesh, parseColor, mix, shade, hsl } from './mesh.js';
+import { theme } from '../theme.js';
+import { hsl, Mesh, mix, parseColor, shade } from './mesh.js';
+import { addCarried, addForklift, addForks, addPallet, addStack, bareForksEnabled, BOX_H, HEAD_X, HEAD_Z, LAMP_Y, PAL, TAIL_X, TAIL_Z, WALL_H } from './models.js';
 import { addParticles } from './particles.js';
-import { WALL_H, HEAD_X, HEAD_Z, TAIL_X, TAIL_Z, LAMP_Y, BOX_H, PAL, addStack, addPallet, addForklift, addForks, addCarried, bareForksEnabled } from './models.js';
+import { chargerDecal, paintWallDecals } from './wall-decals.js';
 
 // Builds the meshes for the WebGL renderer. `mode` is 'pov' (cabin: ceiling, signs) or 'ov' (overview / third person:
 // no ceiling). Walls are always full height; in 'ov' the renderer clips the ones on the camera side of the forklift
@@ -549,10 +561,10 @@ function addFixBot(om, tm, g) {
   if (!b || b.show <= 0) return;
   const { x, y } = botDrawPos(b, g.hatch), c = Math.cos(b.a), s = Math.sin(b.a);
   const at = (u, v) => [x + u * c - v * s, y + u * s + v * c];
-  const shape = fixBotShape(b.unfold ?? 0);
+  const lit = beaconPulse(g), beacon = beaconState(b);
+  const shape = fixBotShape(b.unfold ?? 0, beacon, lit);
   for (const [u, v, hl, hw, z0, z1, color, emissive] of shape.parts) om.cuboid(...at(u, v), b.a, hl, hw, z0, z1, color, { emissive });
-  const on = botBeaconOn(g, b);
-  om.cuboid(...at(0, 0), b.a, 0.04, 0.04, shape.h - 0.05, shape.h, beaconColor('#78e5f4', on, botBeaconTone(g, b)), { emissive: on });
+
   if (b.carry) {
     const k = b.carry, pens = k.pen.map((p) => ({ ...p, loose: p.loose && { ...p.loose, bare: true } }));
     const l = k.pen[0].loose;
@@ -571,11 +583,14 @@ function addFixBot(om, tm, g) {
 }
 
 function addBotBeacons(om, g) {
-  for (const [key, [u, v, hl, hw, z0, z1, color]] of Object.entries(BOT_BEACONS)) {
+  const lit = beaconPulse(g);
+  for (const [key, [u, v, hl, hw, z0, z1]] of Object.entries(BOT_BEACONS)) {
     const b = g[key];
     if (!b || b.show <= 0) continue;
-    const p = botDrawPos(b, g.hatch), c = Math.cos(b.a), s = Math.sin(b.a), on = botBeaconOn(g, b);
-    om.cuboid(p.x + u * c - v * s, p.y + u * s + v * c, b.a, hl, hw, z0, z1, beaconColor(color, on, botBeaconTone(g, b)), { emissive: on });
+    const p = botDrawPos(b, g.hatch), c = Math.cos(b.a), s = Math.sin(b.a);
+    const beacon = beaconState(b);
+    const [topCol, topEmissive] = beaconPartStyle(beacon, lit);
+    om.cuboid(p.x + u * c - v * s, p.y + u * s + v * c, b.a, hl, hw, z0, z1, topCol, { emissive: topEmissive });
   }
 }
 

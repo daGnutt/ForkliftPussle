@@ -176,3 +176,34 @@ export const zonesInArea = (g, a) => g.zones.filter((z) => z.color === a.color
   && z.y >= a.y - 0.1 && z.y <= a.y + a.h + 0.1);
 
 // Cones frame slicks and the actual footprint of inspected stacks. Existing cones are
+
+
+export const BEACON_COLORS = {
+  work: '#f5ab18',       // amber: going to work or actively working
+  rightOfWay: '#3f42ff', // blue: requesting / holding right-of-way
+  flee: '#ff0d00',       // red: fleeing
+  off: '#3a4044',        // unlit housing when no work
+};
+
+export function beaconState(bot, hasWork = bot?.state === 'working' || bot?.state === 'going-to-work') {
+  if (!bot) return { mode: 'off', color: BEACON_COLORS.off, flash: false, emissive: false };
+  if (bot.state === 'flee') {
+    return { mode: 'flee', color: BEACON_COLORS.flee, flash: true, emissive: true };
+  }
+  if (bot.state === 'right-of-way' || bot.requestingRightOfWay) {
+    return { mode: 'right-of-way', color: BEACON_COLORS.rightOfWay, flash: true, emissive: true };
+  }
+  if (hasWork) {
+    return { mode: 'work', color: BEACON_COLORS.work, flash: true, emissive: true };
+  }
+  return { mode: 'off', color: BEACON_COLORS.off, flash: false, emissive: false };
+}
+
+// Resolves the part's [color, emissive] tuple for a given beacon + blink phase (`lit` defaults to true).
+export function beaconPartStyle(beacon, lit = true) {
+  if (!beacon || beacon.mode === 'off' || !beacon.emissive) {
+    return [BEACON_COLORS.off, false];
+  }
+  const on = !beacon.flash || lit;
+  return on ? [beacon.color, true] : [BEACON_COLORS.off, false];
+}

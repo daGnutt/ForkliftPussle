@@ -1,4 +1,4 @@
-import { SPEED, angDiff, rectDist, truckCircles } from './common.js';
+import { SPEED, angDiff, rectDist, truckCircles, beaconPartStyle } from './common.js';
 import { buildGrid, plan, routeDistance, SKIP_SECS, skipped } from './nav.js';
 import { makeTapeBot } from './tapebot.js';
 import { stepWorker } from './worker.js';
@@ -15,20 +15,48 @@ export function makeFixBot(g) {
   return bot && { ...bot, unfold: 0, fix: null, carry: null, carryZ: 0, beam: null };
 }
 
-// Geometry of the arch for an unfold amount: leg spacing, head height, and the parts [u, v, hl, hw, z0, z1, color, emissive].
-export function fixBotShape(f) {
+// Geometry of the arch for an unfold amount `f` (0 = folded, 1 = open):
+// returns leg spacing (`vl`), total height (`h`), tractor beam height (`beamZ`),
+// and cuboid parts [u, v, halfLen, halfWidth, z0, z1, color, emissive, tag].
+export function fixBotShape(f, beacon = null, lit = true) {
   const h = lerp(FIX_H_FOLDED, FIX_H_OPEN, f), vl = lerp(0.12, 0.7, f), parts = [];
+
+  // Left and right telescoping gantry legs (tracks, lower white housing, upper green struts)
   for (const side of [-1, 1]) {
-    parts.push([0, side * (vl + 0.03), 0.42, 0.1, 0, 0.22, '#2d3234']);
-    parts.push([0, side * vl, 0.1, 0.09, 0.22, lerp(0.42, 1.0, f), '#e4e7e3']);
-    parts.push([0, side * vl, 0.08, 0.07, lerp(0.42, 1.0, f), h - 0.25, '#4f9a62']);
+    parts.push([0, side * (vl + 0.03), 0.42, 0.1, 0, 0.22, '#2d3234']);                 // Crawler track base
+    parts.push([0, side * vl, 0.1, 0.09, 0.22, lerp(0.42, 1.0, f), '#e4e7e3']);        // Lower leg casing
+    parts.push([0, side * vl, 0.08, 0.07, lerp(0.42, 1.0, f), h - 0.25, '#4f9a62']);   // Telescoping upper leg
   }
-  parts.push([0, 0, 0.2, vl + 0.1, h - 0.27, h - 0.05, '#e4e7e3']);
-  parts.push([0.2, 0, 0.012, lerp(0.1, 0.32, f), h - 0.23, h - 0.09, '#7dff9c', true]);
-  parts.push([0, 0, 0.13, 0.13, h - 0.3, h - 0.27, '#a5ffc4', true]);
+
+  // Overhead crossbeam / head bridge spanning between the two legs, plus underside emitter & front dark visor bezel
+  parts.push([0, 0, 0.2, vl + 0.1, h - 0.27, h - 0.05, '#e4e7e3']);                    // Main white head housing
+  parts.push([0, 0, 0.13, 0.13, h - 0.3, h - 0.27, '#a5ffc4', true]);                  // Underside tractor beam emitter
+  parts.push([0.204, 0, 0.004, lerp(0.13, 0.29, f), h - 0.25, h - 0.07, '#171c1e']);   // Front visor screen
+
+  // Glowing cyan accents: two front "eyes" on the visor and two rear top vents/indicators
+  for (const side of [-1, 1]) {
+    parts.push([0.214, side * lerp(0.065, 0.2, f), 0.006, lerp(0.04, 0.06, f), h - 0.23, h - 0.09, '#78e5f4', true]); // Front visor eyes
+    parts.push([-0.13, side * lerp(0.14, 0.55, f), 0.045, 0.035, h - 0.05, h - 0.04, '#78e5f4', true]);             // Rear top status strips
+  }
+
+// Roof status light-bar: non-lit center divider flanked by two fatter beacon pods that expand with the bar
+  const midHw = 0.03;
+  const barSpan = lerp(0.14, 0.42, f); // expands as the arch/top bar opens
+  const sideHw = Math.max(0.05, (barSpan - midHw) / 2);
+  const sideOff = midHw + sideHw;
+  const hl = lerp(0.055, 0.075, f); // fatter front-to-back depth
+  const z0 = h - 0.065;
+  const z1 = h + lerp(0.02, 0.04, f); // slightly taller above the roof
+
+  parts.push([0, 0, hl * 0.8, midHw, z0, z1, '#e4e7e3', false, 'beacon']); // Non-lit center divider
+  for (const side of [-1, 1]) {
+    const sideLit = side > 0 ? lit : !lit;
+    const [bColor, bEmissive] = beaconPartStyle(beacon, sideLit);
+    parts.push([0, side * sideOff, hl, sideHw, z0, z1, bColor, bEmissive, 'beacon']); // Left & right beacon lights
+  }
+
   return { h, vl, parts, beamZ: h - 0.3 };
 }
-
 export function fixTargets(g, bot) {
   const out = [];
   for (const s of g.stacks) {

@@ -28,7 +28,7 @@ import { newGame, bindTrucks, update, addTruck, removeTruck, truckView, isGhost,
 import { capturePhotoScene } from '../js/photo-scene.js';
 import { addParticles, setParticlesEnabled, shouldSpawnSetdownDust } from '../js/gl/particles.js';
 import { Mesh, parseColor } from '../js/gl/mesh.js';
-import { areaMarkKey, BOT_BEACONS, tapeCorners, makePhoto } from '../js/bot.js';
+import { areaMarkKey, BEACON_COLORS, BOT_BEACONS, fixBotShape, tapeCorners, makePhoto } from '../js/bot.js';
 
 import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
 
@@ -73,24 +73,68 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   }
 }
 
-// Bot beacons flash during travel to work and active work, not curiosity, returning or fleeing.
+// Every bot's beacon uses the shared status colors and flashes in both views.
 {
-  const g = newGame(1, 0), keys = Object.keys(BOT_BEACONS);
+  const g = newGame(1, 0), keys = [...Object.keys(BOT_BEACONS), 'fixBot'];
   g.stacks = []; g.tapes = []; g.cones = [];
   for (const key of keys) {
     for (const k of keys) g[k] = null;
-    const b = g[key] = { x: 7, y: 5, a: 0, show: 1, path: [{ x: 8, y: 5 }] };
-    const bright = key === 'tapeBot' ? '#c7fbff' : '#ffc45a', rgb = parseColor(bright);
-    for (const [state, clock, on] of [
-      ['working', 0, true], ['working', 0.25, false], ['going-to-work', 0, true],
-      ['loiter', 0, false], ['flee', 0, false],
+    const b = g[key] = { x: 7, y: 5, a: 0, show: 1, path: [{ x: 8, y: 5 }], beacon: { mode: 'off', color: BEACON_COLORS.off } };
+    for (const [state, clock, color, on] of [
+      ['working', 0, BEACON_COLORS.work, true], ['working', 0.25, BEACON_COLORS.off, false],
+      ['going-to-work', 0, BEACON_COLORS.work, true], ['right-of-way', 0, BEACON_COLORS.rightOfWay, true],
+      ['right-of-way', 0.25, BEACON_COLORS.off, false], ['flee', 0, BEACON_COLORS.flee, true],
+      ['flee', 0.25, BEACON_COLORS.off, false], ['loiter', 0, BEACON_COLORS.off, false],
     ]) {
       Object.assign(b, { state }); g.clock = clock;
-      const mesh = dynamicMeshes(g, 'ov', [10, 5]).opaque;
-      let glowing = false;
-      for (let i = 0; i < mesh.n; i += 10) if (rgb.slice(0, 3).every((c, j) => Math.abs(mesh.a[i + 6 + j] - c) < 1e-6)
-        && mesh.a[i + 3] === 0 && mesh.a[i + 4] === 0 && mesh.a[i + 5] === 0) glowing = true;
-      assert.equal(glowing, on, `${key} GL beacon: ${state}, clock=${clock}`);
+      for (const mode of ['ov', 'pov']) {
+        const mesh = dynamicMeshes(g, mode, [10, 5]).opaque, rgb = parseColor(color);
+        let matches = 0, glowing = 0;
+        for (let i = 0; i < mesh.n; i += 10) {
+          if (Math.abs(mesh.a[i] - b.x) > 0.5 || Math.abs(mesh.a[i + 1] - b.y) > 0.5) continue;
+          const emissive = mesh.a[i + 3] === 0 && mesh.a[i + 4] === 0 && mesh.a[i + 5] === 0;
+          if (emissive && [BEACON_COLORS.work, BEACON_COLORS.rightOfWay, BEACON_COLORS.flee].some((c) =>
+            parseColor(c).slice(0, 3).every((v, j) => Math.abs(mesh.a[i + 6 + j] - v) < 1e-6))) glowing++;
+          if (emissive === on && rgb.slice(0, 3).every((c, j) => Math.abs(mesh.a[i + 6 + j] - c) < 1e-6)) matches++;
+        }
+        assert.ok(matches >= (key === 'fixBot' ? 72 : 36), `${key} ${mode}: ${state}, clock=${clock}, vertices=${matches}`);
+        assert.equal(glowing, on ? (key === 'fixBot' ? 72 : 36) : 0, `${key} ${mode}: only the current beacon is emissive`);
+      }
+    }
+  }
+}
+
+// FixBot's eyes and top-bar details stay cyan independently of its status beacon.
+{
+  const g = newGame(1, 0), cyan = '#78e5f4', rgb = parseColor(cyan);
+  g.stacks = []; g.tapes = []; g.cones = [];
+  for (const key of Object.keys(BOT_BEACONS)) g[key] = null;
+  const b = g.fixBot = { x: 7, y: 5, a: 0, show: 1 };
+  for (const unfold of [0, 0.5, 1]) {
+    b.unfold = unfold;
+    const shape = fixBotShape(unfold);
+    const details = shape.parts.filter((part) => part[6] === cyan);
+    assert.equal(details.length, 4, 'two eyes and two top-bar details');
+    assert.ok(details.every((part) => part[7]), 'cyan details are emissive');
+    const face = shape.parts.find((part) => part[6] === '#171c1e');
+    const eyes = details.filter((part) => part[0] > 0);
+    assert.ok(face, 'dark face panel exists');
+    assert.equal(eyes.length, 2, 'eyes face forward');
+    assert.ok(eyes.every((eye) => Math.abs(eye[1]) + eye[3] < face[3] && eye[4] > face[4] && eye[5] < face[5]
+      && Math.abs(eye[0] - eye[2] - face[0] - face[2]) < 1e-9), 'eyes sit on the face panel');
+    assert.equal(details.filter((part) => part[4] === shape.h - 0.05).length, 2, 'details sit on the top bar');
+    for (const [state, clock] of [['working', 0], ['working', 0.25], ['flee', 0], ['loiter', 0]]) {
+      b.state = state; g.clock = clock;
+      for (const mode of ['ov', 'pov']) {
+        const mesh = dynamicMeshes(g, mode, [10, 5]).opaque;
+        let cyanVertices = 0;
+        for (let i = 0; i < mesh.n; i += 10) {
+          if (Math.abs(mesh.a[i] - b.x) > 0.5 || Math.abs(mesh.a[i + 1] - b.y) > 1) continue;
+          if (mesh.a[i + 3] === 0 && mesh.a[i + 4] === 0 && mesh.a[i + 5] === 0
+              && rgb.slice(0, 3).every((c, j) => Math.abs(mesh.a[i + 6 + j] - c) < 1e-6)) cyanVertices++;
+        }
+        assert.equal(cyanVertices, 144, `${mode}: cyan details persist at unfold=${unfold}, ${state}, clock=${clock}`);
+      }
     }
   }
 }
@@ -227,7 +271,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   g.stacks = []; g.cones = []; g.tapes = []; g.bot = null; g.inspector = null; g.tapeBot = null;
   Object.assign(b, { x: 7, y: 5, a: 0, show: 1 });
   const mesh = dynamicMeshes(g, 'pov', [10, 5]).opaque;
-  for (const color of ['#e3e5e2', '#b53630', '#172125', '#ffb768', '#ef941f']) {
+  for (const color of ['#e3e5e2', '#b53630', '#172125', '#ffb768', BEACON_COLORS.off]) {
     const rgb = parseColor(color);
     let found = false;
     for (let i = 0; i < mesh.n; i += 10) {
