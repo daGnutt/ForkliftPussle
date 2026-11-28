@@ -9,6 +9,7 @@ import { run, NONE, flatWorld } from './common.js';
 import { floorDecals } from '../js/decals.js';
 import { FLEE_TURN_RATE, makeHatch, rectDist, truckCircles } from '../js/bot/common.js';
 import { clearConeSpot, conePlacement, coneDoorsOpen } from '../js/bot/conebot.js';
+import { FIX_LEAVE_DIST } from '../js/bot/fixbot.js';
 
 const hasBarrel = (g) => g.stacks.some((s) => s.layers.includes(6));
 const botGame = () => {
@@ -624,6 +625,59 @@ const loiterStep = (g, kind, dt) => stepWorker(g, g[kind], dt, false, null, null
   assert.equal(b.carry, null);
   assert.ok(g.stacks.includes(stack));
   assert.ok(Math.hypot(stack.x - b.x, stack.y - b.y) < 0.01, 'the box is dropped where the bot fled');
+}
+
+// The bot faces the actual pickup before lifting either a box or a loose pallet.
+for (const kind of ['box', 'pallet']) {
+  const g = solo('fixBot'), b = out(g.fixBot, { x: 8, y: 6, a: -Math.PI / 2, unfold: 0, state: 'going-to-work' });
+  const stack = { x: kind === 'box' ? 10 : 12, y: 6, a: 0, layers: [1], rots: [0], offs: [{ x: 0, y: 0 }],
+    pen: [{ tip: 1, ...(kind === 'pallet' ? { loose: { x: 10, y: 6, a: 0.3 } } : {}) }] };
+  g.stacks = [stack];
+  b.fix = { kind, key: `${kind}:face`, sx: stack.x, sy: stack.y, x: 10, y: 6, ax: 8, ay: 6, phase: 'go', age: 0, stuck: 0 };
+  b.task = { type: 'fix:go', key: b.fix.key, id: b.fix.key, goal: { x: b.x, y: b.y } };
+  b.planKey = `go:${b.fix.key}`;
+  g.clock += 0.05; stepFixBot(g, 0.05);
+  assert.equal(b.fix.phase, 'face');
+  b.fix = JSON.parse(JSON.stringify(b.fix));
+  for (let i = 0; i < 50 && b.fix?.phase === 'face'; i++) {
+    const previous = b.a;
+    g.clock += 0.05; stepFixBot(g, 0.05);
+    assert.ok(Math.abs(Math.atan2(Math.sin(b.a - previous), Math.cos(b.a - previous))) <= TURN_RATE * 0.05 + 1e-9, 'the turn respects the bot turn rate');
+    assert.equal(b.x, 8); assert.equal(b.y, 6);
+    if (b.fix?.phase === 'face') {
+      assert.equal(b.carry, null, 'the box is not picked up before facing it');
+      assert.ok(!stack.pen[0].loose?.lift, 'the pallet is not lifted before facing it');
+    }
+  }
+  assert.equal(b.fix.phase, 'up');
+  assert.ok(Math.abs(Math.atan2(Math.sin(b.a), Math.cos(b.a))) < 1e-9, 'the bot faces the pickup');
+  for (let i = 0; i < 100 && b.fix?.phase === 'up'; i++) { g.clock += 0.05; stepFixBot(g, 0.05); }
+  assert.equal(b.fix?.phase, 'carry', 'the bot proceeds to the drop point after lifting');
+}
+
+// Facing does not invoke navigation even when the pickup is at the bot's location.
+{
+  const g = solo('fixBot'), b = out(g.fixBot, { x: 8, y: 6, a: 1.2, state: 'working', repath: 0 });
+  const stack = { x: 8, y: 6, a: 0, layers: [1], rots: [0], offs: [{ x: 0, y: 0 }], pen: [{ tip: 1 }] };
+  g.stacks = [stack];
+  b.fix = { kind: 'box', key: 'box:here', sx: 8, sy: 6, x: 8, y: 6, phase: 'face', age: 0, stuck: 0 };
+  g.clock += 0.05; stepFixBot(g, 0.05);
+  assert.equal(b.fix.phase, 'up');
+  assert.equal(b.x, 8); assert.equal(b.y, 6); assert.equal(b.a, 1.2, 'a coincident pickup keeps the existing heading');
+}
+
+// A pickup moved or interrupted while the bot is facing it is left where it was.
+for (const interruption of ['moved', 'flee']) {
+  const g = solo('fixBot'), b = out(g.fixBot, { x: 8, y: 6, a: -Math.PI / 2, state: 'working' });
+  const stack = { x: 12, y: 6, a: 0, layers: [1], rots: [0], offs: [{ x: 0, y: 0 }], pen: [{ tip: 1, loose: { x: 10, y: 6, a: 0.3 } }] };
+  g.stacks = [stack];
+  b.fix = { kind: 'pallet', key: 'pallet:face', sx: 12, sy: 6, x: 10, y: 6, phase: 'face', age: 0, stuck: 0 };
+  if (interruption === 'moved') stack.pen[0].loose.x += 1;
+  else Object.assign(g.fl, { x: 6, y: 6, a: 0, speed: 3 });
+  const pallet = { ...stack.pen[0].loose };
+  g.clock += 0.05; stepFixBot(g, 0.05);
+  assert.equal(b.fix, null, 'the interrupted pickup is abandoned');
+  assert.deepEqual(stack.pen[0].loose, pallet, 'an unlifted pallet is not moved or set down');
 }
 
 {
@@ -2069,7 +2123,7 @@ for (const corner of [false, true]) {
   const box = mk(g.w / 2, g.h / 2, g.w / 2 + 2, g.h / 2 + 1);
   g.stacks.push(box);
   const start = { x: box.x, y: box.y };
-  let palletFirst = false, lifted = false, carried = null, lastBot = null;
+  let palletFirst = false, lifted = false, carried = null, lastBot = null, palletAngle = null, aligned = false, palletAligned = false, palletLeft = false;
   for (let i = 0; i < 120 * 90 && (g.fixBot.carry || g.stacks.some((s) => s.pen[0].tip || s.pen[0].loose)); i++) {
     update(g, NONE, 1 / 120);
     const l = box.pen[0].loose;
@@ -2077,13 +2131,30 @@ for (const corner of [false, true]) {
     if (g.fixBot.carry) lastBot = { x: g.fixBot.x, y: g.fixBot.y };
     if (g.fixBot.carry && g.fixBot.unfold > 0 && !carried) carried = structuredClone(JSON.parse(JSON.stringify(g.fixBot)));
     palletFirst ||= !!l?.set && box.pen[0].tip === 1;
+    if (l?.set) {
+      if (palletAngle === null) palletAngle = l.a;
+      assert.equal(l.a, palletAngle, 'the set pallet does not rotate during the box job');
+    }
+    aligned ||= g.fixBot.fix?.phase === 'align' && g.fixBot.fix.kind === 'box';
+    palletAligned ||= g.fixBot.fix?.phase === 'align' && g.fixBot.fix.kind === 'pallet';
+    palletLeft ||= g.fixBot.fixLeave?.kind === 'pallet';
+    if (g.fixBot.fix?.kind === 'pallet' && ['align', 'down'].includes(g.fixBot.fix.phase)) {
+      assert.ok(Math.hypot(l.x - g.fixBot.x, l.y - g.fixBot.y) < 1e-9, 'the pallet stays beneath the bot while it is placed');
+    }
   }
-  assert.ok(lifted && palletFirst, 'the pallet is lifted and set down before the box is touched');
+  assert.ok(lifted && palletFirst && palletAligned && palletLeft, 'the pallet is lifted, aligned and set down before the box is touched');
   assert.ok(carried?.carry?.layers.length === 1 && carried.unfold > 0, 'a box in the beam is plain JSON (saved with the bot) and the bot is unfolded');
   const fixed = g.stacks[0];
   assert.ok(g.stacks.length === 1 && !fixed.pen[0].tip && !fixed.pen[0].loose && !g.fixBot.carry, 'the box ends upright on a pallet');
+  assert.ok(aligned && Math.abs(Math.atan2(Math.sin(fixed.a - palletAngle), Math.cos(fixed.a - palletAngle))) < 1e-9, 'the box is placed at the pallet angle after alignment');
   assert.ok(Math.hypot(fixed.x - start.x, fixed.y - start.y) > 0.5, 'the box was moved to the pallet');
   assert.ok(Math.hypot(fixed.x - lastBot.x, fixed.y - lastBot.y) < 0.05, 'the box is set down right beneath the bot');
+  assert.equal(g.fixBot.fixLeave?.kind, 'box', 'the bot starts leaving the repaired box');
+  for (let i = 0; i < 120 * 10 && g.fixBot.fixLeave; i++) {
+    update(g, NONE, 1 / 120);
+    if (g.fixBot.fixLeave) assert.equal(g.fixBot.unfold, 1, 'the bot stays extended while leaving');
+  }
+  assert.equal(g.fixBot.fixLeave, null, 'the bot drives clear of the repaired box');
   for (let i = 0; i < 120 * 660 && g.fixBot.mode !== 'hidden'; i++) update(g, NONE, 1 / 120);
   assert.equal(g.fixBot.mode, 'hidden', 'the bot goes home after 600 s without a job');
 }
@@ -2096,6 +2167,152 @@ for (const corner of [false, true]) {
   g.stacks.push(boxed);
   for (let i = 0; i < 120 * 60 && (g.fixBot.carry || g.stacks[0].pen[0].tip); i++) update(g, NONE, 1 / 120);
   assert.ok(!g.stacks[0].pen[0].tip, 'a box that kept its pallet is turned upright');
+}
+
+// A loose pallet is turned with the bot and lowered at the bot's position, not the nearby planned spot.
+{
+  const g = solo('fixBot'), b = out(g.fixBot, { x: 8, y: 6, a: 0.4, unfold: 1, state: 'working' });
+  const stack = { x: 4, y: 6, layers: [1], rots: [0], offs: [{ x: 0, y: 0 }], pen: [{ tip: 1, loose: { x: b.x, y: b.y, a: b.a, lift: 0.4 } }] };
+  g.stacks = [stack];
+  const spot = { x: b.x + 0.4, y: b.y, a: Math.PI / 2 };
+  b.fix = { kind: 'pallet', key: 'pallet:test', sx: stack.x, sy: stack.y, phase: 'carry', age: 0, stuck: 0, spot };
+  b.task = { type: 'fix:carry', key: b.fix.key, id: b.fix.key, goal: { x: spot.x, y: spot.y } };
+  b.planKey = `carry:${b.fix.key}`;
+  const angleDiff = (a, c) => Math.atan2(Math.sin(c - a), Math.cos(c - a));
+  g.clock += 0.05; stepFixBot(g, 0.05);
+  assert.equal(b.fix.phase, 'align');
+  let sawTurning = false, sawLowering = false;
+  for (let i = 0; i < 100 && b.fix; i++) {
+    const previous = b.a;
+    g.clock += 0.05; stepFixBot(g, 0.05);
+    const l = stack.pen[0].loose;
+    assert.ok(Math.abs(angleDiff(previous, b.a)) <= TURN_RATE * 0.05 + 1e-9, 'turning respects the bot turn rate');
+    sawTurning ||= Math.abs(angleDiff(previous, b.a)) > 1e-6;
+    assert.ok(Math.hypot(l.x - b.x, l.y - b.y) < 1e-9, 'the pallet stays directly underneath the bot');
+    assert.ok(Math.abs(angleDiff(l.a, b.a)) < 1e-9, 'the pallet keeps the bot heading');
+    if (l.lift !== undefined && l.lift < 0.4) {
+      sawLowering = true;
+      assert.ok(Math.abs(angleDiff(b.a, spot.a)) < 1e-9, 'lowering starts after alignment');
+    }
+  }
+  assert.ok(sawTurning && sawLowering && !b.fix, 'the bot aligns and finishes placing the pallet');
+  assert.ok(stack.pen[0].loose.set, 'the pallet is set down');
+}
+
+// Being close to the planned free spot is not enough if the bot itself is too close to a stack.
+{
+  const g = solo('fixBot'), b = out(g.fixBot, { x: 8, y: 6, unfold: 1, state: 'working' });
+  const stack = { x: 6.6, y: 6, layers: [1], rots: [0], offs: [{ x: 0, y: 0 }], pen: [{ tip: 1, loose: { x: b.x, y: b.y, a: 0, lift: 0.4 } }] };
+  g.stacks = [stack];
+  const spot = { x: 8.5, y: 6, a: 0 };
+  b.fix = { kind: 'pallet', key: 'pallet:clearance', sx: stack.x, sy: stack.y, phase: 'carry', age: 0, stuck: 0, spot };
+  b.task = { type: 'fix:carry', key: b.fix.key, id: b.fix.key, goal: { x: spot.x, y: spot.y } };
+  b.planKey = `carry:${b.fix.key}`;
+  g.clock += 0.01; stepFixBot(g, 0.01);
+  assert.equal(b.fix.phase, 'carry', 'the bot does not lower from an unsafe position');
+  for (let i = 0; i < 100 && b.fix?.phase === 'carry'; i++) {
+    g.clock += 0.01; stepFixBot(g, 0.01);
+  }
+  assert.equal(b.fix?.phase, 'align', 'the bot proceeds once its own position is clear');
+  assert.ok(Math.hypot(b.x - stack.x, b.y - stack.y) >= 1.5, 'the pallet has the required stack clearance');
+}
+
+// After placing either object the bot stays extended and drives straight until its arch is clear.
+for (const kind of ['pallet', 'box']) {
+  const g = solo('fixBot'), b = out(g.fixBot, { x: 8, y: 6, a: 0, unfold: 1, state: 'working' });
+  const stack = { x: kind === 'pallet' ? 5 : 8, y: 6, a: 0, layers: [1], rots: [0], offs: [{ x: 0, y: 0 }],
+    pen: [{ tip: 1, loose: { x: 8, y: 6, a: 0, lift: 0.4 } }] };
+  if (kind === 'pallet') g.stacks = [stack];
+  else { delete stack.pen[0].loose; b.carry = stack; }
+  b.fix = { kind, key: `${kind}:leave`, sx: stack.x, sy: stack.y, phase: 'down', age: 0, t: 0.9,
+    dx: b.x, dy: b.y, da: b.a, spot: { x: b.x, y: b.y, a: b.a } };
+  g.clock += 0.01; stepFixBot(g, 0.01);
+  assert.equal(b.fixLeave?.kind, kind, 'placement begins a departure');
+  const origin = { x: b.x, y: b.y, a: b.a };
+  b.fixLeave = JSON.parse(JSON.stringify(b.fixLeave));
+  for (let i = 0; i < 100 && b.fixLeave; i++) {
+    g.clock += 0.01; stepFixBot(g, 0.01);
+    assert.equal(b.unfold, 1, 'the arch remains extended throughout departure');
+    assert.equal(b.a, origin.a, 'the bot does not turn while departing');
+    assert.ok(Math.abs(b.y - origin.y) < 1e-9, 'the departure is straight');
+  }
+  assert.equal(b.fixLeave, null, 'the departure finishes');
+  assert.ok(b.x - origin.x >= FIX_LEAVE_DIST - 1e-9, 'the full arch clears the object');
+  assert.equal(b.fix, null, 'the bot has not started its next job while clearing');
+}
+
+// A blocked forward exit reverses straight out; a fully blocked exit waits extended.
+{
+  const g = solo('fixBot'), b = out(g.fixBot, { x: 8, y: 6, a: 0, unfold: 1, state: 'working' });
+  const east = { x: 8.7, y: 5, w: 0.2, h: 2 }, west = { x: 7.1, y: 5, w: 0.2, h: 2 };
+  g.walls.push(east, west);
+  b.fixLeave = { x: b.x, y: b.y, a: b.a, kind: 'pallet', halfWidth: 0.5 };
+  g.clock += 0.05; stepFixBot(g, 0.05);
+  assert.equal(b.x, 8, 'the bot waits when neither straight exit is clear');
+  assert.equal(b.unfold, 1, 'the blocked bot stays extended');
+  g.walls.splice(g.walls.indexOf(west), 1);
+  for (let i = 0; i < 100 && b.fixLeave; i++) { g.clock += 0.05; stepFixBot(g, 0.05); }
+  assert.equal(b.fixLeave, null);
+  assert.ok(b.x <= 8 - FIX_LEAVE_DIST + 1e-9, 'the bot reverses until clear');
+  assert.equal(b.a, 0, 'reversing does not turn the bot');
+}
+
+// Departure survives saving, and a forklift threat still takes precedence.
+{
+  const saved = newGame(1, 0), b = saved.fixBot;
+  b.fixLeave = { x: b.x, y: b.y, a: b.a, kind: 'box', halfWidth: 0.5, dir: 1 };
+  const restored = deserializeGame(JSON.parse(JSON.stringify(serializeGame(saved))));
+  assert.deepEqual(restored.fixBot.fixLeave, b.fixLeave, 'departure state survives saving');
+
+  const g = solo('fixBot'), bot = out(g.fixBot, { x: 8, y: 6, a: 0, unfold: 1, state: 'working' });
+  bot.fixLeave = { x: bot.x, y: bot.y, a: bot.a, kind: 'pallet', halfWidth: 0.5 };
+  Object.assign(g.fl, { x: 6, y: 6, a: 0, speed: 3 });
+  g.clock += 0.05; stepFixBot(g, 0.05);
+  assert.equal(bot.state, 'flee', 'a moving forklift interrupts departure');
+  if (bot.fixLeave) assert.equal(bot.unfold, 1, 'the bot stays extended while still over the object');
+  Object.assign(g.fl, { x: 17, y: 12, speed: 0 });
+  for (let i = 0; i < 400 && bot.fixLeave; i++) {
+    g.clock += 0.05; stepFixBot(g, 0.05);
+    if (bot.fixLeave) assert.equal(bot.unfold, 1, 'the bot remains extended until clear after fleeing');
+  }
+  assert.equal(bot.fixLeave, null, 'the interrupted departure eventually clears');
+}
+
+// A carried box and the bot turn to the pallet before lowering; the pallet never turns.
+for (const { start, target, offset } of [
+  { start: 0, target: Math.PI / 2, offset: 0 },
+  { start: Math.PI - 0.1, target: -Math.PI + 0.2, offset: 2 },
+]) {
+  const g = solo('fixBot'), b = out(g.fixBot, { x: 8, y: 6, a: start, unfold: 1, state: 'working' });
+  const pallet = { x: b.x + offset, y: b.y, a: target, set: true };
+  b.carry = { x: b.x, y: b.y, a: start, layers: [1], rots: [start], offs: [{ x: 0, y: 0 }], pen: [{ tip: 1, loose: { ...pallet } }] };
+  b.fix = { kind: 'box', key: 'box:test', phase: 'carry', age: 0, stuck: 0, spot: { ...pallet } };
+  b.task = { type: 'fix:carry', key: b.fix.key, id: b.fix.key, goal: { x: b.x, y: b.y } };
+  b.planKey = `carry:${b.fix.key}`;
+  const angleDiff = (a, c) => Math.atan2(Math.sin(c - a), Math.cos(c - a));
+  g.clock += 0.05; stepFixBot(g, 0.05);
+  assert.equal(b.fix.phase, 'align');
+  let sawTurning = false, sawLowering = false;
+  for (let i = 0; i < 100 && b.fix; i++) {
+    const previous = b.a;
+    g.clock += 0.05; stepFixBot(g, 0.05);
+    assert.ok(Math.abs(angleDiff(previous, b.a)) <= TURN_RATE * 0.05 + 1e-9, 'turning respects the bot turn rate');
+    sawTurning ||= Math.abs(angleDiff(previous, b.a)) > 1e-6;
+    if (b.carry) {
+      assert.equal(b.carry.pen[0].loose.a, target, 'the pallet keeps its original angle');
+      if (b.fix.phase === 'align') {
+        assert.equal(b.carryZ, 0.4, 'the box stays raised while aligning');
+        assert.ok(Math.abs(angleDiff(b.carry.a, b.a)) < 1e-9, 'the box turns with the bot');
+      }
+      if (b.carryZ < 0.4) {
+        sawLowering = true;
+        assert.ok(Math.abs(angleDiff(b.a, target)) < 1e-9, 'lowering starts only after alignment');
+      }
+    }
+  }
+  assert.ok(sawTurning && sawLowering && !b.fix, 'the bot aligns and finishes the job');
+  assert.ok(Math.abs(angleDiff(g.stacks[0].a, target)) < 1e-9, 'the finished box matches the pallet orientation');
+  assert.ok(Math.hypot(g.stacks[0].x - b.x, g.stacks[0].y - b.y) < 0.05, 'the box is placed beneath the bot');
 }
 
 // Toppled boxes and their lost pallets get cones around them until righted.

@@ -339,6 +339,7 @@ function clearDock(g, d) {
       repath: 0,
       seq: null,
       ghost: null,
+      fixLeave: null,
       target: null,
       goal: null,
       workKey: null,

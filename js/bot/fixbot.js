@@ -1,13 +1,14 @@
-import { SPEED, angDiff, rectDist, truckCircles, beaconPartStyle, beaconState, botDrawPos } from './common.js';
-import { buildGrid, plan, routeDistance, SKIP_SECS, skipped } from './nav.js';
+import { BOT_R, SPEED, angDiff, turnTo, turnAfterPath, rectDist, truckCircles, beaconPartStyle, beaconState, botDrawPos } from './common.js';
+import { buildGrid, plan, routeDistance, nearBox, moveBot, SKIP_SECS, skipped } from './nav.js';
 import { makeTapeBot } from './tapebot.js';
 import { stepWorker } from './worker.js';
-import { BOX_H, PAL } from '../geom.js';
+import { BOX_H, BOX_HALF_X, halfY, PAL } from '../geom.js';
 import { addBotShape } from './mesh.js';
 import { beaconPulse } from './state.js';
 
 export const FIX_HOVER = 0.4, FIX_H_FOLDED = 0.5, FIX_H_OPEN = 2.2;
 export const FIX_BEAM_SECS = 0.9, FIX_UNFOLD_SECS = 0.7, FIX_GIVE_UP = 90, FIX_REACH = 2.1;
+export const FIX_LEAVE_DIST = BOX_HALF_X + 0.42 + 0.05;
 export const smooth = (p) => p * p * (3 - 2 * p);
 export const lerp = (a, b, t) => a + (b - a) * t;
 export const toppled = (p) => !!p?.tip || !!p?.loose;
@@ -168,7 +169,7 @@ export function fixAbort(g, bot, job) {
   if (bot.carry) {
     placeBox(g, bot.carry, spot);
     bot.carry = null;
-  } else if (job?.kind === 'pallet' && job.phase !== 'go') {
+  } else if (job?.kind === 'pallet' && job.phase !== 'go' && job.phase !== 'face') {
     const s = fixStack(g, job);
     if (s) { setLoose(s, { x: spot.x, y: spot.y, a: spot.a, set: true }); for (const p of s.pen) delete p.loose.lift; }
   }
@@ -182,10 +183,45 @@ export function fixValid(g, bot, job) {
   return job.kind === 'pallet' ? !!p.loose && !p.loose.set : !p.loose || !!p.loose.set;
 }
 
+function leaveClear(g, bot, leave, dir, distance) {
+  const c = Math.cos(leave.a) * dir, sn = Math.sin(leave.a) * dir, steps = Math.ceil(distance / 0.1);
+  const trucks = truckCircles(g);
+  for (let i = 1; i <= steps; i++) {
+    const x = bot.x + c * distance * i / steps, y = bot.y + sn * distance * i / steps;
+    if (x < BOT_R || y < BOT_R || x > g.w - BOT_R || y > g.h - BOT_R
+      || g.walls.some((w) => rectDist(x, y, w) < BOT_R)
+      || trucks.some((t) => Math.hypot(x - t.x, y - t.y) < t.r + BOT_R)
+      || g.stacks.some((s) => !(leave.kind === 'box' && s.x === leave.x && s.y === leave.y) && nearBox(s, x, y, BOT_R))) return false;
+  }
+  return true;
+}
+
+function stepFixLeave(g, bot, dt) {
+  const leave = bot.fixLeave;
+  stepWorker(g, bot, dt, true, null, null, SPEED, true);
+  const dx = bot.x - leave.x, dy = bot.y - leave.y, c = Math.cos(leave.a), sn = Math.sin(leave.a);
+  const progress = dx * c + dy * sn, side = -dx * sn + dy * c;
+  if (Math.abs(progress) >= FIX_LEAVE_DIST - 1e-9 || Math.abs(side) >= leave.halfWidth + 0.8 + 0.05) { bot.fixLeave = null; return; }
+  if (bot.state !== 'working' || bot.show !== 1) return;
+  bot.unfold = 1;
+  if (Math.abs(angDiff(bot.a, leave.a)) > 1e-9) { turnTo(bot, leave.a, dt); return; }
+  if (!leave.dir) {
+    if (leaveClear(g, bot, leave, 1, FIX_LEAVE_DIST - progress)) leave.dir = 1;
+    else if (leaveClear(g, bot, leave, -1, FIX_LEAVE_DIST + progress)) leave.dir = -1;
+    else return;
+  }
+  const distance = Math.min(SPEED * dt, FIX_LEAVE_DIST - leave.dir * progress);
+  if (distance > 0 && leaveClear(g, bot, leave, leave.dir, distance)) {
+    moveBot(g, bot, bot.x + c * leave.dir * distance, bot.y + sn * leave.dir * distance);
+  }
+  if (leave.dir * ((bot.x - leave.x) * c + (bot.y - leave.y) * sn) >= FIX_LEAVE_DIST - 1e-9) bot.fixLeave = null;
+}
+
 export function stepFixBot(g, dt) {
   const bot = g.fixBot;
   if (!bot) return;
   bot.beam = null;
+  if (bot.fixLeave) { stepFixLeave(g, bot, dt); return; }
   let job = bot.fix;
   if (bot.state === 'flee') {
     if (job) fixAbort(g, bot, job);
@@ -207,10 +243,10 @@ export function stepFixBot(g, dt) {
   if (job && !bot.task) bot.task = { type: `fix:${job.phase}`, key: job.key, id: job.key, goal: { x: goal.x, y: goal.y } };
   const task = bot.task;
   if (task) goal = task.goal;
-  stepWorker(g, bot, dt, hasWork, goal, job ? `${job.phase}:${job.key}` : null, SPEED, !!job && job.phase !== 'go');
+  stepWorker(g, bot, dt, hasWork, job?.phase === 'face' ? null : goal, job ? `${job.phase}:${job.key}` : null, SPEED, !!job && job.phase !== 'go');
   if (job && bot.task !== task) { fixAbort(g, bot, job); return; }
   // It drives collapsed, and only unfolds to pick something up and to move with it.
-  const working = !!job && job.phase !== 'go' && bot.show === 1 && bot.state !== 'loiter';
+  const working = !!job && job.phase !== 'go' && job.phase !== 'face' && bot.show === 1 && bot.state !== 'loiter';
   bot.unfold = Math.max(0, Math.min(1, bot.unfold + (working ? 1 : -1) * dt / FIX_UNFOLD_SECS));
   if (!job) return;
   const move = (x, y, a, z) => {
@@ -222,13 +258,19 @@ export function stepFixBot(g, dt) {
   if (job.phase === 'carry') { job.stuck = bot.path.length ? 0 : job.stuck + dt; }
   else if (job.phase === 'go') job.stuck = bot.path.length ? 0 : job.stuck + dt;
   const arrived = bot.state !== 'flee' && (job.phase === 'go' || bot.unfold >= 1) && !bot.path.length && goal && Math.hypot(bot.x - goal.x, bot.y - goal.y) < 0.6;
-  if (job.phase === 'go' && arrived) {
+  if ((job.phase === 'go' && arrived) || job.phase === 'face') {
     s = fixStack(g, job);
     const at = job.kind === 'pallet' ? s?.pen?.[0]?.loose : s;
     if (!fixValid(g, bot, job) || !at || Math.hypot(at.x - job.x, at.y - job.y) >= 0.22) { fixAbort(g, bot, job); return; }
   }
   const obj = bot.carry || s;
   if (job.phase === 'go' && arrived && obj) {
+    job.phase = 'face'; bot.task = null;
+  } else if (job.phase === 'face' && bot.state === 'working' && bot.show === 1 && !bot.path.length && obj) {
+    const at = job.kind === 'pallet' ? s.pen[0].loose : s;
+    const dx = at.x - bot.x, dy = at.y - bot.y;
+    const remaining = Math.hypot(dx, dy) < 1e-6 ? 0 : turnTo(bot, Math.atan2(dy, dx), dt);
+    if (Math.abs(remaining) > 1e-9) return;
     job.phase = 'up'; job.t = 0; bot.task = null;
     if (job.kind === 'box') {
       g.stacks.splice(g.stacks.indexOf(s), 1);
@@ -250,22 +292,32 @@ export function stepFixBot(g, dt) {
     }
   } else if (job.phase === 'carry') {
     move(bot.x, bot.y, bot.a, FIX_HOVER);
-    if (arrived) {
-      job.phase = 'down'; job.t = 0; job.dx = bot.x; job.dy = bot.y; job.da = bot.a; bot.task = null;
-      if (job.kind === 'box') { const l = bot.carry?.pen[0].loose; job.pallet = l && { x: l.x, y: l.y, a: l.a }; job.spot = { x: bot.x, y: bot.y, a: bot.a }; }
+    if (arrived && (job.kind !== 'pallet' || spotFree(g, bot.x, bot.y, s))) {
+      const l = job.kind === 'box' && bot.carry?.pen[0].loose;
+      job.phase = job.kind === 'pallet' || l ? 'align' : 'down'; job.t = 0; job.dx = bot.x; job.dy = bot.y; job.da = bot.a; bot.task = null;
+      if (job.kind === 'box') { job.pallet = l && { x: l.x, y: l.y, a: l.a }; job.spot = { x: bot.x, y: bot.y, a: l ? l.a : bot.a }; }
+    }
+  } else if (job.phase === 'align') {
+    const remaining = turnAfterPath(bot, job.spot.a, dt);
+    move(bot.x, bot.y, bot.a, FIX_HOVER);
+    if (remaining === 0) {
+      job.phase = 'down'; job.dx = bot.x; job.dy = bot.y; job.da = bot.a;
+      job.spot.x = bot.x; job.spot.y = bot.y; bot.task = null;
     }
   } else if (job.phase === 'down') {
     if (bot.state !== 'flee' && bot.unfold >= 1) job.t += dt;
     const p = Math.min(1, job.t / FIX_BEAM_SECS), e = smooth(p), sp = job.spot;
     move(lerp(job.dx, sp.x, e), lerp(job.dy, sp.y, e), job.da + angDiff(job.da, sp.a) * e, FIX_HOVER * (1 - e));
-    // A box is only ever set down right beneath the bot; its lost pallet slides in under it.
+    // A box's lost pallet slides in beneath the bot without turning.
     if (job.pallet && bot.carry) {
-      const q = job.pallet, pose = { x: lerp(q.x, sp.x, e), y: lerp(q.y, sp.y, e), a: q.a + angDiff(q.a, sp.a) * e };
+      const q = job.pallet, pose = { x: lerp(q.x, sp.x, e), y: lerp(q.y, sp.y, e), a: q.a };
       for (const p of bot.carry.pen) p.loose = { ...p.loose, ...pose };
     }
     if (p >= 1) {
+      const halfWidth = halfY((bot.carry || s)?.pen?.[0]);
       if (bot.carry) { placeBox(g, bot.carry, sp); bot.carry = null; }
       else if (s) { setLoose(s, { x: sp.x, y: sp.y, a: sp.a, set: true }); for (const q of s.pen) delete q.loose.lift; }
+      bot.fixLeave = { x: sp.x, y: sp.y, a: bot.a, kind: job.kind, halfWidth };
       bot.carryZ = 0; bot.fix = null; bot.task = null; bot.beam = null;
     }
   }
