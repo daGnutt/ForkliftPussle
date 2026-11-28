@@ -8,7 +8,7 @@ import { BOX_HALF_X, halfY, zoneExt, rectPoly } from '../js/geom.js';
 import { run, NONE, flatWorld } from './common.js';
 import { floorDecals } from '../js/decals.js';
 import { FLEE_TURN_RATE, makeHatch, rectDist, truckCircles } from '../js/bot/common.js';
-import { clearConeSpot, conePlacement } from '../js/bot/conebot.js';
+import { clearConeSpot, conePlacement, coneDoorsOpen } from '../js/bot/conebot.js';
 
 const hasBarrel = (g) => g.stacks.some((s) => s.layers.includes(6));
 const botGame = () => {
@@ -2119,10 +2119,11 @@ for (const corner of [false, true]) {
   Object.assign(g.fl, { x: 1, y: 1, speed: 0 });
   g.oil = [{ id: 'spawnspill', x: 8, y: 8, r: 0.3, drops: 1 }];
   Object.assign(b, { x: 6, y: 8, a: 0, mode: 'out', show: 1, path: [], repath: 0 });
-  let spawnedAt = null, waited = 0, left = 0, ghostCleared = false, cone = null;
+  let spawnedAt = null, waited = 0, left = 0, ghostCleared = false, cone = null, sawSpawnLeave = false;
   for (let i = 0; i < 120 * 60 && !ghostCleared; i++) {
     g.clock += 1 / 120; update(g, NONE, 1 / 120);
     if (!b.seq || b.seq.kind !== 'spawn') continue;
+    if (['wait', 'free', 'leave'].includes(b.seq.phase)) assert.ok(coneDoorsOpen(b), `doors open during spawn ${b.seq.phase}`);
     if (!cone && g.cones.length) {
       cone = g.cones[0]; spawnedAt = { x: b.x, y: b.y };
       assert.ok(Math.hypot(cone.x - b.x, cone.y - b.y) < 1e-6, 'the cone spawns directly under the bot');
@@ -2130,15 +2131,18 @@ for (const corner of [false, true]) {
       assert.ok(b.say?.reason === 'spawn', 'the bot says something when spawning');
     }
     if (!cone) { waited += b.seq.phase === 'wait' ? 1 / 120 : 0; }
-    else if (b.seq.phase === 'leave') left = Math.hypot(b.x - spawnedAt.x, b.y - spawnedAt.y);
+    else if (b.seq.phase === 'leave') { left = Math.hypot(b.x - spawnedAt.x, b.y - spawnedAt.y); sawSpawnLeave = true; }
     ghostCleared = !!cone && !b.ghost;
   }
   assert.ok(cone && waited >= 0.24, 'the bot stands still for 0.25 s before spawning');
+  assert.ok(sawSpawnLeave, 'doors stay open while the cone emerges');
   assert.ok(left >= 0.26 * 0.9, 'the bot drives on at least the cone size');
   g.oil = [];
-  let removedAt = -1, freeAt = -1, t = 0;
+  let removedAt = -1, freeAt = -1, t = 0, sawReverse = false, sawRest = false;
   for (let i = 0; i < 120 * 90 && freeAt < 0; i++) {
     g.clock += 1 / 120; t += 1 / 120; update(g, NONE, 1 / 120);
+    if (b.seq?.kind === 'despawn' && b.seq.phase === 'reverse') { sawReverse = true; assert.ok(coneDoorsOpen(b), 'doors open while reversing onto a cone'); }
+    if (b.seq?.kind === 'despawn' && b.seq.phase === 'rest') { sawRest = true; assert.ok(coneDoorsOpen(b), 'doors stay open after collecting a cone'); }
     if (removedAt < 0 && !g.cones.length) {
       removedAt = t;
       assert.ok(b.seq?.kind === 'despawn' && !b.ghost, 'the cone is removed and the bot waits');
@@ -2146,6 +2150,8 @@ for (const corner of [false, true]) {
     if (removedAt >= 0 && !b.seq) freeAt = t;
   }
   assert.ok(removedAt > 0 && freeAt - removedAt >= 0.24 && freeAt - removedAt < 0.4, 'the bot waits 0.25 s after despawning before moving on');
+  assert.ok(sawReverse && sawRest, 'the retrieval passed through reverse and rest');
+  assert.equal(coneDoorsOpen(b), false, 'doors close when retrieval finishes');
 }
 
 // A constrained spawn heading stays fixed while the tape bot turns, so it can finish aiming instead of chasing a rotating target.

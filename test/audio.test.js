@@ -14,7 +14,7 @@ const audioParam = () => ({
   setValueAtTime(value, t) { this.events.push(['set', value, t]); },
   linearRampToValueAtTime(value, t) { this.events.push(['linear', value, t]); },
   exponentialRampToValueAtTime(value, t) { this.events.push(['exponential', value, t]); },
-  setTargetAtTime() {}, cancelScheduledValues() {},
+  setTargetAtTime(value, t) { this.events.push(['target', value, t]); }, cancelScheduledValues() {},
 });
 class MockAudioContext {
   constructor() {
@@ -23,9 +23,14 @@ class MockAudioContext {
     this.destination = {};
     this.suspendCount = 0;
     this.resumeCount = 0;
+    this.gains = [];
     contexts.push(this);
   }
-  createGain() { return { gain: audioParam(), connect() {}, disconnect() {} }; }
+  createGain() {
+    const node = { gain: audioParam(), connections: [], connect(dest) { this.connections.push(dest); }, disconnect() {} };
+    this.gains.push(node);
+    return node;
+  }
   createBiquadFilter() {
     return { type: '', frequency: audioParam(), Q: { value: 0 }, gain: { value: 0 }, connect() {} };
   }
@@ -55,7 +60,25 @@ const intervals = [], cleared = [];
 globalThis.setInterval = (fn) => { intervals.push(fn); return intervals.length; };
 globalThis.clearInterval = (id) => cleared.push(id);
 
-const { startAudio, setSilenced, setPageHidden, isMusicMuted, playDroid } = await import('../js/audio.js');
+const { startAudio, setSilenced, setPageHidden, isMusicMuted, playDroid, getVolume, setVolume, setAllMuted } = await import('../js/audio.js');
+
+// Existing effects settings are migrated once, without overriding an explicit Botspeak setting.
+{
+  values.set('forklift-vol-sfx', '35');
+  const migrated = await import('../js/audio.js?migrated-volume');
+  assert.equal(migrated.getVolume('botspeak'), 0.35);
+  assert.equal(values.get('forklift-vol-botspeak'), '35');
+  values.set('forklift-vol-sfx', '80');
+  const reloaded = await import('../js/audio.js?reloaded-volume');
+  assert.equal(reloaded.getVolume('botspeak'), 0.35, 'later SFX changes do not change the migrated setting');
+  values.delete('forklift-vol-botspeak');
+  values.delete('forklift-vol-sfx');
+  values.set('forklift-sfx-off', '1');
+  const legacy = await import('../js/audio.js?legacy-mute');
+  assert.equal(legacy.getVolume('botspeak'), 0);
+  values.delete('forklift-sfx-off');
+  values.delete('forklift-vol-botspeak');
+}
 
 // A visible pause silences only effects; hiding suspends audio and clears its MIDI scheduler.
 {
@@ -102,6 +125,37 @@ const { startAudio, setSilenced, setPageHidden, isMusicMuted, playDroid } = awai
   startAudio();
   await Promise.resolve();
   assert.equal(intervals.length, 3, 'repeated hide/show cycles restart one scheduler each time');
+}
+
+// Bot voices have their own persisted bus, independent of other effects and under the usual mute controls.
+{
+  const [master, , mix, sfx, , , botspeak] = contexts[0].gains;
+  assert.deepEqual(botspeak.connections, [mix]);
+  assert.deepEqual(sfx.connections, [mix]);
+  setVolume('botspeak', 0.25);
+  setVolume('sfx', 0);
+  assert.equal(getVolume('botspeak'), 0.25);
+  assert.equal(values.get('forklift-vol-botspeak'), '25');
+  assert.equal(botspeak.gain.events.at(-1)[1], 0.25);
+  assert.equal(sfx.gain.events.at(-1)[1], 0);
+  setSilenced(false);
+  const before = contexts[0].gains.length;
+  playDroid('hello', 1, 'cleaner');
+  const voiceGains = contexts[0].gains.slice(before).filter((node) => node.connections.includes(botspeak));
+  assert.ok(voiceGains.length > 0, 'droid chirps route to the Botspeak bus');
+  assert.ok(!contexts[0].gains.slice(before).some((node) => node.connections.includes(sfx)), 'droid chirps bypass the other effects bus');
+  setSilenced(true);
+  assert.equal(mix.gain.events.at(-1)[1], 0, 'pause silences the shared effects mix');
+  setSilenced(false);
+  setAllMuted(true);
+  assert.equal(master.gain.events.at(-1)[1], 0, 'mute-all silences the master bus');
+  setAllMuted(false);
+  setVolume('botspeak', 0);
+  setVolume('sfx', 0.6);
+  assert.equal(botspeak.gain.events.at(-1)[1], 0);
+  assert.equal(sfx.gain.events.at(-1)[1], 0.6);
+  setVolume('botspeak', 1);
+  setVolume('sfx', 1);
 }
 
 // Each bot has a recognisable timbre and dialect, independent of random phrasing and mood.

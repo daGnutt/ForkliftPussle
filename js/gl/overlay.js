@@ -2,6 +2,7 @@ import { lorryHonks } from '../endless.js';
 import { flagSymbol } from '../game.js';
 import { truckColor } from '../forklift.js';
 import { bots, speaking } from '../bot.js';
+import { getVolume } from '../audio.js';
 
 // Text overlays drawn over the finished scene.
 
@@ -132,11 +133,16 @@ export function drawBubble(ctx, text, sx, sy, size, reason = '', alpha = 1) {
 // Speech bubbles of every bot that is talking, above its head; `proj(x, y, z)` is the view's projector (null behind the camera) and `scale` the
 // pixel size of 1 tile at distance 1 (so the text shrinks with distance; `fixed` instead draws every bubble at that size).
 export function drawBotSpeech(ctx, g, proj, scale, fixed = 0) {
+  const volume = getVolume('botspeak');
+  if (volume === 0) return;
   for (const b of bots(g)) {
     if (!speaking(g, b)) continue;
     const p = proj(b.x, b.y, 0.95);
     if (!p || (!fixed && (p[2] < 0.3 || p[2] > 60))) continue;
     const left = b.say.until - g.clock;
-    drawBubble(ctx, b.say.text, p[0], p[1], fixed || Math.max(9, Math.min(22, (0.22 / p[2]) * scale)), b.say.reason, Math.min(1, left / 0.3));
+    const text = volume > 0.75 ? b.say.text.toUpperCase() : volume > 0.5
+      ? b.say.text.toLowerCase().replace(/(^|[^\p{L}\p{M}\p{N}'’])(\p{L})/gu, (_, prefix, letter) => prefix + letter.toUpperCase())
+      : b.say.text.toLowerCase();
+    drawBubble(ctx, text, p[0], p[1], fixed || Math.max(9, Math.min(22, (0.22 / p[2]) * scale)), b.say.reason, Math.min(1, left / 0.3));
   }
 }

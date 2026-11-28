@@ -1,10 +1,13 @@
 import { toWorld } from '../forklift.js';
 import { rectPoly, sat } from '../geom.js';
-import { BOT_R, CELL, SPEED, WORK_SPEED, botHome, zoneMarkKey, areaMarkKey, zonesInArea } from './common.js';
+import { BOT_R, CELL, SPEED, WORK_SPEED, botHome, zoneMarkKey, areaMarkKey, zonesInArea, beaconState, beaconPartStyle } from './common.js';
 import { currentInspection } from './inspector.js';
 import { stepWorker } from './worker.js';
 import { startSpawn, startDespawn, stepSeq, registerCommit } from './spawn.js';
 import { buildGrid, routeDistance, plan, cellOf, skipped } from './nav.js';
+import { LEVEL_H } from '../geom.js';
+import { addBotShape } from './mesh.js';
+import { beaconColor, beaconPulse, proximityBeaconOn } from './state.js';
 
 export const TAPE_BOT_PARTS = [
   [0, -0.16, 0.28, 0.04, 0.03, 0.18, '#303538'],
@@ -24,6 +27,48 @@ export function makeTapeBot(g) {
   if (!g.hatch) return null;
   const home = botHome(g.hatch);
   return { x: home.x, y: home.y, a: g.hatch.a, show: 0, mode: 'hidden', state: 'loiter', task: null, path: [], repath: 0 };
+}
+
+export function tapeBotShape(bot, beacon = null, lit = true) {
+  if (!bot || bot.show <= 0) return null;
+  const cuboids = [...TAPE_BOT_PARTS];
+  const [color, emissive] = beaconPartStyle(beacon, lit);
+  cuboids.push([0, 0, 0.055, 0.08, 1.35, 1.43, color, emissive, 'beacon']);
+  const open = tapeDeploying(bot);
+  for (const side of [-1, 1]) {
+    cuboids.push([
+      open ? -0.3 : -0.23,
+      side * (open ? 0.18 : 0.065),
+      0.025,
+      open ? 0.12 : 0.065,
+      0.17,
+      1.0,
+      '#d6d9d5',
+      false,
+      { angleOffset: open ? side * 0.6 : 0 },
+    ]);
+  }
+  return { cuboids, wheels: [] };
+}
+
+export function addTapeBotMeshes(om, g) {
+  for (const [a, b] of tapeLines(g)) {
+    const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy), n = Math.ceil(len / 0.22);
+    for (let i = 0; i < n; i++) {
+      const u = (i + 0.5) / n;
+      om.cuboid(a.x + dx * u, a.y + dy * u, Math.atan2(dy, dx), len / n / 2, 0.015, LEVEL_H - 0.05, LEVEL_H + 0.05, i % 2 ? '#202327' : '#e8be26');
+    }
+  }
+  for (const t of g.tapes || []) {
+    const corners = tapeCorners(t);
+    for (let i = 0; i < 4; i++) if (!t.posts || t.posts[i]) {
+      const p = corners[i], on = proximityBeaconOn(g, p);
+      om.cylinder(p.x, p.y, 0, 0.04, 0.12, '#525b5e', 8);
+      om.cylinder(p.x, p.y, 0.04, 1.5 * LEVEL_H, 0.035, '#737e80', 8);
+      om.cylinder(p.x, p.y, 1.5 * LEVEL_H - 0.08, 1.5 * LEVEL_H + 0.04, 0.065, beaconColor('#78e5f4', on), 8, 0, { emissive: on });
+    }
+  }
+  addBotShape(om, g.tapeBot, g.hatch, tapeBotShape(g.tapeBot, beaconState(g.tapeBot), beaconPulse(g)));
 }
 
 export const tapeDeploying = (bot) => bot?.tapeJob?.phase === 'draw' && bot.state !== 'flee';

@@ -1,14 +1,86 @@
 import { repairable } from '../repair.js';
-import { SPEED, turnTo, botHome } from './common.js';
+import { SPEED, turnTo, botHome, beaconState, beaconPartStyle } from './common.js';
 import { buildGrid, plan, pathLength, REPLAN, KEEP_ROUTE, blockedAhead, followPath, pushOut, watchStuck, skipped } from './nav.js';
-import { stepHead, settle } from './state.js';
+import { stepHead, settle, beaconPulse } from './state.js';
 import { capturePhotoScene } from '../photo-scene.js';
+import { BOX_H, PAL } from '../geom.js';
+import { addBotShape } from './mesh.js';
 
 // The inspection bot: photographs every completed drop point once (`seen` holds the keys of inspected zones).
 export function makeInspector(g) {
   if (!g.hatch) return null;
   const home = botHome(g.hatch);
   return { x: home.x, y: home.y, a: g.hatch.a, show: 0, mode: 'hidden', shooting: 0, flash: 0, roll: 0, state: 'loiter', task: null, path: [], repath: 0, seen: [] };
+}
+
+export function inspectorBotShape(bot, boxH, pal, beacon = null, lit = true) {
+  if (!bot || bot.show <= 0) return null;
+  const sc = scanBeam(bot);
+  const face = bot.a + Math.PI / 2;
+  const spin = -(bot.roll || 0);
+  const wheels = [];
+  const cuboids = [
+    [0, 0, 0.24, 0.2, 0.1, 0.45, '#f6f6f4'],
+    [0.2, 0, 0.05, 0.18, 0.16, 0.4, '#111317'],
+  ];
+  const [color, emissive] = beaconPartStyle(beacon, lit);
+  cuboids.push([-0.08, 0, 0.045, 0.06, 0.45, 0.51, color, emissive, 'beacon']);
+
+  for (const v of [-0.25, 0.25]) {
+    wheels.push([0, v, 0.12, 0.12, 0.05, '#1d2024', 12, spin]);
+    const zc = 0.12 + 0.075 * Math.sin(spin);
+    cuboids.push([
+      0.075 * Math.cos(spin),
+      v + Math.sign(v) * 0.052,
+      0.02,
+      0.003,
+      zc - 0.02,
+      zc + 0.02,
+      '#8a929a',
+    ]);
+  }
+
+  for (const v of [-0.085, 0.085]) {
+    wheels.push([0.255, v, 0.3, 0.055, 0.004, '#ffffff', 14, 0, face]);
+    wheels.push([0.257, v, 0.3, 0.04, 0.004, '#111317', 14, 0, face]);
+  }
+
+  const lensColor = sc ? '#ff3b3b' : bot.state === 'flee' ? '#ff6a4a' : '#2a3a52';
+  wheels.push([0.26, 0, 0.24, 0.03, 0.006, lensColor, 12, 0, face]);
+
+  let scan = null;
+  if (sc) {
+    const unitH = boxH + pal;
+    const lens = [sc.lens.x, sc.lens.y, 0.24];
+    const to = [sc.sx, sc.sy, 0.05 + sc.z * unitH];
+    const cx = sc.aim.x + sc.fx * sc.sheet;
+    const cy = sc.aim.y + sc.fy * sc.sheet;
+    const top = sc.h * unitH;
+    const edge = [-sc.fy * 0.6, sc.fx * 0.6];
+    scan = { lens, to, cx, cy, top, edge };
+  }
+
+  return { cuboids, wheels, scan };
+}
+
+export function addInspectorMeshes(om, tm, g) {
+  const b = g.inspector;
+  if (!b || !g.hatch) return;
+  const shape = inspectorBotShape(b, BOX_H, PAL, beaconState(b), beaconPulse(g));
+  if (!shape) return;
+  addBotShape(om, b, g.hatch, shape);
+  const sc = shape.scan;
+  if (!sc) return;
+  const [lx, ly, lz] = sc.lens, [tx, ty, tz] = sc.to, w = 0.012;
+  const dx = tx - lx, dy = ty - ly, d = Math.hypot(dx, dy) || 1, px = -dy / d * w, py = dx / d * w;
+  for (const [ox, oy, oz] of [[px, py, 0], [0, 0, w]]) {
+    om.quad([lx - ox, ly - oy, lz - oz], [lx + ox, ly + oy, lz + oz], [tx + ox, ty + oy, tz + oz], [tx - ox, ty - oy, tz - oz], [0, 0, 0], [1, 48 / 255, 48 / 255, 1]);
+  }
+  om.disc(tx, ty, tz, 0.03, '#ff6060', 8);
+  tm.quad([sc.cx + sc.edge[0], sc.cy + sc.edge[1], 0], [sc.cx - sc.edge[0], sc.cy - sc.edge[1], 0],
+    [sc.cx - sc.edge[0], sc.cy - sc.edge[1], sc.top], [sc.cx + sc.edge[0], sc.cy + sc.edge[1], sc.top], [0, 0, 0], [1, 0.2, 0.2, 0.28]);
+  om.quad([sc.cx + sc.edge[0], sc.cy + sc.edge[1], sc.top], [sc.cx - sc.edge[0], sc.cy - sc.edge[1], sc.top],
+    [sc.cx - sc.edge[0], sc.cy - sc.edge[1], sc.top + 0.015], [sc.cx + sc.edge[0], sc.cy + sc.edge[1], sc.top + 0.015], [0, 0, 0], [1, 0.35, 0.35, 1]);
 }
 // ---- Inspection bot ----
 export const CORNER_WEIGHT = 12, PHOTO_DIST = 1.4, BOX_SECS = 1.2, FLASH_SECS = 0.35;

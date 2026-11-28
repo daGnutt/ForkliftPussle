@@ -8,10 +8,11 @@ const MUSIC_VOL = 0.35;
 const SFX_VOL = 0.5;
 const TRACK_KEY = 'forklift-music-track';
 
-let ctx = null, master = null, musicBus = null, sfxMix = null, sfxBus = null, engineBus = null, beepBus = null;
-let muted = localStorage.getItem(MUTE_KEY) === '1'; // music is on until muted
+let ctx = null, master = null, musicBus = null, sfxMix = null, sfxBus = null, engineBus = null, beepBus = null, botspeakBus = null;
+const storage = typeof localStorage === 'undefined' ? null : localStorage;
+let muted = storage?.getItem(MUTE_KEY) === '1'; // music is on until muted
 const RANDOM_KEY = 'forklift-music-random';
-let randomOn = localStorage.getItem(RANDOM_KEY) !== '0';
+let randomOn = storage?.getItem(RANDOM_KEY) !== '0';
 let onTrackChange = null;
 let timer = null, noiseBuf = null;
 let trackIdx = 0, trackBus = null;
@@ -20,22 +21,27 @@ const engines = new Map(); // truck id -> engine voice
 const beepers = new Map(); // truck id -> reversing beeper voice
 
 // Volume sliders (0..1, saved as percent): master, music, engine (0.5 = the original loudness, so it can go twice as loud), beeps
-// (reversing beep and proximity alert) and other sound effects. The mute-all and silenced switches override them.
-const VOL_DEFAULTS = { master: 1, music: 1, engine: 0.5, beeps: 1, sfx: 1 };
-const VOL_GAIN = { master: 1, music: 1, engine: 2, beeps: 1, sfx: 1 }; // slider 1 -> bus gain multiplier
+// (reversing beep and proximity alert), botspeak and other sound effects. The mute-all and silenced switches override them.
+const VOL_DEFAULTS = { master: 1, music: 1, engine: 0.5, beeps: 1, botspeak: 1, sfx: 1 };
+const VOL_GAIN = { master: 1, music: 1, engine: 2, beeps: 1, botspeak: 1, sfx: 1 }; // slider 1 -> bus gain multiplier
 const vols = { ...VOL_DEFAULTS };
 // Old on/off options: an "off" setting becomes a volume of 0.
 const OLD_OFF = { sfx: 'forklift-sfx-off', engine: 'forklift-engine-off', beeps: 'forklift-beep-off' };
 for (const k of Object.keys(vols)) {
-  const saved = localStorage.getItem('forklift-vol-' + k);
+  const saved = storage?.getItem('forklift-vol-' + k) ?? null;
   if (saved !== null && saved !== '' && Number.isFinite(Number(saved))) vols[k] = Math.max(0, Math.min(1, Number(saved) / 100));
-  else if (OLD_OFF[k] && localStorage.getItem(OLD_OFF[k]) === '1') vols[k] = 0;
+  else if (OLD_OFF[k] && storage?.getItem(OLD_OFF[k]) === '1') vols[k] = 0;
 }
-if (localStorage.getItem(OLD_OFF.sfx) === '1' && localStorage.getItem('forklift-vol-sfx') === null) { // "Sound effects" off also muted the engine and beeps
-  for (const k of ['engine', 'beeps']) if (localStorage.getItem('forklift-vol-' + k) === null) vols[k] = 0;
+if (storage?.getItem(OLD_OFF.sfx) === '1' && storage.getItem('forklift-vol-sfx') === null) { // "Sound effects" off also muted the engine and beeps
+  for (const k of ['engine', 'beeps']) if (storage.getItem('forklift-vol-' + k) === null) vols[k] = 0;
+}
+if (storage && storage.getItem('forklift-vol-botspeak') === null
+    && (storage.getItem('forklift-vol-sfx') !== null || storage.getItem(OLD_OFF.sfx) === '1')) {
+  vols.botspeak = vols.sfx;
+  storage.setItem('forklift-vol-botspeak', String(Math.round(vols.botspeak * 100)));
 }
 const ALL_KEY = 'forklift-all-muted';
-let allMuted = localStorage.getItem(ALL_KEY) === '1';
+let allMuted = storage?.getItem(ALL_KEY) === '1';
 const MASTER_VOL = 0.8;
 
 function init() {
@@ -55,7 +61,8 @@ function init() {
   sfxBus = ctx.createGain();
   engineBus = ctx.createGain();
   beepBus = ctx.createGain();
-  for (const b of [sfxBus, engineBus, beepBus]) b.connect(sfxMix);
+  botspeakBus = ctx.createGain();
+  for (const b of [sfxBus, engineBus, beepBus, botspeakBus]) b.connect(sfxMix);
   applyVolumes();
 
   // Music bus: cut low-mid mud, add a little presence, glue with a gentle compressor.
@@ -302,7 +309,7 @@ function applyTrack() {
 }
 
 {
-  const saved = TRACKS.findIndex((t) => t.id === localStorage.getItem(TRACK_KEY));
+  const saved = TRACKS.findIndex((t) => t.id === storage?.getItem(TRACK_KEY));
   trackIdx = Math.max(0, saved);
   if (randomOn) trackIdx = Math.floor(Math.random() * TRACKS.length);
 }
@@ -368,6 +375,7 @@ function applyVolumes() {
   master.gain.setTargetAtTime(masterGain(), t, 0.03);
   if (!muted) musicBus.gain.setTargetAtTime(MUSIC_VOL * vols.music, t, 0.05);
   sfxBus.gain.setTargetAtTime(vols.sfx, t, 0.03);
+  botspeakBus.gain.setTargetAtTime(vols.botspeak, t, 0.03);
   engineBus.gain.setTargetAtTime(vols.engine * VOL_GAIN.engine, t, 0.03);
   beepBus.gain.setTargetAtTime(vols.beeps, t, 0.03);
 }
@@ -395,7 +403,7 @@ export function setPageHidden(hidden) {
   }
 }
 
-// Volume sliders: `name` is master / music / engine / beeps / sfx, `v` 0..1 (0 = muted).
+// Volume sliders: `name` is master / music / engine / beeps / botspeak / sfx, `v` 0..1 (0 = muted).
 export function getVolume(name) { return vols[name]; }
 export function setVolume(name, v) {
   if (!(name in vols)) return;
@@ -609,7 +617,7 @@ const DROID_VOICES = {
 };
 const rand = (a, b) => a + Math.random() * (b - a);
 function droidChirp(t, dur, f0, f1, gain, wobble, voice) {
-  const o = tone(sfxBus, f0, t, dur, { type: voice.type, gain, attack: 0.006, release: Math.min(0.05, dur * 0.4), cutoff: 4200 });
+  const o = tone(botspeakBus, f0, t, dur, { type: voice.type, gain, attack: 0.006, release: Math.min(0.05, dur * 0.4), cutoff: 4200 });
   o.frequency.cancelScheduledValues(t);
   o.frequency.setValueAtTime(f0, t);
   o.frequency.exponentialRampToValueAtTime(f1, t + dur * 0.85);

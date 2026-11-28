@@ -1,7 +1,10 @@
-import { SPEED, angDiff, rectDist, truckCircles, beaconPartStyle } from './common.js';
+import { SPEED, angDiff, rectDist, truckCircles, beaconPartStyle, beaconState, botDrawPos } from './common.js';
 import { buildGrid, plan, routeDistance, SKIP_SECS, skipped } from './nav.js';
 import { makeTapeBot } from './tapebot.js';
 import { stepWorker } from './worker.js';
+import { BOX_H, PAL } from '../geom.js';
+import { addBotShape } from './mesh.js';
+import { beaconPulse } from './state.js';
 
 export const FIX_HOVER = 0.4, FIX_H_FOLDED = 0.5, FIX_H_OPEN = 2.2;
 export const FIX_BEAM_SECS = 0.9, FIX_UNFOLD_SECS = 0.7, FIX_GIVE_UP = 90, FIX_REACH = 2.1;
@@ -50,13 +53,52 @@ export function fixBotShape(f, beacon = null, lit = true) {
 
   parts.push([0, 0, hl * 0.8, midHw, z0, z1, '#e4e7e3', false, 'beacon']); // Non-lit center divider
   for (const side of [-1, 1]) {
-    const sideLit = side > 0 ? lit : !lit;
-    const [bColor, bEmissive] = beaconPartStyle(beacon, sideLit);
+    const [bColor, bEmissive] = beaconPartStyle(beacon, lit);
     parts.push([0, side * sideOff, hl, sideHw, z0, z1, bColor, bEmissive, 'beacon']); // Left & right beacon lights
   }
 
   return { h, vl, parts, beamZ: h - 0.3 };
 }
+
+export function fixBotBeam(bot, shape, g) {
+  if (!bot?.beam) return;
+  const { x, y } = botDrawPos(bot, g.hatch), target = bot.beam;
+  return {
+    x0: x,
+    y0: y,
+    z0: shape.beamZ,
+    r: 0.12,
+    x1: target.x,
+    y1: target.y,
+    z1: target.z + 0.05,
+    r1: 0.55,
+    segs: 10,
+    color: [0.35, 1, 0.55, 0.16],
+  };
+}
+
+export function addFixBotMeshes(om, tm, g, { addPallet, addStack }) {
+  const b = g.fixBot;
+  if (!b || b.show <= 0) return;
+  const shape = fixBotShape(b.unfold ?? 0, beaconState(b), beaconPulse(g));
+  addBotShape(om, b, g.hatch, { parts: shape.parts });
+  if (b.carry) {
+    const k = b.carry, pens = k.pen.map((p) => ({ ...p, loose: p.loose && { ...p.loose, bare: true } }));
+    const l = k.pen[0].loose;
+    if (l) addPallet(om, l.x, l.y, l.a, 0, k.pen[0], true);
+    addStack(om, tm, k.x, k.y, k.rots || [], k.layers, (b.carryZ || 0) / (BOX_H + PAL), k.offs, 0, 0, pens);
+  }
+  const beam = fixBotBeam(b, shape, g);
+  if (!beam) return;
+  for (let i = 0; i < beam.segs; i++) {
+    const a0 = i / beam.segs * Math.PI * 2, a1 = (i + 1) / beam.segs * Math.PI * 2;
+    tm.quad([beam.x0 + Math.cos(a0) * beam.r, beam.y0 + Math.sin(a0) * beam.r, beam.z0],
+      [beam.x0 + Math.cos(a1) * beam.r, beam.y0 + Math.sin(a1) * beam.r, beam.z0],
+      [beam.x1 + Math.cos(a1) * beam.r1, beam.y1 + Math.sin(a1) * beam.r1, beam.z1],
+      [beam.x1 + Math.cos(a0) * beam.r1, beam.y1 + Math.sin(a0) * beam.r1, beam.z1], [0, 0, 1], beam.color);
+  }
+}
+
 export function fixTargets(g, bot) {
   const out = [];
   for (const s of g.stacks) {

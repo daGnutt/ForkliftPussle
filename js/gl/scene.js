@@ -1,28 +1,15 @@
-import {
-  beaconState, beaconPartStyle,
-  beaconColor,
-  BOT_BEACONS, beaconPulse,
-  botDrawPos, CONE_BOT_PARTS, CONE_BOT_WHEELS,
-  fixBotShape,
-  proximityBeaconOn,
-  scanBeam,
-  TAPE_BOT_PARTS,
-  tapeCorners,
-  tapeDeploying,
-  tapeLines
-} from '../bot.js';
+import { addBotMeshes } from '../bot/render.js';
 import { decalsEnabled, floorDecals, floorGrateDecal, overheadDecals, skidMark } from '../decals.js';
 import { BALL_DROP, BALL_R, discoBalls, discoOn, discoSources, discoSpots, SPOT_R } from '../disco.js';
 import { animatedDoors, BOGIE, numberRects, rampDecals, TRUCK_H, truckBays, truckFloorArt, truckGeom, truckPaint, truckRoofs, yardRects } from '../endless.js';
 import { FL, toWorld } from '../forklift.js';
 import { crashBlink, dropLift, fallView, isGhost, isParked, isSolved, liftedHf, otherTrucksShown, stackZ, truckPopScale, zoneDone, zoneExt, zoneLabelPos } from '../game.js';
-import { LEVEL_H } from '../geom.js';
 import { BARREL_COLOR, COLORS, ZONE_COLORS } from '../level.js';
 import { padPolys } from '../repair.js';
 import { reverseLight } from '../revlight.js';
 import { theme } from '../theme.js';
 import { hsl, Mesh, mix, parseColor, shade } from './mesh.js';
-import { addCarried, addForklift, addForks, addPallet, addStack, bareForksEnabled, BOX_H, HEAD_X, HEAD_Z, LAMP_Y, PAL, TAIL_X, TAIL_Z, WALL_H } from './models.js';
+import { addCarried, addForklift, addForks, addStack, bareForksEnabled, BOX_H, HEAD_X, HEAD_Z, LAMP_Y, PAL, TAIL_X, TAIL_Z, WALL_H } from './models.js';
 import { addParticles } from './particles.js';
 import { chargerDecal, paintWallDecals } from './wall-decals.js';
 
@@ -450,150 +437,6 @@ function addDisco(om, g, eye) {
   }
 }
 
-// Inspection bot (see js/bot.js), Enabot Ebo style: white egg, black visor with two ring eyes and a lens; while scanning, a red laser
-// beam sweeps the stack and a translucent scan sheet runs across it.
-function addInspector(om, tm, g) {
-  const b = g.inspector;
-  if (!b || b.show <= 0) return;
-  const { x: bx, y: by } = botDrawPos(b, g.hatch), at = (u, v) => [bx + (u * Math.cos(b.a) - v * Math.sin(b.a)), by + (u * Math.sin(b.a) + v * Math.cos(b.a))];
-  const sc = scanBeam(b), face = b.a + Math.PI / 2;
-  const spin = -(b.roll || 0); // rolling forward turns the wheel clockwise seen from its side
-  for (const v of [-0.25, 0.25]) {
-    om.wheel(...at(0, v), 0.12, b.a, 0.12, 0.05, '#1d2024', 12, spin);
-    // A light hub mark on the outer face turns with the wheel.
-    const zc = 0.12 + 0.075 * Math.sin(spin);
-    om.cuboid(...at(0.075 * Math.cos(spin), v + Math.sign(v) * 0.052), b.a, 0.02, 0.003, zc - 0.02, zc + 0.02, '#8a929a');
-  }
-  om.cuboid(bx, by, b.a, 0.24, 0.2, 0.1, 0.45, '#f6f6f4');
-  om.cuboid(...at(0.2, 0), b.a, 0.05, 0.18, 0.16, 0.4, '#111317');
-  for (const v of [-0.085, 0.085]) {
-    om.wheel(...at(0.255, v), 0.3, face, 0.055, 0.004, '#ffffff', 14);
-    om.wheel(...at(0.257, v), 0.3, face, 0.04, 0.004, '#111317', 14);
-  }
-  om.wheel(...at(0.26, 0), 0.24, face, 0.03, 0.006, sc ? '#ff3b3b' : b.state === 'flee' ? '#ff6a4a' : '#2a3a52', 12);
-  if (!sc) return;
-  const U = BOX_H + PAL, lens = [sc.lens.x, sc.lens.y, 0.24], to = [sc.sx, sc.sy, 0.05 + sc.z * U];
-  const red = '#ff3030', w = 0.012, dirx = to[0] - lens[0], diry = to[1] - lens[1], dl = Math.hypot(dirx, diry) || 1, px = -diry / dl * w, py = dirx / dl * w;
-  for (const [a, c] of [[[px, py, 0], red], [[0, 0, w], red]]) {
-    om.quad([lens[0] - a[0], lens[1] - a[1], lens[2] - a[2]], [lens[0] + a[0], lens[1] + a[1], lens[2] + a[2]], [to[0] + a[0], to[1] + a[1], to[2] + a[2]], [to[0] - a[0], to[1] - a[1], to[2] - a[2]], [0, 0, 0], parseColor(c));
-  }
-  om.disc(to[0], to[1], to[2], 0.03, '#ff6060', 8);
-  const cx = sc.aim.x + sc.fx * sc.sheet, cy = sc.aim.y + sc.fy * sc.sheet, top = sc.h * U;
-  const e = [-sc.fy * 0.6, sc.fx * 0.6];
-  tm.quad([cx + e[0], cy + e[1], 0], [cx - e[0], cy - e[1], 0], [cx - e[0], cy - e[1], top], [cx + e[0], cy + e[1], top], [0, 0, 0], [1, 0.2, 0.2, 0.28]);
-  om.quad([cx + e[0], cy + e[1], top], [cx - e[0], cy - e[1], top], [cx - e[0], cy - e[1], top + 0.015], [cx + e[0], cy + e[1], top + 0.015], [0, 0, 0], [1, 0.35, 0.35, 1]);
-}
-
-// Cleaning bot hatch and bot (see js/bot.js).
-function addBot(om, tm, g) {
-  const h = g.hatch;
-  if (!h) return;
-  om.cuboid(h.x + h.nx * 0.03, h.y + h.ny * 0.03, h.a, 0.03, 0.45, 0, 0.55, '#2b2f33');
-  om.cuboid(h.x + h.nx * 0.065, h.y + h.ny * 0.065, h.a, 0.005, 0.45, 0.5, 0.55, '#e8c52e');
-  addInspector(om, tm, g);
-  const b = g.bot;
-  if (!b || b.show <= 0) return;
-  const { x: bx, y: by } = botDrawPos(b, g.hatch), at = (u, v) => [bx + (u * Math.cos(b.a) - v * Math.sin(b.a)), by + (u * Math.sin(b.a) + v * Math.cos(b.a))];
-  for (const v of [-0.25, 0.25]) om.cuboid(...at(0, v), b.a, 0.2, 0.05, 0, 0.12, '#4a4d52');
-  om.cuboid(bx, by, b.a, 0.22, 0.2, 0.1, 0.4, '#f2f2ee');
-  om.cuboid(...at(0.2, 0), b.a, 0.04, 0.15, 0.2, 0.36, '#20262c');
-  om.cuboid(...at(0.245, 0), b.a, 0.005, 0.06, 0.25, 0.31, b.state === 'flee' ? '#ff6a4a' : '#4ec3ff', { emissive: true });
-  // Two arms hold a square roller across the front; `wheel` has its axis along local y, which is the roller's long axis.
-  for (const v of [-0.17, 0.17]) om.cuboid(...at(0.28, v), b.a, 0.08, 0.02, 0.1, 0.14, '#4a4d52');
-  om.wheel(...at(0.36, 0), 0.12, b.a, 0.05, 0.17, '#e8c52e', 4, b.cleaning ? (g.clock || 0) * 18 : 0);
-}
-
-function addSafetyMarks(om, tm, g) {
-  for (const [a, b] of tapeLines(g)) {
-    const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy), n = Math.ceil(len / 0.22);
-    for (let i = 0; i < n; i++) {
-      const u = (i + 0.5) / n;
-      om.cuboid(a.x + dx * u, a.y + dy * u, Math.atan2(dy, dx), len / n / 2, 0.015, LEVEL_H - 0.05, LEVEL_H + 0.05, i % 2 ? '#202327' : '#e8be26');
-    }
-  }
-  for (const t of g.tapes || []) {
-    const corners = tapeCorners(t);
-    for (let i = 0; i < 4; i++) if (!t.posts || t.posts[i]) {
-      const p = corners[i];
-      om.cylinder(p.x, p.y, 0, 0.04, 0.12, '#525b5e', 8);
-      om.cylinder(p.x, p.y, 0.04, 1.5 * LEVEL_H, 0.035, '#737e80', 8);
-      const on = proximityBeaconOn(g, p);
-      om.cylinder(p.x, p.y, 1.5 * LEVEL_H - 0.08, 1.5 * LEVEL_H + 0.04, 0.065, beaconColor('#78e5f4', on), 8, 0, { emissive: on });
-    }
-  }
-  for (const c of g.cones || []) {
-    if (c.squished) om.cuboid(c.x, c.y, c.a || 0, 0.15, 0.1, 0.01, 0.04, '#874a27');
-    else if (c.tipped) om.cuboid(c.x, c.y, c.a || 0, 0.16, 0.06, 0.02, 0.12, '#f07822');
-    else om.cylinder(c.x, c.y, 0.01, 0.27, 0.12, '#f07822', 8);
-    om.cylinder(c.x, c.y, c.tipped || c.squished ? 0.11 : 0.25, c.tipped || c.squished ? 0.13 : 0.27, 0.06, '#fff0d0', 8);
-    if (!c.tipped && !c.squished) {
-      const on = proximityBeaconOn(g, c);
-      om.cylinder(c.x, c.y, 0.27, 0.33, 0.035, beaconColor('#ef941f', on), 8, 0, { emissive: on });
-    }
-  }
-  for (const b of [g.coneBot, g.tapeBot]) {
-    if (!b || b.show <= 0) continue;
-    const { x, y } = botDrawPos(b, g.hatch);
-    const at = (u, v) => [x + u * Math.cos(b.a) - v * Math.sin(b.a), y + u * Math.sin(b.a) + v * Math.cos(b.a)];
-    if (b === g.coneBot) {
-      for (const [u, v] of CONE_BOT_WHEELS) {
-        om.wheel(...at(u, v), 0.1, b.a, 0.1, 0.045, '#24292c');
-        om.wheel(...at(u, v), 0.1, b.a, 0.045, 0.047, '#a63b34');
-      }
-      for (const [u, v, hl, hw, z0, z1, color, emissive] of CONE_BOT_PARTS) {
-        om.cuboid(...at(u, v), b.a, hl, hw, z0, z1, color, { emissive });
-      }
-    } else {
-      for (const [u, v, hl, hw, z0, z1, color, emissive] of TAPE_BOT_PARTS) {
-        om.cuboid(...at(u, v), b.a, hl, hw, z0, z1, color, { emissive });
-      }
-      for (const side of [-1, 1]) {
-        const open = tapeDeploying(b);
-        om.cuboid(...at(open ? -0.3 : -0.23, side * (open ? 0.18 : 0.065)), b.a + (open ? side * 0.6 : 0), 0.025, open ? 0.12 : 0.065, 0.17, 1.0, '#d6d9d5');
-      }
-    }
-  }
-}
-
-// Righting bot: a gantry arch that unfolds from a compact block, with a green tractor beam from its head to what it carries.
-function addFixBot(om, tm, g) {
-  const b = g.fixBot;
-  if (!b || b.show <= 0) return;
-  const { x, y } = botDrawPos(b, g.hatch), c = Math.cos(b.a), s = Math.sin(b.a);
-  const at = (u, v) => [x + u * c - v * s, y + u * s + v * c];
-  const lit = beaconPulse(g), beacon = beaconState(b);
-  const shape = fixBotShape(b.unfold ?? 0, beacon, lit);
-  for (const [u, v, hl, hw, z0, z1, color, emissive] of shape.parts) om.cuboid(...at(u, v), b.a, hl, hw, z0, z1, color, { emissive });
-
-  if (b.carry) {
-    const k = b.carry, pens = k.pen.map((p) => ({ ...p, loose: p.loose && { ...p.loose, bare: true } }));
-    const l = k.pen[0].loose;
-    if (l) addPallet(om, l.x, l.y, l.a, 0, k.pen[0], true);
-    addStack(om, tm, k.x, k.y, k.rots || [], k.layers, (b.carryZ || 0) / (BOX_H + PAL), k.offs, 0, 0, pens);
-  }
-  if (b.beam) {
-    const bx = b.beam.x, by = b.beam.y, top = shape.beamZ, bz = b.beam.z + 0.05, r0 = 0.12, r1 = 0.55;
-    const n = 10;
-    for (let i = 0; i < n; i++) {
-      const a0 = i / n * Math.PI * 2, a1 = (i + 1) / n * Math.PI * 2;
-      tm.quad([x + Math.cos(a0) * r0, y + Math.sin(a0) * r0, top], [x + Math.cos(a1) * r0, y + Math.sin(a1) * r0, top],
-        [bx + Math.cos(a1) * r1, by + Math.sin(a1) * r1, bz], [bx + Math.cos(a0) * r1, by + Math.sin(a0) * r1, bz], [0, 0, 1], [0.35, 1, 0.55, 0.16]);
-    }
-  }
-}
-
-function addBotBeacons(om, g) {
-  const lit = beaconPulse(g);
-  for (const [key, [u, v, hl, hw, z0, z1]] of Object.entries(BOT_BEACONS)) {
-    const b = g[key];
-    if (!b || b.show <= 0) continue;
-    const p = botDrawPos(b, g.hatch), c = Math.cos(b.a), s = Math.sin(b.a);
-    const beacon = beaconState(b);
-    const [topCol, topEmissive] = beaconPartStyle(beacon, lit);
-    om.cuboid(p.x + u * c - v * s, p.y + u * s + v * c, b.a, hl, hw, z0, z1, topCol, { emissive: topEmissive });
-  }
-}
-
 // Per-frame meshes: { opaque, trans, lights } for the game state `g` seen from `eye` ([x, y]).
 export function dynamicMeshes(g, mode, eye) {
   const om = new Mesh(), tm = new Mesh();
@@ -605,10 +448,7 @@ export function dynamicMeshes(g, mode, eye) {
     tm.disc(oil.x, oil.y, 0.008, oil.r, 'rgba(12,22,22,0.72)', 20);
     tm.disc(oil.x - oil.r * 0.22, oil.y - oil.r * 0.12, 0.009, oil.r * 0.38, 'rgba(180,205,190,0.22)', 12);
   }
-  addSafetyMarks(om, tm, g);
-  addBot(om, tm, g);
-  addFixBot(om, tm, g);
-  addBotBeacons(om, g);
+  addBotMeshes(om, tm, g);
   for (const st0 of g.stacks) {
     const st = fallView(g, st0);
     const ghost = !g.truck.gone && st.ghost?.includes(g.truck.id);

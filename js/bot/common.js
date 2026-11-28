@@ -88,6 +88,13 @@ export function botDrawPos(b, h) {
   return h ? { x: b.x - h.nx * s, y: b.y - h.ny * s } : { x: b.x, y: b.y };
 }
 
+export function addBotHatch(mesh, g) {
+  const h = g.hatch;
+  if (!h) return;
+  mesh.cuboid(h.x + h.nx * 0.03, h.y + h.ny * 0.03, h.a, 0.03, 0.45, 0, 0.55, '#2b2f33');
+  mesh.cuboid(h.x + h.nx * 0.065, h.y + h.ny * 0.065, h.a, 0.005, 0.45, 0.5, 0.55, '#e8c52e');
+}
+
 // A bot drives straight out of its hatch and straight back in, always forwards: `show` (0..1) is how far along that
 // line from `botHome` to `botLane` it is. It goes in and out via the lane point, where it turns to face the wall before driving in.
 export const LANE = 1.1; // distance of the lane point (the bot's goal when going home) from the wall

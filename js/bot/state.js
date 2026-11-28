@@ -7,13 +7,6 @@ import { speak } from './speech.js';
 export { bots, botKey, outranks };
 export const STATES = ['flee', 'right-of-way', 'going-to-work', 'working', 'loiter'];
 
-// Beacon prisms use the same local dimensions as the shared bot parts.
-export const BOT_BEACONS = {
-  bot: [-0.08, 0, 0.045, 0.06, 0.40, 0.46],
-  inspector: [-0.08, 0, 0.045, 0.06, 0.45, 0.51],
-  coneBot: [0.13, 0, 0.06, 0.145, 0.60, 0.65],
-  tapeBot: [0, 0, 0.055, 0.08, 1.35, 1.43],
-};
 export const beaconPulse = (g) => Math.floor((g.clock || 0) * 4) % 2 === 0;
 export const beaconColor = (color, on) => on ? color === '#ef941f' ? '#ffc45a' : '#c7fbff' : color;
 export const proximityBeaconOn = (g, p) => beaconPulse(g)

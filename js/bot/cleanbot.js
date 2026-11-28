@@ -1,6 +1,7 @@
-import { SPEED, TURN_FIRST, turnAfterPath, botHome, truckCircles, truckGap, REACH, underStack } from './common.js';
+import { SPEED, TURN_FIRST, turnAfterPath, botHome, truckCircles, truckGap, REACH, underStack, beaconState, beaconPartStyle } from './common.js';
 import { REPLAN, KEEP_ROUTE, preferLive, blockedAhead, goalPlan, moveBot, followPath, pushOut, buildGrid, routeDistances, watchStuck } from './nav.js';
-import { stepHead, settle } from './state.js';
+import { stepHead, settle, beaconPulse } from './state.js';
+import { addBotShape } from './mesh.js';
 
 export const CLEAN_SECS = 5; // seconds per oil drop
 export const SKID_CLEAN_SECS = 0.3;
@@ -10,6 +11,30 @@ export function makeBot(g) {
   if (!g.hatch) return null;
   const home = botHome(g.hatch);
   return { x: home.x, y: home.y, a: g.hatch.a, show: 0, mode: 'hidden', cleaning: false, state: 'loiter', task: null, path: [], repath: 0, clean: 0 };
+}
+
+export function cleanBotShape(bot, g, beacon = null, lit = true) {
+  if (!bot || bot.show <= 0) return null;
+  const [color, emissive] = beaconPartStyle(beacon, lit);
+  const cuboids = [
+    [0, -0.25, 0.2, 0.05, 0, 0.12, '#4a4d52'],
+    [0, 0.25, 0.2, 0.05, 0, 0.12, '#4a4d52'],
+    [0, 0, 0.22, 0.2, 0.1, 0.4, '#f2f2ee'],
+    [0.2, 0, 0.04, 0.15, 0.2, 0.36, '#20262c'],
+    [0.245, 0, 0.005, 0.06, 0.25, 0.31, bot.state === 'flee' ? '#ff6a4a' : '#4ec3ff', true],
+    [0.28, -0.17, 0.08, 0.02, 0.1, 0.14, '#4a4d52'],
+    [0.28, 0.17, 0.08, 0.02, 0.1, 0.14, '#4a4d52'],
+    [-0.08, 0, 0.045, 0.06, 0.40, 0.46, color, emissive, 'beacon'],
+  ];
+  const wheels = [
+    [0.36, 0, 0.12, 0.05, 0.17, '#e8c52e', 4, bot.cleaning ? (g.clock || 0) * 18 : 0],
+  ];
+  return { cuboids, wheels };
+}
+
+export function addCleanBotMeshes(om, g) {
+  if (!g.hatch) return;
+  addBotShape(om, g.bot, g.hatch, cleanBotShape(g.bot, g, beaconState(g.bot), beaconPulse(g)));
 }
 
 export const FAR_CAP = 8, FAR_WEIGHT = 2, CLEAN_FAR_WEIGHT = 6; // the cleaner weighs distance from forklifts well above its own travel distance
