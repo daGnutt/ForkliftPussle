@@ -9,19 +9,9 @@ import { LEVEL_H } from '../geom.js';
 import { addBotShape } from './mesh.js';
 import { beaconColor, beaconPulse, proximityBeaconOn } from './state.js';
 
-export const TAPE_BOT_PARTS = [
-  [0, -0.16, 0.28, 0.04, 0.03, 0.18, '#303538'],
-  [0, 0.16, 0.28, 0.04, 0.03, 0.18, '#303538'],
-  [0, 0, 0.21, 0.15, 0.12, 1.12, '#e8eae6'],
-  [0, -0.15, 0.20, 0.012, 0.14, 1.1, '#e3b82a'],
-  [0, 0.15, 0.20, 0.012, 0.14, 1.1, '#e3b82a'],
-  [-0.215, 0, 0.012, 0.13, 0.17, 1.0, '#363b3e'],
-  [0, 0, 0.16, 0.14, 1.12, 1.35, '#e8eae6'],
-  [0.16, 0, 0.02, 0.13, 1.16, 1.31, '#172126'],
-  [0.182, 0, 0.005, 0.07, 1.22, 1.25, '#42d8f4', true],
-  [-0.08, -0.12, 0.012, 0.012, 1.32, 1.55, '#343b3e'],
-  [-0.08, 0.12, 0.012, 0.012, 1.32, 1.55, '#343b3e'],
-];
+// ============================================================================
+// 1. CONSTANTS & FACTORY
+// ============================================================================
 
 export function makeTapeBot(g) {
   if (!g.hatch) return null;
@@ -29,12 +19,44 @@ export function makeTapeBot(g) {
   return { x: home.x, y: home.y, a: g.hatch.a, show: 0, mode: 'hidden', state: 'loiter', task: null, path: [], repath: 0 };
 }
 
+// ============================================================================
+// 2. SHAPE & MESH
+// ============================================================================
+
+export const tapeDeploying = (bot) => bot?.tapeJob?.phase === 'draw' && bot.state !== 'flee';
+
 export function tapeBotShape(bot, beacon = null, lit = true) {
   if (!bot || bot.show <= 0) return null;
-  const cuboids = [...TAPE_BOT_PARTS];
+  const cuboids = [];
+
+  // Paired lower runners form the tracked base.
+  cuboids.push(
+    [0, -0.16, 0.28, 0.04, 0.03, 0.18, '#303538'],
+    [0, 0.16, 0.28, 0.04, 0.03, 0.18, '#303538'],
+  );
+
+  // Upright white housing, yellow side rails, and dark rear panel.
+  cuboids.push(
+    [0, 0, 0.21, 0.15, 0.12, 1.12, '#e8eae6'],
+    [0, -0.15, 0.20, 0.012, 0.14, 1.1, '#e3b82a'],
+    [0, 0.15, 0.20, 0.012, 0.14, 1.1, '#e3b82a'],
+    [-0.215, 0, 0.012, 0.13, 0.17, 1.0, '#363b3e'],
+  );
+
+  // Bot head, face and antenna
+  cuboids.push(
+    [0, 0, 0.16, 0.14, 1.12, 1.35, '#e8eae6'],
+    [0.16, 0, 0.02, 0.13, 1.16, 1.31, '#172126'],
+    [0.182, 0, 0.005, 0.07, 1.22, 1.25, '#42d8f4', true],
+    [-0.08, -0.12, 0.012, 0.012, 1.32, 1.55, '#343b3e'],
+    [-0.08, 0.12, 0.012, 0.012, 1.32, 1.55, '#343b3e'],
+  );
+
   const [color, emissive] = beaconPartStyle(beacon, lit);
+  // The roof beacon changes with bot state.
   cuboids.push([0, 0, 0.055, 0.08, 1.35, 1.43, color, emissive, 'beacon']);
   const open = tapeDeploying(bot);
+  // The paired tape guides fold inward except while the bot is drawing tape.
   for (const side of [-1, 1]) {
     cuboids.push([
       open ? -0.3 : -0.23,
@@ -71,7 +93,9 @@ export function addTapeBotMeshes(om, g) {
   addBotShape(om, g.tapeBot, g.hatch, tapeBotShape(g.tapeBot, beaconState(g.tapeBot), beaconPulse(g)));
 }
 
-export const tapeDeploying = (bot) => bot?.tapeJob?.phase === 'draw' && bot.state !== 'flee';
+// ============================================================================
+// 3. JOB LOGIC
+// ============================================================================
 
 export function tapeCorners(t) {
   const walls = t.wallSides || [];
@@ -171,6 +195,109 @@ export function tapeLines(g) {
   return lines;
 }
 
+function tapeAction(g, area, tape, doneZones, stackAt) {
+  const done = new Set(doneZones.map(zoneMarkKey)), zones = zonesInArea(g, area);
+  const valid = zones.length > 0 && zones.every((z) => done.has(zoneMarkKey(z)) && stackAt(z));
+  const reports = valid ? zones.map((z) => currentInspection(g, z, stackAt(z))) : [];
+  if (tape && (!valid || reports.some((p) => p?.ok === false))) return 'remove';
+  if (valid && reports.every((p) => p?.ok === true)) {
+    if (tape?.broken) return 'repair';
+    if (!tape) return 'install';
+  }
+  return null;
+}
+
+function findTapeJobs(g, bot, doneZones, stackAt) {
+  const liveAreas = new Map(g.areas.map((area) => [areaMarkKey(area), area]));
+  g.tapes = g.tapes.filter((tape) => liveAreas.has(tape.key));
+  for (const tape of g.tapes) initTape(tape, g);
+
+  const jobs = [];
+  for (const [key, area] of liveAreas) {
+    const tape = g.tapes.find((item) => item.key === key);
+    const action = tapeAction(g, area, tape, doneZones, stackAt);
+    const available = !tape || (action === 'remove'
+      ? !tape.posts.some(Boolean) || tape.posts.some((value, i) => value && !skipped(g, bot, `remove:${key}:${i}`))
+      : tape.edges.some((value, i) => !value && tape.wallSides[i] === null && !skipped(g, bot, `${key}:draw:${i}`))
+        || tape.posts.some((value, i) => !value && !skipped(g, bot, `${key}:post:${i}`)));
+    if (action && available) jobs.push({ key, area, action });
+  }
+  return jobs;
+}
+
+function pickTapeJob(g, bot, jobs) {
+  const currentKey = bot.workKey || bot.tapeJob?.key;
+  const current = jobs.find((job) => job.key === currentKey);
+  if (current) return current;
+
+  let grid, best = null;
+  for (const job of jobs) {
+    const point = { x: job.area.x + job.area.w / 2, y: job.area.y + job.area.h / 2 };
+    const found = routeDistance(grid ||= buildGrid(g, 0.45, true, bot), bot, point);
+    const distance = Number.isFinite(found) ? found : Math.hypot(point.x - bot.x, point.y - bot.y);
+    if (!best || distance < best.distance) best = { job, distance };
+  }
+  return best?.job || null;
+}
+
+function startTapeTask(g, bot, job) {
+  let tape = g.tapes.find((item) => item.key === job.key);
+  if (job.action === 'remove') {
+    const active = bot.tapeJob;
+    const post = active?.phase === 'remove' && active.key === job.key && tape.posts[active.from]
+      && !skipped(g, bot, `remove:${job.key}:${active.from}`)
+      ? active.from : tape.posts.findIndex((value, i) => value && !skipped(g, bot, `remove:${job.key}:${i}`));
+    if (post < 0) {
+      if (!tape.posts.some(Boolean)) g.tapes = g.tapes.filter((item) => item !== tape);
+      bot.tapeJob = null;
+      return false;
+    }
+    bot.tapeJob = { key: job.key, edge: null, from: post, to: post, phase: 'remove' };
+    const corners = tapeCorners(tape), corner = corners[post];
+    const dx = corner.x - (tape.x + tape.w / 2), dy = corner.y - (tape.y + tape.h / 2), dist = Math.hypot(dx, dy) || 1;
+    const goal = {
+      x: Math.max(BOT_R + 0.1, Math.min(g.w - BOT_R - 0.1, corner.x + dx / dist * 0.55)),
+      y: Math.max(BOT_R + 0.1, Math.min(g.h - BOT_R - 0.1, corner.y + dy / dist * 0.55)),
+    };
+    bot.task = { type: 'remove', key: `remove:${job.key}:${post}`, areaKey: job.key, id: post, goal, corner: { ...corner }, exists: true };
+    return true;
+  }
+
+  if (!tape) {
+    tape = { key: job.key, color: job.area.color, x: job.area.x, y: job.area.y, w: job.area.w, h: job.area.h,
+      sig: '', broken: true, posts: [false, false, false, false], edges: [false, false, false, false] }; // sig is retained for save compatibility
+    initTape(tape, g);
+    g.tapes.push(tape);
+  }
+  const corners = tapeCorners(tape);
+  let active = bot.tapeJob;
+  if (!active || active.key !== job.key || (active.edge != null && (tape.edges[active.edge]
+      || tape.wallSides[active.edge] !== null
+      || skipped(g, bot, `${job.key}:draw:${active.edge}`)))) {
+    const edge = tape.edges.findIndex((value, i) => !value && tape.wallSides[i] === null
+      && !skipped(g, bot, `${job.key}:draw:${i}`));
+    if (edge < 0) {
+      const post = tape.posts.findIndex((value, i) => !value && !skipped(g, bot, `${job.key}:post:${i}`));
+      if (post < 0) { tape.broken = !tapeComplete(tape); bot.tapeJob = null; return false; }
+      active = bot.tapeJob = { key: job.key, edge: null, from: post, to: post, phase: 'post' };
+    } else {
+      const from = tape.posts[edge] ? edge : tape.posts[(edge + 1) % 4] ? (edge + 1) % 4 : edge;
+      const to = from === edge ? (edge + 1) % 4 : edge;
+      active = bot.tapeJob = { key: job.key, edge, from, to, phase: 'start' };
+    }
+  }
+  const index = active.phase === 'start' || active.phase === 'post' ? active.from : active.to;
+  const corner = corners[index];
+  // A missing post is spawned under the bot; existing posts are approached from outside.
+  const exists = tape.posts[index], dx = corner.x - (tape.x + tape.w / 2), dy = corner.y - (tape.y + tape.h / 2), dist = Math.hypot(dx, dy) || 1;
+  const limit = (value, max) => Math.max(BOT_R + 0.1, Math.min(max - BOT_R - 0.1, value));
+  const goal = { x: limit(corner.x + (exists ? dx / dist * 0.55 : 0), g.w), y: limit(corner.y + (exists ? dy / dist * 0.55 : 0), g.h) };
+  bot.task = { type: active.phase, key: `${job.key}:${active.phase}:${index}`, areaKey: job.key,
+    skipKey: active.edge == null ? `${job.key}:post:${index}` : `${job.key}:draw:${active.edge}`,
+    action: job.action, id: index, goal, corner: { ...corner }, exists, from: active.from, to: active.to, edge: active.edge };
+  return true;
+}
+
 // Posts are spawned and removed by the bot itself (see spawn.js); this applies the result to the tape.
 registerCommit('post', (g, bot, s, phase) => {
   const d = s.data, tape = g.tapes.find((t) => t.key === d.key);
@@ -195,100 +322,17 @@ registerCommit('post', (g, bot, s, phase) => {
   bot.tapeJob = null;
 });
 
-export function stepTapeBot(g, dt, doneZones, stackAt, wonky, shapes = []) {
-  const bot = g.tapeBot;
-  if (!bot) return;
-  if (stepSeq(g, bot, dt)) return;
-  g.tapes ||= [];
-  if (bot.state === 'flee') { bot.tapeJob = null; stepWorker(g, bot, dt, false, null, null); return; }
-  const actionFor = (area, tape) => {
-    const done = new Set(doneZones.map(zoneMarkKey)), zones = zonesInArea(g, area);
-    const valid = zones.length > 0 && zones.every((z) => done.has(zoneMarkKey(z)) && stackAt(z));
-    const reports = valid ? zones.map((z) => currentInspection(g, z, stackAt(z))) : [];
-    if (tape && (!valid || reports.some((p) => p?.ok === false))) return 'remove';
-    else if (valid && reports.every((p) => p?.ok === true)) {
-      if (tape?.broken) return 'repair';
-      if (!tape) return 'install';
-    }
-    return null;
-  };
-  let gridMemo;
-  const grid = () => gridMemo ||= buildGrid(g, 0.45, true, bot);
-  if (!bot.task) {
-    const liveAreas = new Map(g.areas.map((a) => [areaMarkKey(a), a]));
-    g.tapes = g.tapes.filter((t) => liveAreas.has(t.key));
-    for (const tape of g.tapes) initTape(tape, g);
-    const jobs = [];
-    for (const [key, area] of liveAreas) {
-      const tape = g.tapes.find((t) => t.key === key), action = actionFor(area, tape);
-      const available = !tape || (action === 'remove'
-        ? !tape.posts.some(Boolean) || tape.posts.some((v, i) => v && !skipped(g, bot, `remove:${key}:${i}`))
-        : tape.edges.some((v, i) => !v && tape.wallSides[i] === null && !skipped(g, bot, `${key}:draw:${i}`))
-          || tape.posts.some((v, i) => !v && !skipped(g, bot, `${key}:post:${i}`)));
-      if (action && available) jobs.push({ key, area, action });
-    }
-    const currentKey = bot.workKey || bot.tapeJob?.key;
-    const job = jobs.find((j) => j.key === currentKey) || jobs.reduce((best, j) => {
-      const point = { x: j.area.x + j.area.w / 2, y: j.area.y + j.area.h / 2 };
-      const found = routeDistance(grid(), bot, point);
-      const d = Number.isFinite(found) ? found : Math.hypot(point.x - bot.x, point.y - bot.y);
-      return !best || d < best.d ? { job: j, d } : best;
-    }, null)?.job;
-    if (!job) { bot.tapeJob = null; bot.workKey = null; bot.debugTask = null; stepWorker(g, bot, dt, false, null, null); return; }
-    bot.workKey = job.key;
-    bot.debugTask = `${job.action === 'remove' ? 'removing tape from' : 'taping'} zone ${g.areas.indexOf(job.area) + 1}`;
-    let tape = g.tapes.find((t) => t.key === job.key);
-    if (job.action === 'remove') {
-      const task = bot.tapeJob;
-      let post = task?.phase === 'remove' && task.key === job.key && tape.posts[task.from] && !skipped(g, bot, `remove:${job.key}:${task.from}`)
-        ? task.from : tape.posts.findIndex((v, i) => v && !skipped(g, bot, `remove:${job.key}:${i}`));
-      if (post < 0) {
-        if (!tape.posts.some(Boolean)) g.tapes = g.tapes.filter((t) => t !== tape);
-        bot.tapeJob = null; stepWorker(g, bot, dt, false, null, null); return;
-      }
-      bot.tapeJob = { key: job.key, edge: null, from: post, to: post, phase: 'remove' };
-      const corners = tapeCorners(tape), corner = corners[post];
-      const dx = corner.x - (tape.x + tape.w / 2), dy = corner.y - (tape.y + tape.h / 2), dist = Math.hypot(dx, dy) || 1;
-      const goal = {
-        x: Math.max(BOT_R + 0.1, Math.min(g.w - BOT_R - 0.1, corner.x + dx / dist * 0.55)),
-        y: Math.max(BOT_R + 0.1, Math.min(g.h - BOT_R - 0.1, corner.y + dy / dist * 0.55)),
-      };
-      bot.task = { type: 'remove', key: `remove:${job.key}:${post}`, areaKey: job.key, id: post, goal, corner: { ...corner }, exists: true };
-    } else {
-      if (!tape) {
-        tape = { key: job.key, color: job.area.color, x: job.area.x, y: job.area.y, w: job.area.w, h: job.area.h,
-          sig: '', broken: true, posts: [false, false, false, false], edges: [false, false, false, false] }; // sig is retained for save compatibility
-        initTape(tape, g);
-        g.tapes.push(tape);
-      }
-      const corners = tapeCorners(tape);
-      let task = bot.tapeJob;
-      if (!task || task.key !== job.key || (task.edge != null && (tape.edges[task.edge]
-          || tape.wallSides[task.edge] !== null
-          || skipped(g, bot, `${job.key}:draw:${task.edge}`)))) {
-        const edge = tape.edges.findIndex((v, i) => !v && tape.wallSides[i] === null
-          && !skipped(g, bot, `${job.key}:draw:${i}`));
-        if (edge < 0) {
-          const post = tape.posts.findIndex((v, i) => !v && !skipped(g, bot, `${job.key}:post:${i}`));
-          if (post < 0) { tape.broken = !tapeComplete(tape); bot.tapeJob = null; stepWorker(g, bot, dt, false, null, null); return; }
-          task = bot.tapeJob = { key: job.key, edge: null, from: post, to: post, phase: 'post' };
-        } else {
-          const from = tape.posts[edge] ? edge : tape.posts[(edge + 1) % 4] ? (edge + 1) % 4 : edge;
-          const to = from === edge ? (edge + 1) % 4 : edge;
-          task = bot.tapeJob = { key: job.key, edge, from, to, phase: 'start' };
-        }
-      }
-      const index = task.phase === 'start' || task.phase === 'post' ? task.from : task.to;
-      const corner = corners[index];
-      // A missing post is spawned under the bot, so it stands on the corner itself; an existing post is approached from outside.
-      const exists = tape.posts[index], dx = corner.x - (tape.x + tape.w / 2), dy = corner.y - (tape.y + tape.h / 2), dist = Math.hypot(dx, dy) || 1;
-      const lim = (v, max) => Math.max(BOT_R + 0.1, Math.min(max - BOT_R - 0.1, v));
-      const goal = { x: lim(corner.x + (exists ? dx / dist * 0.55 : 0), g.w), y: lim(corner.y + (exists ? dy / dist * 0.55 : 0), g.h) };
-      bot.task = { type: task.phase, key: `${job.key}:${task.phase}:${index}`, areaKey: job.key,
-        skipKey: task.edge == null ? `${job.key}:post:${index}` : `${job.key}:draw:${task.edge}`,
-        action: job.action, id: index, goal, corner: { ...corner }, exists, from: task.from, to: task.to, edge: task.edge };
-    }
-  }
+// ============================================================================
+// 4. ABORT & WORK EXECUTION
+// ============================================================================
+
+function abortTapeJob(bot) {
+  bot.task = null;
+  bot.tapeJob = null;
+  bot.debugTask = null;
+}
+
+function stepTapeWork(g, bot, dt, doneZones, stackAt, shapes, grid) {
   const task = bot.task, goal = task.goal;
   const distance = Math.hypot(bot.x - goal.x, bot.y - goal.y);
   if (!task.exists && distance > 0.2 && distance < (task.bestDist ?? Infinity) - 0.02) {
@@ -296,7 +340,10 @@ export function stepTapeBot(g, dt, doneZones, stackAt, wonky, shapes = []) {
   } else if (!task.exists && distance > 0.2) task.blocked = (task.blocked || 0) + dt;
   else task.blocked = 0;
   stepWorker(g, bot, dt, true, goal, task.key);
-  if (bot.task !== task || bot.state === 'flee') { if (!bot.task) bot.tapeJob = null; return; }
+  if (bot.task !== task || bot.state === 'flee') {
+    if (!bot.task || bot.state === 'flee') abortTapeJob(bot);
+    return;
+  }
   if (!task.exists && task.blocked > 3 && !bot.passing && !(bot.blockWait > 0)) {
     const safe = nearestReachable(grid(), bot, goal);
     const tape = g.tapes.find((t) => t.key === task.areaKey);
@@ -314,13 +361,14 @@ export function stepTapeBot(g, dt, doneZones, stackAt, wonky, shapes = []) {
   const reach = task.exists ? 0.35 : still > 1 ? 0.75 : 0.2;
   if (bot.show !== 1 || Math.hypot(bot.x - goal.x, bot.y - goal.y) >= reach || bot.path.length) return;
   const tape = g.tapes.find((t) => t.key === task.areaKey), area = g.areas.find((a) => areaMarkKey(a) === task.areaKey);
-  const action = area && actionFor(area, tape);
+  const action = area && tapeAction(g, area, tape, doneZones, stackAt);
   const corner = tape && tapeCorners(tape)[task.id];
   if (!tape || !area || !corner || Math.hypot(corner.x - task.corner.x, corner.y - task.corner.y) >= 0.22
       || (task.type === 'remove' ? action !== 'remove' || !tape.posts[task.id]
         : !['install', 'repair'].includes(action) || tape.posts[task.id] !== task.exists
           || bot.tapeJob?.phase !== task.type || (task.edge != null && (tape.edges[task.edge] || tape.wallSides[task.edge] !== null || skipped(g, bot, `${task.areaKey}:draw:${task.edge}`))))) {
-    bot.task = null; bot.tapeJob = null; bot.debugTask = null; return;
+    abortTapeJob(bot);
+    return;
   }
   if (touching(postPoly(task.corner), shapes)) return;
   if (task.type === 'remove') {
@@ -342,4 +390,44 @@ export function stepTapeBot(g, dt, doneZones, stackAt, wonky, shapes = []) {
       bot.tapeJob = null;
     }
   }
+}
+
+// ============================================================================
+// 5. MAIN LOOP
+// ============================================================================
+
+export function stepTapeBot(g, dt, doneZones, stackAt, wonky, shapes = []) {
+  const bot = g.tapeBot;
+  if (!bot) return;
+  if (stepSeq(g, bot, dt)) {
+    if (bot.state === 'flee') abortTapeJob(bot);
+    return;
+  }
+  g.tapes ||= [];
+  if (bot.state === 'flee') {
+    abortTapeJob(bot);
+    stepWorker(g, bot, dt, false, null, null);
+    return;
+  }
+
+  const grid = () => buildGrid(g, 0.45, true, bot);
+  if (!bot.task) {
+    const jobs = findTapeJobs(g, bot, doneZones, stackAt);
+    const job = pickTapeJob(g, bot, jobs);
+    if (!job) {
+      abortTapeJob(bot);
+      bot.workKey = null;
+      stepWorker(g, bot, dt, false, null, null);
+      return;
+    }
+    bot.workKey = job.key;
+    bot.debugTask = `${job.action === 'remove' ? 'removing tape from' : 'taping'} zone ${g.areas.indexOf(job.area) + 1}`;
+    if (!startTapeTask(g, bot, job)) {
+      bot.debugTask = null;
+      stepWorker(g, bot, dt, false, null, null);
+      return;
+    }
+  }
+
+  stepTapeWork(g, bot, dt, doneZones, stackAt, shapes, grid);
 }

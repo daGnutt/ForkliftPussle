@@ -1,6 +1,5 @@
-import { BOT_R, SPEED, angDiff, turnTo, turnAfterPath, rectDist, truckCircles, beaconPartStyle, beaconState, botDrawPos } from './common.js';
+import { BOT_R, SPEED, angDiff, turnTo, turnAfterPath, rectDist, truckCircles, beaconPartStyle, beaconState, botDrawPos, botHome } from './common.js';
 import { buildGrid, plan, routeDistance, nearBox, moveBot, SKIP_SECS, skipped } from './nav.js';
-import { makeTapeBot } from './tapebot.js';
 import { stepWorker } from './worker.js';
 import { BOX_H, BOX_HALF_X, halfY, PAL } from '../geom.js';
 import { addBotShape } from './mesh.js';
@@ -15,8 +14,12 @@ export const toppled = (p) => !!p?.tip || !!p?.loose;
 export const TIP_ANGLE = [0, Math.PI / 2, Math.PI];
 
 export function makeFixBot(g) {
-  const bot = makeTapeBot(g);
-  return bot && { ...bot, unfold: 0, fix: null, carry: null, carryZ: 0, beam: null };
+  if (!g.hatch) return null;
+  const home = botHome(g.hatch);
+  return {
+    x: home.x, y: home.y, a: g.hatch.a, show: 0, mode: 'hidden', state: 'loiter',
+    task: null, path: [], repath: 0, unfold: 0, fix: null, carry: null, carryZ: 0, beam: null,
+  };
 }
 
 // Geometry of the arch for an unfold amount `f` (0 = folded, 1 = open):

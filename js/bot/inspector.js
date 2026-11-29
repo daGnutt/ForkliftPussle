@@ -6,12 +6,37 @@ import { capturePhotoScene } from '../photo-scene.js';
 import { BOX_H, PAL } from '../geom.js';
 import { addBotShape } from './mesh.js';
 
-// The inspection bot: photographs every completed drop point once (`seen` holds the keys of inspected zones).
+// ============================================================================
+// 1. CONSTANTS & FACTORY
+// ============================================================================
+
+// Extra cost used by job selection to favour approach corners around a target stack.
+export const CORNER_WEIGHT = 12;
+// Preferred distance from a stack while choosing the inspection camera position.
+export const PHOTO_DIST = 1.4;
+// Time, in seconds, to scan one box height from bottom to top.
+export const BOX_SECS = 1.2;
+// Duration of the inspection flash after a photo is taken.
+export const FLASH_SECS = 0.35;
+// Radius of the inspection bot's wheels, used to convert travel into wheel rotation.
+export const WHEEL_R = 0.12;
+// Maximum distance from a job target considered close enough to begin inspection.
+export const AT_JOB = 0.35;
+
+// The inspection bot photographs every completed drop point once.
 export function makeInspector(g) {
   if (!g.hatch) return null;
   const home = botHome(g.hatch);
-  return { x: home.x, y: home.y, a: g.hatch.a, show: 0, mode: 'hidden', shooting: 0, flash: 0, roll: 0, state: 'loiter', task: null, path: [], repath: 0, seen: [] };
+  return {
+    x: home.x, y: home.y, a: g.hatch.a, show: 0, mode: 'hidden',
+    shooting: 0, flash: 0, roll: 0, state: 'loiter',
+    task: null, job: null, debugTask: null, path: [], repath: 0, seen: [],
+  };
 }
+
+// ============================================================================
+// 2. SHAPE & MESH
+// ============================================================================
 
 export function inspectorBotShape(bot, boxH, pal, beacon = null, lit = true) {
   if (!bot || bot.show <= 0) return null;
@@ -82,8 +107,11 @@ export function addInspectorMeshes(om, tm, g) {
   om.quad([sc.cx + sc.edge[0], sc.cy + sc.edge[1], sc.top], [sc.cx - sc.edge[0], sc.cy - sc.edge[1], sc.top],
     [sc.cx - sc.edge[0], sc.cy - sc.edge[1], sc.top + 0.015], [sc.cx + sc.edge[0], sc.cy + sc.edge[1], sc.top + 0.015], [0, 0, 0], [1, 0.35, 0.35, 1]);
 }
-// ---- Inspection bot ----
-export const CORNER_WEIGHT = 12, PHOTO_DIST = 1.4, BOX_SECS = 1.2, FLASH_SECS = 0.35;
+
+// ============================================================================
+// 3. JOB LOGIC
+// ============================================================================
+
 // Laser scan of the stack being inspected, or null: `lens` the beam's origin (in front of the bot), `aim` the stack, `h` its height in boxes,
 // `u` scan progress 0..1, `sx, sy` the beam's current target on the floor, `z` its height in boxes (0..h) and `sheet` the offset of the scan sheet.
 export function scanBeam(b) {
@@ -128,7 +156,48 @@ export function pendingZones(g, done, stackAt = (z) => g.stacks.find((s) => Math
   return done.filter((z) => !insp.seen.includes(zoneKey(z)));
 }
 
-export const WHEEL_R = 0.12;
+function findInspectorJobs(g, bot, done, stackAt) {
+  return pendingZones(g, done, stackAt)
+    .filter((z) => !skipped(g, bot, zoneKey(z)))
+    .map((zone) => ({ key: zoneKey(zone), zone }));
+}
+
+function pickInspectorJob(g, bot, jobs) {
+  if (!jobs.length) return null;
+  const grid = buildGrid(g, 0.45, false, bot);
+  let best = null;
+  for (const { zone } of jobs) {
+    const stack = g.stacks.find((s) => Math.hypot(s.x - zone.x, s.y - zone.y) < 0.5);
+    const turn = (stack?.rots?.[0] ?? stack?.a ?? 0) + Math.PI / 4;
+    const corner = (x, y) => (stack
+      ? Math.abs(Math.atan2(Math.sin(2 * (Math.atan2(y - zone.y, x - zone.x) - turn)),
+        Math.cos(2 * (Math.atan2(y - zone.y, x - zone.x) - turn)))) / 2 * CORNER_WEIGHT
+      : 0);
+    const path = plan(grid, bot, 80,
+      (x, y, c) => Math.abs(Math.hypot(x - zone.x, y - zone.y) - PHOTO_DIST) * 10
+        + corner(x, y) + c * 0.02);
+    const end = path.at(-1) || bot;
+    if (Math.hypot(end.x - zone.x, end.y - zone.y) >= PHOTO_DIST + 0.45) continue;
+    const length = pathLength(bot, path);
+    if (!best || length < best.length) best = { key: zoneKey(zone), zone, path, length };
+  }
+  return best;
+}
+
+function clearInspectorJob(bot) {
+  bot.job = null;
+  bot.task = null;
+  bot.debugTask = null;
+  bot.target = null;
+  bot.aim = null;
+  bot.shooting = 0;
+  bot.repath = 0;
+}
+
+function abortInspectorJob(g, bot, skipSecs = 0) {
+  if (skipSecs > 0 && bot.job) (bot.skip ||= {})[bot.job.key] = g.clock + skipSecs;
+  clearInspectorJob(bot);
+}
 
 // The snapshot of stack `st` that the photo popup draws (js/photo.js): `ok` is the verdict, `view` the angle it is seen from and `dist` the distance. Also used to fake a picture at the end of a level.
 export const makePhoto = (st, ok, view, dist, n, t, zone) => ({
@@ -153,6 +222,64 @@ export function photoTampered(g) {
   return !q || q.touched || stackSig(q) !== p.sig;
 }
 
+// ============================================================================
+// 4. ABORT & WORK EXECUTION
+// ============================================================================
+
+function stepInspectorWork(g, bot, dt, task, done, stackAt, wonky) {
+  const key = task.key;
+  const zone = done.find((z) => zoneKey(z) === key);
+  const stack = zone && stackAt(zone);
+  const complete = !!zone && !!stack && !currentInspection(g, zone, stack);
+  if (!complete) {
+    abortInspectorJob(g, bot);
+    settle(g, bot, false, false);
+    return false;
+  }
+
+  if (bot.seen.includes(key)) {
+    bot.seen = bot.seen.filter((k) => k !== key);
+    if (bot.photos) delete bot.photos[key];
+  }
+  bot.aim = { x: task.target.x, y: task.target.y, h: stack ? stack.layers.length : 1 };
+  if (Math.abs(turnTo(bot, Math.atan2(task.target.y - bot.y, task.target.x - bot.x), dt)) >= 0.15) return true;
+  bot.shooting += dt;
+  if (bot.shooting < Math.max(1, bot.aim.h) * BOX_SECS) return true;
+
+  const lens = { x: bot.x + Math.cos(bot.a) * 0.3, y: bot.y + Math.sin(bot.a) * 0.3 };
+  const photo = stack && complete && makePhoto(
+    stack,
+    !wonky(stack, zone) && !stack.pen.some((q) => q?.crash > 0 && repairable(q)),
+    Math.atan2(stack.y - lens.y, stack.x - lens.x),
+    Math.hypot(stack.x - lens.x, stack.y - lens.y),
+    (g.photo?.n || 0) + 1,
+    g.clock,
+    zone,
+  );
+  if (photo) {
+    photo.scene = capturePhotoScene(g, stack, photo.view, photo.dist);
+    g.photo = photo;
+    (bot.sigs ||= {})[key] = stackSig(stack);
+    for (const pen of stack.pen || []) pen.inspected = true;
+    stack.touched = false;
+    g.photo.at = { x: stack.x, y: stack.y };
+    g.photo.sig = stackSig(stack);
+    (bot.photos ||= {})[key] = g.photo;
+    bot.seen.push(key);
+    (g.hits ||= []).push({
+      x: bot.x, y: bot.y, z: 0.5, t: g.clock, owner: null,
+      check: !photo.ok ? 'warn' : 'perfect',
+    });
+  }
+  bot.flash = 1;
+  abortInspectorJob(g, bot);
+  return false;
+}
+
+// ============================================================================
+// 5. MAIN LOOP
+// ============================================================================
+
 // Steps the inspector and turns its wheels (`roll`, radians) by the distance it drove.
 export function stepInspector(g, dt, done, stackAt, wonky) {
   const bot = g.inspector;
@@ -167,29 +294,25 @@ export function stepInspector(g, dt, done, stackAt, wonky) {
 export function inspectorStep(g, dt, done, stackAt, wonky) {
   const bot = g.inspector;
   if (!bot || !g.hatch) return;
-  if (!bot.task) { bot.target = null; bot.shooting = 0; }
+  if (!bot.task) {
+    if (bot.job) clearInspectorJob(bot);
+    bot.target = null;
+    bot.shooting = 0;
+  }
   bot.flash = Math.max(0, bot.flash - dt / FLASH_SECS);
   bot.goal = null;
-  let todo = [];
-  if (!bot.task && bot.state !== 'flee') todo = pendingZones(g, done, stackAt).filter((z) => !skipped(g, bot, zoneKey(z)));
-  if (stepHead(g, bot, dt, !!bot.task || todo.length > 0)) return;
+  const jobs = bot.task || bot.state === 'flee' ? [] : findInspectorJobs(g, bot, done, stackAt);
+  if (stepHead(g, bot, dt, !!bot.task || jobs.length > 0)) {
+    if (bot.state === 'flee') abortInspectorJob(g, bot);
+    return;
+  }
   if (!bot.task && bot.repath <= 0) {
-    const grid = todo.length ? buildGrid(g, 0.45, false, bot) : null;
-    let best = null;
-    for (const z of todo) {
-      const st = g.stacks.find((q) => Math.hypot(q.x - z.x, q.y - z.y) < 0.5), turn = (st?.rots?.[0] ?? st?.a ?? 0) + Math.PI / 4;
-      // the inspector prefers a spot diagonal to the stack (at a corner), so its photo shows two sides of it
-      const corner = (x, y) => (st ? Math.abs(Math.atan2(Math.sin(2 * (Math.atan2(y - z.y, x - z.x) - turn)), Math.cos(2 * (Math.atan2(y - z.y, x - z.x) - turn)))) / 2 * CORNER_WEIGHT : 0);
-      const path = plan(grid, bot, 80, (x, y, c) => Math.abs(Math.hypot(x - z.x, y - z.y) - PHOTO_DIST) * 10 + corner(x, y) + c * 0.02);
-      const end = path.length ? path[path.length - 1] : bot;
-      if (Math.hypot(end.x - z.x, end.y - z.y) >= PHOTO_DIST + 0.45) continue; // unreachable
-      const len = pathLength(bot, path);
-      if (!best || len < best.len) best = { z, path, len };
-    }
+    const best = pickInspectorJob(g, bot, jobs);
     if (best) {
-      const end = best.path.at(-1) || bot;
-      bot.task = { type: 'inspect', key: zoneKey(best.z), id: zoneKey(best.z),
-        target: { x: best.z.x, y: best.z.y, color: best.z.color },
+      const end = best.path.at(-1) || bot, { zone, key } = best;
+      bot.job = { key, zone, phase: 'inspect' };
+      bot.task = { type: 'inspect', key, id: key,
+        target: { x: zone.x, y: zone.y, color: zone.color },
         goal: { x: end.x, y: end.y } };
       bot.target = bot.task.key; bot.planKey = bot.task.key; bot.path = best.path; bot.shooting = 0;
     }
@@ -197,6 +320,7 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
   }
   const task = bot.task;
   if (!task) { settle(g, bot, false, false); return; }
+  bot.debugTask = `inspect:${task.key}`;
   bot.goal = { ...task.goal };
   if (blockedAhead(g, bot)) bot.repath = 0;
   if (bot.repath <= 0) {
@@ -207,7 +331,7 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
   const start = { x: bot.x, y: bot.y };
   followPath(g, bot, SPEED * dt, dt);
   watchStuck(g, bot, dt, start, SPEED * dt);
-  if (bot.task !== task) { bot.target = null; bot.shooting = 0; return; }
+  if (bot.task !== task) { abortInspectorJob(g, bot); return; }
   pushOut(g, bot);
 
   let atJob = false;
@@ -216,31 +340,7 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
     const d = Math.hypot(target.x - bot.x, target.y - bot.y);
     if (!bot.path.length && Math.hypot(task.goal.x - bot.x, task.goal.y - bot.y) < 0.35 && d < PHOTO_DIST + 0.5) {
       atJob = true;
-      const key = task.key, zone = done.find((z) => zoneKey(z) === key), st = zone && stackAt(zone);
-      const complete = !!zone && !!st && !currentInspection(g, zone, st);
-      if (!complete) { bot.task = null; bot.target = null; bot.shooting = 0; bot.repath = 0; settle(g, bot, false, false); return; }
-      if (bot.seen.includes(key)) {
-        bot.seen = bot.seen.filter((k) => k !== key);
-        if (bot.photos) delete bot.photos[key];
-      }
-      bot.aim = { x: target.x, y: target.y, h: st ? st.layers.length : 1 };
-      if (Math.abs(turnTo(bot, Math.atan2(target.y - bot.y, target.x - bot.x), dt)) < 0.15) bot.shooting += dt;
-      if (bot.shooting >= Math.max(1, bot.aim.h) * BOX_SECS) {
-        const lens = { x: bot.x + Math.cos(bot.a) * 0.3, y: bot.y + Math.sin(bot.a) * 0.3 };
-        const photo = st && complete && makePhoto(st, !wonky(st, zone) && !st.pen.some((q) => q?.crash > 0 && repairable(q)),
-          Math.atan2(st.y - lens.y, st.x - lens.x), Math.hypot(st.x - lens.x, st.y - lens.y), (g.photo?.n || 0) + 1, g.clock, zone);
-        if (photo) {
-          photo.scene = capturePhotoScene(g, st, photo.view, photo.dist);
-          g.photo = photo;
-          (bot.sigs ||= {})[key] = stackSig(st);
-          for (const pen of st.pen || []) pen.inspected = true;
-          st.touched = false; g.photo.at = { x: st.x, y: st.y }; g.photo.sig = stackSig(st);
-          (bot.photos ||= {})[key] = g.photo;
-          bot.seen.push(key);
-        }
-        bot.shooting = 0; bot.flash = 1; bot.target = null; bot.task = null; bot.repath = 0;
-        if (photo) (g.hits ||= []).push({ x: bot.x, y: bot.y, z: 0.5, t: g.clock, owner: null, check: !photo.ok ? 'warn' : 'perfect' });
-      }
+      if (!stepInspectorWork(g, bot, dt, task, done, stackAt, wonky)) return;
     }
   }
   settle(g, bot, true, atJob);

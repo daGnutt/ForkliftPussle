@@ -30,4 +30,7 @@ Before lifting either object, the righting bot enters `face` and turns in place 
 
 The cone bot also frames every settled toppled box/barrel (`pen.tip`) and loose pallet (`pen.loose`) with four corner cones (`hazard` in `coneTargets`), retrieved once the righting bot has fixed them. The cone and tape bots finish the current stack point or tape area before switching; when no work remains at that point/area, they select the nearest outstanding job. If a cone target is blocked, the cone bot places a flagged cone on the nearest reachable clear floor instead. It retries misplaced cones every 10 seconds when other work permits, placing an improved cone before retrieving the old one; unreachable retrievals are temporarily skipped until their retry timer expires. The cone bot resembles a small white-and-red three-wheeled delivery vehicle with a dark face, warm eyes and a status lightbar. `coneBotShape` describes its body, wheels and beacon for GL rendering.
 
+`conebot.js` separates factory and visuals, target/job selection, abort and work helpers, and the per-frame loop.
+`tapebot.js` separates tape visuals and geometry, job selection, abort and work helpers, and the per-frame loop.
+
 Each bot's shape includes its own beacon parts, including fixBot's arch lamps. `beaconState` and `beaconPartStyle` in `common.js` derive the beacon appearance from the current bot state, with `beaconPulse` providing a 2 Hz blink: red in flee, blue in right-of-way, amber in going-to-work/working, off in loiter or hidden. The derived appearance is not stored in saves or snapshots.

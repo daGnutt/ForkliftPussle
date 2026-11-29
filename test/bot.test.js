@@ -546,6 +546,7 @@ const loiterStep = (g, kind, dt) => stepWorker(g, g[kind], dt, false, null, null
   stepConeBot(g, 0.05, []);
   assert.equal(b.task, null);
   assert.equal(b.workKey, null);
+  assert.equal(b.debugTask, null, 'fleeing clears the active cone task display');
   Object.defineProperty(g, 'oil', { configurable: true, writable: true, value: [] });
   stepConeBot(g, 0.05, []);
   assert.equal(b.task?.id ?? b.seq?.data.id, 'new', 'the old work preference is not retained');

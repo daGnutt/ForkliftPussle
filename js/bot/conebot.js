@@ -10,11 +10,21 @@ import { LEVEL_H } from '../geom.js';
 import { addBotShape } from './mesh.js';
 import { beaconColor, beaconPulse, proximityBeaconOn } from './state.js';
 
+// ============================================================================
+// 1. CONSTANTS & FACTORY
+// ============================================================================
+
+export const CONE_RETRY_SECS = 10, CONE_PLAN_SECS = 3, CONE_R = 0.13;
+
 export function makeConeBot(g) {
   if (!g.hatch) return null;
   const home = botHome(g.hatch);
   return { x: home.x, y: home.y, a: g.hatch.a, show: 0, mode: 'hidden', state: 'loiter', task: null, path: [], repath: 0 };
 }
+
+// ============================================================================
+// 2. SHAPE & MESH
+// ============================================================================
 
 export const coneDoorsOpen = (bot) => bot?.state === 'working' && bot.seq?.commit === 'cone'
   && (bot.seq.kind === 'spawn' && ['wait', 'free', 'leave'].includes(bot.seq.phase)
@@ -86,6 +96,10 @@ export function addConeBotMeshes(om, g) {
   }
   addBotShape(om, g.coneBot, g.hatch, coneBotShape(g.coneBot, beaconState(g.coneBot), beaconPulse(g)));
 }
+
+// ============================================================================
+// 3. JOB LOGIC
+// ============================================================================
 
 // impact leaves one tipped or crushed for the cone bot to restore.
 export function stepConeCollisions(g) {
@@ -207,7 +221,6 @@ export function coneWorkKey(target) {
   return i < 0 ? target.id : target.id.slice(0, i);
 }
 
-export const CONE_RETRY_SECS = 10, CONE_PLAN_SECS = 3, CONE_R = 0.13;
 export function clearConeSpot(g, p, ignored, trucks = truckCircles(g)) {
   return p.x >= CONE_R && p.y >= CONE_R && p.x <= g.w - CONE_R && p.y <= g.h - CONE_R
     && !g.walls.some((w) => rectDist(p.x, p.y, w) < CONE_R)
@@ -256,116 +269,205 @@ export function areaComplete(g, area, stackAt, doneZones, wonky) {
   });
 }
 
-export function stepConeBot(g, dt, doneZones, stackAt) {
-  const bot = g.coneBot;
-  if (!bot) return;
-  if (bot.carried) bot.carried = null;
-  if (stepSeq(g, bot, dt)) return;
-  g.cones ||= [];
-  if (bot.state === 'flee') { stepWorker(g, bot, dt, false, null, null); return; }
-  const approach = (t, cone = t) => {
-    if (!t.stackCenter) return cone === t ? t : cone;
-    const dx = cone.x - t.stackCenter.x, dy = cone.y - t.stackCenter.y, d = Math.hypot(dx, dy) || 1;
-    if (d >= STACK_R + BOT_R + 0.5) return cone === t ? t.approach : cone;
-    const r = STACK_R + BOT_R + 0.5;
-    return { x: t.stackCenter.x + dx / d * r, y: t.stackCenter.y + dy / d * r };
-  };
-  const jobKey = (job) => job.type === 'retrieve' ? `cone:${job.item.id}` : `place:${job.item.id}`;
-  const findJobs = () => {
-    const seen = new Set(g.inspector?.seen || []);
-    const targets = coneTargets(g, doneZones, stackAt, doneZones.filter((z) => seen.has(zoneMarkKey(z))));
-    const byId = new Map(targets.map((t) => [t.id, t]));
-    const good = new Set();
-    const accepted = new Set();
-    for (const c of g.cones) {
-      const t = byId.get(c.goalId);
-      if (t && c.misplaced && Math.hypot(c.x - t.x, c.y - t.y) < 0.22) c.misplaced = false;
-      const unmoved = c.placedX == null || Math.hypot(c.x - c.placedX, c.y - c.placedY) < 0.22;
-      if (t && !c.retire && !c.tipped && !c.squished && ((c.misplaced && unmoved) || Math.hypot(c.x - t.x, c.y - t.y) < 0.22) && !good.has(c.goalId)) {
-        good.add(c.goalId); accepted.add(c);
-      }
+function coneApproach(target, cone = target) {
+  if (!target.stackCenter) return cone === target ? target : cone;
+  const dx = cone.x - target.stackCenter.x, dy = cone.y - target.stackCenter.y;
+  const distance = Math.hypot(dx, dy) || 1;
+  if (distance >= STACK_R + BOT_R + 0.5) return cone === target ? target.approach : cone;
+  const reach = STACK_R + BOT_R + 0.5;
+  return { x: target.stackCenter.x + dx / distance * reach, y: target.stackCenter.y + dy / distance * reach };
+}
+
+function coneJobKey(job) {
+  return job.type === 'retrieve' ? `cone:${job.item.id}` : `place:${job.item.id}`;
+}
+
+function findConeJobs(g, bot, doneZones, stackAt) {
+  const seen = new Set(g.inspector?.seen || []);
+  const targets = coneTargets(g, doneZones, stackAt, doneZones.filter((z) => seen.has(zoneMarkKey(z))));
+  const byId = new Map(targets.map((target) => [target.id, target]));
+  const good = new Set();
+  const accepted = new Set();
+  for (const cone of g.cones) {
+    const target = byId.get(cone.goalId);
+    if (target && cone.misplaced && Math.hypot(cone.x - target.x, cone.y - target.y) < 0.22) cone.misplaced = false;
+    const unmoved = cone.placedX == null || Math.hypot(cone.x - cone.placedX, cone.y - cone.placedY) < 0.22;
+    if (target && !cone.retire && !cone.tipped && !cone.squished
+      && ((cone.misplaced && unmoved) || Math.hypot(cone.x - target.x, cone.y - target.y) < 0.22)
+      && !good.has(cone.goalId)) {
+      good.add(cone.goalId);
+      accepted.add(cone);
     }
-    const invalid = g.cones.filter((c) => !accepted.has(c));
-    const missing = targets.filter((t) => !good.has(t.id));
-    const jobs = [
-      ...invalid.map((cone) => {
-        const target = byId.get(cone.goalId);
-        return { type: 'retrieve', item: cone, key: coneWorkKey({ id: cone.goalId }), point: target ? approach(target, cone) : cone };
-      }),
-      ...missing.map((target) => ({ type: 'place', item: target, key: coneWorkKey(target), point: approach(target) })),
-    ];
-    if (!jobs.some((job) => !skipped(g, bot, jobKey(job)))) for (const cone of accepted) {
-      if (cone.misplaced && (cone.retryAt ?? 0) <= g.clock) {
-        const target = byId.get(cone.goalId);
-        jobs.push({ type: 'improve', item: target, cone, key: coneWorkKey(target), point: approach(target) });
-      }
-    }
-    return jobs;
-  };
-  if (!bot.task) {
-    const jobs = preferLive(g, bot, findJobs(), jobKey);
-    if (jobs.length && bot.show !== 1) { stepWorker(g, bot, dt, true, null, null); return; }
-    const current = jobs.filter((job) => job.key === bot.workKey);
-    const pool = current.length ? current : jobs;
-    let selected = pool[0];
-    if (pool.length > 1) {
-      const points = pool.map((job) => job.point), distances = routeDistances(buildGrid(g, 0.45, false, bot), bot, points);
-      let best = Infinity;
-      pool.forEach((job, i) => {
-        const d = Number.isFinite(distances[i]) ? distances[i] : Math.hypot(points[i].x - bot.x, points[i].y - bot.y);
-        if (d < best) { best = d; selected = job; }
-      });
-    }
-    if (!selected) {
-      bot.workKey = null; bot.debugTask = null;
-      stepWorker(g, bot, dt, false, null, null);
-      return;
-    }
-    const placement = selected.type === 'retrieve' ? null : conePlacement(g, bot, selected.item);
-    if (selected.cone && (!placement || Math.hypot(placement.spot.x - selected.cone.x, placement.spot.y - selected.cone.y) < CONE_R * 2
-        || Math.hypot(placement.spot.x - selected.item.x, placement.spot.y - selected.item.y) >= Math.hypot(selected.cone.x - selected.item.x, selected.cone.y - selected.item.y) - 0.22)) {
-      selected.cone.retryAt = g.clock + CONE_RETRY_SECS;
-      stepWorker(g, bot, dt, false, null, null);
-      return;
-    }
-    if (!placement && selected.type !== 'retrieve') {
-      (bot.skip ||= {})[jobKey(selected)] = g.clock + SKIP_SECS;
-      stepWorker(g, bot, dt, false, null, null);
-      return;
-    }
-    bot.workKey = selected.key;
-    bot.task = { type: selected.type, key: jobKey(selected), id: selected.item.id,
-      target: { x: selected.item.x, y: selected.item.y },
-      goal: { x: (placement?.goal || selected.point).x, y: (placement?.goal || selected.point).y },
-      old: selected.cone?.id || null, misplaced: placement?.misplaced };
   }
-  const task = bot.task;
-  bot.debugTask = task.type === 'retrieve' ? 'retrieving cone' : 'placing cone';
-  stepWorker(g, bot, dt, true, task.goal, task.key);
-  if (bot.task !== task || bot.state === 'flee' || bot.show !== 1 || bot.path.length) return;
-  const distance = Math.hypot(bot.x - task.goal.x, bot.y - task.goal.y);
-  if (distance >= (task.type === 'retrieve' ? 0.7 : 0.2)) {
-    if (task.type === 'retrieve' && bot.repath <= REPLAN) { (bot.skip ||= {})[task.key] = g.clock + SKIP_SECS; bot.task = null; }
+
+  const invalid = g.cones.filter((cone) => !accepted.has(cone));
+  const missing = targets.filter((target) => !good.has(target.id));
+  const jobs = [
+    ...invalid.map((cone) => {
+      const target = byId.get(cone.goalId);
+      return { type: 'retrieve', item: cone, key: coneWorkKey({ id: cone.goalId }), point: target ? coneApproach(target, cone) : cone };
+    }),
+    ...missing.map((target) => ({ type: 'place', item: target, key: coneWorkKey(target), point: coneApproach(target) })),
+  ];
+
+  if (!jobs.some((job) => !skipped(g, bot, coneJobKey(job)))) {
+    for (const cone of accepted) {
+      if (!cone.misplaced || (cone.retryAt ?? 0) > g.clock) continue;
+      const target = byId.get(cone.goalId);
+      jobs.push({ type: 'improve', item: target, cone, key: coneWorkKey(target), point: coneApproach(target) });
+    }
+  }
+  return preferLive(g, bot, jobs, coneJobKey);
+}
+
+function pickConeJob(g, bot, jobs) {
+  const current = jobs.filter((job) => job.key === bot.workKey);
+  const pool = current.length ? current : jobs;
+  if (pool.length < 2) return pool[0] || null;
+
+  const points = pool.map((job) => job.point);
+  const distances = routeDistances(buildGrid(g, 0.45, false, bot), bot, points);
+  let selected = pool[0], best = Infinity;
+  pool.forEach((job, i) => {
+    const point = points[i];
+    const distance = Number.isFinite(distances[i])
+      ? distances[i]
+      : Math.hypot(point.x - bot.x, point.y - bot.y);
+    if (distance < best) { best = distance; selected = job; }
+  });
+  return selected;
+}
+
+// ============================================================================
+// 4. ABORT & WORK EXECUTION
+// ============================================================================
+
+function abortConeJob(g, bot, skipSecs = 0, task = bot.task) {
+  if (skipSecs > 0 && task?.key) (bot.skip ||= {})[task.key] = g.clock + skipSecs;
+  bot.task = null;
+  bot.debugTask = null;
+  if (bot.state === 'flee') bot.workKey = null;
+  bot.carried = null;
+}
+
+function startConeJob(g, bot, selected) {
+  const placement = selected.type === 'retrieve' ? null : conePlacement(g, bot, selected.item);
+  if (selected.cone && (!placement
+    || Math.hypot(placement.spot.x - selected.cone.x, placement.spot.y - selected.cone.y) < CONE_R * 2
+    || Math.hypot(placement.spot.x - selected.item.x, placement.spot.y - selected.item.y)
+      >= Math.hypot(selected.cone.x - selected.item.x, selected.cone.y - selected.item.y) - 0.22)) {
+    selected.cone.retryAt = g.clock + CONE_RETRY_SECS;
+    return false;
+  }
+  if (!placement && selected.type !== 'retrieve') {
+    (bot.skip ||= {})[coneJobKey(selected)] = g.clock + SKIP_SECS;
+    return false;
+  }
+
+  const goal = placement?.goal || selected.point;
+  bot.workKey = selected.key;
+  bot.task = {
+    type: selected.type,
+    key: coneJobKey(selected),
+    id: selected.item.id,
+    target: { x: selected.item.x, y: selected.item.y },
+    goal: { x: goal.x, y: goal.y },
+    old: selected.cone?.id || null,
+    misplaced: placement?.misplaced,
+  };
+  return true;
+}
+
+function stepConeWork(g, bot, doneZones, stackAt, task) {
+  if (bot.task !== task || bot.state === 'flee') {
+    abortConeJob(g, bot, 0, task);
     return;
   }
-  const cone = task.type === 'retrieve' && g.cones.find((c) => c.id === task.id);
+  if (bot.show !== 1 || bot.path.length) return;
+
+  const distance = Math.hypot(bot.x - task.goal.x, bot.y - task.goal.y);
+  if (distance >= (task.type === 'retrieve' ? 0.7 : 0.2)) {
+    if (task.type === 'retrieve' && bot.repath <= REPLAN) abortConeJob(g, bot, SKIP_SECS, task);
+    return;
+  }
+
+  const cone = task.type === 'retrieve' && g.cones.find((item) => item.id === task.id);
   const id = task.type === 'retrieve' ? cone?.goalId : task.id;
   const seen = new Set(g.inspector?.seen || []);
   const target = id && coneTargets(g, doneZones, stackAt, doneZones.filter((z) => seen.has(zoneMarkKey(z))), id)[0];
-  const good = (c) => target && !c.retire && !c.tipped && !c.squished
-    && ((c.misplaced && (c.placedX == null || Math.hypot(c.x - c.placedX, c.y - c.placedY) < 0.22))
-      || Math.hypot(c.x - target.x, c.y - target.y) < 0.22);
-  const firstGood = g.cones.find((c) => c.goalId === id && good(c));
+  const good = (item) => target && !item.retire && !item.tipped && !item.squished
+    && ((item.misplaced && (item.placedX == null || Math.hypot(item.x - item.placedX, item.y - item.placedY) < 0.22))
+      || Math.hypot(item.x - target.x, item.y - target.y) < 0.22);
+  const firstGood = g.cones.find((item) => item.goalId === id && good(item));
   const valid = task.type === 'retrieve'
     ? cone && Math.hypot(cone.x - task.target.x, cone.y - task.target.y) < 0.22 && firstGood !== cone
     : target && Math.hypot(target.x - task.target.x, target.y - task.target.y) < 0.22
       && (task.type === 'improve' ? firstGood?.id === task.old : !firstGood);
+  if (!valid) {
+    abortConeJob(g, bot, 0, task);
+    return;
+  }
+
   bot.task = null;
-  if (!valid) return;
-  if (task.type === 'retrieve') startDespawn(bot, { commit: 'cone', data: { id: task.id }, at: task.target });
-  else if (clearConeSpot(g, task.goal)) {
+  if (task.type === 'retrieve') {
+    startDespawn(bot, { commit: 'cone', data: { id: task.id }, at: task.target });
+  } else if (clearConeSpot(g, task.goal)) {
     bot.coneSeq = (bot.coneSeq || 0) + 1;
-    startSpawn(bot, { commit: 'cone', size: CONE_R * 2, at: task.goal,
-      data: { id: `cone:${task.id}:${bot.coneSeq}`, goalId: task.id, old: task.old, misplaced: task.misplaced } });
-  } else (bot.skip ||= {})[task.key] = g.clock + SKIP_SECS;
+    startSpawn(bot, {
+      commit: 'cone',
+      size: CONE_R * 2,
+      at: task.goal,
+      data: { id: `cone:${task.id}:${bot.coneSeq}`, goalId: task.id, old: task.old, misplaced: task.misplaced },
+    });
+  } else {
+    (bot.skip ||= {})[task.key] = g.clock + SKIP_SECS;
+    abortConeJob(g, bot, 0, task);
+  }
+}
+
+// ============================================================================
+// 5. MAIN LOOP
+// ============================================================================
+
+export function stepConeBot(g, dt, doneZones, stackAt) {
+  const bot = g.coneBot;
+  if (!bot) return;
+  if (bot.carried) bot.carried = null;
+  if (stepSeq(g, bot, dt)) {
+    if (bot.state === 'flee') abortConeJob(g, bot);
+    return;
+  }
+  g.cones ||= [];
+
+  if (bot.state === 'flee') {
+    abortConeJob(g, bot);
+    stepWorker(g, bot, dt, false, null, null);
+    return;
+  }
+
+  if (!bot.task) {
+    const jobs = findConeJobs(g, bot, doneZones, stackAt);
+    if (jobs.length && bot.show !== 1) {
+      stepWorker(g, bot, dt, true, null, null);
+      return;
+    }
+
+    const selected = pickConeJob(g, bot, jobs);
+    if (!selected) {
+      bot.workKey = null;
+      bot.debugTask = null;
+      stepWorker(g, bot, dt, false, null, null);
+      return;
+    }
+    if (!startConeJob(g, bot, selected)) {
+      bot.debugTask = null;
+      stepWorker(g, bot, dt, false, null, null);
+      return;
+    }
+  }
+
+  const task = bot.task;
+  bot.debugTask = task.type === 'retrieve' ? 'retrieving cone' : 'placing cone';
+  stepWorker(g, bot, dt, true, task.goal, task.key);
+  stepConeWork(g, bot, doneZones, stackAt, task);
 }
