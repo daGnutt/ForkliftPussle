@@ -1,6 +1,6 @@
 import { repairable } from '../repair.js';
 import { BOX_HALF_X, halfY, zoneExt } from '../geom.js';
-import { BOT_R, hash, botHome, place, rectDist, circlesOf, truckCircles, STACK_R, zoneMarkKey, zonesInArea, bots, beaconState, beaconPartStyle } from './common.js';
+import { BOT_R, hash, botHome, place, rectDist, circlesOf, truckCircles, STACK_R, zoneMarkKey, areaMarkKey, zonesInArea, bots, beaconState, beaconPartStyle } from './common.js';
 import { nearBox, buildGrid, plan, routeDistances, SKIP_SECS, REPLAN, skipped, preferLive } from './nav.js';
 import { sightHits } from './loiter.js';
 import { tapeCorners } from './tapebot.js';
@@ -14,7 +14,9 @@ import { beaconColor, beaconPulse, proximityBeaconOn } from './state.js';
 // 1. CONSTANTS & FACTORY
 // ============================================================================
 
-export const CONE_RETRY_SECS = 10, CONE_PLAN_SECS = 3, CONE_R = 0.13;
+export const CONE_RETRY_SECS = 10, CONE_PLAN_SECS = 3, CONE_R = 0.13, CONE_TRUCK_CLEARANCE = 2;
+const clearOfTrucks = (point, trucks) => trucks.every((c) =>
+  Math.hypot(point.x - c.x, point.y - c.y) >= c.r + CONE_TRUCK_CLEARANCE);
 
 export function makeConeBot(g) {
   if (!g.hatch) return null;
@@ -189,8 +191,8 @@ export function coneTargets(g, doneZones, stackAt = (z) => g.stacks.find((s) => 
       if (!nearNeighbourCorner) add(`stack:${zoneMarkKey(z)}:${i}`, x, y);
     }
   }
-  // Toppled boxes and barrels, and the pallets they lost, are hazards on the floor: cone their corners until they are righted.
-  const hazard = (id, x, y, angle, pen, stack) => {
+  // Floor hazards use the same corner layout, whether upright, toppled or a loose pallet.
+  const hazard = (id, x, y, angle, pen) => {
     const hx = BOX_HALF_X + 0.18, hy = halfY(pen) + 0.18;
     for (let i = 0; i < 4; i++) {
       const sx = i & 1 ? 1 : -1, sy = i & 2 ? 1 : -1;
@@ -204,6 +206,12 @@ export function coneTargets(g, doneZones, stackAt = (z) => g.stacks.find((s) => 
     if (!pen || stack.roll || stack.fall) continue;
     const tipId = `tip:${stack.x.toFixed(1)},${stack.y.toFixed(1)}`;
     if (pen.tip && (!onlyId || onlyId.startsWith(`${tipId}:`))) hazard(tipId, stack.x, stack.y, stack.rots?.[0] ?? stack.a ?? 0, pen);
+    const barrelId = `barrel:${pen.barrelId || ''}:${stack.x.toFixed(1)},${stack.y.toFixed(1)}`;
+    if (pen.barrelPart === 'base' && pen.playerTouched && !pen.tip && !pen.loose
+        && !doneZones.some((z) => stackAt(z) === stack)
+        && (!onlyId || onlyId.startsWith(`${barrelId}:`))) {
+      hazard(barrelId, stack.x, stack.y, stack.rots?.[0] ?? stack.a ?? 0, pen);
+    }
     const l = pen.loose;
     const palletId = l && `pallet:${l.x.toFixed(1)},${l.y.toFixed(1)}`;
     if (l && !l.lift && (!onlyId || onlyId.startsWith(`${palletId}:`))) hazard(palletId, l.x, l.y, l.a, pen);
@@ -230,18 +238,19 @@ export function clearConeSpot(g, p, ignored, trucks = truckCircles(g)) {
 }
 
 // The cone is spawned under the bot, so the bot drives to the reachable clear spot closest to the target and the cone appears there.
-export function conePlacement(g, bot, target) {
+export function conePlacement(g, bot, target, areas = []) {
   const grid = buildGrid(g, 0.45, false, bot);
   const trucks = truckCircles(g);
   const path = plan(grid, bot, 80, (x, y, cost, bestScore) => {
     const score = Math.hypot(x - target.x, y - target.y) * 10 + cost * 0.02;
     if (score >= bestScore) return Infinity;
-    return clearConeSpot(g, { x, y }, null, trucks) ? score : Infinity;
+    return !inCompletedArea({ x, y }, areas) && clearOfTrucks({ x, y }, trucks)
+      && clearConeSpot(g, { x, y }, null, trucks) ? score : Infinity;
   });
   const end = path.at(-1) || { x: bot.x, y: bot.y };
   if (bot.show !== 1) return null; // still in the hatch
   const clearLine = !g.walls.some((w) => sightHits(end, target, w.x + w.w / 2, w.y + w.h / 2, w.w / 2 + CONE_R, w.h / 2 + CONE_R));
-  if (!clearConeSpot(g, end)) return null;
+  if (!clearOfTrucks(end, trucks) || !clearConeSpot(g, end)) return null;
   return { goal: end, spot: end, misplaced: Math.hypot(end.x - target.x, end.y - target.y) >= 0.22 || !clearLine };
 }
 
@@ -269,6 +278,29 @@ export function areaComplete(g, area, stackAt, doneZones, wonky) {
   });
 }
 
+function completedAreas(g, doneZones) {
+  const done = new Set(doneZones.map(zoneMarkKey));
+  return (g.areas || []).filter((area) => {
+    const zones = zonesInArea(g, area);
+    return zones.length > 0 && zones.every((z) => done.has(zoneMarkKey(z)));
+  });
+}
+
+function inCompletedArea(point, areas) {
+  return areas.some((area) => {
+    const corners = tapeCorners(area);
+    return point.x >= corners[0].x && point.x <= corners[1].x
+      && point.y >= corners[0].y && point.y <= corners[2].y;
+  });
+}
+
+function protectedCone(g, cone, areas) {
+  if (cone.tipped || cone.squished || (cone.placedX != null
+    && Math.hypot(cone.x - cone.placedX, cone.y - cone.placedY) >= 0.22)) return false;
+  return areas.some((area) => inCompletedArea(cone, [area])
+    && !(g.tapes || []).some((t) => t.key === areaMarkKey(area) && !t.broken));
+}
+
 function coneApproach(target, cone = target) {
   if (!target.stackCenter) return cone === target ? target : cone;
   const dx = cone.x - target.stackCenter.x, dy = cone.y - target.stackCenter.y;
@@ -284,7 +316,9 @@ function coneJobKey(job) {
 
 function findConeJobs(g, bot, doneZones, stackAt) {
   const seen = new Set(g.inspector?.seen || []);
-  const targets = coneTargets(g, doneZones, stackAt, doneZones.filter((z) => seen.has(zoneMarkKey(z))));
+  const areas = completedAreas(g, doneZones);
+  const targets = coneTargets(g, doneZones, stackAt, doneZones.filter((z) => seen.has(zoneMarkKey(z))))
+    .filter((target) => !inCompletedArea(target, areas));
   const byId = new Map(targets.map((target) => [target.id, target]));
   const good = new Set();
   const accepted = new Set();
@@ -300,21 +334,24 @@ function findConeJobs(g, bot, doneZones, stackAt) {
     }
   }
 
-  const invalid = g.cones.filter((cone) => !accepted.has(cone));
+  const invalid = g.cones.filter((cone) => !accepted.has(cone) && !protectedCone(g, cone, areas));
   const missing = targets.filter((target) => !good.has(target.id));
+  const trucks = truckCircles(g);
+  const safe = (job) => clearOfTrucks(job.item, trucks) && (!job.cone || clearOfTrucks(job.cone, trucks));
   const jobs = [
     ...invalid.map((cone) => {
       const target = byId.get(cone.goalId);
       return { type: 'retrieve', item: cone, key: coneWorkKey({ id: cone.goalId }), point: target ? coneApproach(target, cone) : cone };
     }),
     ...missing.map((target) => ({ type: 'place', item: target, key: coneWorkKey(target), point: coneApproach(target) })),
-  ];
+  ].filter(safe);
 
   if (!jobs.some((job) => !skipped(g, bot, coneJobKey(job)))) {
     for (const cone of accepted) {
       if (!cone.misplaced || (cone.retryAt ?? 0) > g.clock) continue;
       const target = byId.get(cone.goalId);
-      jobs.push({ type: 'improve', item: target, cone, key: coneWorkKey(target), point: coneApproach(target) });
+      const job = { type: 'improve', item: target, cone, key: coneWorkKey(target), point: coneApproach(target) };
+      if (safe(job)) jobs.push(job);
     }
   }
   return preferLive(g, bot, jobs, coneJobKey);
@@ -350,8 +387,8 @@ function abortConeJob(g, bot, skipSecs = 0, task = bot.task) {
   bot.carried = null;
 }
 
-function startConeJob(g, bot, selected) {
-  const placement = selected.type === 'retrieve' ? null : conePlacement(g, bot, selected.item);
+function startConeJob(g, bot, selected, areas) {
+  const placement = selected.type === 'retrieve' ? null : conePlacement(g, bot, selected.item, areas);
   if (selected.cone && (!placement
     || Math.hypot(placement.spot.x - selected.cone.x, placement.spot.y - selected.cone.y) < CONE_R * 2
     || Math.hypot(placement.spot.x - selected.item.x, placement.spot.y - selected.item.y)
@@ -359,7 +396,7 @@ function startConeJob(g, bot, selected) {
     selected.cone.retryAt = g.clock + CONE_RETRY_SECS;
     return false;
   }
-  if (!placement && selected.type !== 'retrieve') {
+  if ((!placement || inCompletedArea(placement.spot, areas)) && selected.type !== 'retrieve') {
     (bot.skip ||= {})[coneJobKey(selected)] = g.clock + SKIP_SECS;
     return false;
   }
@@ -399,9 +436,11 @@ function stepConeWork(g, bot, doneZones, stackAt, task) {
     && ((item.misplaced && (item.placedX == null || Math.hypot(item.x - item.placedX, item.y - item.placedY) < 0.22))
       || Math.hypot(item.x - target.x, item.y - target.y) < 0.22);
   const firstGood = g.cones.find((item) => item.goalId === id && good(item));
+  const areas = completedAreas(g, doneZones);
   const valid = task.type === 'retrieve'
-    ? cone && Math.hypot(cone.x - task.target.x, cone.y - task.target.y) < 0.22 && firstGood !== cone
+    ? cone && !protectedCone(g, cone, areas) && Math.hypot(cone.x - task.target.x, cone.y - task.target.y) < 0.22 && firstGood !== cone
     : target && Math.hypot(target.x - task.target.x, target.y - task.target.y) < 0.22
+      && !inCompletedArea(target, areas) && !inCompletedArea(task.goal, areas)
       && (task.type === 'improve' ? firstGood?.id === task.old : !firstGood);
   if (!valid) {
     abortConeJob(g, bot, 0, task);
@@ -417,7 +456,7 @@ function stepConeWork(g, bot, doneZones, stackAt, task) {
       commit: 'cone',
       size: CONE_R * 2,
       at: task.goal,
-      data: { id: `cone:${task.id}:${bot.coneSeq}`, goalId: task.id, old: task.old, misplaced: task.misplaced },
+      data: { id: `cone:${task.id}:${bot.coneSeq}`, goalId: task.id, old: task.old, misplaced: task.misplaced, target: task.target },
     });
   } else {
     (bot.skip ||= {})[task.key] = g.clock + SKIP_SECS;
@@ -433,6 +472,20 @@ export function stepConeBot(g, dt, doneZones, stackAt) {
   const bot = g.coneBot;
   if (!bot) return;
   if (bot.carried) bot.carried = null;
+  const seq = bot.seq;
+  if (seq?.commit === 'cone' && (seq.kind === 'spawn' && ['aim', 'wait', 'free'].includes(seq.phase)
+      || seq.kind === 'despawn' && ['face', 'reverse'].includes(seq.phase))) {
+    const areas = completedAreas(g, doneZones);
+    const cone = seq.kind === 'despawn' && (g.cones || []).find((item) => item.id === seq.data.id);
+    const seen = new Set(g.inspector?.seen || []);
+    const target = seq.kind === 'spawn' && (seq.data.target || coneTargets(g, doneZones, stackAt,
+      doneZones.filter((z) => seen.has(zoneMarkKey(z))), seq.data.goalId)[0]);
+    if (cone && protectedCone(g, cone, areas)
+        || seq.kind === 'spawn' && (inCompletedArea(seq.at, areas) || target && inCompletedArea(target, areas))) {
+      bot.seq = null;
+      bot.ghost = null;
+    }
+  }
   if (stepSeq(g, bot, dt)) {
     if (bot.state === 'flee') abortConeJob(g, bot);
     return;
@@ -459,7 +512,7 @@ export function stepConeBot(g, dt, doneZones, stackAt) {
       stepWorker(g, bot, dt, false, null, null);
       return;
     }
-    if (!startConeJob(g, bot, selected)) {
+    if (!startConeJob(g, bot, selected, completedAreas(g, doneZones))) {
       bot.debugTask = null;
       stepWorker(g, bot, dt, false, null, null);
       return;

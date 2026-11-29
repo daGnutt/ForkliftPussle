@@ -23,6 +23,30 @@ import { newGame, update, addTruck, removeTruck, truckView, isGhost, ghostBetwee
 
 import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
 
+// A barrel's player-contact history is saved and synced with the barrel.
+{
+  const g = newGame(4, 0), stack = g.stacks.find((s) => s.pen.some((p) => p.barrelPart === 'base'));
+  const base = stack.pen.find((p) => p.barrelPart === 'base');
+  base.playerTouched = true;
+  const saved = serializeGame(g);
+  const restored = deserializeGame(saved);
+  assert.equal(restored.stacks.flatMap((s) => s.pen).find((p) => p.barrelId === base.barrelId && p.barrelPart === 'base').playerTouched, true);
+  const guest = newGame(4, 0);
+  applySnapshot(guest, JSON.parse(JSON.stringify(snapshot(g))));
+  assert.equal(guest.stacks.flatMap((s) => s.pen).find((p) => p.barrelId === base.barrelId && p.barrelPart === 'base').playerTouched, true);
+  const index = stack.pen.indexOf(base);
+  g.carried = stack.layers.splice(index);
+  g.carriedPen = stack.pen.splice(index);
+  g.carriedRots = stack.rots.splice(index);
+  g.carriedOffs = stack.offs.splice(index);
+  if (!stack.layers.length) g.stacks.splice(g.stacks.indexOf(stack), 1);
+  g.H = 1; g.hy = 1;
+  assert.equal(deserializeGame(serializeGame(g)).carriedPen[0].playerTouched, true, 'the history survives saving while carried');
+  const invalid = serializeGame(g);
+  invalid.state.carriedPen[0].playerTouched = 'yes';
+  assert.throws(() => deserializeGame(invalid), /Corrupt state/);
+}
+
 // Old saves keep active bots but relocate bots in the old hatch and replan their routes.
 {
   for (const endless of [false, true]) {

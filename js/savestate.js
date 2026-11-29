@@ -23,6 +23,7 @@ const okPen = (p) => !!p && num(p.crash) && num(p.sq) &&
   (p.tip === undefined || p.tip === 1 || p.tip === 2) &&
   (p.loose === undefined || !!p.loose && num(p.loose.x) && num(p.loose.y) && num(p.loose.a)) &&
   (p.inspected === undefined || typeof p.inspected === 'boolean') &&
+  (p.playerTouched === undefined || typeof p.playerTouched === 'boolean') &&
   (p.oilDropped === undefined || Number.isInteger(p.oilDropped) && p.oilDropped >= 0 && p.oilDropped <= 50) &&
   (p.oilFraction === undefined || num(p.oilFraction) && p.oilFraction >= 0 && p.oilFraction < 1);
 const OLD_BOT_FIELDS = ['activity', 'scared', 'curiosity', 'observing', 'lastView', 'yieldFor', 'yieldPath'];

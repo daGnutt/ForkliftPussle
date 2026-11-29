@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { newGame, update, addTruck, zoneDone, zoneWonky, flaggedStacks, flagSymbol, endPhotos, score } from '../js/game.js';
+import { newGame, update, addTruck, forkUp, forkDown, zoneDone, zoneWonky, flaggedStacks, flagSymbol, endPhotos, score } from '../js/game.js';
 import { issues } from '../js/photo.js';
 import { buildGrid, plan, blockedAhead, routeDistance, routeDistances, moveBot, pushOut, watchStuck, STUCK_SECS } from '../js/bot/nav.js';
 import { BOT_R, CLEAN_SECS, truckGap, botDrawPos, TURN_RATE, stepBot, stepInspector, stepConeBot, stepFixBot, coneTargets, areaComplete, areaMarkKey, stackSig, stepConeCollisions, stepTapeBot, stepTapeCollisions, tapeCorners, trailingTape, stepSeq, startSpawn } from '../js/bot.js';
 import { serializeGame, deserializeGame } from '../js/savestate.js';
 import { BOX_HALF_X, halfY, zoneExt, rectPoly } from '../js/geom.js';
-import { run, NONE, flatWorld } from './common.js';
+import { run, NONE, flatWorld, driveUntil } from './common.js';
 import { floorDecals } from '../js/decals.js';
 import { FLEE_TURN_RATE, makeHatch, rectDist, truckCircles } from '../js/bot/common.js';
 import { clearConeSpot, conePlacement, coneDoorsOpen } from '../js/bot/conebot.js';
@@ -1366,9 +1366,93 @@ for (const interruption of ['moved', 'flee']) {
   g.stacks.push(stack(right));
   stepConeBot(g, 0.05, [left, right]);
   assert.ok(!g.cones.some((c) => c.goalId.startsWith('stack:6.6,5,0:')), 'a newly filled point waits for its own inspection');
-  for (let i = 0; i < 120 * 90 && !g.cones.some((c) => c.goalId.startsWith('stack:6.6,5,0:')); i++) update(g, NONE, 1 / 120);
+  for (let i = 0; i < 120 * 90 && !g.inspector.seen.includes('6.6,5,0'); i++) update(g, NONE, 1 / 120);
   assert.ok(g.inspector.seen.includes('6.6,5,0'));
-  assert.ok(g.cones.some((c) => c.goalId.startsWith('stack:6.6,5,0:')), 'the second stack is marked after its own inspection');
+  assert.ok(!g.cones.some((c) => c.goalId.startsWith('stack:6.6,5,0:')), 'a complete area gets no new stack cones');
+  assert.ok(g.cones.length >= 2, 'existing cones remain until the area is taped');
+}
+
+// Completed areas retain existing undisturbed cones until taping is complete.
+{
+  const g = newGame(1, 0), b = g.coneBot;
+  flatWorld(g);
+  const area = { color: 0, x: 4, y: 4, w: 4, h: 2 };
+  const left = { x: 5, y: 5, color: 0, count: 1 }, right = { x: 7, y: 5, color: 0, count: 1 };
+  g.areas = [area]; g.zones = [left, right];
+  g.stacks = [left, right].map((z) => ({ x: z.x, y: z.y, layers: [0], rots: [0], pen: [{}] }));
+  g.oil = []; g.tapes = []; g.bot = null; g.tapeBot = null;
+  g.inspector = { seen: ['5,5,0', '7,5,0'] };
+  Object.assign(g.fl, { x: 1, y: 1, speed: 0 });
+  Object.assign(b, { x: 3, y: 3, a: 0, show: 1, mode: 'out', path: [], repath: 0 });
+  const makeCone = (id, x, extra = {}) => ({ id, goalId: `old:${id}`, x, y: 4.2,
+    placedX: x, placedY: 4.2, tipped: false, squished: false, ...extra });
+  g.cones = [makeCone('keep', 4.3), makeCone('crushed', 5.3, { squished: true }),
+    makeCone('tipped', 6.3, { tipped: true }), makeCone('moved', 7.3, { placedX: 7 })];
+  const step = (done = [left, right]) => { g.clock += 0.05; stepConeBot(g, 0.05, done); };
+  for (let i = 0; i < 2400 && g.cones.length > 1; i++) step();
+  assert.deepEqual(g.cones.map((c) => c.id), ['keep'], 'damaged and moved cones are collected, but the intact cone waits');
+  for (let i = 0; i < 100; i++) step();
+  assert.deepEqual(g.cones.map((c) => c.id), ['keep'], 'a completed area gets no replacement cones before tape');
+  g.tapes = [{ key: areaMarkKey(area), ...area, broken: true }];
+  for (let i = 0; i < 100; i++) step();
+  assert.equal(g.cones.length, 1, 'partial tape does not release the cone');
+  g.tapes[0].broken = false;
+  for (let i = 0; i < 2400 && g.cones.length; i++) step();
+  assert.equal(g.cones.length, 0, 'completed tape releases the old cone for collection');
+  g.tapes = [];
+  for (let i = 0; i < 2400 && !g.cones.length; i++) step([left]);
+  assert.ok(g.cones.some((c) => c.goalId.startsWith('stack:5,5,0:')), 'an incomplete area permits stack cones again');
+}
+
+// Cone collection follows the tape bot's actual installation progress.
+{
+  const g = newGame(1, 0), area = { color: 0, x: 4, y: 4, w: 4, h: 4 };
+  flatWorld(g);
+  g.areas = [area];
+  const stackAt = fillTapeAreas(g, [area]), z = g.zones[0];
+  g.oil = []; g.cones = [{ id: 'handoff', goalId: 'old:0', x: 4.5, y: 4.5, placedX: 4.5, placedY: 4.5 }];
+  g.tapes = []; g.bot = null;
+  scanTapeZone(g, z, stackAt(z));
+  Object.assign(g.fl, { x: 1, y: 1, speed: 0 });
+  Object.assign(g.coneBot, { x: 3, y: 3, show: 1, mode: 'out', path: [], repath: 0 });
+  Object.assign(g.tapeBot, { x: 9, y: 9, show: 1, mode: 'out', path: [], repath: 0 });
+  for (let i = 0; i < 6000 && !g.tapes.some((t) => !t.broken); i++) {
+    g.clock += 0.05;
+    stepConeBot(g, 0.05, [z], stackAt);
+    stepTapeBot(g, 0.05, [z], stackAt, () => false);
+    assert.ok(g.cones.some((c) => c.id === 'handoff'), 'the cone remains while tape is incomplete');
+  }
+  assert.ok(g.tapes.some((t) => !t.broken), 'the tape bot completes the outline');
+  for (let i = 0; i < 2400 && g.cones.length; i++) {
+    g.clock += 0.05;
+    stepConeBot(g, 0.05, [z], stackAt);
+    stepTapeBot(g, 0.05, [z], stackAt, () => false);
+  }
+  assert.equal(g.cones.length, 0, 'the cone bot collects the cone after installation');
+}
+
+// An area completing during a cone spawn or retrieval cancels the pending commit.
+{
+  const g = newGame(1, 0), b = g.coneBot;
+  flatWorld(g);
+  const area = { color: 0, x: 4, y: 4, w: 2, h: 2 };
+  const z = { x: 5, y: 5, color: 0, count: 1 };
+  g.areas = [area]; g.zones = [z]; g.stacks = []; g.oil = []; g.tapes = [];
+  g.bot = null; g.inspector = null; g.tapeBot = null;
+  Object.assign(g.fl, { x: 1, y: 1, speed: 0 });
+  Object.assign(b, { x: 4.2, y: 4.2, a: 0, show: 1, mode: 'out', state: 'working', path: [], repath: 0 });
+  startSpawn(b, { commit: 'cone', size: 0.26, at: b,
+    data: { id: 'pending', goalId: 'old:0', target: { x: 4.2, y: 4.2 } } });
+  b.seq.phase = 'free'; b.seq.t = 0;
+  stepConeBot(g, 0.05, [z]);
+  assert.ok(!g.cones.some((c) => c.id === 'pending'), 'a pending spawn is cancelled');
+
+  const cone = { id: 'pending-pickup', goalId: 'old:1', x: 4.2, y: 4.2, placedX: 4.2, placedY: 4.2 };
+  g.cones = [cone];
+  b.seq = { kind: 'despawn', phase: 'reverse', commit: 'cone', at: { x: cone.x, y: cone.y },
+    data: { id: cone.id }, speed: 2, stuck: 0 };
+  stepConeBot(g, 0.05, [z]);
+  assert.ok(g.cones.includes(cone), 'a pending pickup is cancelled');
 }
 
 // Area tape requires all points, square placement, and no repairable damage; permanent barrel damage is allowed.
@@ -1530,7 +1614,7 @@ for (const corner of [false, true]) {
   }
 }
 
-// A parked forklift blocks placement even when the target's surrounding floor is reachable.
+// A parked forklift delays placement until it moves away.
 {
   const g = newGame(1, 0);
   flatWorld(g); g.stacks = []; g.zones = []; g.areas = [];
@@ -1542,11 +1626,32 @@ for (const corner of [false, true]) {
   g.cones = others.map((t) => ({ id: t.id, goalId: t.id, x: t.x, y: t.y, a: 0, tipped: false, squished: false }));
   const step = () => { g.clock += 0.05; stepConeBot(g, 0.05, []); };
   for (let i = 0; i < 1200 && !g.cones.some((c) => c.goalId === target.id); i++) step();
-  const fallback = g.cones.find((c) => c.goalId === target.id);
-  assert.ok(fallback?.misplaced, 'the bot does not place the cone underneath the parked forklift');
+  assert.ok(!g.cones.some((c) => c.goalId === target.id), 'the bot does not start a job near the parked forklift');
   Object.assign(g.fl, { x: 1, y: 1 });
   for (let i = 0; i < 1200 && !g.cones.some((c) => c.goalId === target.id && !c.misplaced && !c.retire); i++) step();
   assert.ok(g.cones.some((c) => c.goalId === target.id && !c.misplaced && !c.retire), 'the target is used after the forklift moves');
+}
+
+// Both parked and remote forklifts defer nearby pickups without starving other jobs.
+{
+  const g = newGame(1, 0), b = g.coneBot;
+  flatWorld(g); g.stacks = []; g.zones = []; g.areas = []; g.oil = [];
+  g.bot = null; g.inspector = null; g.tapeBot = null;
+  Object.assign(g.fl, { x: 1, y: 1, a: 0, speed: 0 });
+  const other = g.trucks[addTruck(g, 'remote')];
+  Object.assign(other.fl, { x: 10, y: 10, a: 0, speed: 0 });
+  Object.assign(b, { x: 16, y: 10, a: 0, mode: 'out', show: 1, path: [], repath: 0 });
+  const cone = (id, x) => ({ id, goalId: `old:${id}`, x, y: 10, a: 0, tipped: false, squished: false });
+  const near = cone('near', 13.74), far = cone('far', 16);
+  g.cones = [near, far];
+  stepConeBot(g, 0.05, []);
+  assert.equal(b.task?.id, 'far', 'a safe job proceeds while another is too close to a remote forklift');
+  g.cones = [near]; b.task = null; b.seq = null; b.path = []; b.workKey = null;
+  stepConeBot(g, 0.05, []);
+  assert.equal(b.task, null, 'a cone just inside the two-tile clearance is deferred');
+  near.x = 13.76;
+  stepConeBot(g, 0.05, []);
+  assert.equal(b.task?.id, 'near', 'a cone just outside the two-tile clearance can be collected');
 }
 
 // An unreachable obsolete cone does not prevent new warnings from being delivered.
@@ -2326,6 +2431,71 @@ for (const { start, target, offset } of [
   assert.equal(ids.filter((id) => id.startsWith('pallet:')).length, 4, 'four cones around the loose pallet');
   delete g.stacks[0].pen[0].tip; delete g.stacks[0].pen[0].loose;
   assert.equal(coneTargets(g, []).length, 0, 'none once it is righted');
+}
+
+// A floor-level barrel gets cones only after player contact, and its markers follow it.
+{
+  for (const hard of [false, true]) {
+    const g = newGame(1, 0, hard);
+    flatWorld(g); g.areas = []; g.oil = []; g.bot = null; g.inspector = null; g.tapeBot = null; g.fixBot = null;
+    const base = { crash: 0, sq: 0, barrelPart: 'base', barrelId: 'contact-test' };
+    const barrel = { x: 10, y: 5, layers: [6, 6], rots: [0, 0], a: 0,
+      pen: [base, { crash: 0, sq: 0, barrelPart: 'top', barrelId: 'contact-test' }] };
+    g.stacks = [barrel];
+    Object.assign(g.fl, { x: 6, y: 5, a: 0, speed: 0 });
+    run(g, NONE, 0.1);
+    assert.equal(coneTargets(g, []).length, 0, 'an untouched barrel has no targets');
+    driveUntil(g, 10.8, 8.5);
+    g.oil = [];
+    assert.equal(base.playerTouched, true, 'driving into the barrel records player contact');
+    assert.equal(coneTargets(g, []).filter((t) => t.id.startsWith('barrel:')).length, 4);
+    barrel.touched = false;
+    assert.equal(coneTargets(g, []).length, 4, 'inspection state does not erase the contact');
+    const higher = { ...barrel, layers: [0, ...barrel.layers], pen: [{ crash: 0, sq: 0 }, ...barrel.pen], rots: [0, ...barrel.rots] };
+    g.stacks = [higher];
+    assert.equal(coneTargets(g, []).length, 0, 'a barrel on top of another box is not a floor-level job');
+    g.stacks = [barrel];
+    const before = coneTargets(g, []).map((t) => t.id);
+    barrel.x += 1;
+    assert.ok(coneTargets(g, []).every((t) => !before.includes(t.id)), 'moving the barrel retires its old markers');
+    const z = { x: barrel.x, y: barrel.y, color: 6, count: 1 };
+    g.zones = [z];
+    assert.equal(coneTargets(g, [z], undefined, []).length, 0, 'completed drop points still wait for their inspection');
+    g.zones = [];
+    base.tip = 1;
+    assert.ok(coneTargets(g, []).every((t) => t.id.startsWith('tip:')), 'the existing toppled job takes over');
+    delete base.tip;
+    g.stacks = [];
+    assert.equal(coneTargets(g, []).length, 0, 'no targets remain while the barrel is lifted');
+  }
+}
+
+// Lifting and lowering a barrel records contact even without a collision.
+{
+  const g = newGame(1, 0);
+  flatWorld(g); g.areas = []; g.oil = [];
+  const base = { crash: 0, sq: 0, barrelPart: 'base', barrelId: 'lift-test' };
+  g.stacks = [{ x: 10, y: 5, layers: [6, 6], rots: [0, 0], a: 0,
+    pen: [base, { crash: 0, sq: 0, barrelPart: 'top', barrelId: 'lift-test' }] }];
+  Object.assign(g.fl, { x: 6, y: 5, a: 0, speed: 0 });
+  driveUntil(g, 10, 8);
+  assert.equal(base.playerTouched, undefined, 'approaching without contact does not mark the barrel');
+  forkUp(g);
+  assert.equal(base.playerTouched, true, 'lifting marks the barrel itself');
+  assert.equal(coneTargets(g, []).length, 0, 'a carried barrel is not coned');
+  forkDown(g);
+  assert.equal(coneTargets(g, []).filter((t) => t.id.startsWith('barrel:')).length, 4, 'putting it on the floor creates targets');
+  Object.assign(g.fl, { x: 1, y: 1, speed: 0 });
+  Object.assign(g.coneBot, { x: 7, y: 8, a: 0, show: 1, mode: 'out', path: [], repath: 0 });
+  for (let i = 0; i < 2400 && !g.cones.some((c) => c.goalId.startsWith('barrel:')); i++) {
+    g.clock += 0.05; stepConeBot(g, 0.05, []);
+  }
+  assert.ok(g.cones.some((c) => c.goalId.startsWith('barrel:')), 'the bot physically places a barrel cone');
+  g.stacks = [];
+  for (let i = 0; i < 2400 && g.cones.length; i++) {
+    g.clock += 0.05; stepConeBot(g, 0.05, []);
+  }
+  assert.equal(g.cones.length, 0, 'the bot collects obsolete barrel cones');
 }
 
 // Spawning and despawning: the bot stops 0.25 s, the object appears under it and the bot drives on;

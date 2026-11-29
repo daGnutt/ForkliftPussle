@@ -350,6 +350,10 @@ function ensure(S) {
 
 const forgetInspection = (pens) => { for (const p of pens || []) delete p.inspected; };
 const touchStack = (s) => { s.touched = true; forgetInspection(s.pen); };
+const touchBarrel = (pens, index) => {
+  const i = pens?.[index]?.barrelPart === 'top' ? index - 1 : index;
+  if (pens?.[i]?.barrelPart === 'base') pens[i].playerTouched = true;
+};
 
 // World-frame offsets of the carried boxes relative to the fork carry point.
 export function carriedWorldOffs(g) {
@@ -870,6 +874,7 @@ function catchFallingBoxes(g, S, from) {
 }
 
 function liftBoxes(g, S, from) {
+  for (let i = from; i < S.pen.length; i++) touchBarrel(S.pen, i);
   g.carriedOffs = S.offs.splice(from).map((o) => {
     const l = toLocal(g.fl, S.x + o.x, S.y + o.y);
     return { x: l.x - FL.carryX, y: l.y };
@@ -1206,6 +1211,7 @@ function resolveHardTines(g, s, shapes, moveF, wf, motion, events, moving, unsta
   if (!contacts.length) return false;
   ensure(s);
   touchStack(s);
+  touchBarrel(s.pen, g.H);
   const from = g.H, ws = 1 / ((s.layers.length - from) * boxMass(s));
   for (const { m, point } of contacts) {
     const speed = closingSpeed(motion, point || g.fl, m);
@@ -1386,6 +1392,7 @@ function resolveHard(g, motion) {
       if (!m) return;
       const from = c.layer, ws = 1 / ((s.layers.length - from) * boxMass(s));
       touchStack(s);
+      touchBarrel(s.pen, from);
       if (sh.carried) forgetInspection(g.carriedPen);
       const p = boxPos(s, from), start = starts.get(s)?.[from] || p;
       const relative = { ...motion, x: motion.x - (p.x - start.x) * motion.invDt, y: motion.y - (p.y - start.y) * motion.invDt };
@@ -1536,6 +1543,7 @@ function resolve(g, motion) {
         if (!m) continue;
         ensure(s);
         touchStack(s);
+        touchBarrel(s.pen, from);
         if (sh.carried) forgetInspection(g.carriedPen);
         const ws = 1 / ((s.layers.length - from) * boxMass(s));
         if (!(f.speed > ALIGN_MIN_SPEED && f.speed < CRASH_MIN_SPEED && !sh.carried)) {
@@ -2122,7 +2130,9 @@ function toppleOffOneTine(g) {
     const inside = tinesInPallet(tines, box, palletRunners(g, s));
     if (inside.filter(Boolean).length !== 1) continue;
     const side = inside[0] ? -1 : 1, ux = -Math.sin(g.fl.a) * side, uy = Math.cos(g.fl.a) * side;
+    const pen = s.pen.slice(g.H);
     if (fallOff(g, s, g.H, ux, uy) === false) continue;
+    touchBarrel(pen, 0);
     return true;
   }
   return false;
@@ -2456,6 +2466,7 @@ function fluidDown(g, k, dt) {
     if (S) {
       if (!k.hit) {
         ensure(S);
+        touchBarrel(S.pen, g.H - 1);
         hurt(g, [S.pen[g.H - 1]], FORK_BLOCK_POINTS, S.x, S.y, g.H, S);
         addDent(S.pen[g.H - 1], 't');
       }
@@ -2491,6 +2502,7 @@ function forkDownStep(g) {
     const S = boxUnderForks(g);
     if (S) {
       ensure(S);
+      touchBarrel(S.pen, g.H - 1);
       hurt(g, [S.pen[g.H - 1]], FORK_BLOCK_POINTS, S.x, S.y, g.H, S);
       addDent(S.pen[g.H - 1], 't');
       return 'blocked';
