@@ -29,7 +29,7 @@ import { newGame, bindTrucks, update, addTruck, removeTruck, truckView, isGhost,
 import { capturePhotoScene } from '../js/photo-scene.js';
 import { addParticles, setParticlesEnabled, shouldSpawnSetdownDust } from '../js/gl/particles.js';
 import { Mesh, parseColor } from '../js/gl/mesh.js';
-import { areaMarkKey, BEACON_COLORS, BOT_KEYS, beaconState, cleanBotShape, inspectorBotShape, coneBotShape, tapeBotShape, fixBotShape, tapeCorners, makePhoto } from '../js/bot.js';
+import { areaMarkKey, BEACON_COLORS, BOT_KEYS, IDLE_SECS, beaconState, cleanBotShape, inspectorBotShape, coneBotShape, tapeBotShape, fixBotShape, tapeCorners, makePhoto } from '../js/bot.js';
 
 import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
 
@@ -816,13 +816,17 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   labels.length = 0;
   Object.assign(g.bot, { state: 'loiter' });
   Object.assign(g.inspector, { state: 'right-of-way' });
-  Object.assign(g.coneBot, { state: 'loiter', idle: 700 });
+  Object.assign(g.coneBot, { state: 'loiter', idle: IDLE_SECS - 0.01 });
   g.tapeBot.debugTask = 'removing tape from zone 2'; g.tapeBot.tapeJob = { phase: 'remove' };
   drawBotDebug(ctx, g, (x, y) => [x * 10, y * 10]);
   assert.ok(labels[0].text.includes('task: loitering'));
   assert.ok(labels[1].text.includes('task: right of way: going to work'));
-  assert.ok(labels[2].text.includes('task: returning to hatch'));
+  assert.ok(labels[2].text.includes('task: loitering'));
   assert.ok(labels[3].text.includes('task: removing tape from zone 2'));
+  labels.length = 0;
+  g.coneBot.idle = IDLE_SECS;
+  drawBotDebug(ctx, g, (x, y) => [x * 10, y * 10]);
+  assert.ok(labels[2].text.includes('task: returning to hatch'));
   labels.length = 0;
   g.coneBot.mode = 'hidden'; g.tapeBot = null;
   drawBotDebug(ctx, g, (x, y) => [x * 10, y * 10]);

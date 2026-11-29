@@ -863,17 +863,17 @@ for (const interruption of ['moved', 'flee']) {
   }
 }
 
-// After 600 seconds without a job a loitering bot returns to its hatch and hides; it emerges again when a job appears.
+// After 60 seconds without a job a loitering bot returns to its hatch and hides; it emerges again when a job appears.
 {
   for (const kind of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot']) {
     const g = solo(kind);
-    const b = out(g[kind], { x: 4, y: 6, state: 'loiter', idle: 599.9 });
+    const b = out(g[kind], { x: 4, y: 6, state: 'loiter', idle: 59.9 });
     Object.assign(g.fl, { x: 17, y: 12, a: 0, speed: 0 });
     loiterStep(g, kind, 0.05);
-    assert.equal(b.mode, 'out', `${kind} stays out before ten minutes`);
+    assert.equal(b.mode, 'out', `${kind} stays out before one minute`);
     loiterStep(g, kind, 0.1);
     for (let i = 0; i < 1600 && b.mode !== 'hidden'; i++) loiterStep(g, kind, 0.05);
-    assert.equal(b.mode, 'hidden', `${kind} returns into its hatch after ten minutes`);
+    assert.equal(b.mode, 'hidden', `${kind} returns into its hatch after one minute`);
     stepWorker(g, b, 0.05, true, { x: 10, y: 6 }, 'job');
     assert.equal(b.mode, 'out', `${kind} re-emerges for a new job`);
     for (let i = 0; i < 200 && b.show < 1; i++) stepWorker(g, b, 0.05, true, { x: 10, y: 6 }, 'job');
@@ -2262,7 +2262,7 @@ for (const corner of [false, true]) {
   }
   assert.equal(g.fixBot.fixLeave, null, 'the bot drives clear of the repaired box');
   for (let i = 0; i < 120 * 660 && g.fixBot.mode !== 'hidden'; i++) update(g, NONE, 1 / 120);
-  assert.equal(g.fixBot.mode, 'hidden', 'the bot goes home after 600 s without a job');
+  assert.equal(g.fixBot.mode, 'hidden', 'the bot goes home after the idle timeout');
 }
 {
   const g = newGame(1, 0);

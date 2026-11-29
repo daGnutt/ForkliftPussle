@@ -1,12 +1,12 @@
 import { zoneDone, score, maxScore, crashProbes, crashAlert, alertTriggers } from './game.js';
 import { unloadRate, interval, DOCKS } from './endless.js';
 
-import { truckCircles, BOT_R } from './bot.js';
+import { truckCircles, BOT_R, IDLE_SECS } from './bot.js';
 
 function botTask(b, name) {
   if (b.state === 'flee') return `fleeing (${b.fleeKind === 'truck' ? 'forklift' : 'bot'})`;
   if (b.state === 'right-of-way') return `right of way: ${b.debugTask || 'going to work'}`;
-  if (b.state === 'loiter') return (b.idle || 0) >= 600 ? 'returning to hatch' : 'loitering';
+  if (b.state === 'loiter') return (b.idle || 0) >= IDLE_SECS ? 'returning to hatch' : 'loitering';
   if (name === 'inspector') {
     return b.target ? `${b.shooting > 0 ? 'inspecting' : 'going to inspect'} drop point ${b.target}` : 'selecting drop point to inspect';
   }
