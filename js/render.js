@@ -662,8 +662,10 @@ export function draw(ctx, g, view) {
   const tiles = cabs.length ? cabTiles(width, height, cabs.length) : null;
   if (view.mode === 'cabin' && !view.shared) {
     drawPov3d(ctx, g, 0, 0, width, height, view.dpr, view.look, !view.gamepadCab && !view.touchManualCab);
-    if (view.touch && width > height) { // easter egg: the minimap stays tappable to swap back to the overview
-      const mm = miniSize(g, 120, 70), mx = (width - mm.w) / 2, my = height - 8 - mm.h;
+    if (view.touch) { // the minimap stays tappable to return to the previous overview mode
+      const portrait = height > width;
+      const mm = miniSize(g, portrait ? Math.min(220, width - 40) : 120, portrait ? 110 : 70);
+      const mx = portrait ? 13 : (width - mm.w) / 2, my = portrait ? 106 : height - 8 - mm.h;
       drawMiniMap(ctx, g, { x: 0, y: 0, w: g.w, h: g.h }, mx, my, mm.s);
       view.miniHit = { x: mx - 3, y: my - 3, w: mm.w + 6, h: mm.h + 6 };
     } else if (!view.touch) { // non-touch cab view: whole-map minimap bottom left, with the truck's heading
@@ -733,7 +735,10 @@ export function draw(ctx, g, view) {
         ctx.globalAlpha = 1;
       }
     }
-    if (!tiles && (strip || cam)) drawMiniMap(ctx, g, cam || { x: 0, y: 0, w: g.w, h: g.h }, mmX, mmY, mm.s);
+    if (!tiles && (strip || cam)) {
+      drawMiniMap(ctx, g, cam || { x: 0, y: 0, w: g.w, h: g.h }, mmX, mmY, mm.s);
+      if (view.touch && !view.fullMap) view.miniHit = { x: mmX - 3, y: mmY - 3, w: mm.w + 6, h: mm.h + 6 };
+    }
   }
   // screen-space HUD
   const done = g.zones.filter((z) => zoneDone(g, z)).length;

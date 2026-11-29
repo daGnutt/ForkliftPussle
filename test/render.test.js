@@ -618,11 +618,17 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   globalThis.OffscreenCanvas = class { getContext() { return ctx; } };
   try {
     const portrait = { width: 390, height: 844, touch: true };
-    assert.equal(overviewTop({ ...portrait, tutorialBottom: 270 }), 282);
+    assert.equal(overviewTop({ ...portrait, mode: 'overview', tutorialBottom: 270 }), 282);
     assert.ok(overviewTop(portrait) < 282, 'the field returns when the banner hides');
     assert.equal(overviewTop({ ...portrait, touch: false, tutorialBottom: 270 }), overviewTop({ ...portrait, touch: false }));
     const landscape = { width: 844, height: 390, touch: true };
     assert.equal(overviewTop({ ...landscape, tutorialBottom: 270 }), overviewTop(landscape));
+    const portraitView = { dpr: 1, ...portrait, mode: 'overview', zoom: 0.5 };
+    draw(ctx, g, portraitView);
+    assert.ok(portraitView.miniHit, 'the portrait overview minimap has a touch hit target');
+    const portraitCabinView = { dpr: 1, ...portrait, mode: 'cabin' };
+    draw(ctx, g, portraitCabinView);
+    assert.ok(portraitCabinView.miniHit, 'the portrait cabin minimap stays tappable to return');
   } finally {
     if (previous === undefined) delete globalThis.OffscreenCanvas;
     else globalThis.OffscreenCanvas = previous;

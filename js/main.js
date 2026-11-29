@@ -60,10 +60,6 @@ const view = { width: 0, height: 0, dpr: 1, mode: savedCabin ? 'cabin' : savedCh
 function resize() {
   view.width = canvas.clientWidth;
   view.height = canvas.clientHeight;
-  if (isTouch && view.height > view.width && view.mode === 'cabin') {
-    view.mode = view.cabReturnMode || 'overview'; // portrait has no cab view
-    view.cabReturnMode = null;
-  }
   view.dpr = canvasDpr(window.devicePixelRatio, view.width, view.height, lowerResolutionOn);
   canvas.width = Math.round(view.width * view.dpr);
   canvas.height = Math.round(view.height * view.dpr);
