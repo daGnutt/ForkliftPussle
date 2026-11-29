@@ -22,6 +22,20 @@ export function lookYawDelta(delta, cabinView) {
   return cabinView ? delta : -delta;
 }
 
+export function toggleCabinView(view) {
+  if (view.mode === 'cabin') {
+    view.mode = view.cabReturnMode || 'overview';
+    view.cabReturnMode = null;
+  } else {
+    view.cabReturnMode = view.mode;
+    view.mode = 'cabin';
+  }
+  view.look = null;
+  view.manualCab = false;
+  view.touchManualCab = false;
+  return view.mode;
+}
+
 // Cabin view (always looks forward, also in reverse): eye fixed at seat height (no up/down translation); the camera
 // only pitches to look at the fork tips (smoothed level g.ef), so the view tilts up and down as the forks rise and fall. `look` ({ yaw, pitch } radians) turns the head.
 export function povCamera(g, w, h, look = null, autoHead = true) {

@@ -4,7 +4,7 @@ import { pointRectDist, FORK_CLEARANCE, LEVEL_H, TINE_H, PALLET_DECK_H } from '.
 import { FL, toLocal, toWorld, maxSteerFor } from '../js/forklift.js';
 import { reverseLight, REV_RADIUS } from '../js/revlight.js';
 import { serializeGame, deserializeGame, encodeState, decodeState, serializeEndless, deserializeEndless } from '../js/savestate.js';
-import { chaseOrbit, lookYawDelta } from '../js/gl/camera.js';
+import { chaseOrbit, lookYawDelta, toggleCabinView } from '../js/gl/camera.js';
 import { chaseDrift, povCamera, overviewCamera, chaseCamera, chaseRig, chaseTiles, chaseZoom, clearChaseTilt, groundFootprint, blendCameras, CHASE_TILT } from '../js/gl/camera.js';
 import { staticMeshes, dynamicMeshes, ceilingClip, renderMode, CEILING_HIDE_Z } from '../js/gl/scene.js';
 import { addStack as addGLStack, addForks as addGLForks, addForklift as addGLForklift, PAL, PALLET_COLOR } from '../js/gl/models.js';
@@ -647,7 +647,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   const drawAt = (clock) => {
     g.clock = clock;
     fills.length = 0;
-    draw(ctx, g, { width: 1200, height: 800, dpr: 1, povBig: true });
+    draw(ctx, g, { width: 1200, height: 800, dpr: 1, mode: 'cabin' });
     const fill = fills.find((f) => f.args.length === 4 && f.args.every((v, i) => Math.abs(v - rect[i]) < 0.001));
     assert.ok(fill, 'minimap contains the barrel drop point');
     return fill;
@@ -917,6 +917,18 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
 {
   const g = newGame(3);
   g.fl.x = 6; g.fl.y = 5; g.fl.a = 0;
+  const view = { mode: 'chase', cabReturnMode: null, look: { yaw: 1 }, orbit: { yaw: 1 }, manualCab: true, touchManualCab: true };
+  assert.equal(toggleCabinView(view), 'cabin', 'the touch cabin toggle enters cabin view');
+  assert.equal(view.cabReturnMode, 'chase', 'cabin view remembers that it replaced chase mode');
+  assert.equal(view.orbit.yaw, 1, 'cabin view keeps the previous chase orbit');
+  assert.equal(view.look, null, 'entering cabin view clears stale head look');
+  assert.equal(view.manualCab, false, 'entering cabin view resets manual keyboard look');
+  assert.equal(view.touchManualCab, false, 'entering cabin view resets manual touch look');
+  assert.equal(toggleCabinView(view), 'chase', 'leaving cabin restores chase mode');
+  assert.equal(view.cabReturnMode, null, 'leaving cabin clears the remembered mode');
+  view.mode = 'overview';
+  assert.equal(toggleCabinView(view), 'cabin', 'the touch cabin toggle enters cabin view from overview');
+  assert.equal(toggleCabinView(view), 'overview', 'leaving cabin restores overview mode');
   assert.ok(lookYawDelta(1, true) > 0 && lookYawDelta(-1, true) < 0, 'cabin right/left inputs turn the view in the matching direction');
   assert.equal(lookYawDelta(1, false), -1, 'overview drag direction is unchanged');
   const cam = povCamera(g, 800, 500);

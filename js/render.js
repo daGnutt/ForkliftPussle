@@ -22,7 +22,7 @@ const GAUGE_W = 90;
 const PAD_H = 144; // landscape touch pad height incl. margin
 // Size of the screen-aligned box around the map once the flat overview is rotated by the user's orbit yaw (the chase camera orbits the truck instead).
 function rotatedExtent(g, view) {
-  const yaw = view.orbit && !view.chase ? view.orbit.yaw : 0, co = Math.abs(Math.cos(yaw)), si = Math.abs(Math.sin(yaw));
+  const yaw = view.orbit && view.mode !== 'chase' ? view.orbit.yaw : 0, co = Math.abs(Math.cos(yaw)), si = Math.abs(Math.sin(yaw));
   return { w: co * g.w + si * g.h, h: si * g.w + co * g.h, co, si };
 }
 
@@ -45,9 +45,9 @@ function groupFrame(g, rw, rh, yaw = 0) {
 function drawOverview(ctx, g, view, rx, ry, rw, rh, maxScale, follow = false, panRight = 0, panBottom = 0) {
   const ext = rotatedExtent(g, view);
   const fit = Math.min(maxScale, rw / ext.w, rh / ext.h);
-  const shared = follow && view.shared ? groupFrame(g, rw, rh, view.orbit && !view.chase ? view.orbit.yaw : 0) : null;
+  const shared = follow && view.shared ? groupFrame(g, rw, rh, view.orbit && view.mode !== 'chase' ? view.orbit.yaw : 0) : null;
   const sharedS = shared ? Math.min(maxScale, Math.max(fit, Math.min(shared.s, MIN_FOLLOW_SCALE * 1.6))) : 0;
-  const userS = !shared && follow && !view.chase && view.zoom != null ? rh / chaseTilesFor(view.zoom) : 0; // slider zoom (software view)
+  const userS = !shared && follow && view.mode !== 'chase' && view.zoom != null ? rh / chaseTilesFor(view.zoom) : 0; // slider zoom (software view)
   const zoomed = follow && (shared ? sharedS > fit * 1.001 : userS > 0 || fit < MIN_FOLLOW_SCALE);
   const s = shared ? sharedS : userS || (zoomed ? MIN_FOLLOW_SCALE : fit);
   let ox = rx + (rw - g.w * s) / 2, oy = ry + (rh - g.h * s) / 2;
@@ -74,7 +74,7 @@ function drawOverview(ctx, g, view, rx, ry, rw, rh, maxScale, follow = false, pa
   }
   view.ovTiles = rh / (zoomed && !userS ? MIN_FOLLOW_SCALE : fit);
   const chaseTiles = view.chaseZoom == null ? Math.max(CHASE_TILES, view.ovTiles * CHASE_DEFAULT) : chaseTilesFor(view.chaseZoom);
-  if (follow && view.chase && !shared) {
+  if (follow && view.mode === 'chase' && !shared) {
     // the camera only slides when the truck gets further than its maximum distance (the rig clamps view.camP) and then looks at the truck
     const yaw = view.orbit ? view.orbit.yaw : 0, base = view.orbit ? view.orbit.tilt : CHASE_TILT;
     const rig = chaseRig(g, chaseTiles, base, view.camG === g ? view.camP : null, 0, g.fl.a);
@@ -85,8 +85,8 @@ function drawOverview(ctx, g, view, rx, ry, rw, rh, maxScale, follow = false, pa
     // wall in the way: orbit upwards (smaller tilt) until half the forklift is visible; main.js eases view.chaseLift toward the target
     view.chaseLiftTarget = base - clearChaseTilt(g, chaseTiles, rig.heading, yaw, base, rig.pos);
   }
-  const lifted = view.chase && view.chaseLift > 0.001 ? { yaw: view.orbit ? view.orbit.yaw : 0, tilt: Math.max(0.05, (view.orbit ? view.orbit.tilt : CHASE_TILT) - view.chaseLift) } : view.orbit;
-  const foot = follow && view.chase && !shared && drawOverview3d(ctx, g, rx, ry, rw, rh, 0, 0, 0, view.dpr, lifted, chaseTiles, view.camA ?? g.fl.a, view.camP);
+  const lifted = view.mode === 'chase' && view.chaseLift > 0.001 ? { yaw: view.orbit ? view.orbit.yaw : 0, tilt: Math.max(0.05, (view.orbit ? view.orbit.tilt : CHASE_TILT) - view.chaseLift) } : view.orbit;
+  const foot = follow && view.mode === 'chase' && !shared && drawOverview3d(ctx, g, rx, ry, rw, rh, 0, 0, 0, view.dpr, lifted, chaseTiles, view.camA ?? g.fl.a, view.camP);
   if (foot) {
     if (zoomed) ctx.restore();
     return { x: 0, y: 0, w: g.w, h: g.h, poly: foot }; // chase: the minimap outlines the tilted floor footprint
@@ -603,11 +603,11 @@ export function drawForkGauge(ctx, g, gx, gy) {
 
 function drawCompass(ctx, g, view, width) {
   let a; // world heading of the screen's "up"
-  if (view.povBig) a = g.fl.a + (view.look ? view.look.yaw : 0) + (view.gamepadCab || view.touchManualCab ? 0 : headTurn(g.fl));
-  else if (view.chase) a = (view.camA ?? g.fl.a) + (view.orbit ? view.orbit.yaw : 0);
+  if (view.mode === 'cabin') a = g.fl.a + (view.look ? view.look.yaw : 0) + (view.gamepadCab || view.touchManualCab ? 0 : headTurn(g.fl));
+  else if (view.mode === 'chase') a = (view.camA ?? g.fl.a) + (view.orbit ? view.orbit.yaw : 0);
   else a = view.orbit ? view.orbit.yaw - Math.PI / 2 : -Math.PI / 2;
   const theta = Math.atan2(-Math.cos(a), -Math.sin(a)), cx = width - 29, cy = 262, r = 18;
-  if (!(view.chase && !view.povBig) && Math.abs(wrapAngle(theta)) < 0.02) return; // north is straight up: no need for a compass (the chase camera always shows it)
+  if (view.mode !== 'chase' && Math.abs(wrapAngle(theta)) < 0.02) return; // north is straight up: no need for a compass (the chase camera always shows it)
   addHudRect(cx - r - 4, cy - r - 4, cx + r + 4, cy + r + 4);
   ctx.save();
   ctx.translate(cx, cy);
@@ -653,14 +653,14 @@ export function draw(ctx, g, view) {
   clearTruckSpot();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   beginGlFrame(ctx, theme().bg);
-  const strip = view.touch && !view.fullMap && !view.povBig && width > height;
+  const strip = view.touch && !view.fullMap && view.mode !== 'cabin' && width > height;
   let mmBox = null;
   view.miniHit = null;
   const hx0 = 20;
   ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
   const cabs = view.shared && view.cabs ? [...view.cabs].filter((i) => g.trucks[i] && !g.trucks[i].gone).sort((a, b) => a - b) : [];
   const tiles = cabs.length ? cabTiles(width, height, cabs.length) : null;
-  if (view.povBig && !view.shared) {
+  if (view.mode === 'cabin' && !view.shared) {
     drawPov3d(ctx, g, 0, 0, width, height, view.dpr, view.look, !view.gamepadCab && !view.touchManualCab);
     if (view.touch && width > height) { // easter egg: the minimap stays tappable to swap back to the overview
       const mm = miniSize(g, 120, 70), mx = (width - mm.w) / 2, my = height - 8 - mm.h;
@@ -790,7 +790,7 @@ export function draw(ctx, g, view) {
     ctx.font = 'bold 15px sans-serif';
     ctx.fillText(title, 14, 23, Math.max(1, width - 112));
   }
-  else if (view.povBig && view.touch && width > height) { /* cab view on touch landscape: no scoring HUD */ }
+  else if (view.mode === 'cabin' && view.touch && width > height) { /* cab view on touch landscape: no scoring HUD */ }
   else if (mmBox) drawStatusStrip(ctx, g, mmBox, scoreLine, lostNow, bestText, globalText, hint, width, height);
   else {
     ctx.textAlign = 'left';
