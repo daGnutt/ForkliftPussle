@@ -1793,7 +1793,7 @@ function updateStep(g, input, dt) {
   if (root.status === 'play' && !root.endless && isFinished(root)) root.status = 'won';
 }
 
-function stepSkidMarks(g) {
+export function stepSkidMarks(g) {
   for (const t of g.trucks) {
     if (t.gone || t.liftedBy >= 0 || t.perchZ > 0 || t.slip <= 0.05) continue;
     if (g.clock - (t.skidAt ?? -Infinity) < 0.12) continue;
@@ -1887,7 +1887,8 @@ function oilDrift(f, rear, dt) {
   f.sy = clamp((f.sy || 0) + Math.cos(f.a) * side, -MAX_SKID, MAX_SKID);
 }
 
-const OIL_DROPS = 50, OIL_FULL_R = 1.15, OIL_DROP_AREA = OIL_FULL_R ** 2 / OIL_DROPS;
+const OIL_DROPS = 50, OIL_FULL_R = 1.15;
+export const OIL_DROP_AREA = OIL_FULL_R ** 2 / OIL_DROPS;
 
 function oilTouchesDrain(root, oil) {
   const half = OIL_DRAIN_SIZE / 2;

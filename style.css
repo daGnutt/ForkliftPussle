@@ -15,15 +15,18 @@ html:fullscreen footer { display: none; }
 html:fullscreen canvas.idle { cursor: none; }
 footer b { color: var(--accent); }
 
-#splash { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
-  background: radial-gradient(circle at 50% 40%, var(--splash1), var(--splash2) 75%); color: var(--fg); z-index: 10; transition: opacity .4s; text-align: center; }
+#splash { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 12px;
+  overflow-y: auto; padding: 20px 0; box-sizing: border-box; background: #171b1e; color: #fff; z-index: 10; transition: opacity .4s; text-align: center; }
+#splash::before { content: ''; position: fixed; inset: 0; background: rgba(0,0,0,.25); pointer-events: none; }
+#splash .splash-panel { position: relative; flex: none; display: flex; flex-direction: column; align-items: center; gap: 12px;
+  width: min(680px, calc(100% - 24px)); padding: 20px; box-sizing: border-box; border-radius: 12px; background: rgba(0,0,0,.5); }
 #splash.hide { opacity: 0; pointer-events: none; visibility: hidden; transition: opacity .4s, visibility 0s .4s; }
 #splash.hide * { animation: none; }
-html.autostart #splash > :is(form, .opt, #party, .press) { display: none; }
-#splash h1 { margin: 0; font-size: clamp(40px, 9vw, 96px); font-style: italic; letter-spacing: 2px; text-transform: uppercase; color: var(--title); text-shadow: 0 4px 0 var(--shadow); }
+html.autostart #splash .splash-panel > :is(form, .opt, #party, .press) { display: none; }
+#splash h1 { margin: 0; font-size: clamp(40px, 9vw, 96px); font-style: italic; letter-spacing: 2px; text-transform: uppercase; color: #fff; text-shadow: 0 4px 0 #000; }
 #splash h1 span { color: #f9a825; }
 #splash p { margin: 0; font-size: 18px; }
-#splash .credits { font-size: 14px; opacity: .7; max-width: 640px; } #splash .credits a { color: inherit; }
+#splash .credits { font-size: 14px; opacity: .7; max-width: min(640px, calc(100% - 24px)); } #splash .credits a { color: inherit; }
 #splash .press { color: #f9a825; font-weight: bold; animation: blink 1.2s infinite; }
 #splash .opt { font-size: 16px; cursor: pointer; } #splash .opt input { width: auto; vertical-align: middle; }
 #party { display: flex; flex-direction: column; align-items: center; gap: 6px; }
@@ -42,14 +45,14 @@ html.autostart #splash > :is(form, .opt, #party, .press) { display: none; }
 #mpList .nm { flex: 1; } #mpList .ping { opacity: .7; font-size: 12px; min-width: 52px; text-align: right; }
 #mpList button { padding: 2px 8px; font-size: 12px; }
 #mpErr, #partyErr { color: #ff8a80; min-height: 1em; }
-#splash .tip { max-width: 520px; font-size: 15px; } #splash .tip b { color: var(--accent); }
+#splash .tip { max-width: min(520px, calc(100% - 24px)); font-size: 15px; } #splash .tip b { color: #f9a825; }
 #splash form { display: flex; gap: 8px; align-items: center; font-size: 16px; }
 #splash input { width: 160px; padding: 6px 8px; font: inherit; color: var(--title); background: var(--input); border: 1px solid var(--border); border-radius: 4px; }
 #splash input:focus { outline: 2px solid #f9a825; }
 #splash button { padding: 6px 14px; font: inherit; font-weight: bold; color: #111; background: #f9a825; border: 0; border-radius: 4px; cursor: pointer; }
 #splash button svg { display: block; }
 @keyframes blink { 50% { opacity: .25; } }
-#splashGl { width: min(640px, 94vw); aspect-ratio: 640 / 260; flex: none; border-radius: 10px; box-shadow: 0 6px 20px var(--shadow); }
+#splashGl { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 
 #record { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.6); color: var(--fg); z-index: 20; }
 #record.hide { display: none; }
@@ -201,8 +204,8 @@ body.observer-party #mpLeave { display: none; }
 }
 @media (orientation: landscape) and (max-height: 600px) {
   #splash { justify-content: safe center; overflow-y: auto; gap: 8px; padding: 8px 0; box-sizing: border-box; }
+  #splash .splash-panel { gap: 8px; padding: 12px 20px; }
   #splash h1 { font-size: 36px; }
-  #splashGl { width: 300px; }
   #menu { align-items: safe center; overflow-y: auto; }
   #menu .panel { margin: 8px; padding: 10px 16px; width: min(560px, calc(100vw - 16px)); }
   #menu h2 { display: none; }
