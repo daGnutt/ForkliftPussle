@@ -43,6 +43,7 @@ index.html
 - `savestate.js` serializes and validates versioned save/import data.
 - `endless.js` is a mode layered on the same game state.
 - `bot.js` is the public bot barrel; concrete behavior lives under `js/bot/`.
+- `demo.js` controls the splash forklift's random roaming and pallet jobs through the normal fixed-step hard-mode simulation and supplies its dedicated warehouse layout.
 - `render.js` owns HUD, result, overlay, minimap, and 2D photo drawing.
 - `js/gl/` owns the gameplay world renderer, cameras, meshes, models, overlays, and photo rendering.
 - `net/` owns relay, signaling, host/guest simulation, snapshots, prediction, voting, and round transitions.

@@ -3,11 +3,10 @@ import { overviewCamera, chaseCamera, chaseDrift, chaseRig, clearChaseTilt, CHAS
 import { drawGl, glAvailable } from './gl/renderer.js';
 import { startVisibleLoop } from './visible-loop.js';
 
-// Full-screen WebGL splash: the scripted warehouse is shown from orbit, chase and swinging chase cameras.
+// Full-screen WebGL splash: the warehouse is shown from orbit, chase and swinging chase cameras.
 // Returns false without starting the loop when WebGL is unavailable.
 const SHOTS = [{ kind: 'orbit', secs: 10 }, { kind: 'chase', secs: 7 }, { kind: 'orbit', secs: 8 }, { kind: 'swing', secs: 7 }];
 const FADE = 0.35; // seconds of fade to black at each cut
-const ROOM_MID = { x: 9, y: 7 };
 
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const CHASE_TILES = 8;
@@ -39,7 +38,8 @@ export function startSplash3d(canvas, isActive, isLowResolution = () => false, i
       return { cam: chaseCamera(g, w, h, CHASE_TILES, chase.heading, { yaw, tilt: chase.tilt }, chase.eye2), mode: 'ov' };
     }
     const phi = -Math.PI / 2 + Math.sin(clock * 0.18) * 0.9;
-    return { cam: overviewCamera(ROOM_MID.x, ROOM_MID.y, 16, w, h, [Math.cos(phi), Math.sin(phi)], 0.6), mode: 'ov' };
+    const cx = g.fl.x * 0.6 + g.w * 0.2, cy = g.fl.y * 0.6 + g.h * 0.2;
+    return { cam: overviewCamera(cx, cy, 20, w, h, [Math.cos(phi), Math.sin(phi)], 0.6), mode: 'ov' };
   }
 
   function draw() {

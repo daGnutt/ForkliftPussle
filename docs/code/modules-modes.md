@@ -43,7 +43,6 @@ The local and remote score layers accept the same mode/level identity used by `m
 
 ## Splash/demo
 
-- `js/demo.js` — splash warehouse with a scripted forklift, randomly spaced skid marks, and normal cleaner, inspector, cone-bot, and tape-bot job logic. A completed multi-point area gives the tape bot work; the forklift stages coned-off stacks centrally and returns them to unchanged drop zones while avoiding nearby bots.
-- `js/game.js` exports skid-mark generation and the oil-drop area used by the demo's shared bot logic.
+- `js/demo.js` — splash warehouse with a goal-driven forklift using fixed-step hard-mode gameplay physics. It chooses random high-speed roaming targets and randomly selects an eligible coned-off pallet to stage and return to its original zone, driving assertively between pickup and drop-off points. Its reckless driving can hit bots or pallets; tyre marks come from normal steering and collision physics. A completed multi-point area and the skid marks provide work for the normal cleaner, inspector, cone bot and tape bot. Parking is off the work lane and the repair station is absent.
 - `js/splash3d.js` — full-screen splash background, orbit/chase/swing shot sequence, smoothed chase motion and wall clearance, fade timing, and visibility-aware animation.
 - `js/visible-loop.js` — safe cancellation/restart across hidden pages and replaced loops.
