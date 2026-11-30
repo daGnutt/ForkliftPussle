@@ -3,7 +3,7 @@ import { newGame, update, endPhotos, forkUp, forkDown, zoneDone, zoneWonky, scor
 import { newEndless, stepEndless, endEndless, endlessScore } from './endless.js';
 import { createInput, createCameraPointerInput, inTouchControlZone } from './input.js';
 import { createLocal } from './local.js';
-import { syncScores, fetchTopList, pullScores, submitPartyScore, partyBoard, observerPartyScore } from './globalscores.js';
+import { syncScores, fetchTopList, fetchDailyPositions, pullScores, submitPartyScore, partyBoard, observerPartyScore } from './globalscores.js';
 import { createRelay } from './net/relay.js';
 import { createHost } from './net/host.js';
 import { createGuest, withoutJoinParam } from './net/guest.js';
@@ -14,6 +14,7 @@ import { getBest, getTop, addTop, lowestUnscored, beats, saveBest, finalScore, t
 import { serializeGame, deserializeGame, serializeEndless, deserializeEndless, encodeState, decodeState, HardPhysicsVersionError } from './savestate.js';
 import { createStateHistory } from './state-history.js';
 import { parseSeed } from './level.js';
+import { DAILY_BOARD, dailyDate, dailySeed, startDaily, saveDaily } from './daily.js';
 import { draw, drawResults } from './render.js';
 import { showPhoto, dodgePhoto, startGallery, stopGallery, clearPhotos } from './photo.js';
 import { debugEnabled, createDebug } from './debug.js';
@@ -90,7 +91,7 @@ if (levelParam >= 1) localStorage.removeItem('forklift-state'); // ?level always
 else loadSaved();
 // Local best now; global top fetched in the background (stale replies are ignored).
 // Endless scores live on level 0 of the seed's boards.
-const boardLevel = () => (game.endless ? 0 : level);
+const boardLevel = () => (game.daily ? DAILY_BOARD : game.endless ? 0 : level);
 function refreshGlobal() {
   const board = `${seed || 0}:${boardLevel()}`;
   fetchTopList(board).then((list) => {
@@ -152,8 +153,19 @@ roundReadyButton.addEventListener('click', () => {
   roundReadyButton.disabled = true;
 });
 const ENDLESS_KEY = 'forklift-endless-state';
+let dailySaveFailed = false;
 function saveState() {
   if (mp) return;
+  if (game.daily) {
+    if (dailySaveFailed) return false;
+    try { saveDaily(localStorage, game); return true; }
+    catch (err) {
+      dailySaveFailed = true;
+      view.paused = true;
+      window.alert(`Could not save the daily challenge: ${err.message}. The game is paused to protect your attempt.`);
+      return false;
+    }
+  }
   if (game.endless) {
     if (game.status === 'over') localStorage.removeItem(ENDLESS_KEY);
     else localStorage.setItem(ENDLESS_KEY, JSON.stringify(serializeEndless(game)));
@@ -251,7 +263,7 @@ function closeRecord() {
 }
 
 function load(n) {
-  if (mp?.role === 'guest') return; // only the host changes levels
+  if (game.daily || mp?.role === 'guest') return; // only the host changes levels
   stateHistory?.clear();
   hard = hardOpt.checked;
   if (recordOpen) closeRecord();
@@ -271,7 +283,7 @@ function load(n) {
 }
 // Resumes the saved endless game of this seed and mode unless `fresh`.
 function loadEndless(fresh = false) {
-  if (mp?.role === 'guest') return;
+  if (game.daily || mp?.role === 'guest') return;
   stateHistory?.clear();
   hard = hardOpt.checked;
   if (recordOpen) closeRecord();
@@ -337,6 +349,10 @@ canvas.addEventListener('mousemove', wakeCursor);
 document.addEventListener('fullscreenchange', wakeCursor);
 
 function nextLevel() {
+  if (game.daily) {
+    if (game.status === 'won') returnToSplash();
+    return;
+  }
   if (mp?.observer && mp.host.roundState()) return;
   if (game.status === 'won') load(level + 1);
   else if (game.endless && game.status === 'over') loadEndless(true);
@@ -592,7 +608,7 @@ document.getElementById('recordForm').addEventListener('submit', (e) => {
     view.localList = getTop(localStorage, seed, boardLevel());
   }
   closeRecord();
-  syncScores(localStorage).then(() => refreshGlobal());
+  syncScores(localStorage).then(() => { refreshGlobal(); refreshDailyPositions(); });
 });
 
 // Game over in endless mode: the run's points go to the local and global lists (level 0 of the seed).
@@ -617,6 +633,7 @@ function recordEndless(force = false) {
 
 function checkRecord() {
   if ((game.status !== 'won' && !(game.endless && game.status === 'over')) || recorded) return;
+  if (game.daily && !saveState()) return;
   recorded = true;
   if (mp?.role === 'guest') return; // the host submits the shared score
   if (mp?.observer) {
@@ -640,12 +657,13 @@ function checkRecord() {
     return;
   }
   const result = { score: finalScore(score(game), game.time), time: game.time };
-  if (!beats(result, getBest(localStorage, seed, level))) {
-    if (addTop(localStorage, seed, level, { ...result, name: localStorage.getItem('forklift-player') || 'Anonymous' })) view.localList = getTop(localStorage, seed, level);
+  const scoreLevel = boardLevel();
+  if (!beats(result, getBest(localStorage, seed, scoreLevel))) {
+    if (!game.daily && addTop(localStorage, seed, scoreLevel, { ...result, name: localStorage.getItem('forklift-player') || 'Anonymous' })) view.localList = getTop(localStorage, seed, scoreLevel);
     return;
   }
-  Object.assign(pending, { seed, level, result });
-  document.getElementById('recordInfo').textContent = `Level ${level}: ${score(game)} − ${timePenalty(game.time)} time = ${result.score} points (${formatTime(result.time)})`;
+  Object.assign(pending, { seed, level: scoreLevel, result });
+  document.getElementById('recordInfo').textContent = `${game.daily ? `Daily ${game.daily}` : `Level ${level}`}: ${score(game)} − ${timePenalty(game.time)} time = ${result.score} points (${formatTime(result.time)})`;
   recordName.value = localStorage.getItem('forklift-player') || '';
   recordOpen = true;
   recordEl.classList.remove('hide');
@@ -654,7 +672,7 @@ function checkRecord() {
   if (!(touch && recordName.value)) recordName.focus();
 }
 
-syncScores(localStorage).then(refreshGlobal); // upload bests that never reached the global list
+syncScores(localStorage).then(() => { refreshGlobal(); refreshDailyPositions(); }); // upload bests that never reached the global list
 
 const splash = document.getElementById('splash');
 let splashOn = true;
@@ -668,9 +686,10 @@ const TUTORIAL = [
   { done: 'fork', get html() { return isTouch
     ? 'Tap <b>Fork ▲</b> to raise the forks and <b>Fork ▼</b> to lower them. Drive the forks in under a stack to lift it.'
     : `Press <b>${wasd() ? 'E' : 'A'}</b> to raise the forks and <b>${wasd() ? 'Q' : 'Z'}</b> to lower them. Drive the forks in under a stack to lift it.`; } },
-  { done: 'zone', html: isTouch
-    ? 'Set a stack down on the zone of the matching colour (exactly the shown count), then park on the marked spot. Use <b>Menu</b> → Restart if you get stuck.'
-    : 'Set a stack down on the zone of the matching colour (exactly the shown count), then park on the marked spot. Use <b>Menu</b> → Restart level if you get stuck.' },
+  { done: 'zone', get html() {
+    const tip = game.daily ? 'The daily challenge cannot be restarted.' : `Use <b>Menu</b> → ${isTouch ? 'Restart' : 'Restart level'} if you get stuck.`;
+    return `Set a stack down on the zone of the matching colour (exactly the shown count), then park on the marked spot. ${tip}`;
+  } },
   { done: 'cab', html: 'For a more immersive experience, press <b>Tab</b> or <b>M</b> to switch to the cab view (and again to return to the overview).' },
   { done: 'info', get html() { return isTouch
     ? 'Hold two fingers on the canvas to <b>honk</b>. Open <b>Menu</b> → <b>Info</b> for scoring and more tips.'
@@ -827,7 +846,7 @@ showTutorial();
 function startGame(endless = false) {
   if (hostBtn.disabled && !mp) return;
   if (mp?.role === 'guest' && !mp.go) return; // waiting for the host
-  if (mp?.role !== 'guest' && hardOpt.checked !== hard) {
+  if (!game.daily && mp?.role !== 'guest' && hardOpt.checked !== hard) {
     load(level);
   }
   if (endless && mp?.role !== 'guest') loadEndless();
@@ -857,6 +876,24 @@ function startGame(endless = false) {
 document.getElementById('seedForm').addEventListener('submit', (e) => {
   e.preventDefault();
   startAudio();
+  if (e.submitter?.id === 'dailyStart') {
+    if (mp) { window.alert('Leave the party before starting the daily challenge.'); return; }
+    let daily;
+    try { daily = startDaily(localStorage, dailyDate()); }
+    catch (err) { window.alert(`Could not start or resume the daily challenge: ${err.message}`); return; }
+    stopLocal();
+    dailySaveFailed = false;
+    game = daily;
+    level = game.level;
+    seed = game.seed;
+    hard = true;
+    recorded = false;
+    doneZones = doneSet();
+    hitCount = game.hitCount;
+    bonkCount = game.bonks;
+    otherBonks.clear();
+    otherH.clear();
+  }
   startGame(e.submitter && e.submitter.id === 'endlessStart');
 });
 window.addEventListener('keydown', (e) => {
@@ -900,7 +937,7 @@ function returnToSplash() {
 }
 document.getElementById('partyLeave').addEventListener('click', leaveParty);
 menuLeave.addEventListener('click', leaveParty);
-window.addEventListener('pagehide', () => { mp?.host?.close(); mp?.guest?.close(); });
+window.addEventListener('pagehide', () => { if (game.daily && !splashOn) saveState(); mp?.host?.close(); mp?.guest?.close(); });
 const busy = (on) => { hostBtn.disabled = observerStart.disabled = joinBtn.disabled = on; };
 function playerName() {
   const name = partyName.value.trim() || 'Player';
@@ -1382,6 +1419,12 @@ function toggleMenu(open) {
     localOpt.disabled = !!mp;
     menuLevel.value = level;
     for (const el of menuEl.querySelectorAll('[data-hostonly]')) el.hidden = mp?.role === 'guest';
+    document.getElementById('menuRestart').hidden = !!game.daily || mp?.role === 'guest';
+    menuEl.querySelector('[data-go="play"]').hidden = !!game.daily;
+    partyButton.hidden = !!game.daily;
+    localOpt.disabled = !!mp || !!game.daily;
+    const stateSection = document.getElementById('stateSection');
+    if (stateSection) stateSection.hidden = !!game.daily;
     menuEndRun.hidden = !game.endless || game.status === 'over' || mp?.role === 'guest';
     mpName.value = localStorage.getItem('forklift-player') || '';
     mpObserverOpt.checked = mp?.observer ?? false;
@@ -1518,17 +1561,50 @@ const pullMsg = document.getElementById('pullMsg');
 const pullName = document.getElementById('pullName');
 // One player name shared by the record form, the party fields, the multiplayer menu page and the pull-scores field.
 const nameInputs = [recordName, partyName, mpName, pullName];
+const dailyPositions = document.getElementById('dailyPositions');
+let dailyLookup = 0, dailyLookupTimer, dailyShownDate = '';
+function refreshDailyPositions() {
+  clearTimeout(dailyLookupTimer);
+  const request = ++dailyLookup;
+  const name = partyName.value.trim();
+  const now = new Date();
+  const today = dailyDate(now);
+  dailyShownDate = today;
+  if (!name) { dailyPositions.hidden = true; dailyPositions.textContent = ''; return; }
+  const yesterday = dailyDate(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 1)));
+  const dates = [today, yesterday];
+  dailyPositions.hidden = false;
+  dailyPositions.textContent = 'Loading daily leaderboard positions…';
+  dailyLookupTimer = setTimeout(async () => {
+    const results = await fetchDailyPositions(name, dates.map((date) => `${dailySeed(date)}:${DAILY_BOARD}`));
+    if (request !== dailyLookup) return;
+    const labels = ['Today', 'Yesterday'];
+    const lines = results.map((r, i) => {
+      const prefix = `${labels[i]} (${dates[i]})`;
+      if (r.status === 'ranked') return `${prefix}: #${r.rank} — ${r.points} points${r.time == null ? '' : ` (${formatTime(r.time)})`}`;
+      if (r.status === 'outside') return `${prefix}: outside top 100`;
+      if (r.status === 'offline') return `${prefix}: leaderboard unavailable`;
+      if (r.status === 'incomplete') return `${prefix}: too many scores to search`;
+      return null;
+    }).filter(Boolean);
+    dailyPositions.textContent = lines.length ? lines.join(' · ') : 'No daily scores found for this name.';
+  }, 400);
+}
 function savePlayerName(name) {
   name = name.slice(0, 24);
   localStorage.setItem('forklift-player', name);
   for (const el of nameInputs) if (el.value !== name) el.value = name;
+  refreshDailyPositions();
 }
 for (const el of nameInputs) el.addEventListener('input', () => {
   const name = el.value.slice(0, 24);
   localStorage.setItem('forklift-player', name);
   for (const o of nameInputs) if (o !== el) o.value = name;
+  refreshDailyPositions();
 });
 for (const el of nameInputs) el.value = localStorage.getItem('forklift-player') || '';
+refreshDailyPositions();
+setInterval(() => { if (splashOn && dailyDate() !== dailyShownDate) refreshDailyPositions(); }, 30000);
 document.getElementById('menuPull').addEventListener('click', async () => {
   let name = pullName.value.trim() || (localStorage.getItem('forklift-player') || '').trim();
   if (!name) name = (prompt('Player name to pull scores for:') || '').trim();
@@ -1589,7 +1665,7 @@ window.addEventListener('keydown', (e) => {
   if (mp?.observer && e.code === 'KeyM') return;
   const actions = {
     KeyM: () => { muteOpt.checked = !muteOpt.checked; muteOpt.dispatchEvent(new Event('change')); },
-    KeyG: () => { showPage('play'); menuLevel.focus(); menuLevel.select(); },
+    KeyG: () => { if (!game.daily) { showPage('play'); menuLevel.focus(); menuLevel.select(); } },
   };
   if (actions[e.code]) { e.preventDefault(); actions[e.code](); }
 }, true);
@@ -1612,7 +1688,7 @@ document.getElementById('stateExportEarlier').addEventListener('click', () => {
   exportSnapshot(snap);
 });
 document.getElementById('stateImport').addEventListener('click', async () => {
-  if (mp?.role === 'guest') return;
+  if (game.daily || mp?.role === 'guest') return;
   let g, data;
   try {
     data = await decodeState(stateText.value);
@@ -1643,7 +1719,7 @@ document.getElementById('stateImport').addEventListener('click', async () => {
 });
 const lostFocus = () => document.hidden || !document.hasFocus();
 function applyPause() {
-  const p = !!view.menuOpen && !mp; // the others keep driving, so a party never pauses
+  const p = dailySaveFailed || (!!view.menuOpen && !mp); // the others keep driving, so a party never pauses
   if (!p && view.paused) last = performance.now();
   view.paused = p;
   setSilenced(!!view.menuOpen || splashOn); // the splash diorama stays quiet
@@ -1684,6 +1760,7 @@ if (new URLSearchParams(location.search).has('observer') && !multiplayerParam) {
 }
 const START_BOARD_SECS = 10;
 let lastDraw = -Infinity;
+let dailySavedAt = 0;
 function frame(now) {
   rafPending = false;
   if (view.paused) return;
@@ -1758,6 +1835,7 @@ function frame(now) {
     acc -= STEP;
     steps++;
   }
+  if (game.daily && !splashOn && now - dailySavedAt >= 1000) { dailySavedAt = now; saveState(); }
   if (mp?.role === 'host' && !splashOn) mp.host.broadcast(game);
   const t1 = performance.now();
   checkTutorial();

@@ -45,7 +45,7 @@ export function observerPartyScore(seed, level, players, points, time, partyCode
 export async function syncScores(store, submit = submitScore) {
   let sent = 0;
   for (const { board, level, entry } of unsynced(store).slice(0, MAX_PER_SYNC)) {
-    const rank = await submit(board, { name: entry.name, points: entry.score, time: entry.time, level });
+    const rank = await submit(board, { name: entry.name, points: entry.score, time: entry.time, ...(level >= 0 && { level }) });
     if (rank == null) continue;
     markSynced(store, board, entry);
     sent++;
@@ -81,3 +81,36 @@ export async function pullScores(store, name, fetchPage = fetchPlayerPage) {
 
 // Resolves to the top 10 entries, or null when offline.
 export const fetchTopList = (board) => fetchScores(board, 10);
+
+// The board endpoint is capped at 100 and has no offset; the player endpoint can confirm scores beyond it.
+export async function fetchDailyPositions(name, boards, fetchPage = fetchPlayerPage, fetchBoard = fetchScores) {
+  const clean = name.replace(/[\p{C}\s]+/gu, ' ').trim().slice(0, 20);
+  if (!clean) return [];
+  const asciiLower = (s) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
+  const lists = await Promise.all(boards.map((board) => fetchBoard(board, 100)));
+  const results = lists.map((list) => {
+    if (!Array.isArray(list)) return { status: 'offline' };
+    const index = list.findIndex((entry) => asciiLower(entry.name) === asciiLower(clean));
+    return index < 0 ? { status: 'searching' } : { status: 'ranked', rank: index + 1, points: list[index].points, time: list[index].time };
+  });
+  if (!results.some((r) => r.status === 'searching')) return results;
+  for (let page = 0, offset = 0; page < MAX_PAGES; page++, offset += PAGE) {
+    const response = await fetchPage(clean, offset, PAGE);
+    if (!response || !Array.isArray(response.data) || !Number.isInteger(response.total)) {
+      return results.map((r) => r.status === 'searching' ? { status: 'offline' } : r);
+    }
+    for (const entry of response.data) {
+      boards.forEach((board, i) => {
+        if (entry.board === board && asciiLower(entry.name) === asciiLower(clean) && results[i].status === 'searching') results[i] = { status: 'outside' };
+      });
+    }
+    if (!results.some((r) => r.status === 'searching')) return results;
+    if (!response.data.length && offset < response.total) {
+      return results.map((r) => r.status === 'searching' ? { status: 'incomplete' } : r);
+    }
+    if (offset + response.data.length >= response.total) {
+      return results.map((r) => r.status === 'searching' ? { status: 'none' } : r);
+    }
+  }
+  return results.map((r) => r.status === 'searching' ? { status: 'incomplete' } : r);
+}
