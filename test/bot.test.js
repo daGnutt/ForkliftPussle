@@ -10,6 +10,10 @@ import { floorDecals } from '../js/decals.js';
 import { FLEE_TURN_RATE, makeHatch, rectDist, truckCircles } from '../js/bot/common.js';
 import { clearConeSpot, conePlacement, coneDoorsOpen } from '../js/bot/conebot.js';
 import { FIX_LEAVE_DIST } from '../js/bot/fixbot.js';
+import { MAX_ROUTE_FAILURES, BOT_OIL_RADIUS, TILE_SECS, hatchBlocked, floorArrivalSpot, routeResult, explodeBot, startBotExplosions, stepBotExplosions } from '../js/bot/recovery.js';
+import { stepHead } from '../js/bot/state.js';
+import { viewingSpot } from '../js/bot/loiter.js';
+import { snapshot, applySnapshot } from '../js/net/protocol.js';
 
 const hasBarrel = (g) => g.stacks.some((s) => s.layers.includes(6));
 const botGame = () => {
@@ -393,6 +397,172 @@ const out = (b, p) => Object.assign(b, { mode: 'out', show: 1, a: 0, path: [], r
 const work = (g, kind, dt, goal = { x: 14, y: 6 }) => stepWorker(g, g[kind], dt, true, goal, 'job');
 const loiterStep = (g, kind, dt) => stepWorker(g, g[kind], dt, false, null, null);
 
+// Failed routes are rate-limited across changing goals and replace every bot kind after five attempts.
+{
+  for (const kind of [...botKinds, 'fixBot']) {
+    const g = solo(kind), b = out(g[kind], { x: 3, y: 6, state: 'going-to-work', repath: 0 });
+    g.walls.push({ x: 6, y: 0, w: 1, h: g.h });
+    for (let attempt = 1; attempt <= MAX_ROUTE_FAILURES; attempt++) {
+      g.clock = attempt;
+      b.repath = 0;
+      stepWorker(g, b, 1 / 120, true, { x: 12, y: 6 }, `blocked:${attempt}`);
+      assert.equal(b.routeFailures, attempt, `${kind}: counts failures even when the goal changes`);
+      assert.equal(!!b.routeFailed, attempt === MAX_ROUTE_FAILURES);
+      if (attempt < MAX_ROUTE_FAILURES) {
+        b.repath = 0;
+        stepWorker(g, b, 1 / 120, true, { x: 13, y: 6 }, `churn:${attempt}`);
+        assert.equal(b.routeFailures, attempt, 'does not search again before the retry delay');
+        assert.equal(g.oil.length, 0, 'does not explode early');
+      }
+    }
+    const at = { x: b.x, y: b.y };
+    stepHead(g, b, 1 / 120, false);
+    assert.equal(b.generation, 1);
+    assert.equal(b.show, 0);
+    assert.equal(b.task, null);
+    assert.equal(g.oil.length, 1);
+    assert.equal(g.oil[0].r, BOT_OIL_RADIUS);
+    assert.deepEqual({ x: g.oil[0].x, y: g.oil[0].y }, at);
+    for (let i = 0; i < 360 && b.show < 1; i++) {
+      g.clock += 1 / 120;
+      stepHead(g, b, 1 / 120, false);
+    }
+    assert.equal(b.show, 1, 'replacement arrives even if no work remains');
+    assert.equal(g.oil.length, 1, 'one stain per explosion');
+  }
+}
+
+// A successful route clears past pathfinding failures.
+{
+  const g = solo('coneBot'), b = out(g.coneBot, { x: 3, y: 6, state: 'going-to-work', repath: 0 });
+  routeResult(g, b, false);
+  g.clock = 1;
+  work(g, 'coneBot', 1 / 120);
+  assert.equal(b.routeFailures, 0);
+  assert.ok(b.path.length);
+}
+
+// Returning bots give up on an inaccessible hatch instead of endlessly searching for home.
+{
+  const g = solo('coneBot'), b = out(g.coneBot, { x: 10, y: 6, state: 'loiter', idle: 60, repath: 0 });
+  g.hatch = { x: 0, y: 6, nx: 1, ny: 0, a: 0 };
+  g.walls.push({ x: 6, y: 0, w: 1, h: g.h });
+  for (let i = 0; i < 2400 && !b.generation; i++) {
+    g.clock += 1 / 120;
+    loiterStep(g, 'coneBot', 1 / 120);
+  }
+  assert.equal(b.generation, 1);
+  assert.equal(g.oil.length, 1);
+}
+
+// Blocked arrivals open a safe random floor tile, preferably visible to a forklift, then close it.
+{
+  for (const kind of [...botKinds, 'fixBot']) {
+    const g = solo(kind), b = g[kind];
+    g.hatch = { x: 0, y: 6, nx: 1, ny: 0, a: 0 };
+    g.stacks = [{ x: 1.1, y: 6, layers: [0] }];
+    assert.ok(hatchBlocked(g, b));
+    const spot = floorArrivalSpot(g, b);
+    assert.ok(spot && g.trucks.some((t) => viewingSpot(g, b, spot, t)));
+    stepHead(g, b, 1 / 120, true);
+    assert.ok(b.floorTile);
+    assert.equal(b.show, 0);
+    assert.ok(Math.hypot(b.x - 1.1, b.y - 6) > 1);
+    assert.deepEqual(botDrawPos(b, g.hatch), { x: b.x, y: b.y, z: -1.6 });
+    for (let i = 0; i < Math.ceil(TILE_SECS * 120) + 2; i++) {
+      g.clock += 1 / 120;
+      stepHead(g, b, 1 / 120, true);
+    }
+    assert.equal(b.show, 1);
+    assert.equal(b.floorTile, undefined);
+    assert.ok(truckGap(g, b) >= 0);
+  }
+}
+
+// With no free floor tile, arrivals wait safely and can retry once space is available.
+{
+  const g = solo('bot'), b = g.bot;
+  g.walls.push({ x: 0, y: 0, w: g.w, h: g.h });
+  stepHead(g, b, 1 / 120, true);
+  assert.equal(b.show, 0);
+  assert.equal(b.floorTile, undefined);
+  g.walls.pop();
+  g.clock = 2;
+  stepHead(g, b, 1 / 120, true);
+  assert.ok(b.show > 0);
+}
+
+// Idle replacements do not use floor tiles just because their hatch is blocked.
+{
+  const g = solo('coneBot'), b = g.coneBot;
+  g.hatch = { x: 0, y: 6, nx: 1, ny: 0, a: 0 };
+  g.stacks = [{ x: 1.1, y: 6, layers: [0] }];
+  explodeBot(g, b);
+  for (let i = 0; i < 360; i++) {
+    g.clock += 1 / 120;
+    stepHead(g, b, 1 / 120, false);
+  }
+  assert.equal(b.show, 0);
+  assert.equal(b.floorTile, undefined);
+  stepHead(g, b, 1 / 120, true);
+  assert.ok(b.floorTile, 'a real job enables the floor arrival');
+}
+
+// Exploding a righting bot returns its carried boxes rather than losing level inventory.
+{
+  const g = solo('fixBot'), b = out(g.fixBot, { x: 5, y: 6 });
+  const stack = { x: 5, y: 6, a: 0, layers: [0], rots: [0], offs: [{ x: 0, y: 0 }], pen: [{ crash: 0, sq: 0, tip: 1 }] };
+  b.carry = stack;
+  b.routeFailed = true;
+  stepFixBot(g, 1 / 120);
+  assert.equal(g.stacks[0], stack);
+  assert.equal(stack.pen[0].tip, undefined);
+  assert.equal(b.carry, null);
+}
+
+// Resetting a righting bot mid-pallet lift must not abort the old job twice at the replacement's hatch.
+{
+  const g = solo('fixBot'), b = out(g.fixBot, { x: 5, y: 6, state: 'working', routeFailed: true });
+  const stack = { x: 8, y: 6, layers: [0], pen: [{ loose: { x: 5, y: 6, a: 0, lift: 0.4 } }] };
+  g.stacks = [stack];
+  b.fix = { kind: 'pallet', key: 'pallet:reset', sx: 8, sy: 6, phase: 'up', t: 0, age: 0 };
+  stepFixBot(g, 1 / 120);
+  assert.deepEqual(stack.pen[0].loose, { x: 5, y: 6, a: 0, set: true });
+  assert.equal(b.generation, 1);
+}
+
+// The debug sequence targets the initial generation once per second, never its replacements.
+{
+  const g = solo('bot', 'coneBot', 'fixBot');
+  startBotExplosions(g);
+  g.clock = 0.99; stepBotExplosions(g);
+  assert.equal(g.oil.length, 0);
+  for (let second = 1; second <= 3; second++) {
+    g.clock = second; stepBotExplosions(g);
+    assert.equal(g.oil.length, second);
+    stepBotExplosions(g);
+    assert.equal(g.oil.length, second, 'cannot explode twice during one second');
+  }
+  g.clock = 20; stepBotExplosions(g);
+  assert.equal(g.oil.length, 3, 'stops after the original bots');
+  startBotExplosions(g);
+  explodeBot(g, g.coneBot);
+  for (let second = 21; second <= 24; second++) { g.clock = second; stepBotExplosions(g); }
+  assert.equal(g.oil.length, 6, 'an independently exploded bot is skipped, not exploded again');
+}
+
+// Floor emergence, retry counters and replacement generations survive saving mid-animation.
+{
+  const g = botGame();
+  g.bot.floorTile = { x: 5.5, y: 6.5, t: 0.7 };
+  Object.assign(g.bot, { x: 5.5, y: 6.5, mode: 'out', show: 0.375, routeFailures: 3, generation: 2 });
+  const loaded = deserializeGame(serializeGame(g));
+  assert.deepEqual(loaded.bot, g.bot);
+  const guest = botGame();
+  applySnapshot(guest, JSON.parse(JSON.stringify(snapshot(g))));
+  assert.deepEqual(guest.bot, g.bot, 'party snapshots retain the recovery and emergence state');
+}
+
 // Cone placement keeps the exhaustive search's result without checking every cell's obstacles.
 {
   const g = solo('coneBot'), b = out(g.coneBot, { x: 3, y: 6, state: 'going-to-work' });
@@ -473,6 +643,7 @@ const loiterStep = (g, kind, dt) => stepWorker(g, g[kind], dt, false, null, null
     work(g, 'coneBot', 0.05);
     assert.equal(messages.length, 0, 'normal games do not log');
     g.debugBots = true;
+    g.clock += 0.4;
     stepWorker(g, b, 0.05, true, { x: 14, y: 6 }, 'new-job');
     assert.equal(messages.length, 1);
     assert.equal(messages[0][0], '[worker bot] route planned');
@@ -1069,7 +1240,7 @@ for (const interruption of ['moved', 'flee']) {
   assert.ok(i4.state !== 'flee', 'a stationary forklift is ignored');
 }
 
-// A wall splits the room: with a forklift in the only gap the bot waits (away from it) and gets through once the gap is free;
+// A wall splits the room: with a forklift in the only gap the bot waits (away from it), eventually explodes, and its replacement cleans once free;
 // with a second gap it takes the detour.
 {
   const room = (gapsOf) => {
@@ -1097,11 +1268,12 @@ for (const interruption of ['moved', 'flee']) {
       if (g.bot.waiting) waited = true;
     }
     assert.ok(waited && !crossed && g.oil.length, 'the bot waits while the only way is blocked');
+    assert.ok(g.bot.generation > 0, 'persistent path failures replace the bot');
     assert.ok(truckGap(g, g.bot) > -BOT_R * 0.5, 'and is not run over');
     g.fl.x = mx; g.fl.y = 1;
     let t = 0;
-    while (g.oil.length && t++ < 120 * 90) update(g, NONE, 1 / 120);
-    assert.ok(!g.oil.length, 'it gets through and cleans once the way is free');
+    while (g.oil.some((o) => o.id === 't') && t++ < 120 * 90) update(g, NONE, 1 / 120);
+    assert.ok(!g.oil.some((o) => o.id === 't'), 'it gets through and cleans the original spill once the way is free');
   }
   {
     const { g, mx } = room((h) => [[1.2, 3.2], [h - 3.2, h - 1.2]]);

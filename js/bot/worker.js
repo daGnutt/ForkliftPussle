@@ -2,6 +2,7 @@ import { SPEED, WORK_SPEED, TURN_FIRST, turnAfterPath, botKey } from './common.j
 import { buildGrid, plan, REPLAN, KEEP_ROUTE, blockedAhead, moveBot, followPath, pushOut, watchStuck } from './nav.js';
 import { stepHead, settle } from './state.js';
 import { tapeDeploying } from './tapebot.js';
+import { routeReady, routeResult } from './recovery.js';
 
 export const AT_JOB = 0.35; // within this of the goal (with the route finished) the bot is at its job
 export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, atJob = null) {
@@ -12,10 +13,16 @@ export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, at
   if (!goal) { settle(g, bot, hasWork, atJob); return; }
   bot.goal = { x: goal.x, y: goal.y };
   const newGoal = bot.planKey !== goalKey;
-  if (newGoal) { bot.planKey = goalKey; bot.repath = 0; }
-  if (blockedAhead(g, bot)) bot.repath = 0;
-  if (bot.repath <= 0) {
+  if (newGoal) bot.repath = 0;
+  const ready = routeReady(g, bot) || (newGoal && !bot.routeFailures && !bot.routeFailed);
+  if (ready && blockedAhead(g, bot)) bot.repath = 0;
+  if (newGoal && !ready) { bot.path = []; bot.repath = REPLAN + 1; return; }
+  if (bot.repath <= 0 && ready) {
+    bot.planKey = goalKey;
     bot.path = plan(buildGrid(g, 0.45, bot === g.tapeBot, bot), bot, 80, (x, y, c) => Math.hypot(x - goal.x, y - goal.y) * 10 + c * 0.02);
+    const end = bot.path.at(-1) || bot;
+    routeResult(g, bot, Math.hypot(end.x - goal.x, end.y - goal.y) < 0.5);
+    if (bot.routeFailed) return;
     bot.repath = bot.path.length ? KEEP_ROUTE : REPLAN;
     if (g.debugBots && newGoal) console.debug('[worker bot] route planned', {
       bot: botKey(g, bot), goalKey, goal: { x: goal.x, y: goal.y }, waypoints: bot.path.length,

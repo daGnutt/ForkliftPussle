@@ -5,6 +5,7 @@ import { stepHead, settle, beaconPulse } from './state.js';
 import { capturePhotoScene } from '../photo-scene.js';
 import { BOX_H, PAL } from '../geom.js';
 import { addBotShape } from './mesh.js';
+import { routeReady, routeResult } from './recovery.js';
 
 // ============================================================================
 // 1. CONSTANTS & FACTORY
@@ -308,6 +309,8 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
   }
   if (!bot.task && bot.repath <= 0) {
     const best = pickInspectorJob(g, bot, jobs);
+    if (jobs.length) routeResult(g, bot, !!best);
+    if (bot.routeFailed) return;
     if (best) {
       const end = best.path.at(-1) || bot, { zone, key } = best;
       bot.job = { key, zone, phase: 'inspect' };
@@ -322,10 +325,13 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
   if (!task) { settle(g, bot, false, false); return; }
   bot.debugTask = `inspect:${task.key}`;
   bot.goal = { ...task.goal };
-  if (blockedAhead(g, bot)) bot.repath = 0;
-  if (bot.repath <= 0) {
+  if (routeReady(g, bot) && blockedAhead(g, bot)) bot.repath = 0;
+  if (bot.repath <= 0 && routeReady(g, bot)) {
     bot.path = plan(buildGrid(g, 0.45, false, bot), bot, 80,
       (x, y, c) => Math.hypot(x - task.goal.x, y - task.goal.y) * 10 + c * 0.02);
+    const end = bot.path.at(-1) || bot;
+    routeResult(g, bot, Math.hypot(end.x - task.goal.x, end.y - task.goal.y) < AT_JOB);
+    if (bot.routeFailed) return;
     bot.repath = bot.path.length ? KEEP_ROUTE : REPLAN;
   }
   const start = { x: bot.x, y: bot.y };

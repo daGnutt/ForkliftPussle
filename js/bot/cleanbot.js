@@ -2,6 +2,7 @@ import { SPEED, TURN_FIRST, turnAfterPath, botHome, truckCircles, truckGap, REAC
 import { REPLAN, KEEP_ROUTE, preferLive, blockedAhead, goalPlan, moveBot, followPath, pushOut, buildGrid, routeDistances, watchStuck } from './nav.js';
 import { stepHead, settle, beaconPulse } from './state.js';
 import { addBotShape } from './mesh.js';
+import { routeReady } from './recovery.js';
 
 export const CLEAN_SECS = 5; // seconds per oil drop
 export const SKID_CLEAN_SECS = 0.3;
@@ -93,11 +94,11 @@ export function stepBot(g, dt, dropArea) {
   if (bot.planKey !== key) { bot.planKey = key; bot.repath = 0; }
   const goal = task.goal;
   bot.goal = { x: goal.x, y: goal.y }; // shown by the debug overlay
-  if (blockedAhead(g, bot)) bot.repath = 0;
-  if (bot.repath <= 0) {
+  if (routeReady(g, bot) && blockedAhead(g, bot)) bot.repath = 0;
+  if (bot.repath <= 0 && routeReady(g, bot)) {
     bot.path = goalPlan(g, bot, key, (x, y) => Math.max(0, Math.hypot(x - goal.x, y - goal.y) - goal.r) * 10,
       (e) => { const d = Math.hypot(e.x - goal.x, e.y - goal.y); return task.covered ? d <= REACH - 0.05 : d < goal.r + 0.5; });
-    if (!bot.task) return;
+    if (!bot.task || bot.routeFailed) return;
     bot.repath = bot.waiting || !bot.path.length ? REPLAN : KEEP_ROUTE; // a route is kept until something disturbs it
   }
 

@@ -30,8 +30,50 @@ import { capturePhotoScene } from '../js/photo-scene.js';
 import { addParticles, setParticlesEnabled, shouldSpawnSetdownDust } from '../js/gl/particles.js';
 import { Mesh, parseColor } from '../js/gl/mesh.js';
 import { areaMarkKey, BEACON_COLORS, BOT_KEYS, IDLE_SECS, beaconState, cleanBotShape, inspectorBotShape, coneBotShape, tapeBotShape, fixBotShape, tapeCorners, makePhoto } from '../js/bot.js';
+import { addBotMeshes } from '../js/bot/render.js';
+import { addBotShape } from '../js/bot/mesh.js';
+import { explodeBot, TILE_OPEN_SECS, TILE_SECS } from '../js/bot/recovery.js';
 
 import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
+
+// Floor lids hinge open and close, emerging meshes rise vertically, and explosions draw while the bot is hidden.
+{
+  const g = newGame(1);
+  g.inspector = null; g.coneBot = null; g.tapeBot = null; g.fixBot = null;
+  g.bot.floorTile = { x: 6.5, y: 6.5, t: 0 };
+  Object.assign(g.bot, { x: 6.5, y: 6.5, show: 0 });
+  const top = (mesh) => {
+    let z = -Infinity;
+    for (let i = 2; i < mesh.n; i += 10) z = Math.max(z, mesh.a[i]);
+    return z;
+  };
+  const heights = [];
+  for (const t of [0, TILE_OPEN_SECS, TILE_SECS]) {
+    g.bot.floorTile.t = t;
+    const om = new Mesh(), tm = new Mesh();
+    addBotMeshes(om, tm, g);
+    assert.equal(om.tilt, undefined, 'lid tilt does not leak into bot or world meshes');
+    assert.ok(om.a.subarray(0, om.n).every(Number.isFinite));
+    heights.push(top(om));
+  }
+  assert.ok(heights[1] > 1.3 && heights[1] > heights[0] + 0.7, 'open lid stands up above the wall hatch');
+  assert.ok(Math.abs(heights[0] - heights[2]) < 1e-6, 'closed lid returns flat');
+  const shape = { cuboids: [[0, 0, 0.2, 0.2, 0.1, 0.4, '#ffffff']] };
+  const risen = [];
+  for (const show of [0.25, 1]) {
+    g.bot.show = show;
+    const mesh = new Mesh();
+    addBotShape(mesh, g.bot, g.hatch, shape);
+    risen.push(top(mesh));
+  }
+  assert.ok(Math.abs(risen[1] - risen[0] - 1.2) < 1e-6, 'full-size bot rises from below the floor');
+  explodeBot(g, g.bot);
+  const om = new Mesh(), tm = new Mesh();
+  addBotMeshes(om, tm, g);
+  assert.equal(g.bot.show, 0);
+  assert.ok(tm.count > 0, 'explosion smoke renders even while the replacement is hidden');
+  assert.ok(om.a.subarray(0, om.n).every(Number.isFinite));
+}
 
 // Fresh skid marks are dynamic in all views, even when cosmetic decals are disabled.
 {

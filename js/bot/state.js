@@ -3,6 +3,7 @@ import { followPath, pushOut, fleePlan, pathDistance, botAhead } from './nav.js'
 import { SPOOK_SECS } from './cleanbot.js';
 import { stepLoiter } from './loiter.js';
 import { speak } from './speech.js';
+import { stepRecovery, hatchBlocked, startFloorArrival } from './recovery.js';
 
 export { bots, botKey, outranks };
 export const STATES = ['flee', 'right-of-way', 'going-to-work', 'working', 'loiter'];
@@ -57,6 +58,9 @@ export function threatOf(g, bot) {
 // The part of a bot's step that every bot shares: hatch emerging/retracting, fleeing and loitering. Returns 'hatch', 'flee' or 'loiter'
 // when it handled the frame, or false when the caller should run its job logic (and then call `settle`).
 export function stepHead(g, bot, dt, hasWork) {
+  if (stepRecovery(g, bot, dt)) return 'hatch';
+  const pendingWork = hasWork;
+  hasWork ||= !!bot.replacement;
   if (bot.state === 'flee') { bot.task = null; bot.workKey = null; }
   bot.idle = hasWork ? 0 : (bot.idle || 0) + dt;
   if (bot.mode === 'hidden') {
@@ -66,7 +70,13 @@ export function stepHead(g, bot, dt, hasWork) {
   if (hasWork) bot.leaving = false;
   if (bot.show < 1) {
     if (bot.state !== 'flee') setState(bot, hasWork ? 'going-to-work' : 'loiter');
-    if (bot.leaving) retract(g, bot, dt); else emerge(g, bot, dt);
+    if (bot.leaving) retract(g, bot, dt);
+    else if (hatchBlocked(g, bot)) {
+      if (pendingWork) startFloorArrival(g, bot);
+    } else {
+      emerge(g, bot, dt);
+      if (bot.show === 1) delete bot.replacement;
+    }
     return 'hatch';
   }
   bot.repath -= dt;
@@ -105,6 +115,9 @@ export function settle(g, bot, hasWork, atJob) {
   else if (bot.state === 'going-to-work' && bot.path.length && botAhead(g, bot, bot.path[0])) next = 'right-of-way';
   if (next === 'right-of-way' && bot.state !== 'right-of-way') speak(g, bot, 'right-of-way');
   setState(bot, next);
+  if (next === 'working' && (!bot.goal || Math.hypot(bot.goal.x - bot.x, bot.goal.y - bot.y) < 0.6 || bot.cleaning)) {
+    bot.routeFailures = 0; bot.stuckFailures = 0;
+  }
   if (next === 'working') yellIfBlocked(g, bot);
 }
 

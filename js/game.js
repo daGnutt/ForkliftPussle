@@ -8,6 +8,7 @@ import { makeStation, stepRepair, repairable, recordDropAngle } from './repair.j
 import { makeHatch, makeBot, makeInspector, makeConeBot, makeTapeBot, makeFixBot, stepBot, stepInspector, stepConeBot, stepTapeBot, stepFixBot, stepConeCollisions, stepTapeCollisions, stackSig, makePhoto } from './bot.js';
 import { closingSpeed, contactCorrection, palletSupported, solveContacts, tinesInPallet, supported } from './hard-physics.js';
 import { capturePhotoScene } from './photo-scene.js';
+import { stepBotExplosions } from './bot/recovery.js';
 
 const FORKLIFT_MASS = 6;
 const MIN_SUPPORT = 0.5; // fraction of a box that must rest on the box below, else it falls off the stack
@@ -1741,6 +1742,7 @@ function stepRoll(g, s, dt) {
 function updateStep(g, input, dt) {
   const root = g.root;
   root.clock += dt;
+  stepBotExplosions(root);
   for (const s of root.stacks) {
     if (s.fall && root.clock - s.fall.t0 >= FALL_TIME) delete s.fall;
     if (s.jolt != null && root.clock - s.jolt >= JOLT_TIME) delete s.jolt;

@@ -17,6 +17,7 @@ import { parseSeed } from './level.js';
 import { draw, drawResults } from './render.js';
 import { showPhoto, dodgePhoto, startGallery, stopGallery, clearPhotos } from './photo.js';
 import { debugEnabled, createDebug } from './debug.js';
+import { startBotExplosions } from './bot/recovery.js';
 import { setBareForks, bareForksEnabled } from './gl/models.js';
 import { setParticlesEnabled } from './gl/particles.js';
 import { setDecalsEnabled } from './decals.js';
@@ -1382,6 +1383,7 @@ function toggleMenu(open) {
     localOpt.disabled = !!mp;
     menuLevel.value = level;
     for (const el of menuEl.querySelectorAll('[data-hostonly]')) el.hidden = mp?.role === 'guest';
+    document.getElementById('menuDebug').hidden = !debug || mp?.role === 'guest';
     menuEndRun.hidden = !game.endless || game.status === 'over' || mp?.role === 'guest';
     mpName.value = localStorage.getItem('forklift-player') || '';
     mpObserverOpt.checked = mp?.observer ?? false;
@@ -1662,6 +1664,12 @@ pauseOnBlur();
 applyPause();
 
 const debug = debugEnabled(location.search) ? createDebug() : null;
+document.getElementById('menuDebug').hidden = !debug;
+document.getElementById('menuExplodeBots').addEventListener('click', () => {
+  if (!debug || mp?.role === 'guest') return;
+  startBotExplosions(game.root);
+  toggleMenu(false);
+});
 initTestingBanner();
 if (!isTesting()) document.getElementById('stateSection')?.remove();
 const STEP = 1 / 120;

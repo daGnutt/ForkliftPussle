@@ -1,8 +1,9 @@
 import { toWorld } from '../forklift.js';
 import { BOX_HALF_X, halfY, rectPoly } from '../geom.js';
 import { BOT_R, SPEED, TURN_FIRST, turnTo, turnAfterPath, BOT_SPACE, circlesOf, truckGap, bots, botLane, retract } from './common.js';
-import { buildGrid, plan, REPLAN, KEEP_ROUTE, blockedAhead, followPath, pushOut, moveBot } from './nav.js';
+import { buildGrid, plan, REPLAN, KEEP_ROUTE, blockedAhead, followPath, pushOut, moveBot, watchStuck } from './nav.js';
 import { IDLE_SECS } from './state.js';
+import { routeReady, routeResult, hatchBlocked } from './recovery.js';
 
 export function sightHits(p, end, x, y, hx, hy, a = 0) {
   const c = Math.cos(a), s = Math.sin(a), dx = end.x - p.x, dy = end.y - p.y;
@@ -96,11 +97,15 @@ export function goHome(g, bot, dt) {
   const lane = botLane(g.hatch);
   bot.goal = { x: lane.x, y: lane.y };
   if (bot.planKey !== 'home') { bot.planKey = 'home'; bot.repath = 0; }
-  if (blockedAhead(g, bot)) bot.repath = 0;
-  if (bot.repath <= 0 && Math.hypot(lane.x - bot.x, lane.y - bot.y) > 0.15) {
+  if (routeReady(g, bot) && blockedAhead(g, bot)) bot.repath = 0;
+  if (bot.repath <= 0 && routeReady(g, bot) && Math.hypot(lane.x - bot.x, lane.y - bot.y) > 0.15) {
     bot.path = plan(buildGrid(g, 0.45, bot === g.tapeBot, bot), bot, 80, (x, y, c) => Math.hypot(x - lane.x, y - lane.y) * 10 + c * 0.02);
+    const end = bot.path.at(-1) || bot;
+    routeResult(g, bot, Math.hypot(end.x - lane.x, end.y - lane.y) < 0.2);
+    if (bot.routeFailed) return;
     bot.repath = bot.path.length ? KEEP_ROUTE : REPLAN;
   }
+  const start = { x: bot.x, y: bot.y };
   const left = followPath(g, bot, SPEED * dt, dt);
   if (!bot.path.length && left > 0) {
     const dx = lane.x - bot.x, dy = lane.y - bot.y, d = Math.hypot(dx, dy);
@@ -108,5 +113,11 @@ export function goHome(g, bot, dt) {
     else if (d >= 0.5 && bot.repath > REPLAN) bot.repath = REPLAN;
   }
   pushOut(g, bot);
-  if (Math.hypot(lane.x - bot.x, lane.y - bot.y) < 0.2 && !bot.path.length) retract(g, bot, dt);
+  watchStuck(g, bot, dt, start, SPEED * dt);
+  if (bot.routeFailed) return;
+  if (Math.hypot(lane.x - bot.x, lane.y - bot.y) < 0.2 && !bot.path.length) {
+    if (hatchBlocked(g, bot)) {
+      if (routeReady(g, bot)) routeResult(g, bot, false);
+    } else retract(g, bot, dt);
+  }
 }

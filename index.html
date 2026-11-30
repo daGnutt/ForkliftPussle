@@ -68,7 +68,14 @@
         <button type="button" id="menuParty" class="nav" data-go="party" data-observer><span>Multiplayer</span><i>&#9656;</i></button>
         <button type="button" class="nav" data-go="scores"><span>Scores &amp; saves</span><i>&#9656;</i></button>
         <button type="button" class="nav" data-go="info"><span>Info &amp; scoring</span><i>&#9656;</i></button>
+        <button type="button" id="menuDebug" class="nav" data-go="debug" data-observer hidden><span>Debug</span><i>&#9656;</i></button>
         <a class="nav" href="https://github.com/daGnutt/ForkliftPussle/issues" target="_blank" rel="noopener"><span>Report a bug / request a feature</span><i>&#8599;</i></a>
+      </div>
+      <div class="page" data-page="debug" hidden>
+        <h3>Debug</h3>
+        <button type="button" id="menuExplodeBots" class="primary" data-hostonly data-observer>Explode current bots</button>
+        <small>Explodes one current bot per second, then stops. Replacement bots are not targeted.</small>
+        <button type="button" class="back" data-go="main">&#9666; Back</button>
       </div>
       <div class="page" data-page="sound" hidden>
         <h3>Sound</h3>

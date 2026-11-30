@@ -84,6 +84,7 @@ export const botHome = (h) => ({ x: h.x + h.nx * (BOT_R + 0.1), y: h.y + h.ny * 
 // which hides it; `show` is the progress of that slide.
 export const BOT_SLIDE = BOT_R + 0.1 + 0.5; // from home to fully inside the wall
 export function botDrawPos(b, h) {
+  if (b.floorTile) return { x: b.x, y: b.y, z: -1.6 * (1 - b.show) };
   const s = (1 - b.show) * BOT_SLIDE;
   return h ? { x: b.x - h.nx * s, y: b.y - h.ny * s } : { x: b.x, y: b.y };
 }
@@ -110,7 +111,7 @@ export const PRIORITY = ['fixBot', 'inspector', 'tapeBot', 'bot', 'coneBot'];
 export const outranks = (g, a, b) => PRIORITY.indexOf(botKey(g, a)) < PRIORITY.indexOf(botKey(g, b));
 export function hatchBusy(g, bot) {
   const lane = botLane(g.hatch);
-  return bots(g).some((o) => o !== bot && o.show > 0
+  return bots(g).some((o) => o !== bot && !o.floorTile && o.show > 0
     && (o.show < 1 || Math.hypot(o.x - lane.x, o.y - lane.y) < BOT_SPACE));
 }
 export function place(g, bot, a) { const p = laneAt(g.hatch, bot.show); bot.x = p.x; bot.y = p.y; bot.a = a; }

@@ -1,5 +1,6 @@
 import { BOX_HALF_X, halfY } from '../geom.js';
 import { BOT_R, CELL, TURN_RATE, TURN_FIRST, FLEE_TURN_RATE, angDiff, turnTo, BOT_SPACE, rectDist, truckCircles, truckGap, STACK_R, bots, botsCollide, outranks } from './common.js';
+import { routeResult, MAX_ROUTE_FAILURES } from './recovery.js';
 // A lower-priority bot flees from a bot in right-of-way, so the planner may route through it; higher-priority bots stay put.
 export const canYield = (g, me, other) => other.show === 1 && outranks(g, me, other);
 
@@ -263,7 +264,10 @@ export function goalPlan(g, bot, key, score, reached) {
   const grid = buildGrid(g, 0.45, bot === g.tapeBot, bot);
   const path = plan(grid, bot, 80, score);
   const end = path.length ? path[path.length - 1] : bot;
-  if (reached(end)) { bot.waiting = false; bot.waitT = 0; return path; }
+  const reachable = reached(end);
+  routeResult(g, bot, reachable);
+  if (reachable) { bot.waiting = false; bot.waitT = 0; return path; }
+  if (bot.routeFailed) return [];
   bot.waiting = true;
   bot.waitT = (bot.waitT || 0) + REPLAN;
   if (key != null && bot.waitT >= GIVE_UP_SECS) {
@@ -339,7 +343,7 @@ export const STUCK_SECS = 3, STUCK_ESCAPE_SECS = 2;
 // short escape route away from the goal; a persistent third failure temporarily
 // skips that goal key so another bot job can be attempted.
 export function watchStuck(g, bot, dt, start, move) {
-  if (bot.state === 'loiter') { bot.stuckTime = 0; bot.stuckAnchor = null; return; }
+  if (bot.state === 'loiter' && bot.planKey !== 'home') { bot.stuckTime = 0; bot.stuckAnchor = null; return; }
   const goal = bot.goal;
   const intended = bot.path.length || (goal && Math.hypot(goal.x - bot.x, goal.y - bot.y) > 0.35);
   if (!intended) { bot.stuckTime = 0; bot.stuckAnchor = null; return; }
@@ -354,6 +358,10 @@ export function watchStuck(g, bot, dt, start, move) {
 
   bot.stuckTime = 0;
   bot.stuckCount = (bot.stuckCount || 0) + 1;
+  bot.stuckFailures = (bot.stuckFailures || 0) + 1;
+  routeResult(g, bot, false);
+  if (bot.stuckFailures >= MAX_ROUTE_FAILURES) bot.routeFailed = true;
+  if (bot.routeFailed) { bot.path = []; return; }
   bot.recoveryUntil = g.clock + STUCK_ESCAPE_SECS;
   bot.passing = null;
 
