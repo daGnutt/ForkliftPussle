@@ -467,6 +467,15 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   }
 }
 
+// Crumple decals follow a toppled box's tilt instead of being hidden with its upright pose.
+{
+  const m = new Mesh(), tm = new Mesh();
+  addGLStack(m, tm, 0, 0, [0], [0], 0, [], 0, 0, [{ tip: 1, crash: 50, dent: { t: 0, c: [0, 0, 0, 0], s: [1, 1, 1, 1] } }]);
+  assert.ok(tm.count > 0, 'toppled box crumple decals are rendered');
+  assert.equal(m.tilt, null);
+  assert.equal(tm.tilt, null);
+}
+
 // Barrel pallets retain the full-size footprint and leave room for the tines beneath the deck.
 {
   const layers = [BARREL_COLOR, BARREL_COLOR], pen = [{ barrelPart: 'base' }, { barrelPart: 'top' }];

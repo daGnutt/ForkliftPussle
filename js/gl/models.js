@@ -52,9 +52,9 @@ function addBox(m, tm, x, y, r, z, col, pen, level) {
   const barrel = pen?.barrelPart === 'base', zb = z;
   const full = barrel ? 2 * (BOX_H + PAL) : BOX_H + PAL, ht = loose ? full - PAL : full, half = ht / 2;
   const dz = Math.abs(Math.cos(tilt)) * half + Math.abs(Math.sin(tilt)) * (barrel && loose ? 0.4 : halfY(pen));
-  m.tilt = { x, y, z: zb + half, r, c: Math.cos(tilt), s: Math.sin(tilt), dz: dz - half };
-  addParts(m, { poly() {}, vpoly() {} }, x, y, r, z, col, { ...pen, tip: 0, tipShow: undefined, loose: undefined, dent: 0, tape: 0 }, level, !loose);
-  m.tilt = null;
+  m.tilt = tm.tilt = { x, y, z: zb + half, r, c: Math.cos(tilt), s: Math.sin(tilt), dz: dz - half };
+  addParts(m, tm, x, y, r, z, col, { ...pen, tip: 0, tipShow: undefined, loose: undefined }, level, !loose);
+  m.tilt = tm.tilt = null;
 }
 
 function addParts(m, tm, x, y, r, z, col, pen, level, withPallet) {

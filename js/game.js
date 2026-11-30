@@ -591,6 +591,10 @@ function fallOff(g, S, i, dx, dy) {
       const ang = rolls ? Math.atan2(dy, dx) : rots[j];
       for (const q of ps) {
         if (tip) q.tip = tip;
+        if (!q.barrelPart) {
+          addDent(q, 't');
+          for (let side = 0; side < 4; side++) addDent(q, 's', side);
+        }
         if (gone) q.loose = { x: spot.x + gone.x, y: spot.y + gone.y, a: gone.a };
       }
       const st = { x: spot.x, y: spot.y, layers: layers.slice(j, j + n), rots: rots.slice(j, j + n).map(() => ang), pen: ps, a: ang,

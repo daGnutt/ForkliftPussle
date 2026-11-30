@@ -29,7 +29,7 @@ A stack is plain data with `layers` in bottom-to-top colour order. Matching arra
 - Open-top boxes can only be the top box and block stacking.
 - Wide 1 × 2 boxes stack only with other wide boxes and require both tines for handling.
 - A barrel occupies two box levels on one pallet.
-- A toppled box lies on its side or upside down, cannot be lifted normally, and does not satisfy a drop point.
+- A fallen box is crumpled on its top and every side. If it topples, it lies on its side or upside down, cannot be lifted normally, and does not satisfy a drop point.
 
 ## Forks and carrying
 
