@@ -31,7 +31,7 @@ import { repairHintWanted, setRepairHint, REPAIRED_KEY } from './repairhint.js';
 import { standardPads } from './gamepad.js';
 import { createRumble, vibrateSupported, sendRumble, rumbleSupport, RUMBLE_FEATURES, RUMBLE_EFFECTS, RUMBLE_STRENGTH } from './rumble.js';
 import { pickScheme, KEYBOARD, TOUCH } from './schemepicker.js';
-import { batterySaverOption, canvasDpr, shouldDraw } from './power.js';
+import { batterySaverOption, canvasDpr, shouldDraw, createScreenWakeLock } from './power.js';
 import { startAudio, playDroid as droid, playFork, playBlocked, playBreak, playPop, playBonk, setScrape, setSqueal, playSuccess, playWonky, setEngine, setCrashAlert, setHorns, playTruckHonk, playImpatientHonk, setSilenced, setPageHidden, getVolume, setVolume, isMusicMuted, setMusicMuted, isMusicRandom, setMusicRandom, setTrackListener, MUSIC_TRACKS, getMusicTrack, setMusicTrack, isAllMuted, setAllMuted } from './audio.js';
 
 const canvas = document.getElementById('game');
@@ -109,6 +109,7 @@ function refreshBest() {
 }
 // Party state: null when playing alone, else { role: 'host' | 'guest', code, name, host | guest, go }. A guest mirrors the host's game and never steps it.
 let mp = null;
+const screenWakeLock = createScreenWakeLock(navigator, document);
 const stateHistory = isTesting() ? createStateHistory() : null;
 const roundPanel = document.getElementById('roundReady');
 const roundCountdown = document.getElementById('roundCountdown');
@@ -879,6 +880,7 @@ hostBtn.addEventListener('click', () => { startAudio(); hostParty(partyName.valu
 observerStart.addEventListener('click', () => { startAudio(); startObserver(); });
 joinBtn.addEventListener('click', () => { startAudio(); joinParty(); });
 const leaveParty = () => {
+  screenWakeLock.setActive(false);
   mp?.host?.close(); mp?.guest?.close(); mp = null;
   returnToSplash();
 };
@@ -890,7 +892,7 @@ function returnToSplash() {
 }
 document.getElementById('partyLeave').addEventListener('click', leaveParty);
 menuLeave.addEventListener('click', leaveParty);
-window.addEventListener('pagehide', () => { mp?.host?.close(); mp?.guest?.close(); });
+window.addEventListener('pagehide', () => { screenWakeLock.release(); mp?.host?.close(); mp?.guest?.close(); });
 const busy = (on) => { hostBtn.disabled = observerStart.disabled = joinBtn.disabled = on; };
 function playerName() {
   const name = partyName.value.trim() || 'Player';
@@ -900,6 +902,7 @@ function playerName() {
 // The party ended or the connection dropped: back to a clean splash with a note.
 function partyClosed(why) {
   if (why === 'left') return;
+  screenWakeLock.setActive(false);
   sessionStorage.setItem('forklift-party-msg', why);
   returnToSplash();
 }
@@ -1129,6 +1132,7 @@ async function hostParty(nameText = partyName.value, observer = false) {
   mpErr.textContent = '';
   stopLocal();
   mp = { role: 'host', code: host.code, name, host, observer };
+  screenWakeLock.setActive(observer);
   if (observer) {
     removeTruck(game, 0);
     view.fullMap = true;
@@ -1177,6 +1181,7 @@ async function joinParty() {
 function onGuestGame(m) {
   if (mp?.role !== 'guest') return;
   mp.hostObserver = !!m.observer;
+  screenWakeLock.setActive(mp.hostObserver);
   showRound(null);
   if (m.t === 'welcome') history.replaceState(null, '', withoutJoinParam(location.href));
   mp.connected = true;

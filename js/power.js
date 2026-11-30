@@ -17,3 +17,51 @@ export function canvasDpr(deviceDpr, width, height, lowerResolution) {
 export function shouldDraw(now, lastDraw, limitFrameRate) {
   return !limitFrameRate || now - lastDraw >= 1000 / 30;
 }
+
+export function createScreenWakeLock(nav, doc) {
+  let active = false;
+  let sentinel = null;
+
+  async function request() {
+    if (!active || doc.hidden || sentinel || !nav?.wakeLock?.request) return;
+    try {
+      const lock = await nav.wakeLock.request('screen');
+      if (!active || doc.hidden) {
+        await lock.release?.();
+        return;
+      }
+      sentinel = lock;
+      lock.addEventListener?.('release', () => {
+        sentinel = null;
+        if (active && !doc.hidden) request();
+      });
+    } catch {}
+  }
+
+  async function release() {
+    const lock = sentinel;
+    sentinel = null;
+    try { await lock?.release(); } catch {}
+  }
+
+  function setActive(on) {
+    active = !!on;
+    return active ? request() : release();
+  }
+
+  function visibilityChanged() {
+    if (doc.hidden) release();
+    else if (active) request();
+  }
+
+  doc.addEventListener('visibilitychange', visibilityChanged);
+  return {
+    setActive,
+    release,
+    destroy() {
+      active = false;
+      doc.removeEventListener('visibilitychange', visibilityChanged);
+      release();
+    },
+  };
+}
