@@ -1,6 +1,6 @@
 import { toWorld } from '../forklift.js';
 import { BOX_HALF_X, halfY, rectPoly } from '../geom.js';
-import { BOT_R, SPEED, TURN_FIRST, turnTo, turnAfterPath, BOT_SPACE, circlesOf, truckGap, bots, botLane, retract } from './common.js';
+import { BOT_R, SPEED, TURN_FIRST, turnTo, turnAfterPath, BOT_SPACE, circlesOf, truckGap, bots, laneAt, botLane, retract } from './common.js';
 import { buildGrid, plan, REPLAN, KEEP_ROUTE, blockedAhead, followPath, pushOut, moveBot, watchStuck } from './nav.js';
 import { IDLE_SECS } from './state.js';
 import { routeReady, routeResult, hatchBlocked } from './recovery.js';
@@ -31,8 +31,16 @@ export function truckSight(g, p, truck) {
     }));
 }
 
+function inHatchLane(g, p) {
+  const start = laneAt(g.hatch, 0), end = botLane(g.hatch);
+  const dx = end.x - start.x, dy = end.y - start.y;
+  const t = Math.max(0, Math.min(1, ((p.x - start.x) * dx + (p.y - start.y) * dy) / (dx * dx + dy * dy)));
+  return Math.hypot(p.x - start.x - t * dx, p.y - start.y - t * dy) < BOT_SPACE;
+}
+
 export function viewingSpot(g, bot, p, truck) {
-  return truckGap(g, p) >= 2.5
+  return !inHatchLane(g, p)
+    && truckGap(g, p) >= 2.5
     && Math.hypot(p.x - truck.fl.x, p.y - truck.fl.y) < 8
     && bots(g).every((b) => b === bot || b.show <= 0 || Math.hypot(p.x - b.x, p.y - b.y) >= BOT_SPACE + 0.2)
     && truckSight(g, p, truck);

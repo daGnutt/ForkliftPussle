@@ -494,6 +494,17 @@ const loiterStep = (g, kind, dt) => stepWorker(g, g[kind], dt, false, null, null
   assert.ok(b.show > 0);
 }
 
+// Other bots in the hatch lane delay emergence but do not trigger a floor-tile arrival.
+{
+  const g = solo('bot', 'coneBot'), b = g.coneBot;
+  g.hatch = { x: 0, y: 6, nx: 1, ny: 0, a: 0 };
+  out(g.bot, { x: 1.1, y: 6 });
+  assert.equal(hatchBlocked(g, b), false);
+  stepHead(g, b, 1 / 120, true);
+  assert.equal(b.floorTile, undefined);
+  assert.equal(b.show, 0, 'the occupied hatch lane simply waits for the other bot');
+}
+
 // Idle replacements do not use floor tiles just because their hatch is blocked.
 {
   const g = solo('coneBot'), b = g.coneBot;
@@ -1093,13 +1104,18 @@ for (const interruption of ['moved', 'flee']) {
 {
   for (const kind of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot']) {
     const g = solo(kind);
+    g.hatch = { x: 0, y: 6, nx: 1, ny: 0, a: 0 };
     const b = out(g[kind], { x: 4, y: 6, state: 'loiter', repath: 0, idle: 0 });
     Object.assign(g.fl, { x: 12, y: 6, a: 0, speed: 0 });
+    assert.equal(viewingSpot(g, b, { x: 1.1, y: 6 }, g.trucks[0]), false, `${kind} cannot loiter in the hatch lane`);
+    Object.assign(b, { x: 1.1, y: 6, repath: 0 });
+    const start = { x: b.x, y: b.y };
     let first = true;
     for (let i = 0; i < 800; i++) {
       loiterStep(g, kind, 0.05);
-      if (first && b.path.length) { first = false; assert.ok(Math.hypot(b.x - 4, b.y - 6) <= FL_SPEED * 0.75 * 0.05 * 2 + 1e-6); }
+      if (first && b.path.length) { first = false; assert.ok(Math.hypot(b.x - start.x, b.y - start.y) <= FL_SPEED * 0.75 * 0.05 * 2 + 1e-6); }
     }
+    assert.ok(Math.hypot(b.x - start.x, b.y - start.y) >= 0.64, `${kind} leaves the hatch lane`);
     assert.equal(b.state, 'loiter');
     assert.equal(beaconState(b).mode, 'off', 'no beacon while loitering');
     assert.ok(truckGap(g, b) >= 2.5, `${kind} keeps its distance`);

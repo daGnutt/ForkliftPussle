@@ -14,7 +14,7 @@
 - `state.js` and `worker.js` — shared state transitions, fleeing, right-of-way, job progress, and movement integration.
 - `nav.js` — grid building, routes, replanning, path following, and recovery helpers.
 - `spawn.js` — hatch spawn/despawn sequences and commit registration.
-- `recovery.js` — route or floor-arrival repair, replacement bots, and debug explosions.
+- `recovery.js` — route or floor-arrival repair, replacement bots, and debug explosions. Bots in the hatch lane delay emergence but do not force floor-tile arrivals; loitering bots avoid the hatch lane.
 - `cleanbot.js` — oil and fresh skid-mark jobs.
 - `inspector.js` — hard-mode placement inspection and photos.
 - `conebot.js` — cone selection and placement around dangerous or work areas.
