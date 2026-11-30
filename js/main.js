@@ -355,15 +355,19 @@ function toggleChase() {
   localStorage.setItem('forklift-chase-cam', view.mode === 'chase' ? '1' : '0');
 }
 
-function setCameraOverview() {
-  view.mode = 'overview';
-  view.cabReturnMode = null;
-  view.orbit = null;
+function clearCameraMotion() {
   view.look = null;
+  view.orbit = null;
   view.manualCab = false;
   view.touchManualCab = false;
   view.chaseGoal = null;
   view.camP = null;
+}
+
+function setCameraOverview() {
+  view.mode = 'overview';
+  view.cabReturnMode = null;
+  clearCameraMotion();
   localStorage.setItem('forklift-cab-view', '0');
   localStorage.setItem('forklift-chase-cam', '0');
 }
@@ -372,12 +376,7 @@ function setCameraCabin() {
   if (mp?.observer || isTouch) return;
   if (view.mode !== 'cabin') view.cabReturnMode = view.mode;
   view.mode = 'cabin';
-  view.look = null;
-  view.manualCab = false;
-  view.touchManualCab = false;
-  view.orbit = null;
-  view.chaseGoal = null;
-  view.camP = null;
+  clearCameraMotion();
   localStorage.setItem('forklift-cab-view', '1');
   localStorage.setItem('forklift-chase-cam', '0');
   tutDone.cab = true;
@@ -387,23 +386,13 @@ function setCameraChase() {
   if (mp?.observer) return;
   view.mode = 'chase';
   view.cabReturnMode = null;
-  view.look = null;
-  view.manualCab = false;
-  view.touchManualCab = false;
-  view.orbit = null;
-  view.chaseGoal = null;
-  view.camP = null;
+  clearCameraMotion();
   localStorage.setItem('forklift-cab-view', '0');
   localStorage.setItem('forklift-chase-cam', '1');
 }
 
 function resetCamera() {
-  view.look = null;
-  view.orbit = null;
-  view.manualCab = false;
-  view.touchManualCab = false;
-  view.chaseGoal = null;
-  view.camP = null;
+  clearCameraMotion();
   view.camA = null;
   view.snap = false;
   view.chaseLiftTarget = 0;

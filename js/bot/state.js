@@ -1,4 +1,4 @@
-import { BOT_SPACE, BOT_WORK_SPACE, SPEED, FLEE_SPEED, FLEE_BOT_SPEED, SCARE, CALM, truckCircles, approachGap, bots, botKey, outranks, botLane, emerge, retract } from './common.js';
+import { BOT_SPACE, BOT_WORK_SPACE, FLEE_SPEED, FLEE_BOT_SPEED, SCARE, CALM, truckCircles, approachGap, bots, botKey, outranks, emerge, retract } from './common.js';
 import { followPath, pushOut, fleePlan, pathDistance, botAhead } from './nav.js';
 import { SPOOK_SECS } from './cleanbot.js';
 import { stepLoiter } from './loiter.js';
@@ -6,7 +6,6 @@ import { speak } from './speech.js';
 import { stepRecovery, hatchBlocked, startFloorArrival } from './recovery.js';
 
 export { bots, botKey, outranks };
-export const STATES = ['flee', 'right-of-way', 'going-to-work', 'working', 'loiter'];
 
 export const beaconPulse = (g) => Math.floor((g.clock || 0) * 4) % 2 === 0;
 export const beaconColor = (color, on) => on ? color === '#ef941f' ? '#ffc45a' : '#c7fbff' : color;

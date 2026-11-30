@@ -4,11 +4,11 @@ import { BALL_DROP, BALL_R, discoBalls, discoOn, discoSources, discoSpots, SPOT_
 import { animatedDoors, BOGIE, numberRects, rampDecals, TRUCK_H, truckBays, truckFloorArt, truckGeom, truckPaint, truckRoofs, yardRects } from '../endless.js';
 import { FL, toWorld } from '../forklift.js';
 import { crashBlink, dropLift, fallView, isGhost, isParked, isSolved, liftedHf, otherTrucksShown, stackZ, truckPopScale, zoneDone, zoneExt, zoneLabelPos } from '../game.js';
-import { BARREL_COLOR, COLORS, ZONE_COLORS } from '../level.js';
+import { BARREL_COLOR, ZONE_COLORS } from '../level.js';
 import { padPolys } from '../repair.js';
 import { reverseLight } from '../revlight.js';
 import { theme } from '../theme.js';
-import { hsl, Mesh, mix, parseColor, shade } from './mesh.js';
+import { hsl, Mesh, parseColor, shade } from './mesh.js';
 import { addCarried, addForklift, addForks, addStack, bareForksEnabled, BOX_H, HEAD_X, HEAD_Z, LAMP_Y, PAL, TAIL_X, TAIL_Z, WALL_H } from './models.js';
 import { addParticles } from './particles.js';
 import { chargerDecal, paintWallDecals } from './wall-decals.js';

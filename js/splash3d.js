@@ -1,7 +1,6 @@
 import { createDemo } from './demo.js';
 import { overviewCamera, chaseCamera, clearChaseTilt, CHASE_TILT } from './gl/camera.js';
 import { drawGl, glAvailable } from './gl/renderer.js';
-import { toWorld, FL } from './forklift.js';
 import { startVisibleLoop } from './visible-loop.js';
 
 // WebGL splash diorama: the scripted forklift of demo.js shuffles stacks round a small room while the camera cuts between

@@ -1,16 +1,82 @@
-# Code guide (for AI agents)
+# Code guide
 
-Read this index first, then only the files relevant to your task. Vanilla JS ES modules + Canvas 2D, no build, no dependencies. Source lives in `js/`, tests in `test/*.test.js` by category (`npm test`).
+Pallet Polka is a static browser application written as native JavaScript ES modules. It has no build step and no runtime package dependencies. `index.html` is the player entry point; `BotViewer.html` is a separate developer tool.
 
-| File | Contents |
-|------|----------|
-| [code/modules-core.md](code/modules-core.md) | Module map: `main`, `game`, `forklift`, `level`, `input`, `gamepad`, `local`, `savestate`, `theme`, `geom`, `debug`, `power`, `testing`; dependency direction; gear |
-| [code/modules-modes.md](code/modules-modes.md) | Module map: `endless`, `bot` (including route recovery and floor arrivals), `highscores`, `globalscores`, `repair` |
-| [code/modules-audiovisual.md](code/modules-audiovisual.md) | Module map: `render`, `audio`, `midi`, `photo`, `disco`, `decals`, `revlight`, `dents` |
-| [code/modules-3d.md](code/modules-3d.md) | Module map: GL renderer `gl/` (WebGL2 only), bot, tape-post and cone beacons |
-| [code/features.md](code/features.md) | Open-top boxes, oil barrels |
-| [code/multiplayer.md](code/multiplayer.md) | Party / multiplayer (lifting trucks etc.) |
-| [code/state-and-rules.md](code/state-and-rules.md) | Units and pallet dimensions, game state `g`, fork and stack rules, scoring (including Hard Mode placement and inspection), level generation, rendering |
-| [code/project.md](code/project.md) | Branding/splash, PWA, tests, workflow conventions |
+The gameplay world is rendered with WebGL2. A Canvas 2D layer supplies HUDs, menus, photos, and results. WebGL2 failure is a fatal UI state, not a fallback mode.
 
-When you change something, update the matching file (module → `modules-*.md`, state/rules/level/rendering → `state-and-rules.md`) and keep this index current if files are added or split. Keep each file under ~20 KB so it stays readable in one go.
+## Start here
+
+- [Core modules and runtime](code/modules-core.md)
+- [State and gameplay rules](code/state-and-rules.md)
+- [Game modes, bots, repair, and scoring](code/modules-modes.md)
+- [Audio and visual modules](code/modules-audiovisual.md)
+- [WebGL2 renderer](code/modules-3d.md)
+- [Multiplayer and networking](code/multiplayer.md)
+- [Special cargo and features](code/features.md)
+- [Project, PWA, and persistence](code/project.md)
+- [Testing and validation](code/testing.md)
+- [Shared terminology](VOCABULARY.md)
+
+## Runtime entry and control flow
+
+```text
+index.html
+  └─ js/main.js
+       ├─ creates/restores game state
+       ├─ wires keyboard, touch, gamepad, menus, and settings
+       ├─ coordinates solo, endless, local multiplayer, and online parties
+       ├─ advances js/game.js in a fixed 1/120 s timestep
+       ├─ draws through js/render.js and js/gl/*
+       └─ persists state, scores, and preferences
+```
+
+`main.js` owns browser integration and lifecycle. Gameplay modules must remain DOM-free so they can run in Node tests. The game state is plain data apart from non-enumerable root/truck bindings and view proxies.
+
+## Module boundaries
+
+- `game.js` is the authoritative local simulation: trucks, forks, stacks, impacts, damage, scoring, completion, oil, and photo triggers.
+- `forklift.js` supplies the bicycle-model vehicle and shared forklift geometry.
+- `level.js` deterministically generates layouts and validates placement/reachability.
+- `hard-physics.js` owns versioned hard-mode contact/support behavior.
+- `geom.js` contains shared collision and spatial helpers.
+- `input.js`, `gamepad.js`, and `local.js` normalize controls and local players.
+- `savestate.js` serializes and validates versioned save/import data.
+- `endless.js` is a mode layered on the same game state.
+- `bot.js` is the public bot barrel; concrete behavior lives under `js/bot/`.
+- `render.js` owns HUD, result, overlay, minimap, and 2D photo drawing.
+- `js/gl/` owns the gameplay world renderer, cameras, meshes, models, overlays, and photo rendering.
+- `net/` owns relay, signaling, host/guest simulation, snapshots, prediction, voting, and round transitions.
+
+## Key state and rule invariants
+
+- Simulation coordinates are tiles. One ordinary box is 1 × 1; each fork level is one box height.
+- `g` is the active local-truck view over the shared root. In multiplayer, `g.trucks` contains up to four trucks and `truckView(g, i)` exposes another truck’s per-truck fields.
+- Fork level `H` is logical. `hy` and `hf` are physical and smoothed drawing values where applicable.
+- Stack `layers` are bottom-to-top colour indices. `rots`, `offs`, and `pen` use the same indexing.
+- Tines do not collide with ordinary box sides in easy mode; pallet and box contact rules differ in hard mode.
+- Carried layers are everything from the fork level upward. Lowering releases and merges the carried stack at its resting height.
+- A zone is complete only for an exact height of one colour, subject to special cargo rules.
+- Hard-mode save/network compatibility is guarded by `HARD_PHYSICS_VERSION`.
+- Do not change serialization, stack indexing, truck-field lists, level generation, or snapshot field lists casually; saves and online parties depend on them.
+
+## Change discipline
+
+1. Keep game rules and simulations DOM-free.
+2. Make the smallest complete change in the owning module.
+3. Prefer deleting dead paths over adding another abstraction with the same responsibility.
+4. Add or update a scenario in the matching `test/<category>.test.js` for gameplay, persistence, protocol, rendering, or control behavior.
+5. Run the relevant category during development and the full suite before merging to `testing` or `main`.
+6. Update `README.md` for player behavior and the matching file under `docs/code/` for architecture, rules, state, or module changes.
+7. When adding a shipped JS module, add it to `sw.js`’s `CORE` list and bump `CACHE`.
+8. Keep release branches local unless explicitly requested; do not merge or push `main` automatically.
+
+## Validation commands
+
+```sh
+npm test
+node test/run.js render bot input
+TRACE=0 npm test
+python3 -m http.server
+```
+
+There is no linter or build command. `git diff --check`, `node --check <file>`, targeted tests, and a browser smoke test cover the available validation layers.

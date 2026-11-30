@@ -6,7 +6,6 @@ import { sightHits } from './loiter.js';
 import { tapeCorners } from './tapebot.js';
 import { stepWorker } from './worker.js';
 import { startSpawn, startDespawn, stepSeq, registerCommit } from './spawn.js';
-import { LEVEL_H } from '../geom.js';
 import { addBotShape } from './mesh.js';
 import { beaconColor, beaconPulse, proximityBeaconOn } from './state.js';
 

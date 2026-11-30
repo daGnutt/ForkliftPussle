@@ -1,101 +1,124 @@
 # Pallet Polka
 
-![Pallet Polka: an isometric forklift with its cleaner, inspector, cone bot and tape bot warehouse crew](assets/cover/cover.png)
+![Pallet Polka warehouse cover](assets/cover/cover.png)
 
-Top-down browser puzzle (keyboard, gamepad or touch; tested for Firefox), rendered in 3D with a 2D fallback. Drive a forklift and move coloured boxes onto the matching coloured zones, solo, in local or online multiplayer, or in endless mode. A zone is done when a stack of exactly its count (`×N`) and only its colour sits on it. All zones of one colour are grouped in a single tinted area.
+A browser-based 3D forklift puzzle. Drive a rear-wheel-steering forklift, move coloured pallets and boxes, and finish by parking in the marked position. The game supports solo levels, endless runs, local gamepads, online co-op parties, and observer mode.
+
+Play at <https://palletpolka.gnutt.se>.
+
+## Requirements
+
+- A modern browser with WebGL2 and JavaScript modules
+- Keyboard, touch screen, or a standard-mapping gamepad
+- Audio, gamepad, vibration, clipboard, and full-screen features depend on browser support and permissions
+
+The warehouse itself requires WebGL2. Canvas 2D is used for HUDs, overlays, photos, and results, not as a fallback game renderer.
+
+## Objective
+
+Move loads into their matching coloured drop zones. A zone is complete only when the stack has the requested height and colour. Finish a level with a good enough score by parking the forklift in the parking space.
+
+The warehouse includes:
+
+- ordinary, wide, and open-top boxes;
+- stacks with limited stability and boxes that can be displaced or toppled;
+- oil barrels that leak finite puddles;
+- damage, cosmetic dents, repairable placement penalties, and hard-mode inspections;
+- bots that clean, inspect, place cones and tape, and handle repairs;
+- delivery trucks, gates, docks, and cargo handling in endless mode.
+
+## Game modes
+
+- **Solo levels** — deterministic generated levels selected by level number and optional URL seed.
+- **Hard mode** — physical pallet entry, continuous fork movement, closer placement checks, and inspection-sensitive scoring.
+- **Endless** — unload incoming trucks and fill outbound delivery trucks. A run can be ended manually to submit its score.
+- **Local multiplayer** — the keyboard player keeps truck 0; up to three gamepads join by pressing A. It cannot be combined with an online party.
+- **Online party** — a host runs the authoritative simulation for up to four trucks. Friends join with a five-character code or QR link.
+- **Observer party** — host or join without occupying a driving slot; voting and overview controls remain available where permitted.
 
 ## Controls
 
-On touch devices, on-screen buttons replace the keyboard (big steer left/right buttons on the left; on the right the top row raises/lowers the forks and the bottom row drives back/forward, plus Menu (top right); the Menu's "Touch controls" option switches layout: classic, rotated (forks up/down in the left column, drive forward/back in the right column of the bottom-right pad), or an analog virtual square joystick bottom right (the further you push, the more throttle/steering; small dead zone; let go and the forklift brakes) for driving with only the fork buttons bottom left; tap the level-complete board for the next level; the cabin view is not offered on touch, except as a hidden easter egg: in landscape, tap the minimap to swap between overview and cab view; rotating to portrait switches back to the overview; plus Next after a win).
-| Key | Action |
-|-----|--------|
-| ↑ / ↓ | Drive forward / reverse (the truck stays in gear D or R until it has stopped and starts moving the other way; R turns on reverse lights and beeps; carrying boxes towards a stack at overlapping height flashes the headlights red with a warning beep, the GL cabin view keeps looking forward and doesn't swivel round) |
-| ← / → | Steer (rear wheels steer, so the tail swings out) |
-| A / Z | Forks up / down one level (hard mode: hold to move them fluidly). With the **WASD** keyboard scheme (menu → Controls → Keyboard): E / Q (hold to move fluidly in hard mode), and W/S/A/D drive and steer (the arrow keys then do nothing) |
-| C | Switch the 3D overview between the top-down camera and a third-person camera (behind and above the forklift, which always points up the screen while the world rotates); also a menu option, or double-tap (double-click) the 3D overview. Overview, chase and cabin camera switches glide smoothly between modes |
-| , / . | Look around in the 3D (WebGL) views: turn the cabin view left (,) / right (.), or spring the overview a quarter turn around the view centre; in the third-person camera each press swings it 45° around the forklift. Dragging the view with the mouse/touch does the same (also tilts); driving springs a mouse-dragged cabin view back and the overview to the nearest 90°, while the third-person camera stays where you put it. Touch-dragged cabin look stays put and disables steering-linked auto-yaw until a single tap on the game area resets the active camera; double-tap still switches cameras. A tilted third-person camera slowly eases back to its default height while it moves |
-| H (hold) | Horn: sounds for as long as the key is held; each honk also sends a shockwave (3.5 tiles) that makes nearby stacks, and the boxes on any truck's forks, jump and wiggle a little (boxes shift and turn slightly but never leave their stack). In a party every truck has its own pitch. On touch screens: hold two fingers on the canvas |
-| Gamepad | Standard-mapping controller: right trigger accelerates, left trigger brakes/reverses, left stick X steers (all analog: how far you pull/tilt scales acceleration and steering), A or RB fork up, B or LB fork down (hard mode: hold to move fluidly), X horn, d-pad up/left/right/down selects overview/cabin/chase/reset (GL views only), right stick X turns left/right and Y looks up/down, push the right stick to reset the active camera, Start menu (also closes it; on the splash it starts the game). In the menu: d-pad up/down move, left/right adjust sliders and drop-downs, A selects, B goes back/closes. In GL cabin view, auto-yaw follows the last driving or steering input: keyboard enables it, controller disables it; right-stick and d-pad down reset it instead of it resetting automatically at speed. Rumble (Menu → Controls → Controller rumble, on by default; per-feature checkboxes, strength and effect: auto, dual rumble, trigger rumble, triggers only, haptic pulse) on bumps, box damage, blocked forks, scraping, wheel spin and the horn, only while the gamepad was the last thing you drove with; uses dual-rumble where the browser has it (Chromium, Safari) and `hapticActuators` in Firefox. Phone vibration (same page, "Phone vibration", on by default) buzzes with the same events and settings while you play with touch controls, where the browser has `navigator.vibrate` (Chrome on Android) |
-| Local multiplayer | Menu → Multiplayer → Local multiplayer: you keep the keyboard, up to three gamepads join the same level by pressing A (same pad controls as above, one truck each; pad Y toggles that truck's cabin window; unplug to leave). The overview camera frames all trucks; the chase camera and zoom slider are off while pads are joined. Not available during an online party |
-| M / Tab | Swap the big view between the top-down overview and the cabin (first-person) view. The cabin view has two small top-down windows at the top centre: rear on the left, front on the right. In local multiplayer M/Tab (keyboard truck) or Y (pad) instead opens a cabin view for that truck in its own window: the screen splits (1 cabin: half and half; 2: overview on top, cabins below; 3: quadrants; 4: four cabin quadrants with a translucent minimap in the centre) |
-| (pause menu) | Button to stop or restart the on-screen tutorial (shown once on first play: drive, forks, place a stack, cab view, extras like camera/honk and a pointer to Menu → Info; each step disappears when you do it) |
-| F | Toggle full screen (also in the menu). With the menu option "Auto full-screen" (off by default, on by default on touch devices until you choose; a saved choice always wins) enabled, starting from the splash or resuming from the menu enters full screen and opening the menu leaves it. Esc leaves full screen first (browser behaviour); use P for the menu there |
-| Esc / P | Menu (main page: Resume, Restart level, mute all, then pages Play, Sound, Graphics, Camera, Controls, Multiplayer, Scores & saves and Info & scoring; pauses the game and timer; the music keeps playing in the menu; the game also pauses and mutes sound effects when the window loses focus): mute all sounds, volume sliders (master, music, engine whine, beeps, Botspeak, other sound effects; far left = muted), music on/off (on by default), random music (default: a new random track after each song) and track choice (public-domain/CC0/CC-BY MIDI songs: polka, country, Bach, metal, rock, groove and dance; credits in `assets/midi/CREDITS.md`), Graphics → Battery Saver options (lower resolution, limit to 30 fps, reduce decorative effects; each can be toggled separately), decals on/off (less cluttered view), colour mode follow OS/light/dark, disco lights on/off (dark mode only; off by default), an Info & scoring page, go to a level number, and restart the level with hard mode on or off (these settings are remembered). Menu shortcuts: M mute all, G level field, Esc/P/Enter resume |
-| Enter | Next level (after winning) |
+### Keyboard and mouse
 
-## 3D graphics
-The overview, cabin view and look windows are rendered in true 3D with WebGL2 (depth-buffered, lit, fogged; no libraries). WebGL2 is required: without it (or after a lost context) the game shows an error message instead of starting.
+| Input | Action |
+|---|---|
+| Arrow keys | Drive and steer (`↑/↓` drive, `←/→` steer) |
+| A / Z | Forks up / down |
+| W/S, A/D, E/Q | Optional WASD scheme: drive, steer, forks |
+| `,` / `.` | Look or rotate the camera |
+| C / double-click | Switch overview and chase camera |
+| Tab / M | Switch overview and cabin view |
+| Mouse/touch drag | Look around or orbit |
+| H | Hold to honk; the horn also jolts nearby loads |
+| F | Toggle full screen |
+| Esc / P | Open or close the menu |
+| Enter | Start, continue, or advance after a win |
 
-## Saved progress
-The level in progress (stacks, forklift, forks, timer) is saved in your browser when you open the pause menu and when a level starts or is loaded (including an imported state). This also applies to endless mode. **End game** in the main menu returns to the splash and leaves the solo checkpoint available to resume; in a party it leaves or closes the party. The `?level` parameter still resets the level on reload. To finish an endless run and record its score instead, use Play → End endless run. There are no periodic or page-exit saves: reloading resumes the last checkpoint, so open the pause menu before leaving to keep your latest progress. Losing focus opens that menu and saves too. The pause menu has **Export state** (fills the text box with a compressed base64 string, or plain JSON in `?debug` mode, and copies it to the clipboard) and **Import state** (paste a previously exported state into the box to load it, including its seed, hard mode and level).
+Hard mode uses held fork keys for continuous movement. In normal mode the fork actions move one logical level at a time.
 
-## Seeds
-The seed is only set through the URL parameter `?seed=` (a number or any text), intended for tournaments; there is no seed field on the splash screen. The same seed and level number always give the same layout; no seed = the default levels.
+### Touch
 
-The top 10 local scores and the top 10 global scores for the level are shown when a level loads and on the end-of-level screen. The best score per seed and level is stored locally in your browser and shown in the HUD. Finishing a level with a higher score (or the same score faster) asks for a name. The submitted score is the level score minus 1 point per 10 seconds spent (this does not affect whether the level counts as finished) to store with the record. The menu's "Scores & saves" page has "Pull my scores from server" downloads your online scores (by the saved player name) into this browser.
+Choose buttons, rotated buttons, or joystick plus fork buttons in **Menu → Controls**. Drag to rotate, tap to reset the active camera, double-tap to change camera, and hold two fingers on the game area to honk. The completion panel can be tapped to advance.
 
-## Fork levels
-Fork level is a whole number 0–5 (`MAX_H`) (height above the floor in box heights), changed with **A** (up) and **Z** (down). A floor stack spans heights 0..n. In easy mode tines do not collide with boxes (the forklift body and carried boxes still do), but empty forks can't be lowered *through* a box: **Z** then plays a buzz, the forks stay put and the box under them loses 10 points. Raise the forks (or back out) first. In **hard mode** a tap (under 0.2 s) moves one level, while holding **A**/**Z** moves the forks fluidly, so they can stop between levels; top speed follows the exact height. A downward tap within 0.21 levels above a whole level goes to the level below it, unless a supporting box blocks the way. The tines can move 0.075 levels within a pallet before touching its deck and lifting it; lowering the load to its support sets it down, leaving the tines free to slide out. The height indicator shows the tines when empty and the bottom of the load while carrying, so it shifts slightly at pickup and set-down. Empty forks above the clearance hit a resting box instead of entering its slots. Standing still less than a level above a stack while lowering flashes the proximity alert, and a tap then sets the carried stack down on it. The higher the forks, the more top-heavy the forklift is: top speed and acceleration drop off with fork height, down to under half speed at the maximum level 5.
+### Standard gamepad
 
-- **Hard mode** (splash or Play menu checkbox, remembered): applies when a level is loaded or restarted and enables the pallet rules below. Boxes cost sideways placement points only when any corner pokes outside the drop point; offsets between boxes are okay while each box stays inside. Drop points are 15% wider and deeper, while boxes and pallets retain their original size. Rotated boxes still cost rotation points. There is no instant wonkiness popup or sound; the inspector's photo tells you which boxes are rotated, shifted sideways, or both. The live score shows only reported placement deductions; the final score counts them all.
-- **Straight in**: the tines slide into the pallet's slots when you come in along them, perpendicular to the tape on the box; from the sides they hit the runners. Contact with the runners pushes and turns the pallet, including when you turn the forklift with the tines in its slots. The forks can still slide in and out.
-- **Damage and catches**: hard-mode pallets shrug off impacts below 1.5 tiles/s and take less damage from harder impacts. A fork impact damages only the box at tine height. A stack is stable when the combined weight above each joint is over its support. If a box slips off while both tines are under it, it is caught on the forks; boxes the tines miss still fall.
-- **Open-top boxes**: a dark-gray tape strap crosses the opening in the same direction as the tape on standard boxes, showing the fork-entry axis; it turns with the box. Their "do not stack" decal is on top and the two fork-entry faces, not the runner-blocked sides. They cannot support another box.
-- **Level H**: tines are under the box at height H of the stack in front of you. **A** lifts every box from there up (the forks rise one level). In hard mode both tines must fit under the pallet without hitting its runners. Level 0 takes the whole stack, level 1 everything above the bottom box, and so on. Boxes keep their depth and side-to-side position on the forks, so lifting and immediately setting them down won't straighten a stack.
-- **Lifting trucks** (multiplayer): with the forks at floor level (or level with a perched truck), drive the tines under the *side* of another truck (roughly at right angles to it) and press **A** to lift it; it rides sideways on your tines and cannot drive or work its forks until it is put down. A truck carrying boxes can be lifted too, but if its boxes would hit the ceiling the lift stops and they are damaged. A truck perched on a stack goes with it when you take the stack, and is perched again when you put the stack down. Lower with **Z**: on the floor it drives again, on top of a stack it stays perched (immobile) until lifted off again or until the stack is removed. The lifted truck's cabin view rides up with it.
-- **Carrying**: **A** raises, **Z** lowers. Carried boxes collide with floor stacks that reach their height, so raise high enough to pass over them.
-- **Gentle wall contact**: every box, including offset upper boxes, stays outside walls. A protruding box slides back over its support; a carried pallet can slide backward along the forks. Sliding stops at the mast, the end of safe support, or another obstacle, and the forklift is blocked when no sliding room remains. Wall contact below 0.8 tiles/s adds no damage or dents; faster impacts still damage carried boxes. Barrels stay rigid.
-- **Ceiling**: raising carried boxes into the ceiling (stack top above 6 box heights) is refused and damages every carried box.
-- **Put down**: lower with **Z** until the carried boxes reach the stack beneath (or the floor, level 0); they are released as soon as they reach it (merge, max 5 layers, `MAX_LAYERS`). In hard mode a subsequent down tap attempts the next lower level rather than just taking up pallet clearance; a box beneath still blocks it. At least half of the box must rest on the box below, otherwise it falls off beside the stack and takes maximum damage. Boxes keep the offset they were dropped with, so you can build a crooked tower, or push a box sideways off a stack with the forks or a carried box.
-- **Wide boxes** (from level 3, always gray, any gray box fits any gray zone): twice as wide as standard boxes and carried across the forks. Drive in square on to them with both tines under (a crooked approach is refused), carry them one at a time (they stick out past the truck, so plan your turns), and set them on the floor, on other wide boxes, or on a wide drop point, lined up with it. Wide boxes stack only on wide boxes, and wide drop points are grouped in one gray area and ask for a whole stack of them. A wide box is worth two boxes.
-- **Oil barrels** (from level 3): a dedicated dark gray type, two box heights tall on one pallet. Later levels can have multiple barrels (up to four); each has its own drop zone, counted as one barrel. Barrels are always the top load on a stack: nothing can be stacked on them. Lift one from its base as a rigid load. Each damage point leaks one oil drop per ten seconds, until the barrel's 50 drops run out. Nearby drops merge into bigger spills; all 50 drops together make the original full-sized spill. Oil on the front tires reduces drive traction; oil on the rear tires reduces steering grip and can make the truck yaw, drift or spin out.
-- **Repair station**: a pallet turntable wrapping machine against a wall (outer or inner) with its mast on the wall side, at the free spot nearest the parking spot (round turntable plus a film mast you can't drive through). Set a single box on it and it spins and is repaired at one damage point per second, getting more stretch film on it as it goes; back the truck away (about 1.5 tiles) or the spin and repair pause. When your tines go into a damaged or wonky stack the inspector has photographed (and nobody has touched since, so it still has the inspector's floating "!"), the inspector's photo of that very stack pops up again (tap it on a touch screen to hide it), with a warning symbol on the damaged boxes and the film on repaired ones.
-- **Cleaning bot** (levels with oil barrels): once oil is on the floor, a small M-O-style bot rolls out of a hatch in the wall, drives around boxes, walls and forklifts to a spill and mops it (about 5 s per drop). It runs away if a moving forklift comes close (and for a while afterwards it is extra picky, choosing targets further from forklifts).
-- **Curious bots**: between jobs, all four bots pick a viewing spot with a clear sight line to a forklift, stay at least 2.5 tiles clear of trucks, and face and observe one for a random 5-15 seconds before moving to another spot. They finish travelling to their chosen spot before reconsidering the view, and detour only when a blockage is close. Work and danger take priority; after ten idle minutes they return to the hatch. Bots keep clear of each other, pass on their own right, yield in narrow gaps and queue at the hatch. Each has its own droidspeak voice and dialect: the cleaner burbles, the inspector whistles, the cone bot gives low staccato honks and the tape bot buzzes in quick pairs.
-- **Botspeak volume**: controls bot voices separately from other sound effects. Each utterance has a 20% chance of a speech bubble; voices are unchanged. Speech bubbles are hidden at 0%, lowercase at 1–50%, title case at 51–75%, and uppercase above 75%.
-- **Bot recovery**: after five failed route attempts, a bot explodes into sparks and smoke, leaves a medium oil stain, and is replaced. If its hatch is blocked and there is work to do, an incoming bot opens a random clear floor tile and rises out, preferably in sight of a forklift. Idle replacements do not use floor tiles.
-- **Safety marking bots**: the cone bot marks oil spills and individually inspected stacks with orange cones, without waiting for the whole drop-off area. It places stack cones at corners away from neighbouring drop points and retrieves them when a spill is cleaned or a stack/drop point changes. Between jobs it follows and watches forklifts, like the inspector. Cones can be pushed, tipped over or squashed by forklifts and boxes, and the bot restores or replaces them. The tape bot outlines a whole drop-off area once every point has a current successful inspection: complete, square and free of repairable damage. It drops a post at each corner and pulls black-and-yellow tape between them; where there is not enough room beside a wall, it places the posts against the wall and leaves that side untaped. Forklifts and boxes break tape or posts on contact, even below the tape. A valid area keeps its existing tape while changed stacks await inspection, but repairs wait for all stacks to pass. Missing or incorrect stacks trigger removal immediately, as does an inspection finding wonkiness or repairable damage. Replacing a stack before the bot removes tape cancels removal until the replacement is inspected. Permanent damage on barrels and wide boxes does not prevent taping.
-- **Righting bot**: boxes and barrels that tumbled off a stack lie toppled until this folding gantry bot comes out of the hatch. It first carries loose pallets to a free spot with its tractor beam, then beams each box upright onto a pallet. It drives collapsed and only unfolds to carry; boxes it cannot reach are beamed from the nearest spot it can get to.
-- **Photo gallery**: when a level is complete every stack's photo (faked from the stack if the inspector never took one) is shown with the points that stack contributed (minus damage and wonkiness), tiled small over all free screen space (up to 30 at once), refilling as they rotate out, the stack dormant longest first.
-- **Inspection bot** (every level): when a drop point is complete, a small white egg-shaped bot with a camera rolls out of the hatch, drives around walls, boxes and forklifts, laser-scans it and photographs it (a floating label rises over the bot: ✔ Perfect, or ⚠ Warning if the stack is wonky or has a damaged box; the photo then lists each problem per box, lowest box = Box 1). Between jobs it enters curious mode like the other bots. The bots chirp when they appear, go home, get scared, work, observe, scan, and give their verdict, quieter with distance. When forklifts or boxes block every way to their target, the bots wait in a free spot nearby until a way opens (and take a detour as soon as one exists).
-- The gauge on the right shows the fork level, the stack the forks are in, and what you carry. A stack shows its top colour, plus a coloured number for every box below it (number = layer from the bottom). In local multiplayer every truck on the level gets its own gauge in its truck colour.
+| Input | Action |
+|---|---|
+| Right trigger / left trigger | Accelerate / brake and reverse |
+| Left stick X | Steer |
+| A or RB / B or LB | Forks up / down |
+| X | Horn |
+| D-pad | Camera presets and reset |
+| Right stick | Look or orbit; click resets |
+| Start | Menu |
 
-## Debug overlay
-Add `?debug` to the URL (see [URL parameters](#url-parameters)) for an FPS counter, frame/update/draw timings and their share of frame time (update/draw/debug/idle %, where debug is the overlay's own cost), boxes in the right place and other state, for troubleshooting performance. In endless mode it also shows the adaptive difficulty (measured unloading rate, pace, time to the next truck).
+Controller rumble and supported phone vibration can be configured under **Menu → Controls → Controller rumble**.
 
-Worker bots also log new job routes and stuck-recovery events to the browser console at debug level (enable verbose/debug messages in the console if needed). These are event-based rather than per-frame; logging still has some cost even when the console is closed. An empty route means no waypoints were planned, not necessarily that the goal is unreachable.
+## Saves, scores, and settings
 
-With `?debug`, **Menu > Debug > Explode current bots** resumes play and explodes one of the current bots per second, then stops. Replacement bots are not targeted. This action is available in solo/local play and to party hosts, not guests.
+Solo and endless checkpoints are stored in browser storage when a level starts or is loaded and when the pause menu opens. Import and export tools are available under **Scores & saves**. Scores can be stored locally and synchronized with the configured score service where available.
 
-## URL parameters
-Combine with `&`, e.g. `index.html?skip&debug&gl=0`.
+The pause menu also contains audio, music, camera, graphics, battery-saver, theme, controls, multiplayer, hard-mode, and level settings.
 
-| Parameter | Effect |
-|-----------|--------|
-| `?debug` | Show the [debug overlay](#debug-overlay); state export is plain JSON |
-| `?skip` | Skip the splash screen and start the game, with the tutorial off for that visit (saved settings are kept); on touch devices it opens the main menu and leaving it enters fullscreen |
-| `?firstplay` | Behave like the first run in this browser: control scheme picker, tutorial on, level 1, default settings. Uses a temporary empty storage, so nothing is saved and your real saved data is untouched |
-| `?level=N` | Start at level N; every page load goes to (and resets) that level, ignoring the saved level and saved progress (timer, box positions) |
-| `?local` | Turn on [local multiplayer](#multiplayer) for this visit (pads join with A) |
-| `?observer` | Host and start an observer party automatically; `?multiplayer=<code>` takes precedence if both are present |
-| `?endless` | Start in endless mode (also in the menu's Play page) |
-| `?testing` | Show the TESTING banner/favicon (always on when not served from the production host) |
+The site is a PWA. Once loaded on the official host, its service worker caches the application for offline use and checks for updates on later visits.
 
-## Multiplayer
-Up to four trucks share a level (co-op, one shared score). On the start screen enter a name and press **Host game** to get a party code, then share it with friends to enter under **Join game**; the host presses Start. A join link fills in the code and asks the player to confirm their name before joining. **Start observer mode** hosts and starts immediately without needing a name; the host watches the full-field overview with no truck, driving controls, fork gauges or tutorial. The observer uses a temporary name and is not included in party scores, which are attributed to a participating player. No truck appears until a guest joins, and all four slots are available to guests (ordinary hosts drive one of the four trucks). The observer's QR card links to the join screen and moves outside the field; it disappears when all four slots are full. If the link is too long for the QR, the card displays the code for manual entry instead. Observer-hosted levels and endless runs advance automatically after 10 seconds; if every connected player from the end of the round presses **Ready / OK**, the remaining time is reduced to at most 3 seconds. The observer menu offers ending or restarting the game, choosing a level and hard mode, managing players and changing colour mode. Each truck has its own colour (yellow, red, blue, green) and the fork gauge backdrop matches it. Trucks spawning in the parking spot overlap as translucent *ghosts* until they separate, then collide. Put your tines under another truck's carried stack (same or lower height) and raise them to its height to take the stack, or put them inside the stack and raise to take only the boxes from that level up (split); the carrier can lower its tines over yours to give it, or lower a stack onto the one you carry to merge them (max 5 layers, `MAX_LAYERS`). You can also start hosting from the in-game menu (**Esc → Multiplayer**), where the host sees each player's ping and can kick or ban them. A kick prevents rejoining under that name for 60 seconds; a ban lasts for the party. Connection is peer-to-peer (WebRTC) via the high score service as relay; the host runs the game. Endless mode works in a party too: the host presses **Start endless** (or restarts endless from the menu) and everyone shares the warehouse, the trucks and the score; the pace adapts to the crew size.
+## URL options
 
-In an online or local multiplayer game, the bold **Multiplayer** menu is the first navigation option and offers anonymous majority votes to change difficulty, switch level or endless mode, or remove another player. The host can turn voting off, which cancels any current vote. Online players vote in their own menus; in local multiplayer the keyboard player uses the menu buttons and each joined gamepad presses A for yes or B for no while the menu is open. Only totals are displayed; local players share one screen, so physical privacy depends on the players. A removed local gamepad can join again by pressing A.
+| Parameter | Behaviour |
+|---|---|
+| `?level=N` | Start a fresh numbered level |
+| `?seed=TEXT` | Override the generated level seed for this visit |
+| `?skip` | Bypass the splash and start the game |
+| `?endless` | Start endless mode |
+| `?local` | Enable local multiplayer for this visit |
+| `?multiplayer=CODE` | Open a join flow for the supplied party code |
+| `?observer` | Start observer mode |
+| `?firstplay` | Use isolated QA first-play storage |
+| `?debug` | Show debug UI and overlays |
+| `?testing` | Treat the page as a testing deployment |
 
-## Run / deploy
-No build step. Serve the folder statically (ES modules need http): `python3 -m http.server`, then open http://localhost:8000.
-Deployed as static files on GitHub Pages (`main`, root folder).
+Launch parameters are primarily development, tournament, or sharing conveniences and may be combined only where supported by the UI.
 
-## Finishing a level
-You spawn in a parking spot (marked **P**). To finish a level, fill every zone and drive back into the parking spot (aligned, nearly stopped).
+## Development
 
-## Scoring
-Each box is worth 100 points, but only boxes in a stack that is in its correct zone count towards your score. In easy mode, nudging a box slowly head-on turns it square to the forklift; in hard mode it turns from contact instead. Crashing into boxes (or hitting a wall while carrying) costs a few points, down to 50 per box; the other 50 depend on how square a box is when you put it down (within 5° is free; deductions come in steps of 5); you can pick a box up and re-place it to fix its squareness (crash losses stay). The score resets on level load/restart.
+There is no build step and no package dependency install:
 
-Levels are procedurally generated from the level number (deterministic). Tests: `npm test` runs everything; `node test/run.js fork score` runs only some categories (one file per category in `test/`, listed in `docs/CODE_GUIDE.md`).
+```sh
+python3 -m http.server
+# Open http://localhost:8000/index.html
+```
 
-The splash screen and the end-of-level overlay explain/break down how the score is calculated (box points, crash and squareness losses, time penalty, final score).
+Run the tests with Node.js 20 or newer:
+
+```sh
+npm test
+node test/run.js physics stacks
+```
+
+The suite uses plain `node:assert`. See [docs/CODE_GUIDE.md](docs/CODE_GUIDE.md) for architecture, state rules, module ownership, multiplayer, and test guidance.
+
+## Project terms
+
+Consistent names for gameplay, views, bots, and networking are listed in [docs/VOCABULARY.md](docs/VOCABULARY.md).
+
+MIDI music credits are in [assets/midi/CREDITS.md](assets/midi/CREDITS.md).
