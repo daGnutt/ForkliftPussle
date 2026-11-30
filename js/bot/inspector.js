@@ -1,5 +1,5 @@
 import { repairable } from '../repair.js';
-import { SPEED, turnTo, botHome, beaconState, beaconPartStyle } from './common.js';
+import { SPEED, turnTo, botHome, truckCircles, clearOfTrucks, beaconState, beaconPartStyle } from './common.js';
 import { buildGrid, plan, pathLength, REPLAN, KEEP_ROUTE, blockedAhead, followPath, pushOut, watchStuck, skipped } from './nav.js';
 import { stepHead, settle, beaconPulse } from './state.js';
 import { capturePhotoScene } from '../photo-scene.js';
@@ -158,7 +158,9 @@ export function pendingZones(g, done, stackAt = (z) => g.stacks.find((s) => Math
 }
 
 function findInspectorJobs(g, bot, done, stackAt) {
+  const trucks = truckCircles(g);
   return pendingZones(g, done, stackAt)
+    .filter((z) => clearOfTrucks(z, trucks))
     .filter((z) => !skipped(g, bot, zoneKey(z)))
     .map((zone) => ({ key: zoneKey(zone), zone }));
 }

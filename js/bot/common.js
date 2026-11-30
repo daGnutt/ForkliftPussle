@@ -157,6 +157,10 @@ export function truckCircles(g, movingOnly = false) {
   return out;
 }
 
+export const JOB_TRUCK_CLEARANCE = 2;
+export const clearOfTrucks = (point, trucks) => trucks.every((c) =>
+  Math.hypot(point.x - c.x, point.y - c.y) >= c.r + JOB_TRUCK_CLEARANCE);
+
 // Smallest gap between the bot and a forklift that is moving towards it (stationary ones and ones driving away are no threat).
 export function approachGap(g, p) {
   let best = Infinity;

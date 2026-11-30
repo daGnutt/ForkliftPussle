@@ -1,4 +1,4 @@
-import { SPEED, TURN_FIRST, turnAfterPath, botHome, truckCircles, truckGap, REACH, underStack, beaconState, beaconPartStyle } from './common.js';
+import { SPEED, TURN_FIRST, turnAfterPath, botHome, truckCircles, truckGap, clearOfTrucks, REACH, underStack, beaconState, beaconPartStyle } from './common.js';
 import { REPLAN, KEEP_ROUTE, preferLive, blockedAhead, goalPlan, moveBot, followPath, pushOut, buildGrid, routeDistances, watchStuck } from './nav.js';
 import { stepHead, settle, beaconPulse } from './state.js';
 import { addBotShape } from './mesh.js';
@@ -55,7 +55,9 @@ export function pickSpill(g, bot, dropArea) {
   if (!spills.length) return null;
   const distances = routeDistances(buildGrid(g, 0.45, false, bot), bot, spills);
   let best = null, bs = Infinity;
+  const trucks = truckCircles(g);
   for (const [index, sp] of spills.entries()) {
+    if (!clearOfTrucks(sp, trucks)) continue;
     const found = distances[index];
     const route = Number.isFinite(found) ? found : Math.hypot(sp.x - bot.x, sp.y - bot.y);
     const sc = (underStack(g, sp) ? 1e6 : 0) + Math.round(spillDrops(sp, dropArea) * 4) * 100 + route - (bot.spookedUntil > g.clock ? farWeight(g, bot, CLEAN_FAR_WEIGHT) * farFromTrucks(g, sp) : 0); // only a spooked cleaner goes for far-away spills
@@ -68,7 +70,7 @@ export function pickSpill(g, bot, dropArea) {
 export function stepBot(g, dt, dropArea) {
   const bot = g.bot;
   if (!bot || !g.hatch) return;
-  const safeMark = (m) => truckCircles(g).every((c) => Math.hypot(m.x - c.x, m.y - c.y) > c.r + SKID_TRUCK_CLEARANCE);
+  const safeMark = (m) => clearOfTrucks(m, truckCircles(g));
   if (!bot.task && bot.state !== 'flee') {
     const spill = pickSpill(g, bot, dropArea);
     const marks = spill ? [] : preferLive(g, bot, (g.skidMarks || []).filter(safeMark), (m) => m.id);

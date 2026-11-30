@@ -24,6 +24,8 @@
 - `speech.js` — bot speech state and messages.
 - `mesh.js` and `render.js` — bot 3D shape composition.
 
+Bot job selection excludes targets that are within two tiles of a live forklift's collision circle.
+
 Bot state is dynamic, saved, and synchronized. Treat identifiers, job keys, and snapshot fields as compatibility-sensitive.
 
 `BotViewer.html` is independent developer tooling for editing and inspecting bot shape code. It has its own generated in-page template and is not a runtime source module.

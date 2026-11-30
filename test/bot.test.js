@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { newGame, update, addTruck, forkUp, forkDown, zoneDone, zoneWonky, flaggedStacks, flagSymbol, endPhotos, score } from '../js/game.js';
 import { issues } from '../js/photo.js';
 import { buildGrid, plan, blockedAhead, routeDistance, routeDistances, moveBot, pushOut, watchStuck, STUCK_SECS } from '../js/bot/nav.js';
-import { BOT_R, CLEAN_SECS, truckGap, botDrawPos, TURN_RATE, stepBot, stepInspector, stepConeBot, stepFixBot, coneTargets, areaComplete, areaMarkKey, stackSig, stepConeCollisions, stepTapeBot, stepTapeCollisions, tapeCorners, trailingTape, stepSeq, startSpawn } from '../js/bot.js';
+import { BOT_R, CLEAN_SECS, JOB_TRUCK_CLEARANCE, clearOfTrucks, truckGap, botDrawPos, TURN_RATE, stepBot, stepInspector, stepConeBot, stepFixBot, coneTargets, areaComplete, areaMarkKey, stackSig, stepConeCollisions, stepTapeBot, stepTapeCollisions, tapeCorners, trailingTape, stepSeq, startSpawn } from '../js/bot.js';
 import { serializeGame, deserializeGame } from '../js/savestate.js';
 import { BOX_HALF_X, halfY, zoneExt, rectPoly } from '../js/geom.js';
 import { run, NONE, flatWorld, driveUntil } from './common.js';
@@ -202,7 +202,7 @@ assert.deepEqual(newGame(4, 0).hatch, newGame(4, 0).hatch, 'the hatch is determi
   flatWorld(g); g.stacks = []; g.inspector = null; g.coneBot = null; g.tapeBot = null;
   Object.assign(g.fl, { x: 5, y: 4, a: 0, speed: 0 });
   const near = { id: 'near', x: 5.1, y: 6, a: 0, left: 1 };
-  const far = { id: 'far', x: 5.1, y: 6.2, a: 0, left: 1 };
+  const far = { id: 'far', x: 8, y: 6, a: 0, left: 1 };
   g.skidMarks = [near, far];
   Object.assign(g.bot, { x: far.x, y: far.y, show: 1, mode: 'out' });
   stepBot(g, 0.1, 1.15 ** 2 / 50);
@@ -227,11 +227,12 @@ assert.deepEqual(newGame(4, 0).hatch, newGame(4, 0).hatch, 'the hatch is determi
   Object.assign(g.bot, { x: near.x, y: near.y });
   stepBot(g, 0.1, 1.15 ** 2 / 50);
   assert.ok(g.bot.debugTask.startsWith('skid far '), 'the cleaner keeps its current job when another mark becomes eligible');
-  for (let i = 0; i < 10 && g.skidMarks.includes(near); i++) stepBot(g, 0.1, 1.15 ** 2 / 50);
+  g.bot.task = null;
+  for (let i = 0; i < 100 && g.skidMarks.includes(near); i++) stepBot(g, 0.1, 1.15 ** 2 / 50);
   assert.ok(!g.skidMarks.includes(near), 'marks become eligible when the truck leaves');
 }
 
-// Nearby skid marks do not summon a hidden cleaner, but nearby oil still does.
+// Nearby skid marks and oil do not summon a hidden cleaner within the two-tile forklift clearance.
 {
   const g = newGame(1);
   flatWorld(g); g.stacks = [];
@@ -241,8 +242,8 @@ assert.deepEqual(newGame(4, 0).hatch, newGame(4, 0).hatch, 'the hatch is determi
   assert.equal(g.bot.mode, 'hidden', 'a mark at the perimeter boundary is not a job');
   g.oil = [{ id: 'oil', x: 5.1, y: 6.1, r: 0.163, drops: 1 }];
   stepBot(g, 1 / 120, 1.15 ** 2 / 50);
-  assert.ok(g.bot.debugTask.startsWith('spill oil '), 'the skid perimeter does not apply to oil');
-  assert.equal(g.bot.mode, 'out');
+  assert.equal(g.bot.debugTask, null, 'nearby oil is also outside the bot job clearance');
+  assert.equal(g.bot.mode, 'hidden');
 }
 
 // Other players leave marks too, while stationary wheelspin does not create unlimited duplicates.
@@ -332,8 +333,9 @@ assert.deepEqual(newGame(4, 0).hatch, newGame(4, 0).hatch, 'the hatch is determi
   g.fl.x = g.bot.x - 1.5; g.fl.y = g.bot.y; g.fl.a = 0;
   run(g, NONE, 0.2);
   assert.ok(g.bot.state !== 'flee' && g.bot.cleaning, 'a standing forklift does not scare the bot');
-  g.fl.x = g.bot.x - 2.5;
-  run(g, { up: true }, 1.2);
+  g.fl.x = g.bot.x - 1.5;
+  g.fl.speed = 3;
+  run(g, { up: true }, 0.2);
   assert.ok(g.bot.state === 'flee' && !g.bot.cleaning, 'a close moving forklift scares the bot off the spill');
   g.fl.x += 0.8;
   run(g, { up: true }, 1);
@@ -1079,6 +1081,14 @@ for (const interruption of ['moved', 'flee']) {
   assert.equal(beaconState(null).mode, 'off');
 }
 
+// Bot jobs require at least two tiles of clear space outside a forklift's circle.
+{
+  const truck = { x: 10, y: 6, r: 1 };
+  assert.equal(JOB_TRUCK_CLEARANCE, 2);
+  assert.equal(clearOfTrucks({ x: 12.9, y: 6 }, [truck]), false, 'a point inside the clearance is rejected');
+  assert.equal(clearOfTrucks({ x: 13, y: 6 }, [truck]), true, 'a point exactly two tiles outside is accepted');
+}
+
 // Loiter: a bot without a job finds a spot with a line of sight to a forklift, keeps a distance, faces it, and moves at 0.75x.
 {
   for (const kind of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot']) {
@@ -1368,7 +1378,7 @@ for (const interruption of ['moved', 'flee']) {
     update(g, NONE, 1 / 120);
     return g.bot.goal && g.oil.find((o) => o.x === g.bot.goal.x && o.y === g.bot.goal.y)?.id;
   };
-  assert.equal(pick(false), 'near', 'a calm bot takes the nearby spill');
+  assert.equal(pick(false), 'far', 'a calm bot rejects a spill within the forklift clearance');
   assert.equal(pick(true), 'far', 'a spooked bot goes for the one far from the forklift');
 }
 
