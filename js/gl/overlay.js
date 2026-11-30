@@ -136,7 +136,7 @@ export function drawBotSpeech(ctx, g, proj, scale, fixed = 0) {
   const volume = getVolume('botspeak');
   if (volume === 0) return;
   for (const b of bots(g)) {
-    if (!speaking(g, b)) continue;
+    if (!speaking(g, b) || b.say.bubble === false) continue;
     const p = proj(b.x, b.y, 0.95);
     if (!p || (!fixed && (p[2] < 0.3 || p[2] > 60))) continue;
     const left = b.say.until - g.clock;

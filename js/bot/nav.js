@@ -1,8 +1,16 @@
 import { BOX_HALF_X, halfY } from '../geom.js';
-import { BOT_R, CELL, TURN_RATE, TURN_FIRST, FLEE_TURN_RATE, angDiff, turnTo, BOT_SPACE, rectDist, truckCircles, truckGap, STACK_R, bots, botsCollide, outranks } from './common.js';
+import { BOT_R, CELL, TURN_RATE, TURN_FIRST, FLEE_TURN_RATE, angDiff, turnTo, BOT_SPACE, BOT_WORK_SPACE, rectDist, truckCircles, truckGap, STACK_R, bots, botsCollide, outranks } from './common.js';
 import { routeResult, MAX_ROUTE_FAILURES } from './recovery.js';
 // A lower-priority bot flees from a bot in right-of-way, so the planner may route through it; higher-priority bots stay put.
 export const canYield = (g, me, other) => other.show === 1 && outranks(g, me, other);
+
+// Workers yell at any passing bot, including one with right of way. Only a higher-priority worker can displace them.
+const workingClearance = (g, me, other) => other.state === 'working'
+  && !(me.state === 'working' && outranks(g, me, other)) ? BOT_WORK_SPACE + 0.04 : 0;
+export const clearWorkingSpot = (g, bot, p) => bots(g).every((b) => {
+  const space = workingClearance(g, bot, b);
+  return b === bot || !(b.show > 0) || !space || Math.hypot(p.x - b.x, p.y - b.y) >= space;
+});
 
 export function nearBox(s, x, y, margin) {
   return s.layers.some((_, i) => {
@@ -37,7 +45,10 @@ export function buildGrid(g, margin, slim = false, avoidBots = null) {
   const fixed = blocked.slice(); // cells blocked by walls and boxes only (forklifts move away on their own)
   for (const c of truckCircles(g)) circle(c, c.r + BOT_R + margin);
   if (avoidBots) for (const b of bots(g)) {
-    if (b !== avoidBots && b.show > 0 && botsCollide(avoidBots, b) && !canYield(g, avoidBots, b)) circle(b, BOT_SPACE + 0.1);
+    if (b === avoidBots || b.show <= 0) continue;
+    const workSpace = workingClearance(g, avoidBots, b);
+    if (workSpace) circle(b, workSpace + 0.1);
+    else if (botsCollide(avoidBots, b) && !canYield(g, avoidBots, b)) circle(b, BOT_SPACE + 0.1);
   }
   return { nx, ny, blocked, fixed };
 }
@@ -239,7 +250,8 @@ export function blockedAhead(g, bot) {
   const trucks = truckCircles(g);
   return pts.some((p) => g.walls.some((w) => rectDist(p.x, p.y, w) < (bot === g.tapeBot ? 0.25 : BOT_R))
     || trucks.some((c) => Math.hypot(p.x - c.x, p.y - c.y) < c.r + BOT_R * 0.9)
-    || (!bot.passing && bots(g).some((b) => b !== bot && b.show > 0 && botsCollide(bot, b) && !canYield(g, bot, b) && Math.hypot(p.x - b.x, p.y - b.y) < BOT_SPACE))
+    || bots(g).some((b) => b !== bot && b.show > 0 && Math.hypot(p.x - b.x, p.y - b.y)
+      < (workingClearance(g, bot, b) || (!bot.passing && botsCollide(bot, b) && !canYield(g, bot, b) ? BOT_SPACE : 0)))
     || g.stacks.some((s) => bot === g.tapeBot ? nearBox(s, p.x, p.y, 0.2) : Math.hypot(p.x - s.x, p.y - s.y) < STACK_R + BOT_R * 0.9));
 }
 
@@ -283,16 +295,19 @@ export function clearBotSpot(g, bot, p) {
   return p.x >= BOT_R && p.y >= BOT_R && p.x <= g.w - BOT_R && p.y <= g.h - BOT_R
     && !g.walls.some((w) => rectDist(p.x, p.y, w) < BOT_R)
     && !g.stacks.some((s) => bot === g.tapeBot ? nearBox(s, p.x, p.y, 0.2) : Math.hypot(p.x - s.x, p.y - s.y) < STACK_R + BOT_R)
+    && clearWorkingSpot(g, bot, p)
     && truckGap(g, p) >= 0;
 }
 
 export function moveBot(g, bot, x, y) {
   const dx = x - bot.x, dy = y - bot.y, len2 = dx * dx + dy * dy;
   for (const o of bots(g)) {
-    if (o === bot || o.show <= 0 || !botsCollide(bot, o)) continue;
+    if (o === bot || o.show <= 0) continue;
+    const min = workingClearance(g, bot, o) || (botsCollide(bot, o) ? BOT_SPACE : 0);
+    if (!min) continue;
     const t = len2 ? Math.max(0, Math.min(1, ((o.x - bot.x) * dx + (o.y - bot.y) * dy) / len2)) : 0;
     const d = Math.hypot(bot.x + dx * t - o.x, bot.y + dy * t - o.y);
-    if (d < Math.min(BOT_SPACE, Math.hypot(bot.x - o.x, bot.y - o.y)) - 1e-8) return false;
+    if (d < Math.min(min, Math.hypot(bot.x - o.x, bot.y - o.y)) - 1e-8) return false;
   }
   bot.x = x; bot.y = y;
   return true;

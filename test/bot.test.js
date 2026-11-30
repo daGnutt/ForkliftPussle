@@ -7,7 +7,7 @@ import { serializeGame, deserializeGame } from '../js/savestate.js';
 import { BOX_HALF_X, halfY, zoneExt, rectPoly } from '../js/geom.js';
 import { run, NONE, flatWorld, driveUntil } from './common.js';
 import { floorDecals } from '../js/decals.js';
-import { FLEE_TURN_RATE, makeHatch, rectDist, truckCircles } from '../js/bot/common.js';
+import { BOT_WORK_SPACE, FLEE_TURN_RATE, makeHatch, rectDist, truckCircles } from '../js/bot/common.js';
 import { clearConeSpot, conePlacement, coneDoorsOpen } from '../js/bot/conebot.js';
 import { FIX_LEAVE_DIST } from '../js/bot/fixbot.js';
 import { MAX_ROUTE_FAILURES, BOT_OIL_RADIUS, TILE_SECS, hatchBlocked, floorArrivalSpot, routeResult, explodeBot, startBotExplosions, stepBotExplosions } from '../js/bot/recovery.js';
@@ -983,6 +983,73 @@ for (const interruption of ['moved', 'flee']) {
   assert.equal(beaconState(blocker).color, BEACON_COLORS.flee);
 }
 
+// The saved cleaner/cone loop: a 0.75-tile cone goal is outside body clearance but inside yelling range.
+{
+  const g = solo('bot', 'coneBot');
+  const cleaner = out(g.bot, { x: 1.875, y: 8.125, state: 'working', cleaning: true });
+  const cone = out(g.coneBot, { x: 5.625, y: 10.875, state: 'going-to-work', repath: 0 });
+  g.oil = [{ id: 'loop-spill', x: cleaner.x, y: cleaner.y, r: 0.5 }];
+  const target = coneTargets(g, [])[0];
+  cone.task = { type: 'place', key: `place:${target.id}`, id: target.id,
+    target: { x: target.x, y: target.y }, goal: { x: 2.625, y: 8.125 }, old: null, misplaced: true };
+  let nearest = Infinity, placements = 0;
+  for (let i = 0; i < 120 * 20; i++) {
+    g.clock += 1 / 120;
+    work(g, 'bot', 1 / 120, cleaner);
+    stepConeBot(g, 1 / 120, []);
+    assert.notEqual(cone.state, 'flee', 'cone work never re-enters the cleaner\'s yelling radius');
+    assert.notEqual(cleaner.say?.reason, 'yell');
+    assert.ok(!cone.generation, 'avoiding the cleaner must not exhaust the route budget');
+    nearest = Math.min(nearest, Math.hypot(cone.x - cleaner.x, cone.y - cleaner.y));
+    placements = Math.max(placements, g.cones.length);
+  }
+  assert.ok(nearest > BOT_WORK_SPACE, `passes outside yelling range (${nearest})`);
+  assert.ok(placements > 0, 'the cone bot still completes placement work around the spill');
+}
+
+// Working bots remain obstacles even to higher-priority or right-of-way traffic.
+{
+  for (const kind of ['coneBot', 'inspector']) for (const state of ['going-to-work', 'right-of-way']) {
+    const g = solo('bot', kind);
+    const cleaner = out(g.bot, { x: 6, y: 6, state: 'working' });
+    const b = out(g[kind], { x: 4, y: 6, state, repath: 0 });
+    b.path = [{ x: 8, y: 6 }];
+    const grid = buildGrid(g, 0.45, false, b);
+    const id = Math.floor(cleaner.y / 0.25) * grid.nx + Math.floor(cleaner.x / 0.25);
+    assert.equal(grid.blocked[id], 1, `${kind} (${state}) plans around working bots`);
+    b.x = 5.1;
+    b.passing = { x: 7, y: 6 };
+    assert.ok(blockedAhead(g, b), 'a passing shortcut cannot bypass worker clearance');
+    assert.equal(moveBot(g, b, 5.25, 6), false, 'a direct approach cannot enter yelling range');
+    b.x = 5.5;
+    assert.ok(moveBot(g, b, 5.4, 6), 'a bot already inside the clearance can escape');
+    Object.assign(b, { x: 3, y: 6, path: [], passing: null, repath: 0 });
+    let nearest = Infinity;
+    for (let i = 0; i < 1200 && b.state !== 'working'; i++) {
+      g.clock += 1 / 120;
+      stepWorker(g, b, 1 / 120, true, { x: 9, y: 6 }, 'past-cleaner');
+      nearest = Math.min(nearest, Math.hypot(b.x - cleaner.x, b.y - cleaner.y));
+    }
+    assert.equal(b.state, 'working', 'detouring traffic still reaches its job');
+    assert.ok(nearest > BOT_WORK_SPACE, `the whole detour clears the worker (${nearest})`);
+  }
+}
+
+// Retrieval cannot relocate its goal, so a cone under a working bot waits while other jobs proceed.
+{
+  const g = solo('bot', 'coneBot');
+  out(g.bot, { x: 6, y: 6, state: 'working' });
+  const b = out(g.coneBot, { x: 3, y: 6, state: 'going-to-work', repath: 0 });
+  g.cones = [
+    { id: 'busy', goalId: 'old:0', x: 6.5, y: 6 },
+    { id: 'free', goalId: 'old:1', x: 10, y: 6 },
+  ];
+  b.task = { type: 'retrieve', key: 'cone:busy', id: 'busy', target: { x: 6.5, y: 6 }, goal: { x: 6.5, y: 6 } };
+  stepConeBot(g, 1 / 120, []);
+  assert.equal(b.skip['cone:busy'], g.clock + 10);
+  assert.equal(b.task?.id, 'free', 'works on another cone instead of repeatedly approaching the worker');
+}
+
 // The tape bot stops laying tape the moment it flees.
 {
   const g = solo('tapeBot');
@@ -1246,6 +1313,7 @@ for (const interruption of ['moved', 'flee']) {
   const room = (gapsOf) => {
     const g = botGame();
     g.stacks = [];
+    g.inspector = null; g.coneBot = null; g.tapeBot = null; g.fixBot = null;
     g.walls = g.walls.slice(0, 4);
     const mx = g.w / 2;
     const wall = (x, y, w, h) => g.walls.push({ x, y, w, h, poly: [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }] });

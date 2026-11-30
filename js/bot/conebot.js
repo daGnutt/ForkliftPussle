@@ -1,7 +1,7 @@
 import { repairable } from '../repair.js';
 import { BOX_HALF_X, halfY, zoneExt } from '../geom.js';
 import { BOT_R, hash, botHome, place, rectDist, circlesOf, truckCircles, STACK_R, zoneMarkKey, areaMarkKey, zonesInArea, bots, beaconState, beaconPartStyle } from './common.js';
-import { nearBox, buildGrid, plan, routeDistances, SKIP_SECS, REPLAN, skipped, preferLive } from './nav.js';
+import { nearBox, buildGrid, plan, routeDistances, SKIP_SECS, REPLAN, skipped, preferLive, clearWorkingSpot } from './nav.js';
 import { sightHits } from './loiter.js';
 import { tapeCorners } from './tapebot.js';
 import { stepWorker } from './worker.js';
@@ -250,7 +250,7 @@ export function conePlacement(g, bot, target, areas = []) {
   const end = path.at(-1) || { x: bot.x, y: bot.y };
   if (bot.show !== 1) return null; // still in the hatch
   const clearLine = !g.walls.some((w) => sightHits(end, target, w.x + w.w / 2, w.y + w.h / 2, w.w / 2 + CONE_R, w.h / 2 + CONE_R));
-  if (!clearOfTrucks(end, trucks) || !clearConeSpot(g, end)) return null;
+  if (!clearOfTrucks(end, trucks) || !clearConeSpot(g, end) || !clearWorkingSpot(g, bot, end)) return null;
   return { goal: end, spot: end, misplaced: Math.hypot(end.x - target.x, end.y - target.y) >= 0.22 || !clearLine };
 }
 
@@ -498,6 +498,10 @@ export function stepConeBot(g, dt, doneZones, stackAt) {
     return;
   }
 
+  if (bot.task && !clearWorkingSpot(g, bot, bot.task.goal)) {
+    abortConeJob(g, bot, bot.task.type === 'retrieve' ? SKIP_SECS : 0);
+    bot.path = []; bot.passing = null; bot.repath = 0;
+  }
   if (!bot.task) {
     const jobs = findConeJobs(g, bot, doneZones, stackAt);
     if (jobs.length && bot.show !== 1) {

@@ -1,4 +1,4 @@
-import { BOT_SPACE, SPEED, FLEE_SPEED, FLEE_BOT_SPEED, SCARE, CALM, truckCircles, approachGap, bots, botKey, outranks, botLane, emerge, retract } from './common.js';
+import { BOT_SPACE, BOT_WORK_SPACE, SPEED, FLEE_SPEED, FLEE_BOT_SPEED, SCARE, CALM, truckCircles, approachGap, bots, botKey, outranks, botLane, emerge, retract } from './common.js';
 import { followPath, pushOut, fleePlan, pathDistance, botAhead } from './nav.js';
 import { SPOOK_SECS } from './cleanbot.js';
 import { stepLoiter } from './loiter.js';
@@ -124,7 +124,7 @@ export function settle(g, bot, hasWork, atJob) {
 // A working bot with another bot in its way yells at it; the blocker then flees. Of two working bots only the higher-priority one yells.
 export function yellIfBlocked(g, bot) {
   for (const o of bots(g)) {
-    if (o === bot || o.show !== 1 || o.state === 'flee' || Math.hypot(o.x - bot.x, o.y - bot.y) >= BOT_SPACE + 0.12) continue;
+    if (o === bot || o.show !== 1 || o.state === 'flee' || Math.hypot(o.x - bot.x, o.y - bot.y) >= BOT_WORK_SPACE) continue;
     if (o.state === 'working' && outranks(g, o, bot)) continue;
     o.yelledBy = botKey(g, bot); o.yelledUntil = g.clock + YELL_SECS;
     bot.blockedBy = botKey(g, o);

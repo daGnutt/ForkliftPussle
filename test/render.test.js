@@ -1311,7 +1311,7 @@ console.log('render tests passed');
 // Botspeak bubbles are drawn above a talking bot for SAY_SECS only, in the bot's own text.
 {
   const { drawBotSpeech } = await import('../js/gl/overlay.js');
-  const { speak, BOTSPEAK, SAY_SECS } = await import('../js/bot.js');
+  const { speak, BOTSPEAK, SAY_SECS, COOLDOWN_SECS, BUBBLE_CHANCE } = await import('../js/bot.js');
   const g = newGame(1, 0), texts = [];
   Object.assign(g.bot, { x: 5, y: 5, a: 0, show: 1 });
   const ctx = new Proxy({}, {
@@ -1321,7 +1321,27 @@ console.log('render tests passed');
   const proj = (x, y) => [x * 10, y * 10, 5];
   drawBotSpeech(ctx, g, proj, 400);
   assert.equal(texts.length, 0, 'a silent bot has no bubble');
-  speak(g, g.bot, 'yell');
+  const random = Math.random;
+  try {
+    for (const roll of [0, BUBBLE_CHANCE - 1e-6, BUBBLE_CHANCE, 0.999999]) {
+      Math.random = () => roll;
+      g.clock = g.bot.canSpeakAt ?? 0;
+      speak(g, g.bot, 'yell');
+      assert.equal(g.bot.say.bubble, roll < 0.2, `20% bubble threshold at ${roll}`);
+      assert.ok(BOTSPEAK.yell.includes(g.bot.say.text), 'every utterance retains its audio event');
+      assert.equal(g.bot.canSpeakAt, g.clock + COOLDOWN_SECS, 'non-bubble speech still respects cooldown');
+      texts.length = 0;
+      drawBotSpeech(ctx, g, proj, 400);
+      drawBotSpeech(ctx, g, proj, 400);
+      assert.equal(texts.length, roll < 0.2 ? 2 : 0, 'bubble choice stays fixed across frames');
+    }
+    Math.random = () => 0;
+    g.clock = g.bot.canSpeakAt;
+    speak(g, g.bot, 'yell');
+  } finally {
+    Math.random = random;
+  }
+  texts.length = 0;
   drawBotSpeech(ctx, g, proj, 400);
   assert.ok(texts.length === 1 && BOTSPEAK.yell.includes(texts[0]), 'a yelling bot shows a botspeak bubble');
   const previousStorage = globalThis.localStorage;
