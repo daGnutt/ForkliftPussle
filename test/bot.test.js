@@ -60,6 +60,12 @@ assert.deepEqual(newGame(4, 0).hatch, newGame(4, 0).hatch, 'the hatch is determi
   const other = makeHatch(g);
   assert.equal(other.y, 0);
   assert.ok(Math.abs(Math.abs(other.x - g.parking.x) - offset) < 1e-9 && other.x !== h.x, 'a wall obstruction selects the other equally close point');
+
+  g.walls.pop();
+  g.repair = { x: 10, y: 1 };
+  const awayFromRepair = makeHatch(g);
+  const p = { x: awayFromRepair.x + awayFromRepair.nx * 0.5, y: awayFromRepair.y + awayFromRepair.ny * 0.5 };
+  assert.ok(Math.hypot(p.x - g.repair.x, p.y - g.repair.y) >= 2.5, 'hatch exit stays clear of the repair pad');
 }
 
 // Generated levels choose no farther than any clear sampled point on the perimeter.
@@ -77,8 +83,13 @@ assert.deepEqual(newGame(4, 0).hatch, newGame(4, 0).hatch, 'the hatch is determi
       if (Math.hypot(p.x - g.start.x, p.y - g.start.y) < 2.5 ||
           g.stacks.some((s) => Math.hypot(p.x - s.x, p.y - s.y) < 1.5) ||
           g.zones.some((z) => Math.hypot(p.x - z.x, p.y - z.y) < 1.2) ||
+          g.repair && Math.hypot(p.x - g.repair.x, p.y - g.repair.y) < 2.5 ||
           g.walls.slice(4).some((w) => rectDist(p.x, p.y, w) < 1)) continue;
       assert.ok(distance <= Math.hypot(q.x - g.parking.x, q.y - g.parking.y) + 1e-8, `level ${n}, seed ${seed}: nearest clear hatch`);
+    }
+    if (g.repair) {
+      const p = { x: h.x + h.nx * 0.5, y: h.y + h.ny * 0.5 };
+      assert.ok(Math.hypot(p.x - g.repair.x, p.y - g.repair.y) >= 2.5, `level ${n}, seed ${seed}: hatch avoids repair pad`);
     }
   }
 }

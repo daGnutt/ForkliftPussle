@@ -19,6 +19,8 @@ export function turnTo(bot, ang, dt, rate = TURN_RATE) {
 export const turnAfterPath = (bot, ang, dt) => bot.didTurn ? angDiff(bot.a, ang) : turnTo(bot, ang, dt);
 export const hash = (n) => { const t = Math.sin(n * 12.9898) * 43758.5453; return t - Math.floor(t); };
 
+const HATCH_REPAIR_CLEARANCE = 2.5;
+
 // Place the hatch as close to parking as possible while leaving room in front of it.
 export function makeHatch(g, hatchWalls) {
   if (!g.zones?.length && !g.stacks.some((s) => s.layers.includes(BARREL_COLOR))) return null;
@@ -33,10 +35,11 @@ export function makeHatch(g, hatchWalls) {
     let c = Math.hypot(g.start.x - p.x, g.start.y - p.y) - 2;
     for (const s of g.stacks) c = Math.min(c, Math.hypot(s.x - p.x, s.y - p.y) - 1);
     for (const z of g.zones || []) c = Math.min(c, Math.hypot(z.x - p.x, z.y - p.y) - 0.7);
+    if (g.repair) c = Math.min(c, Math.hypot(g.repair.x - p.x, g.repair.y - p.y) - HATCH_REPAIR_CLEARANCE);
     for (const w of g.walls.slice(4)) c = Math.min(c, rectDist(p.x, p.y, w) - 0.5);
     return c;
   };
-  let best = null, bestD = Infinity, fallback = null, bestC = -Infinity;
+  let best = null, bestD = Infinity, fallback = null, bestC = -Infinity, fallbackAny = null, bestAnyC = -Infinity;
   for (const side of sides) {
     const horizontal = side.axis === 'x', cross = side.fixed + (horizontal ? side.ny : side.nx) * 0.5;
     const at = (t) => horizontal
@@ -56,6 +59,7 @@ export function makeHatch(g, hatchWalls) {
     circle(g.start, 2.5);
     for (const s of g.stacks) circle(s, 1.5);
     for (const z of g.zones || []) circle(z, 1.2);
+    if (g.repair) circle(g.repair, HATCH_REPAIR_CLEARANCE);
     for (const w of g.walls.slice(4)) {
       const a = horizontal ? w.y : w.x, b = a + (horizontal ? w.h : w.w);
       const d = Math.max(a - cross, 0, cross - b);
@@ -70,11 +74,15 @@ export function makeHatch(g, hatchWalls) {
     }
     // Retain the old best-clearance fallback when no wall has enough space.
     for (let k = 1; k < 20; k++) {
-      const h = at(side.min + (side.max - side.min) * k / 20), c = clearance(h);
+      const h = at(side.min + (side.max - side.min) * k / 20);
+      const p = { x: h.x + h.nx * 0.5, y: h.y + h.ny * 0.5 };
+      const c = clearance(h);
+      if (c > bestAnyC) { fallbackAny = h; bestAnyC = c; }
+      if (g.repair && Math.hypot(g.repair.x - p.x, g.repair.y - p.y) < HATCH_REPAIR_CLEARANCE) continue;
       if (c > bestC) { fallback = h; bestC = c; }
     }
   }
-  best ||= fallback;
+  best ||= fallback || fallbackAny;
   return { x: best.x, y: best.y, nx: best.nx, ny: best.ny, a: Math.atan2(best.ny, best.nx) };
 }
 

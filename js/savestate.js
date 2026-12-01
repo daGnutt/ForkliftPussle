@@ -8,7 +8,7 @@ import { HARD_PHYSICS_VERSION } from './hard-physics.js';
 const SAVE_VERSION = 1;
 const LEVEL_LAYOUT_VERSION = 5;
 const INSPECTION_VERSION = 2;
-const HATCH_VERSION = 1;
+const HATCH_VERSION = 2;
 export class HardPhysicsVersionError extends Error {
   constructor() { super('Saved hard-mode physics is no longer compatible'); }
 }

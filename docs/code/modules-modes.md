@@ -15,6 +15,7 @@ When an incoming dock lorry leaves, `clearDock` removes skid marks, cones and oi
 `js/bot.js` is the public barrel used by gameplay, saves, tests, rendering, and overlays. Concrete modules:
 
 - `common.js` — shared geometry, identities, lanes, truck/pallet spacing, and bot helpers.
+- Hatch placement keeps its inner entry point at least 2.5 tiles from the repair pad so boxes set down for repair do not obstruct bot arrivals.
 - `state.js` and `worker.js` — shared state transitions, fleeing, right-of-way, job progress, and movement integration.
 - `nav.js` — grid building, routes, replanning, path following, and recovery helpers.
 - `spawn.js` — hatch spawn/despawn sequences and commit registration.
