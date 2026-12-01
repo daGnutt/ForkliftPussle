@@ -14,9 +14,11 @@ export const WALL_H = MAX_LAYERS * LEVEL_H + 1; // clears a full-height stack ca
 export const PALLET_COLOR = '#9a7040';
 const WHITE = [1, 1, 1, 1];
 
-// Dark-mode lamps in the forklift frame: headlights high on the A-pillars, tail lamps on the counterweight.
-export const HEAD_Z = 1.4, TAIL_Z = 0.7, LAMP_Y = 0.38;
-export const HEAD_X = FL.front + 0.02, TAIL_X = FL.back - 0.03;
+// Dark-mode lamps in the forklift frame: low headlights on the chassis front (below a load carried at level 1, so they
+// cast shadows from boxes), fill lamps high on the A-pillars, tail lamps on the counterweight.
+export const TAIL_Z = 0.7, LAMP_Y = 0.38, TAIL_X = FL.back - 0.03;
+// Headlights sit on the outer front corners of the overhead guard; an unseen low lamp rides on the fork carriage.
+export const ROOF_LAMP_X = 0.05, ROOF_LAMP_Y = 0.5, ROOF_LAMP_Z = 1.4, CARRIAGE_LAMP_UP = 0.88;
 
 const SLATS = [-0.42, -0.21, 0, 0.21, 0.42];
 
@@ -74,7 +76,7 @@ function addParts(m, tm, x, y, r, z, col, pen, level, withPallet) {
     if (decalsEnabled()) addBarrelDecals(m, x, y, z0, 0.38, r);
     return;
   }
-  m.cuboid(x, y, r, hx, hy, z0, z1, body, { bottom: !!m.tilt });
+  m.cuboid(x, y, r, hx, hy, z0, z1, body, { bottom: !!m.tilt || (level === 0 && z > 0.02) }); // an underside for raised cargo: the shadow height maps need it
   if (pen?.open) {
     m.cuboid(x, y, r, 0.4 * scale, 0.4 * scale, z1, z1 + 0.012, shade(body, 0.2), { bottom: false });
     m.cuboid(x, y, r, 0.07 * scale, 0.4 * scale, z1 + 0.012, z1 + 0.024, '#555b60', { bottom: false });
@@ -152,11 +154,15 @@ export function addForklift(m, g, solidRoof) {
   }
   if (solidRoof) box(FL.front - 0.1, -0.35, FL.front, 0.35, 1.31, 1.46, '#555');
   const alert = crashBlink(g);
-  if (alert && !theme().dark) for (const s of [-1, 1]) box(HEAD_X - 0.12, s * LAMP_Y - 0.04, HEAD_X + 0.0, s * LAMP_Y + 0.04, HEAD_Z - 0.045, HEAD_Z + 0.045, '#ff2a1a', { emissive: true });
+  const roofLamp = (s, col) => {
+    box(ROOF_LAMP_X + 0.02, s * ROOF_LAMP_Y - 0.015, ROOF_LAMP_X + 0.06, s * ROOF_LAMP_Y + 0.015, 1.24, ROOF_LAMP_Z - 0.06, '#555');
+    box(ROOF_LAMP_X - 0.02, s * ROOF_LAMP_Y - 0.06, ROOF_LAMP_X + 0.1, s * ROOF_LAMP_Y + 0.06, ROOF_LAMP_Z - 0.06, ROOF_LAMP_Z + 0.06, col, { emissive: true });
+  };
+  if (alert && !theme().dark) for (const s of [-1, 1]) roofLamp(s, '#ff2a1a');
   if (theme().dark) {
     const tail = g.fl.gear === 'R' ? '#ffffff' : g.fl.brake ? '#ff2a1a' : '#6a0d0a';
     for (const s of [-1, 1]) {
-      box(HEAD_X - 0.12, s * LAMP_Y - 0.04, HEAD_X + 0.0, s * LAMP_Y + 0.04, HEAD_Z - 0.045, HEAD_Z + 0.045, alert ? '#ff2a1a' : '#fff4cf', { emissive: true });
+      roofLamp(s, alert ? '#ff2a1a' : '#fff4cf');
       box(TAIL_X - 0.02, s * LAMP_Y - 0.08, TAIL_X + 0.1, s * LAMP_Y + 0.08, TAIL_Z - 0.04, TAIL_Z + 0.04, tail, { emissive: true });
     }
   }
@@ -178,9 +184,9 @@ export function addForklift(m, g, solidRoof) {
 export function addForks(m, g, hideMast = false) {
   const tz = g.hf * (BOX_H + PAL) + liftDz(g), col = theme().tine, a = g.fl.a;
   const { tineX0: x0, tineX1: x1, tineOff: off, tineHalf: hw } = FL;
-  const cub = (lx0, ly0, lx1, ly1, z0, z1, c) => {
+  const cub = (lx0, ly0, lx1, ly1, z0, z1, c, emissive = false) => {
     const p = toWorld(g.fl, (lx0 + lx1) / 2, (ly0 + ly1) / 2);
-    m.cuboid(p.x, p.y, a, (lx1 - lx0) / 2, (ly1 - ly0) / 2, z0, z1, c);
+    m.cuboid(p.x, p.y, a, (lx1 - lx0) / 2, (ly1 - ly0) / 2, z0, z1, c, emissive ? { emissive: true } : undefined);
   };
   const tipX = x1 - 0.3;
   for (const side of [-1, 1]) {
