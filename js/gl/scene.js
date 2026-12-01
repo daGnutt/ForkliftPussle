@@ -3,6 +3,7 @@ import { decalsEnabled, floorDecals, floorGrateDecal, overheadDecals, skidMark }
 import { BALL_DROP, BALL_R, discoBalls, discoOn, discoSources, discoSpots, SPOT_R } from '../disco.js';
 import { animatedDoors, BOGIE, numberRects, rampDecals, TRUCK_H, truckBays, truckFloorArt, truckGeom, truckPaint, truckRoofs, yardRects } from '../endless.js';
 import { FL, toWorld } from '../forklift.js';
+import { stalkSway, STALK_TIP_X, STALK_TIP_Y } from './stalk.js';
 import { crashBlink, dropLift, fallView, isGhost, isParked, isSolved, liftedHf, otherTrucksShown, stackZ, truckPopScale, zoneDone, zoneExt, zoneLabelPos } from '../game.js';
 import { BARREL_COLOR, ZONE_COLORS } from '../level.js';
 import { padPolys } from '../repair.js';
@@ -10,7 +11,7 @@ import { reverseLight } from '../revlight.js';
 import { theme } from '../theme.js';
 import { hsl, Mesh, parseColor, shade } from './mesh.js';
 import { shadowsEnabled } from './shadow.js';
-import { addCarried, addForklift, addForks, addStack, bareForksEnabled, BOX_H, HEAD_LOW_Z, HEAD_X, HEAD_Z, LAMP_Y, PAL, TAIL_X, TAIL_Z, WALL_H } from './models.js';
+import { addCarried, addForklift, addForks, addStack, bareForksEnabled, BOX_H, HEAD_Z, LAMP_Y, PAL, TAIL_X, TAIL_Z, WALL_H } from './models.js';
 import { addParticles } from './particles.js';
 import { chargerDecal, paintWallDecals } from './wall-decals.js';
 
@@ -393,7 +394,7 @@ function discoLights(g, eye) {
 }
 
 // Dark mode: headlights, reverse and brake lights; the ceiling fixtures are only decals, the room's glow is ambient (`DARK_LIGHT`).
-const HEAD_I = 0.9, FILL_I = 0.6, WARM = [1, 0.95, 0.8];
+const HEAD_I = 1.0, WARM = [1, 0.95, 0.8];
 function darkLights(g, eye) {
   const out = [];
   const trucks = [...(!g.truck.gone ? [g] : []), ...otherTrucksShown(g).filter((t) => !isGhost(g, t.truck.id))];
@@ -408,12 +409,11 @@ function truckLights(g, out, headsOnly = false) {
     const p = toWorld(f, lx, ly);
     out.push({ x: p.x, y: p.y, z, r, col, dir, cone, noShadow });
   };
-  const fwd = [c * 0.95, s * 0.95, -0.3];
+  const fwd = [c * 0.95, s * 0.95, -0.25];
   const alert = crashBlink(g);
-  const flat = [c * 0.95, s * 0.95, -0.1];
-  for (const side of [-1, 1]) {
-    lamp(HEAD_X, side * LAMP_Y, HEAD_LOW_Z, alert ? 6 : 11, alert ? [1.6, 0.08, 0.04] : WARM.map((v) => v * HEAD_I), flat, 0.62); // shadow-casting
-    lamp(HEAD_X, side * LAMP_Y, HEAD_Z, alert ? 6 : 10, alert ? [0.8, 0.04, 0.02] : WARM.map((v) => v * FILL_I), fwd, 0.55, true); // high fill light: no shadows, shows box colours
+  const sway = stalkSway(g);
+  for (const side of [-1, 1]) { // lamps on the swaying mast stalks, outside a one-wide load, so cargo never blocks their shadows
+    lamp(STALK_TIP_X + sway.x, side * STALK_TIP_Y + side * sway.y, HEAD_Z, alert ? 6 : 11, alert ? [1.6, 0.08, 0.04] : WARM.map((v) => v * HEAD_I), fwd, 0.6);
   }
   if (headsOnly) return;
   const back = [-c * 0.8, -s * 0.8, -0.6];

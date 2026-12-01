@@ -5,6 +5,7 @@ import { topShapes, DENT_FILL } from '../dents.js';
 import { tapeShapes, TAPE_FILL } from '../repair.js';
 import { decalsEnabled, boxDeco, boxDecalShapes, OPEN_BOX_DECAL_EDGES } from '../decals.js';
 import { carriedDrawH, carriedWorldOffs, carriedJoltZ, liftedHf, crashBlink } from '../game.js';
+import { stalkSway, STALK_BASE_X, STALK_BASE_Y, STALK_TIP_X, STALK_TIP_Y } from './stalk.js';
 import { parseColor, shade, mix } from './mesh.js';
 import { BOX_SCALE, BOX_HALF_X, halfY, palletRunnerDims, BOX_H, PAL, LEVEL_H, TINE_H, PALLET_DECK_H } from '../geom.js';
 
@@ -16,8 +17,8 @@ const WHITE = [1, 1, 1, 1];
 
 // Dark-mode lamps in the forklift frame: low headlights on the chassis front (below a load carried at level 1, so they
 // cast shadows from boxes), fill lamps high on the A-pillars, tail lamps on the counterweight.
-export const HEAD_Z = 1.4, HEAD_LOW_Z = 0.27, TAIL_Z = 0.7, LAMP_Y = 0.38;
-export const HEAD_X = FL.front + 0.02, TAIL_X = FL.back - 0.03;
+export const HEAD_Z = 1.4, TAIL_Z = 0.7, LAMP_Y = 0.38;
+export const TAIL_X = FL.back - 0.03;
 
 const SLATS = [-0.42, -0.21, 0, 0.21, 0.42];
 
@@ -152,14 +153,25 @@ export function addForklift(m, g, solidRoof) {
     for (const px of [-1.1, -0.05]) box(px - pw, s * 0.42 - pw, px + pw, s * 0.42 + pw, solidRoof ? 0.5 : 0.3, 1.15, '#37474f');
   }
   if (solidRoof) box(FL.front - 0.1, -0.35, FL.front, 0.35, 1.31, 1.46, '#555');
+  const sway = stalkSway(g);
+  // Lamp stalk: a curved chain of thin segments from the mast out past a one-wide box; the tip lags behind the truck's motion.
+  const stalk = (s, col, lit) => {
+    const tx = STALK_TIP_X + sway.x, ty = s * STALK_TIP_Y + sway.y * s, N = 5;
+    let px = STALK_BASE_X, py = s * STALK_BASE_Y;
+    for (let i = 1; i <= N; i++) {
+      const t = i / N, bend = t * t;
+      const qx = STALK_BASE_X + (STALK_TIP_X - STALK_BASE_X) * t + sway.x * bend, qy = s * (STALK_BASE_Y + (STALK_TIP_Y - STALK_BASE_Y) * t) + sway.y * s * bend;
+      const c = toWorld(f, (px + qx) / 2, (py + qy) / 2);
+      m.cuboid(c.x, c.y, a + Math.atan2(qy - py, qx - px), Math.hypot(qx - px, qy - py) / 2 + 0.005, 0.012, HEAD_Z - 0.012 + dz, HEAD_Z + 0.012 + dz, '#555');
+      px = qx; py = qy;
+    }
+    box(tx - 0.07, ty - 0.05, tx + 0.04, ty + 0.05, HEAD_Z - 0.05, HEAD_Z + 0.05, col, lit ? { emissive: true } : undefined);
+  };
   const alert = crashBlink(g);
-  const headBox = (s, z, col) => box(HEAD_X - 0.12, s * LAMP_Y - 0.04, HEAD_X + 0.0, s * LAMP_Y + 0.04, z - 0.045, z + 0.045, col, { emissive: true });
-  if (alert && !theme().dark) for (const s of [-1, 1]) { headBox(s, HEAD_Z, '#ff2a1a'); headBox(s, HEAD_LOW_Z, '#ff2a1a'); }
+  for (const s of [-1, 1]) stalk(s, alert ? '#ff2a1a' : theme().dark ? '#fff4cf' : '#8a8f96', alert || theme().dark);
   if (theme().dark) {
     const tail = g.fl.gear === 'R' ? '#ffffff' : g.fl.brake ? '#ff2a1a' : '#6a0d0a';
     for (const s of [-1, 1]) {
-      headBox(s, HEAD_Z, alert ? '#ff2a1a' : '#fff4cf');
-      headBox(s, HEAD_LOW_Z, alert ? '#ff2a1a' : '#fff4cf');
       box(TAIL_X - 0.02, s * LAMP_Y - 0.08, TAIL_X + 0.1, s * LAMP_Y + 0.08, TAIL_Z - 0.04, TAIL_Z + 0.04, tail, { emissive: true });
     }
   }
