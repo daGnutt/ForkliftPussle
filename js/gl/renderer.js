@@ -74,6 +74,18 @@ float ambientOcc(vec3 p, vec3 n) {
   if (side > 0.5) ao *= mix(0.72, 1.0, smoothstep(0.0, 0.45, p.z)); // dark crease where walls and boxes meet the floor
   return clamp(ao, 0.25, 1.0);
 }
+float heightAt(vec2 q) { return uHB.z - texture(uHm, q / uHB.xy).r * uHB.w; }
+// Point/spot light visibility: march the segment p -> light through the height map; taller geometry on the way blocks it.
+float lightVis(vec3 p, vec3 n, vec3 lp) {
+  vec3 s = p + n * 0.06, d = lp - s;
+  float j = noise(gl_FragCoord.xy + 31.0), occ = 0.0;
+  for (int i = 0; i < 16; i++) {
+    float t = (float(i) + 0.3 + 0.6 * j) / 16.5;
+    vec3 q = s + d * t;
+    occ = max(occ, smoothstep(0.03, 0.2, heightAt(q.xy) - q.z));
+  }
+  return 1.0 - 0.92 * occ;
+}
 void main() {
   if (vW.z > uClip.w && dot(vW.xy, uClip.xy) > uClip.z) discard;
   vec3 col = vC.rgb;
@@ -92,7 +104,9 @@ void main() {
       float a = clamp(1.0 - dist / uLP[i].w, 0.0, 1.0);
       vec3 l = d / max(dist, 1e-3);
       float spot = uLD[i].w < -1.0 ? 1.0 : smoothstep(uLD[i].w, uLD[i].w + 0.2, dot(-l, uLD[i].xyz));
-      lit += uLC[i] * (a * a * 1.6 * spot * max(dot(n, l), 0.0));
+      float k = a * a * 1.6 * spot * max(dot(n, l), 0.0);
+      if (uFX.x > 0.5 && k > 0.01) k *= lightVis(vW, n, uLP[i].xyz);
+      lit += uLC[i] * k;
     }
     col *= lit;
   }
