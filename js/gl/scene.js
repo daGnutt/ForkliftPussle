@@ -10,7 +10,7 @@ import { reverseLight } from '../revlight.js';
 import { theme } from '../theme.js';
 import { hsl, Mesh, parseColor, shade } from './mesh.js';
 import { shadowsEnabled } from './shadow.js';
-import { addCarried, addForklift, addForks, addStack, bareForksEnabled, BOX_H, HEAD_X, HEAD_Z, LAMP_Y, PAL, TAIL_X, TAIL_Z, WALL_H } from './models.js';
+import { addCarried, addForklift, addForks, addStack, bareForksEnabled, BOX_H, HEAD_LOW_Z, HEAD_X, HEAD_Z, LAMP_Y, PAL, TAIL_X, TAIL_Z, WALL_H } from './models.js';
 import { addParticles } from './particles.js';
 import { chargerDecal, paintWallDecals } from './wall-decals.js';
 
@@ -393,7 +393,7 @@ function discoLights(g, eye) {
 }
 
 // Dark mode: headlights, reverse and brake lights; the ceiling fixtures are only decals, the room's glow is ambient (`DARK_LIGHT`).
-const HEAD_I = 1.5, WARM = [1, 0.95, 0.8];
+const HEAD_I = 2.4, FILL_I = 1.6, WARM = [1, 0.95, 0.8];
 function darkLights(g, eye) {
   const out = [];
   const trucks = [...(!g.truck.gone ? [g] : []), ...otherTrucksShown(g).filter((t) => !isGhost(g, t.truck.id))];
@@ -404,13 +404,17 @@ function darkLights(g, eye) {
 
 function truckLights(g, out, headsOnly = false) {
   const f = g.fl, c = Math.cos(f.a), s = Math.sin(f.a);
-  const lamp = (lx, ly, z, r, col, dir, cone) => {
+  const lamp = (lx, ly, z, r, col, dir, cone, noShadow = false) => {
     const p = toWorld(f, lx, ly);
-    out.push({ x: p.x, y: p.y, z, r, col, dir, cone });
+    out.push({ x: p.x, y: p.y, z, r, col, dir, cone, noShadow });
   };
   const fwd = [c * 0.95, s * 0.95, -0.3];
   const alert = crashBlink(g);
-  for (const side of [-1, 1]) lamp(HEAD_X, side * LAMP_Y, HEAD_Z, alert ? 6 : 11, alert ? [1.6, 0.08, 0.04] : WARM.map((v) => v * HEAD_I), fwd, 0.62);
+  const flat = [c * 0.95, s * 0.95, -0.1];
+  for (const side of [-1, 1]) {
+    lamp(HEAD_X, side * LAMP_Y, HEAD_LOW_Z, alert ? 6 : 11, alert ? [1.6, 0.08, 0.04] : WARM.map((v) => v * HEAD_I), flat, 0.62); // shadow-casting
+    lamp(HEAD_X, side * LAMP_Y, HEAD_Z, alert ? 6 : 10, alert ? [0.8, 0.04, 0.02] : WARM.map((v) => v * FILL_I), fwd, 0.55, true); // high fill light: no shadows, shows box colours
+  }
   if (headsOnly) return;
   const back = [-c * 0.8, -s * 0.8, -0.6];
   for (const side of [-1, 1]) lamp(TAIL_X, side * LAMP_Y, TAIL_Z, 1.8, [0.5, 0.05, 0.03], back, 0.2); // idle tail glow

@@ -38,6 +38,7 @@ uniform int uNL;
 uniform vec4 uLP[NL]; // xyz position, w radius
 uniform vec3 uLC[NL];
 uniform vec4 uLD[NL]; // xyz spot direction, w cone cosine (-2 = omni)
+uniform float uLS[NL]; // 1: the light casts no shadows
 uniform mediump sampler2DShadow uSh; // sun shadow map
 uniform sampler2D uHm; // top-down height map: highest surface
 uniform sampler2D uUm; // lowest downward-facing surface (0 = none)
@@ -85,7 +86,7 @@ float lightVis(vec3 p, vec3 n, vec3 lp) {
     float t = (float(i) + 0.3 + 0.6 * j) / 16.5;
     vec3 q = s + d * t;
     vec2 uv = q.xy;
-    occ = max(occ, smoothstep(0.03, 0.2, heightAt(uv) - q.z) * smoothstep(-0.2, -0.03, q.z - underAt(uv))); // inside the slab between underside and top
+    occ = max(occ, smoothstep(0.02, 0.4, heightAt(uv) - q.z) * smoothstep(-0.2, -0.03, q.z - underAt(uv))); // inside the slab between underside and top
   }
   return 1.0 - 0.92 * occ;
 }
@@ -108,7 +109,7 @@ void main() {
       vec3 l = d / max(dist, 1e-3);
       float spot = uLD[i].w < -1.0 ? 1.0 : smoothstep(uLD[i].w, uLD[i].w + 0.2, dot(-l, uLD[i].xyz));
       float k = a * a * 1.6 * spot * max(dot(n, l), 0.0);
-      if (uFX.x > 0.5 && k > 0.01) k *= lightVis(vW, n, uLP[i].xyz);
+      if (uFX.x > 0.5 && k > 0.01 && uLS[i] < 0.5) k *= lightVis(vW, n, uLP[i].xyz);
       lit += uLC[i] * k;
     }
     col *= lit;
@@ -210,6 +211,7 @@ function init(visible) {
   u.uLP = gl.getUniformLocation(prog, 'uLP[0]');
   u.uLC = gl.getUniformLocation(prog, 'uLC[0]');
   u.uLD = gl.getUniformLocation(prog, 'uLD[0]');
+  u.uLS = gl.getUniformLocation(prog, 'uLS[0]');
   for (const n of ['uVP', 'uEye', 'uSun', 'uSunCol', 'uAmbUp', 'uAmbDown', 'uFogCol', 'uFogA', 'uFogB', 'uFogMax', 'uAdd', 'uNL', 'uClip', 'uSM', 'uHB', 'uFX', 'uSh', 'uHm', 'uUm']) u[n] = gl.getUniformLocation(prog, n);
   const sky = gl.createProgram();
   gl.attachShader(sky, compile(gl, gl.VERTEX_SHADER, SKY_VS));
@@ -418,16 +420,18 @@ export function drawGl(ctx, g, mode, cam, x, y, dpr) {
   gl.uniform1f(u.uFogB, L.fogB);
   gl.uniform1f(u.uFogMax, L.fogMax);
   gl.uniform1f(u.uAdd, 0);
-  const lp = new Float32Array(LIGHT_MAX * 4), lc = new Float32Array(LIGHT_MAX * 3), ld = new Float32Array(LIGHT_MAX * 4);
+  const lp = new Float32Array(LIGHT_MAX * 4), lc = new Float32Array(LIGHT_MAX * 3), ld = new Float32Array(LIGHT_MAX * 4), ls = new Float32Array(LIGHT_MAX);
   dyn.lights.forEach((l, i) => {
     lp.set([l.x, l.y, l.z, l.r], i * 4);
     lc.set(l.col.slice(0, 3), i * 3);
+    ls[i] = l.noShadow ? 1 : 0;
     if (l.dir) { const n = Math.hypot(...l.dir); ld.set([l.dir[0] / n, l.dir[1] / n, l.dir[2] / n, l.cone], i * 4); } else ld[i * 4 + 3] = -2;
   });
   gl.uniform1i(u.uNL, dyn.lights.length);
   gl.uniform4fv(u.uLP, lp);
   gl.uniform3fv(u.uLC, lc);
   gl.uniform4fv(u.uLD, ld);
+  gl.uniform1fv(u.uLS, ls);
 
   gl.uniform1i(u.uSh, 0);
   gl.uniform1i(u.uHm, 1);

@@ -14,8 +14,9 @@ export const WALL_H = MAX_LAYERS * LEVEL_H + 1; // clears a full-height stack ca
 export const PALLET_COLOR = '#9a7040';
 const WHITE = [1, 1, 1, 1];
 
-// Dark-mode lamps in the forklift frame: headlights high on the A-pillars, tail lamps on the counterweight.
-export const HEAD_Z = 1.4, TAIL_Z = 0.7, LAMP_Y = 0.38;
+// Dark-mode lamps in the forklift frame: low headlights on the chassis front (below a load carried at level 1, so they
+// cast shadows from boxes), fill lamps high on the A-pillars, tail lamps on the counterweight.
+export const HEAD_Z = 1.4, HEAD_LOW_Z = 0.27, TAIL_Z = 0.7, LAMP_Y = 0.38;
 export const HEAD_X = FL.front + 0.02, TAIL_X = FL.back - 0.03;
 
 const SLATS = [-0.42, -0.21, 0, 0.21, 0.42];
@@ -152,11 +153,13 @@ export function addForklift(m, g, solidRoof) {
   }
   if (solidRoof) box(FL.front - 0.1, -0.35, FL.front, 0.35, 1.31, 1.46, '#555');
   const alert = crashBlink(g);
-  if (alert && !theme().dark) for (const s of [-1, 1]) box(HEAD_X - 0.12, s * LAMP_Y - 0.04, HEAD_X + 0.0, s * LAMP_Y + 0.04, HEAD_Z - 0.045, HEAD_Z + 0.045, '#ff2a1a', { emissive: true });
+  const headBox = (s, z, col) => box(HEAD_X - 0.12, s * LAMP_Y - 0.04, HEAD_X + 0.0, s * LAMP_Y + 0.04, z - 0.045, z + 0.045, col, { emissive: true });
+  if (alert && !theme().dark) for (const s of [-1, 1]) { headBox(s, HEAD_Z, '#ff2a1a'); headBox(s, HEAD_LOW_Z, '#ff2a1a'); }
   if (theme().dark) {
     const tail = g.fl.gear === 'R' ? '#ffffff' : g.fl.brake ? '#ff2a1a' : '#6a0d0a';
     for (const s of [-1, 1]) {
-      box(HEAD_X - 0.12, s * LAMP_Y - 0.04, HEAD_X + 0.0, s * LAMP_Y + 0.04, HEAD_Z - 0.045, HEAD_Z + 0.045, alert ? '#ff2a1a' : '#fff4cf', { emissive: true });
+      headBox(s, HEAD_Z, alert ? '#ff2a1a' : '#fff4cf');
+      headBox(s, HEAD_LOW_Z, alert ? '#ff2a1a' : '#fff4cf');
       box(TAIL_X - 0.02, s * LAMP_Y - 0.08, TAIL_X + 0.1, s * LAMP_Y + 0.08, TAIL_Z - 0.04, TAIL_Z + 0.04, tail, { emissive: true });
     }
   }
