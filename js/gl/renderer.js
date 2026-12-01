@@ -39,12 +39,15 @@ uniform vec4 uLP[NL]; // xyz position, w radius
 uniform vec3 uLC[NL];
 uniform vec4 uLD[NL]; // xyz spot direction, w cone cosine (-2 = omni)
 uniform mediump sampler2DShadow uSh; // sun shadow map
-uniform sampler2D uHm; // top-down height map (ambient occlusion)
+uniform sampler2D uHm; // top-down height map: highest surface
+uniform sampler2D uUm; // lowest downward-facing surface (0 = none)
 uniform mat4 uSM;
 uniform vec4 uHB; // height map: level w, h; z top, z range
 uniform vec2 uFX; // x: shadows/AO on (0|1), y: sun texel size
 out vec4 o;
 float noise(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+float heightAt(vec2 q) { return uHB.z - texture(uHm, q / uHB.xy).r * uHB.w; }
+float underAt(vec2 q) { float d = texture(uUm, q / uHB.xy).r; return d < 0.0005 ? -1.0 : uHB.z - d * uHB.w; }
 // Soft sun shadow: 16 rotated Vogel-disc taps, each a hardware-filtered compare.
 float sunShadow(vec3 p, vec3 n) {
   vec4 s = uSM * vec4(p + n * 0.04 + uSun * 0.02, 1.0);
@@ -66,15 +69,14 @@ float ambientOcc(vec3 p, vec3 n) {
     vec2 d = vec2(cos(a), sin(a));
     float w = side > 0.5 ? step(0.0, dot(d, n.xy)) : 1.0; // on a wall face only look outwards
     vec2 q = o0 + d * r;
-    float h = uHB.z - texture(uHm, q / uHB.xy).r * uHB.w;
-    occ += w * clamp((h - p.z - 0.05) / (r * 2.0 + 0.1), 0.0, 1.0) * (1.0 - 0.6 * r);
+    float h = heightAt(q), raised = underAt(q) > p.z + 0.15 ? 0.35 : 1.0; // raised cargo shades less
+    occ += w * clamp((h - p.z - 0.05) / (r * 2.0 + 0.1), 0.0, 1.0) * (1.0 - 0.6 * r) * raised;
     tot += w;
   }
   float ao = 1.0 - 1.15 * occ / max(tot, 1.0);
   if (side > 0.5) ao *= mix(0.72, 1.0, smoothstep(0.0, 0.45, p.z)); // dark crease where walls and boxes meet the floor
   return clamp(ao, 0.25, 1.0);
 }
-float heightAt(vec2 q) { return uHB.z - texture(uHm, q / uHB.xy).r * uHB.w; }
 // Point/spot light visibility: march the segment p -> light through the height map; taller geometry on the way blocks it.
 float lightVis(vec3 p, vec3 n, vec3 lp) {
   vec3 s = p + n * 0.06, d = lp - s;
@@ -82,7 +84,8 @@ float lightVis(vec3 p, vec3 n, vec3 lp) {
   for (int i = 0; i < 16; i++) {
     float t = (float(i) + 0.3 + 0.6 * j) / 16.5;
     vec3 q = s + d * t;
-    occ = max(occ, smoothstep(0.03, 0.2, heightAt(q.xy) - q.z));
+    vec2 uv = q.xy;
+    occ = max(occ, smoothstep(0.03, 0.2, heightAt(uv) - q.z) * smoothstep(-0.2, -0.03, q.z - underAt(uv))); // inside the slab between underside and top
   }
   return 1.0 - 0.92 * occ;
 }
@@ -207,7 +210,7 @@ function init(visible) {
   u.uLP = gl.getUniformLocation(prog, 'uLP[0]');
   u.uLC = gl.getUniformLocation(prog, 'uLC[0]');
   u.uLD = gl.getUniformLocation(prog, 'uLD[0]');
-  for (const n of ['uVP', 'uEye', 'uSun', 'uSunCol', 'uAmbUp', 'uAmbDown', 'uFogCol', 'uFogA', 'uFogB', 'uFogMax', 'uAdd', 'uNL', 'uClip', 'uSM', 'uHB', 'uFX', 'uSh', 'uHm']) u[n] = gl.getUniformLocation(prog, n);
+  for (const n of ['uVP', 'uEye', 'uSun', 'uSunCol', 'uAmbUp', 'uAmbDown', 'uFogCol', 'uFogA', 'uFogB', 'uFogMax', 'uAdd', 'uNL', 'uClip', 'uSM', 'uHB', 'uFX', 'uSh', 'uHm', 'uUm']) u[n] = gl.getUniformLocation(prog, n);
   const sky = gl.createProgram();
   gl.attachShader(sky, compile(gl, gl.VERTEX_SHADER, SKY_VS));
   gl.attachShader(sky, compile(gl, gl.FRAGMENT_SHADER, SKY_FS));
@@ -322,9 +325,12 @@ function depthPasses(r, g, st, parts, sun, clip) {
   gl.depthMask(true);
   gl.colorMask(false, false, false, false);
   gl.uniform1f(sh.u.uTop, top);
-  const pass = (target, vp, res) => {
+  const pass = (target, vp, res, under = false) => {
     gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
     gl.viewport(0, 0, res, res);
+    gl.uniform1f(sh.u.uUnder, under ? 1 : 0);
+    gl.depthFunc(under ? gl.GREATER : gl.LESS); // the underside map keeps the lowest face
+    gl.clearDepth(under ? 0 : 1);
     gl.clear(gl.DEPTH_BUFFER_BIT);
     gl.uniformMatrix4fv(sh.u.uVP, false, vp);
     gl.uniform4fv(sh.u.uClip, clip);
@@ -338,6 +344,9 @@ function depthPasses(r, g, st, parts, sun, clip) {
   const hm = heightMatrix(g, -0.1, HEIGHT_TOP);
   pass(sh.sun, sm, SHADOW_RES);
   pass(sh.height, hm, HEIGHT_RES);
+  pass(sh.under, hm, HEIGHT_RES, true);
+  gl.clearDepth(1);
+  gl.depthFunc(gl.LESS);
   gl.colorMask(true, true, true, true);
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   return sm;
@@ -422,6 +431,7 @@ export function drawGl(ctx, g, mode, cam, x, y, dpr) {
 
   gl.uniform1i(u.uSh, 0);
   gl.uniform1i(u.uHm, 1);
+  gl.uniform1i(u.uUm, 2);
   gl.uniform2f(u.uFX, fx ? 1 : 0, 1 / SHADOW_RES);
   if (fx) {
     gl.uniformMatrix4fv(u.uSM, false, sm);
@@ -431,6 +441,8 @@ export function drawGl(ctx, g, mode, cam, x, y, dpr) {
   gl.bindTexture(gl.TEXTURE_2D, r.sh.sun.tex); // always bound: the samplers must have a matching texture even when effects are off
   gl.activeTexture(gl.TEXTURE1);
   gl.bindTexture(gl.TEXTURE_2D, r.sh.height.tex);
+  gl.activeTexture(gl.TEXTURE2);
+  gl.bindTexture(gl.TEXTURE_2D, r.sh.under.tex);
   gl.activeTexture(gl.TEXTURE0);
   gl.uniform4fv(u.uClip, clip);
   drawBuffer(r, st.opaque.buf, st.opaque.count);

@@ -1,27 +1,32 @@
 import { mul, viewBasis } from './mat.js';
 
-// Depth-only passes feeding the main shader: a sun shadow map (soft, PCF) and a top-down height map used for cheap
-// screen-independent ambient occlusion (nearby taller geometry darkens the ambient light).
+// Depth-only passes feeding the main shader: a sun shadow map (soft, PCF) and top-down height maps (highest surface and
+// lowest downward-facing surface per texel, so raised boxes are slabs, not columns) used for ambient occlusion and
+// point-light shadows.
 
 export const SHADOW_RES = 2048, HEIGHT_RES = 1024;
 export const shadowsEnabled = () => typeof location === 'undefined' || !/[?&]shadows=0\b/.test(location.search);
 
 export const DEPTH_VS = `#version 300 es
 layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aNrm;
 uniform mat4 uVP;
 out vec3 vW;
+out vec3 vN;
 void main() {
-  vW = aPos;
+  vW = aPos; vN = aNrm;
   gl_Position = uVP * vec4(aPos, 1.0);
 }`;
 
 export const DEPTH_FS = `#version 300 es
 precision highp float;
 in vec3 vW;
+in vec3 vN;
+uniform float uUnder; // 1: only downward-facing faces (the underside map)
 uniform vec4 uClip;
 uniform float uTop; // geometry above this height (ceiling, rails) casts nothing
 void main() {
-  if (vW.z > uTop) discard;
+  if (vW.z > uTop || (uUnder > 0.5 && vN.z > -0.5)) discard;
   if (vW.z > uClip.w && dot(vW.xy, uClip.xy) > uClip.z) discard;
 }`;
 
@@ -53,9 +58,10 @@ export function initShadow(gl, compile) {
   if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
   return {
     prog,
-    u: { uVP: gl.getUniformLocation(prog, 'uVP'), uClip: gl.getUniformLocation(prog, 'uClip'), uTop: gl.getUniformLocation(prog, 'uTop') },
+    u: { uVP: gl.getUniformLocation(prog, 'uVP'), uClip: gl.getUniformLocation(prog, 'uClip'), uTop: gl.getUniformLocation(prog, 'uTop'), uUnder: gl.getUniformLocation(prog, 'uUnder') },
     sun: depthTarget(gl, SHADOW_RES, SHADOW_RES, true),
     height: depthTarget(gl, HEIGHT_RES, HEIGHT_RES, false),
+    under: depthTarget(gl, HEIGHT_RES, HEIGHT_RES, false),
   };
 }
 

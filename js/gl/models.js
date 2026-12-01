@@ -74,7 +74,7 @@ function addParts(m, tm, x, y, r, z, col, pen, level, withPallet) {
     if (decalsEnabled()) addBarrelDecals(m, x, y, z0, 0.38, r);
     return;
   }
-  m.cuboid(x, y, r, hx, hy, z0, z1, body, { bottom: !!m.tilt });
+  m.cuboid(x, y, r, hx, hy, z0, z1, body, { bottom: !!m.tilt || (level === 0 && z > 0.02) }); // an underside for raised cargo: the shadow height maps need it
   if (pen?.open) {
     m.cuboid(x, y, r, 0.4 * scale, 0.4 * scale, z1, z1 + 0.012, shade(body, 0.2), { bottom: false });
     m.cuboid(x, y, r, 0.07 * scale, 0.4 * scale, z1 + 0.012, z1 + 0.024, '#555b60', { bottom: false });
