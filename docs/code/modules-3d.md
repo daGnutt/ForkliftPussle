@@ -10,6 +10,7 @@ WebGL2 is the required world renderer. The game shows an error when context crea
 - `gl/models.js` — forklift, box, pallet, barrel, truck, and warehouse model composition.
 - `gl/mesh.js` and `gl/mat.js` — mesh and matrix/vector/material primitives.
 - `gl/views.js` — overview/cabin/observer rendering and split/multiple local views.
+- `gl/shadow.js` — depth-only passes: a 2048² soft sun shadow map and a 1024² top-down height map used for ambient occlusion; both are rendered each draw (clip plane applied) and sampled in the main fragment shader. Append `?shadows=0` to the URL to disable them (the old blob shadows then return).
 - `gl/overlay.js` — renderer-side overlay integration.
 - `gl/particles.js` — transient particle geometry and updates.
 - `gl/wall-decals.js` — wall/floor decal geometry.

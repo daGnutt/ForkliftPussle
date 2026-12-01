@@ -9,6 +9,7 @@ import { padPolys } from '../repair.js';
 import { reverseLight } from '../revlight.js';
 import { theme } from '../theme.js';
 import { hsl, Mesh, parseColor, shade } from './mesh.js';
+import { shadowsEnabled } from './shadow.js';
 import { addCarried, addForklift, addForks, addStack, bareForksEnabled, BOX_H, HEAD_X, HEAD_Z, LAMP_Y, PAL, TAIL_X, TAIL_Z, WALL_H } from './models.js';
 import { addParticles } from './particles.js';
 import { chargerDecal, paintWallDecals } from './wall-decals.js';
@@ -478,7 +479,7 @@ export function dynamicMeshes(g, mode, eye) {
     addForks(om, g, bare);
   }
   addMarks(tm, g, mode);
-  addBlobShadows(tm, g);
+  if (!shadowsEnabled()) addBlobShadows(tm, g);
   if (!g.truck.gone) addRevLight(tm, g);
   const sparkLights = g.photoScene ? [] : addParticles(om, tm, g, eye);
   const disco = discoOn();
