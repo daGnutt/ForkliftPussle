@@ -25,6 +25,7 @@ The warehouse includes:
 - oil barrels that leak finite puddles;
 - damage, cosmetic dents, repairable placement penalties, and hard-mode inspections;
 - bots that clean, inspect, place cones and tape, and handle repairs;
+- a hatch tall enough for every bot; if its exit is blocked, bots share one reusable floor hatch and wait their turn while it is occupied;
 - delivery trucks, gates, docks, and cargo handling in endless mode.
 
 ## Game modes
@@ -51,6 +52,8 @@ For normal and endless play the seed is only set through the URL parameter `?see
 | Arrow keys | Drive and steer (`↑/↓` drive, `←/→` steer) |
 | A / Z | Forks up / down |
 | W/S, A/D, E/Q | Optional WASD scheme: drive, steer, forks |
+| Z / X | Rotate the camera in the WASD scheme |
+| V | Reset the camera |
 | `,` / `.` | Look or rotate the camera |
 | C / double-click | Switch overview and chase camera |
 | Tab / M | Switch overview and cabin view |

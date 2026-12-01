@@ -1,12 +1,12 @@
 import { padAxes, standardPads } from './gamepad.js';
 
-const GAME_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyA', 'KeyZ', 'KeyQ', 'KeyW', 'KeyS', 'KeyD', 'KeyE', 'Comma', 'Period', 'KeyM', 'KeyF', 'KeyC', 'Tab', 'KeyP', 'KeyH', 'Escape']);
+const GAME_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyA', 'KeyZ', 'KeyQ', 'KeyW', 'KeyS', 'KeyD', 'KeyE', 'KeyX', 'KeyV', 'Comma', 'Period', 'KeyM', 'KeyF', 'KeyC', 'Tab', 'KeyP', 'KeyH', 'Escape']);
 
 // Keyboard schemes: physical keys are translated to the canonical (arrows + A/Z) codes the rest of this file uses.
-// Comma/Period rotate the camera in both schemes; the arrow keys only drive in the arrows scheme (unmapped in wasd).
+// Comma/Period rotate the camera in both schemes; Z/X do so in wasd, where the arrow keys are unmapped.
 const SCHEMES = {
   arrows: { KeyW: null, KeyQ: null, Comma: 'KeyW', Period: 'KeyQ' },
-  wasd: { ArrowUp: null, ArrowDown: null, ArrowLeft: null, ArrowRight: null, KeyW: 'ArrowUp', KeyS: 'ArrowDown', KeyA: 'ArrowLeft', KeyD: 'ArrowRight', KeyE: 'KeyA', KeyQ: 'KeyZ', Comma: 'KeyW', Period: 'KeyQ' },
+  wasd: { ArrowUp: null, ArrowDown: null, ArrowLeft: null, ArrowRight: null, KeyW: 'ArrowUp', KeyS: 'ArrowDown', KeyA: 'ArrowLeft', KeyD: 'ArrowRight', KeyE: 'KeyA', KeyQ: 'KeyZ', KeyZ: 'KeyW', KeyX: 'KeyQ', Comma: 'KeyW', Period: 'KeyQ' },
 };
 
 export function createCameraPointerInput(canvas, { allowed, move, tap, cancel }) {
@@ -54,6 +54,7 @@ export function createInput(handlers) {
     else if (code === 'Enter') handlers.next?.();
     else if (code === 'KeyM' || code === 'Tab') handlers.swapView?.();
     else if (code === 'KeyC') handlers.toggleChase?.();
+    else if (code === 'KeyV') handlers.cameraReset?.();
     else if (code === 'KeyF') handlers.fullscreen?.();
     else if (code === 'KeyP') handlers.pause?.();
     else if (code === 'Escape') handlers.menu?.();

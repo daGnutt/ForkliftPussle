@@ -2,7 +2,7 @@
 const key = (x, y, t, hi) => `<rect x="${x}" y="${y}" width="30" height="30" rx="5" class="${hi ? 'hi' : ''}"/><text x="${x + 15}" y="${y + 20}">${t}</text>`;
 export const KEYBOARD = {
   arrows: { label: 'Arrows + A/Z forks', svg: `<svg viewBox="0 0 220 100">${key(40, 4, '▲')}${key(5, 36, '◀')}${key(40, 36, '▼')}${key(75, 36, '▶')}${key(135, 4, 'A', 1)}${key(135, 36, 'Z', 1)}<text class="cap" x="57" y="86">drive / steer</text><text class="cap" x="150" y="86">forks up / down</text></svg>` },
-  wasd: { label: 'WASD + E/Q forks', svg: `<svg viewBox="0 0 220 100">${key(40, 4, 'W')}${key(5, 36, 'A')}${key(40, 36, 'S')}${key(75, 36, 'D')}${key(135, 4, 'E', 1)}${key(135, 36, 'Q', 1)}<text class="cap" x="57" y="86">drive / steer</text><text class="cap" x="150" y="86">forks up / down</text></svg>` },
+  wasd: { label: 'WASD + E/Q forks', svg: `<svg viewBox="0 0 220 112">${key(40, 4, 'W')}${key(5, 36, 'A')}${key(40, 36, 'S')}${key(75, 36, 'D')}${key(135, 4, 'E', 1)}${key(135, 36, 'Q', 1)}<text class="cap" x="57" y="86">drive / steer</text><text class="cap" x="150" y="86">forks up / down</text><text class="cap" x="110" y="108">Z / X camera · V reset</text></svg>` },
 };
 const btn = (x, y, w, h, t, hi) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="6" class="${hi ? 'hi' : ''}"/><text x="${x + w / 2}" y="${y + h / 2 + 5}">${t}</text>`;
 const frame = (inner) => `<svg viewBox="0 0 160 100"><rect x="1" y="1" width="158" height="98" rx="8" class="scr"/>${inner}</svg>`;

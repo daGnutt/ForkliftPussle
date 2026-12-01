@@ -32,13 +32,39 @@ import { Mesh, parseColor } from '../js/gl/mesh.js';
 import { areaMarkKey, BEACON_COLORS, BOT_KEYS, IDLE_SECS, beaconState, cleanBotShape, inspectorBotShape, coneBotShape, tapeBotShape, fixBotShape, tapeCorners, makePhoto } from '../js/bot.js';
 import { addBotMeshes } from '../js/bot/render.js';
 import { addBotShape } from '../js/bot/mesh.js';
+import { addBotHatch } from '../js/bot/common.js';
 import { explodeBot, TILE_OPEN_SECS, TILE_SECS } from '../js/bot/recovery.js';
 
 import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
 
+// Every bot's complete travel mesh fits below the hatch header and between its sides.
+{
+  const g = newGame(1), bot = { x: 0, y: 0, a: 0, show: 1, state: 'going-to-work' };
+  g.hatch = { x: 0, y: 0, nx: 1, ny: 0, a: 0 };
+  const parts = [];
+  addBotHatch({ cuboid: (...args) => parts.push(args) }, g);
+  const halfWidth = parts[0][4], header = parts[1][5];
+  for (const [kind, shape] of [
+    ['cleaner', cleanBotShape(bot, g)],
+    ['inspector', inspectorBotShape(bot, LEVEL_H - PAL, PAL)],
+    ['cone bot', coneBotShape(bot)],
+    ['tape bot', tapeBotShape(bot)],
+    ['fix bot', fixBotShape(0)],
+  ]) {
+    const mesh = new Mesh();
+    addBotShape(mesh, bot, g.hatch, shape);
+    assert.ok(mesh.count > 0);
+    for (let i = 0; i < mesh.n; i += 10) {
+      assert.ok(Math.abs(mesh.a[i + 1]) < halfWidth, `${kind} clears both sides`);
+      assert.ok(mesh.a[i + 2] < header, `${kind} clears the header`);
+    }
+  }
+}
+
 // Floor lids hinge open and close, emerging meshes rise vertically, and explosions draw while the bot is hidden.
 {
-  const g = newGame(1);
+  const g = newGame(1), hatch = g.hatch;
+  g.hatch = null;
   g.inspector = null; g.coneBot = null; g.tapeBot = null; g.fixBot = null;
   g.bot.floorTile = { x: 6.5, y: 6.5, t: 0 };
   Object.assign(g.bot, { x: 6.5, y: 6.5, show: 0 });
@@ -56,8 +82,9 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     assert.ok(om.a.subarray(0, om.n).every(Number.isFinite));
     heights.push(top(om));
   }
-  assert.ok(heights[1] > 1.3 && heights[1] > heights[0] + 0.7, 'open lid stands up above the wall hatch');
+  assert.ok(heights[1] > 1.3 && heights[1] > heights[0] + 0.7, 'open lid stands up above the floor');
   assert.ok(Math.abs(heights[0] - heights[2]) < 1e-6, 'closed lid returns flat');
+  g.hatch = hatch;
   const shape = { cuboids: [[0, 0, 0.2, 0.2, 0.1, 0.4, '#ffffff']] };
   const risen = [];
   for (const show of [0.25, 1]) {

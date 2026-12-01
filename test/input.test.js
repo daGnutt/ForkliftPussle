@@ -293,13 +293,13 @@ const mkPad = ({ axes = [0, 0, 0, 0], pressed = [] } = {}) => ({
 }
 console.log('input tests passed');
 
-// Keyboard schemes: WASD drives, Q/E work the forks, comma/period look; arrows only drive in the arrows scheme
+// Keyboard schemes: WASD drives, Q/E work the forks, Z/X look and V resets the camera; arrows only drive in the arrows scheme
 {
   const listeners = {};
   globalThis.window = { addEventListener: (t, f) => { (listeners[t] ??= []).push(f); } };
   const { createInput: mk } = await import('../js/input.js?keys');
   const calls = [];
-  const inp = mk({ up: () => calls.push('up'), down: () => calls.push('down') });
+  const inp = mk({ up: () => calls.push('up'), down: () => calls.push('down'), cameraReset: () => calls.push('reset') });
   const key = (type, code) => listeners[type].forEach((f) => f({ code, repeat: false, preventDefault() {}, target: null }));
   key('keydown', 'KeyW');
   assert.ok(!inp.state().up, 'W does not drive in the arrows scheme');
@@ -312,6 +312,16 @@ console.log('input tests passed');
   key('keyup', 'KeyW'); key('keyup', 'KeyD');
   key('keydown', 'KeyE'); key('keydown', 'KeyQ');
   assert.deepEqual(calls, ['up', 'down'], 'E raises and Q lowers the forks');
+  key('keyup', 'KeyQ');
+  key('keydown', 'KeyZ');
+  assert.ok(inp.state().lookL && !inp.state().forkDown, 'Z rotates the camera left instead of lowering the forks in WASD');
+  key('keyup', 'KeyZ');
+  key('keydown', 'KeyX');
+  assert.ok(inp.state().lookR, 'X rotates the camera right in WASD');
+  key('keyup', 'KeyX');
+  key('keydown', 'KeyV');
+  assert.deepEqual(calls, ['up', 'down', 'reset'], 'V resets the camera');
+  key('keyup', 'KeyV');
   key('keydown', 'Comma');
   assert.ok(inp.state().lookL, 'comma looks left');
   key('keydown', 'ArrowUp');

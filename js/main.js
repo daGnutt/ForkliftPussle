@@ -729,7 +729,7 @@ const TUTORIAL = [
   { done: 'cab', html: 'For a more immersive experience, press <b>Tab</b> or <b>M</b> to switch to the cab view (and again to return to the overview).' },
   { done: 'info', get html() { return isTouch
     ? 'Hold two fingers on the canvas to <b>honk</b>. Open <b>Menu</b> → <b>Info</b> for scoring and more tips.'
-    : 'Extras: <b>C</b> chase camera, <b>,</b>/<b>.</b> rotate the camera (or drag it), hold <b>H</b> to honk, <b>F</b> full screen. Press <b>P</b> / <b>Esc</b> for the menu → <b>Info</b> for scoring and more tips.'; },
+    : 'Extras: <b>C</b> chase camera, <b>,</b>/<b>.</b> rotate the camera (<b>Z</b>/<b>X</b> with WASD), <b>V</b> reset camera (or drag it), hold <b>H</b> to honk, <b>F</b> full screen. Press <b>P</b> / <b>Esc</b> for the menu → <b>Info</b> for scoring and more tips.'; },
     extra: () => (theme().dark
       ? ' Prefer a brighter scene? Switch <b>Colour mode</b> to <b>Light</b> under Graphics.'
       : ' Try <b>Dark</b> colour mode under Graphics for headlights, ambient lights and disco lights.') },

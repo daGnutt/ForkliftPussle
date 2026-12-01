@@ -58,6 +58,7 @@ export function hatchBlocked(g, bot) {
 }
 
 export function floorArrivalSpot(g, bot) {
+  if (g.botArrivalTile) return clearArrival(g, bot, g.botArrivalTile, 0.8) ? g.botArrivalTile : null;
   const nx = Math.floor(g.w), ny = Math.floor(g.h), n = nx * ny;
   const start = Math.floor(Math.random() * n);
   let fallback = null;
@@ -118,9 +119,11 @@ export function stepRecovery(g, bot, dt) {
 }
 
 export function startFloorArrival(g, bot) {
+  if (bots(g).some((b) => b.floorTile)) return;
   if (bot.arrivalRetryAt > g.clock) return;
   bot.arrivalRetryAt = g.clock + 1;
   const spot = floorArrivalSpot(g, bot);
   if (!spot) return;
+  g.botArrivalTile = { ...spot };
   Object.assign(bot, spot, { a: Math.random() * Math.PI * 2, floorTile: { ...spot, t: 0 }, show: 0, path: [], passing: null });
 }

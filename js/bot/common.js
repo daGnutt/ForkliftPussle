@@ -100,8 +100,8 @@ export function botDrawPos(b, h) {
 export function addBotHatch(mesh, g) {
   const h = g.hatch;
   if (!h) return;
-  mesh.cuboid(h.x + h.nx * 0.03, h.y + h.ny * 0.03, h.a, 0.03, 0.45, 0, 0.55, '#2b2f33');
-  mesh.cuboid(h.x + h.nx * 0.065, h.y + h.ny * 0.065, h.a, 0.005, 0.45, 0.5, 0.55, '#e8c52e');
+  mesh.cuboid(h.x + h.nx * 0.03, h.y + h.ny * 0.03, h.a, 0.03, 0.45, 0, 1.65, '#2b2f33');
+  mesh.cuboid(h.x + h.nx * 0.065, h.y + h.ny * 0.065, h.a, 0.005, 0.45, 1.6, 1.65, '#e8c52e');
 }
 
 // A bot drives straight out of its hatch and straight back in, always forwards: `show` (0..1) is how far along that

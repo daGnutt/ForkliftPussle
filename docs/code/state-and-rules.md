@@ -9,7 +9,7 @@ World units are warehouse tiles. An ordinary box is 1 × 1. Fork levels are inte
 `newGame(level, seed, hard)` generates a layout and returns a root game object. Important root fields include:
 
 - static layout: `w`, `h`, `walls`, `pillars`, `zones`, `areas`, `bays`, `doors`, `parking`, `charger`, `start`, `hatch`;
-- dynamic warehouse state: `stacks`, `oil`, `skidMarks`, `cones`, `tapes`, `repair`, bot objects, photos;
+- dynamic warehouse state: `stacks`, `oil`, `skidMarks`, `cones`, `tapes`, `repair`, bot objects, optional shared floor-arrival location `botArrivalTile` (`{ x, y }`), photos;
 - timing/progress: `clock`, `time`, `started`, `status`, `hits`, `hitCount`;
 - multiplayer: `trucks`, `self`, `ghostPairs`.
 

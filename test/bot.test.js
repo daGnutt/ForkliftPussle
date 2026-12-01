@@ -492,6 +492,58 @@ const loiterStep = (g, kind, dt) => stepWorker(g, g[kind], dt, false, null, null
   }
 }
 
+// All bot kinds queue for one floor lid and reuse it once the preceding bot moves away.
+{
+  const kinds = [...botKinds, 'fixBot'], g = solo(...kinds);
+  g.hatch = { x: 0, y: 6, nx: 1, ny: 0, a: 0 };
+  g.stacks = [{ x: 1.1, y: 6, layers: [0] }];
+  const arriving = () => kinds.filter((kind) => g[kind].floorTile);
+  let spot;
+  for (const [index, kind] of kinds.entries()) {
+    const b = g[kind];
+    g.clock += 2;
+    for (const pending of kinds.slice(index)) stepHead(g, g[pending], 1 / 120, true);
+    assert.deepEqual(arriving(), [kind], 'only one bot can open a floor tile');
+    spot ||= { x: b.floorTile.x, y: b.floorTile.y };
+    assert.deepEqual(g.botArrivalTile, spot);
+    assert.deepEqual({ x: b.x, y: b.y }, spot, 'every bot reuses the first tile');
+    for (let i = 0; i < Math.ceil(TILE_SECS * 120) + 2; i++) {
+      g.clock += 1 / 120;
+      for (const pending of kinds.slice(index)) stepHead(g, g[pending], 1 / 120, true);
+      assert.ok(arriving().length <= 1, 'no second lid opens during emergence or closing');
+    }
+    assert.equal(b.show, 1);
+    assert.equal(b.floorTile, undefined);
+    g.clock += 2;
+    for (const pending of kinds.slice(index + 1)) {
+      stepHead(g, g[pending], 1 / 120, true);
+      assert.equal(g[pending].floorTile, undefined, 'the emerged bot blocks reuse until it moves away');
+      assert.equal(g[pending].show, 0);
+    }
+    assert.deepEqual(g.botArrivalTile, spot, 'waiting does not pick another tile');
+    Object.assign(b, { x: spot.x < g.w / 2 ? g.w - 2 : 2, y: spot.y < g.h / 2 ? g.h - 2 : 2 });
+  }
+}
+
+// An arrival pauses in place if another bot steps onto its open floor tile.
+{
+  const g = solo('bot', 'coneBot'), b = g.bot;
+  g.hatch = { x: 0, y: 6, nx: 1, ny: 0, a: 0 };
+  g.stacks = [{ x: 1.1, y: 6, layers: [0] }];
+  stepHead(g, b, 1 / 120, true);
+  stepHead(g, b, 0.6, true);
+  const tile = b.floorTile, t = tile.t, show = b.show;
+  out(g.coneBot, { x: tile.x, y: tile.y });
+  stepHead(g, b, 0.5, true);
+  assert.equal(b.floorTile, tile);
+  assert.equal(tile.t, t);
+  assert.equal(b.show, show, 'blocked emergence waits without advancing');
+  g.coneBot.show = 0;
+  stepHead(g, b, 0.1, true);
+  assert.equal(b.floorTile, tile, 'emergence resumes through the same lid');
+  assert.ok(tile.t > t && b.show > show);
+}
+
 // With no free floor tile, arrivals wait safely and can retry once space is available.
 {
   const g = solo('bot'), b = g.bot;
@@ -617,13 +669,22 @@ const loiterStep = (g, kind, dt) => stepWorker(g, g[kind], dt, false, null, null
 // Floor emergence, retry counters and replacement generations survive saving mid-animation.
 {
   const g = botGame();
+  g.botArrivalTile = { x: 5.5, y: 6.5 };
   g.bot.floorTile = { x: 5.5, y: 6.5, t: 0.7 };
   Object.assign(g.bot, { x: 5.5, y: 6.5, mode: 'out', show: 0.375, routeFailures: 3, generation: 2 });
   const loaded = deserializeGame(serializeGame(g));
   assert.deepEqual(loaded.bot, g.bot);
+  assert.deepEqual(loaded.botArrivalTile, g.botArrivalTile);
   const guest = botGame();
   applySnapshot(guest, JSON.parse(JSON.stringify(snapshot(g))));
   assert.deepEqual(guest.bot, g.bot, 'party snapshots retain the recovery and emergence state');
+  assert.deepEqual(guest.botArrivalTile, g.botArrivalTile, 'party snapshots retain the shared tile');
+  delete g.bot.floorTile;
+  const closed = deserializeGame(serializeGame(g));
+  assert.deepEqual(closed.botArrivalTile, g.botArrivalTile, 'the tile location survives saving after the lid closes');
+  const invalid = serializeGame(g);
+  invalid.state.botArrivalTile.x = 'bad';
+  assert.throws(() => deserializeGame(invalid), /Corrupt state/);
 }
 
 // Cone placement keeps the exhaustive search's result without checking every cell's obstacles.
