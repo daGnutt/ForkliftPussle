@@ -85,8 +85,17 @@ function drawOverview(ctx, g, view, rx, ry, rw, rh, maxScale, follow = false, pa
     // wall in the way: orbit upwards (smaller tilt) until half the forklift is visible; main.js eases view.chaseLift toward the target
     view.chaseLiftTarget = base - clearChaseTilt(g, chaseTiles, rig.heading, yaw, base, rig.pos);
   }
+  const returnZoomed = view.zoom != null || fit < MIN_FOLLOW_SCALE;
+  const returnS = view.zoom != null ? rh / chaseTilesFor(view.zoom) : returnZoomed ? MIN_FOLLOW_SCALE : fit;
+  const returnCentre = returnZoomed ? toWorld(g.fl, (FL.front - FL.back) / 2, 0) : { x: g.w / 2, y: g.h / 2 };
+  const returnOverview = view.rotateReturn ? {
+    progress: view.rotateReturnProgress,
+    cx: returnCentre.x,
+    cy: returnCentre.y,
+    tilesH: rh / returnS,
+  } : null;
   const lifted = view.mode === 'chase' && view.chaseLift > 0.001 ? { yaw: view.orbit ? view.orbit.yaw : 0, tilt: Math.max(0.05, (view.orbit ? view.orbit.tilt : CHASE_TILT) - view.chaseLift) } : view.orbit;
-  const foot = follow && view.mode === 'chase' && !shared && drawOverview3d(ctx, g, rx, ry, rw, rh, 0, 0, 0, view.dpr, lifted, chaseTiles, view.camA ?? g.fl.a, view.camP);
+  const foot = follow && view.mode === 'chase' && !shared && drawOverview3d(ctx, g, rx, ry, rw, rh, 0, 0, 0, view.dpr, lifted, chaseTiles, view.camA ?? g.fl.a, view.camP, null, returnOverview);
   if (foot) {
     if (zoomed) ctx.restore();
     return { x: 0, y: 0, w: g.w, h: g.h, poly: foot }; // chase: the minimap outlines the tilted floor footprint
@@ -245,7 +254,7 @@ function drawTopLists(ctx, view, cx, y, width) {
 
 // Shown on a freshly loaded level until the truck first moves.
 function drawStartBoard(ctx, g, view, width, height) {
-  const title = g.endless ? 'Endless mode' : `Level ${g.level}${g.seed ? ` (seed ${g.seed})` : ''}`;
+  const title = g.daily ? `Daily challenge ${g.daily}` : g.endless ? 'Endless mode' : `Level ${g.level}${g.seed ? ` (seed ${g.seed})` : ''}`;
   const h = 40 + 18 * 11 + 22 + (g.endless ? 150 : 0), y = Math.max(10, height * 0.12);
   const w = Math.min(width - 20, 560);
   ctx.fillStyle = 'rgba(0,0,0,0.6)';
@@ -281,7 +290,7 @@ function drawStatusStrip(ctx, g, mm, scoreLine, lost, bestText, globalText, hint
   ctx.fillRect(rx - 4, bottom - rows * lh - 9, width - PAD - rx + 8, rows * lh + 14);
   const lw = lx - PAD, rw = width - PAD - rx;
   const E = g.endless;
-  line(E ? 'Endless' : `Level ${g.level}${g.seed ? ` (seed ${g.seed})` : ''}`, lx, 2, '#eee', 'right', lw, true);
+  line(g.daily ? `Daily ${g.daily}` : E ? 'Endless' : `Level ${g.level}${g.seed ? ` (seed ${g.seed})` : ''}`, lx, 2, '#eee', 'right', lw, true);
   line(scoreLine, lx, 1, '#eee', 'right', lw);
   line(formatTime(g.time), lx, 0, '#eee', 'right', lw);
   line(globalText, rx, 3, '#c5e1a5', 'left', rw);
@@ -746,7 +755,7 @@ export function draw(ctx, g, view) {
   const E = g.endless;
   const liveScore = E ? endlessScore(E) : score(g, true);
   const scoreLine = E ? `Trucks ${E.delivered}   Score ${liveScore}` : `Zones ${done}/${g.zones.length}   Score ${liveScore}/${maxScore(g)}`;
-  const title = E ? `Endless   Trucks ${E.delivered}   Boxes ${E.boxes}   Bays ${E.docks.filter((d) => d.state !== 'free').length}/${DOCKS}   Score ${liveScore}   ${formatTime(g.time)}` : `Level ${g.level}${g.seed ? ` (seed ${g.seed})` : ''}   ${scoreLine}   ${formatTime(g.time)}`;
+  const title = E ? `Endless   Trucks ${E.delivered}   Boxes ${E.boxes}   Bays ${E.docks.filter((d) => d.state !== 'free').length}/${DOCKS}   Score ${liveScore}   ${formatTime(g.time)}` : `${g.daily ? `Daily ${g.daily}` : `Level ${g.level}${g.seed ? ` (seed ${g.seed})` : ''}`}   ${scoreLine}   ${formatTime(g.time)}`;
   const bestText = E ? `Bays ${E.docks.filter((d) => d.state !== 'free').length}/${DOCKS}` : best ? `Best ${best.score} by ${best.name} (${formatTime(best.time)})` : 'Best: none yet';
   const globalText = E ? '' : globalLine(view.global);
   const hint = g.status === 'play' && isSolved(g)
@@ -884,11 +893,11 @@ export function drawResults(ctx, g, view) {
     ctx.font = font(px, bold);
     for (const t of wrapText(ctx, text, maxW)) lines.push({ t, f: ctx.font, gap });
   };
-  add('Level complete!', 36, true, 46);
+  add(g.daily ? 'Daily challenge complete!' : 'Level complete!', 36, true, 46);
   add(`Boxes in zones: ${pts + lost.crash + lost.square} − crashes ${lost.crash} − ${g.hard ? 'wonkiness' : 'squareness'} ${lost.square} = ${pts}`, 18, false, 26);
   add(`Time ${formatTime(g.time)}: −${timePenalty(g.time)} (1 point per 10 s)`, 18, false, 32);
   add(`Final score: ${finalScore(pts, g.time)}`, 22, true, 34);
-  add(view.round ? 'Waiting for the next round' : view.touch ? 'Tap to continue to the next level' : 'Press Enter for the next level', 20, false, 36);
+  add(g.daily ? (view.touch ? 'Tap to return to the start screen' : 'Press Enter to return to the start screen') : view.round ? 'Waiting for the next round' : view.touch ? 'Tap to continue to the next level' : 'Press Enter for the next level', 20, false, 36);
   let y = top + 20;
   const ys = lines.map((l, i) => (y += (i ? lines[i - 1].gap * k : 36 * k)));
   const listY = y + 20 * k;

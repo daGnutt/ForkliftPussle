@@ -4,17 +4,24 @@
 
 `js/endless.js` converts a generated layout into an unloading/fill-the-truck loop. It owns incoming and outbound trucks, bays, gates, cargo references, delivery timing, run completion, and endless snapshots. It layers these fields on the normal `g` object; ordinary stack, fork, collision, and truck rules still come from `game.js`.
 
-`main.js` handles endless start, manual end, result entry, and score submission. `net/protocol.js` serializes the mode-specific moving truck/gate state for guests.
+When an incoming dock lorry leaves, `clearDock` removes skid marks, cones and oil from the trailer floor plus a 0.2-tile margin, hides bots there, and returns a fix bot's carried box to the warehouse. `main.js` handles endless start, manual end, result entry, and score submission. `net/protocol.js` serializes the mode-specific moving truck/gate state for guests.
+
+## Daily challenge
+
+`js/daily.js` starts the fixed maximum-difficulty level 22 in hard mode using the UTC date as its seed. It stores one attempt per UTC date, resumes valid progress only for the same date, and does not silently replace invalid saves. `g.daily` identifies the date; daily scores use board level -1. The splash shows matching player-name positions on today's and yesterday's boards, paging beyond the top 100 when needed; names are not verified identities.
 
 ## Bot modules
 
 `js/bot.js` is the public barrel used by gameplay, saves, tests, rendering, and overlays. Concrete modules:
 
 - `common.js` — shared geometry, identities, lanes, truck/pallet spacing, and bot helpers.
+- Hatch placement keeps its inner entry point at least 2.5 tiles from the repair pad so boxes set down for repair do not obstruct bot arrivals.
+- The wall hatch is 0.9 tiles wide and 1.65 tiles tall, clearing every bot in its travel pose, including the tape bot's antennas.
 - `state.js` and `worker.js` — shared state transitions, fleeing, right-of-way, job progress, and movement integration.
 - `nav.js` — grid building, routes, replanning, path following, and recovery helpers.
 - `spawn.js` — hatch spawn/despawn sequences and commit registration.
-- `recovery.js` — route or floor-arrival repair, replacement bots, and debug explosions. Bots in the hatch lane delay emergence but do not force floor-tile arrivals; loitering bots avoid the hatch lane.
+- `recovery.js` — route or floor-arrival repair, replacement bots, and debug explosions. `setBotCrashHook(fn)` registers a callback that runs just before a bot explodes on its own (`routeFailed` from route or stuck failures), with `{ bot, reason: 'route'|'stuck', … }`; debug explosions never call it and hook errors are swallowed. Bots in the hatch lane delay emergence but do not force floor-tile arrivals; loitering bots avoid the hatch lane.
+- Floor arrivals open only one lid at a time. The first safe tile is retained as `g.botArrivalTile` for subsequent arrivals (including across saves and party snapshots); an occupied tile delays the next bot rather than selecting another tile.
 - `cleanbot.js` — oil and fresh skid-mark jobs.
 - `inspector.js` — hard-mode placement inspection and photos.
 - `conebot.js` — cone selection and placement around dangerous or work areas.
@@ -38,6 +45,7 @@ Bot state is dynamic, saved, and synchronized. Treat identifiers, job keys, and 
 
 - `js/highscores.js` — local scores, leaderboard filtering, final score/time formatting, and best-score helpers.
 - `js/globalscores.js` — remote fetch/submit/pull synchronization and party score construction.
+- `js/crashreport.js` — crash reports to `POST https://gameapi.gnutt.se/api/games/forklift/crashes`. `buildBotCrash` builds a `bot_navigation`/`bot_stuck` report from the hook info plus a `serializeGame`/`serializeEndless` snapshot (shrunk to ≤ 64 KB: skid marks, then bot paths, else dropped with `detail.stateDropped`); `reportCrash` is fire-and-forget with a plain-text body and a client-side 10/min limit. Consent lives in `localStorage` `forklift-crash-reports` (`yes`/`ask`/`no`, default `ask`); `main.js` shows the menu toggle (✓/?/✗) and, on `ask`, pauses for the Yes / Yes once / No once / No popup.
 
 The local and remote score layers accept the same mode/level identity used by `main.js`: normal levels use the current level and seed; endless uses board level 0.
 

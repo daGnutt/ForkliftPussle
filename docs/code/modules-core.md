@@ -30,7 +30,8 @@
 
 - `js/savestate.js` — plain-data serialization, validation, migration, encoded state strings, and hard-physics/layout/inspection version checks.
 - `js/state-history.js` — bounded recent-state history for the testing “export earlier” diagnostic.
-- `js/highscores.js` and `js/globalscores.js` — local records and remote score service integration.
+- `js/highscores.js` and `js/globalscores.js` — local records and remote score service integration (`https://gameapi.gnutt.se`).
+- `js/crashreport.js` — DOM-free crash-report payloads, consent helpers and the fire-and-forget POST to the game API.
 
 ## Dependency direction
 

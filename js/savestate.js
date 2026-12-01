@@ -8,7 +8,7 @@ import { HARD_PHYSICS_VERSION } from './hard-physics.js';
 const SAVE_VERSION = 1;
 const LEVEL_LAYOUT_VERSION = 5;
 const INSPECTION_VERSION = 2;
-const HATCH_VERSION = 1;
+const HATCH_VERSION = 2;
 export class HardPhysicsVersionError extends Error {
   constructor() { super('Saved hard-mode physics is no longer compatible'); }
 }
@@ -51,7 +51,7 @@ function migrateHatch(g, data) {
   }
 }
 
-const DYNAMIC = ['stacks', 'fl', 'carried', 'carriedRel', 'carriedRots', 'carriedPen', 'carriedOffs', 'carriedRest', 'oil', 'skidMarks', 'cones', 'tapes', 'repair', 'bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'photo', 'bonks', 'H', 'hy', 'hf', 'dropH', 'status', 'time', 'started', 'clock'];
+const DYNAMIC = ['stacks', 'fl', 'carried', 'carriedRel', 'carriedRots', 'carriedPen', 'carriedOffs', 'carriedRest', 'oil', 'skidMarks', 'cones', 'tapes', 'repair', 'bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'botArrivalTile', 'photo', 'bonks', 'H', 'hy', 'hf', 'dropH', 'status', 'time', 'started', 'clock'];
 
 // Plain-JSON snapshot of a level in progress; the static layout is regenerated from (level, seed, hard).
 export function serializeGame(g, seedText = '') {
@@ -104,7 +104,8 @@ function checkState(s) {
     && (t.edges === undefined || arr(t.edges, 4, (v) => typeof v === 'boolean'))
     && (t.wallSides === undefined || arr(t.wallSides, 4, (v) => v === null || num(v)))
     && (t.postPoints === undefined || arr(t.postPoints, 4, (p) => p === null || p && num(p.x) && num(p.y)))));
-  if (!okFl || !okStacks || !okCarried || !okOil || !okSkids || !okCones || !okTapes || !Number.isInteger(s.H) || s.H < 0 || s.H > MAX_H ||
+  const okBotArrivalTile = s.botArrivalTile === undefined || okOff(s.botArrivalTile);
+  if (!okFl || !okStacks || !okCarried || !okOil || !okSkids || !okCones || !okTapes || !okBotArrivalTile || !Number.isInteger(s.H) || s.H < 0 || s.H > MAX_H ||
       !(s.dropH == null || num(s.dropH) && s.dropH >= 0 && s.dropH <= MAX_H + FORK_CLEARANCE)) throw new Error('Corrupt state');
   if (s.status !== 'play' && s.status !== 'won') throw new Error('Corrupt state');
 }

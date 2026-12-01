@@ -83,6 +83,26 @@ export function blendCameras(a, b, k) {
 
 export const CHASE_TILES = 7, CHASE_DEFAULT = 0.5, CHASE_TILT = 1.1, CHASE_OUT = 0.8; // CHASE_DEFAULT: the default chase view shows this fraction of the overview's tiles
 
+const ROTATE_CHASE_RETURN_RATE = 0.2; // progress per second while the truck is moving
+
+export function enterRotatedChase(view, yaw) {
+  view.mode = 'chase';
+  view.cabReturnMode = null;
+  view.orbit = { yaw, tilt: CHASE_TILT };
+  view.look = null;
+  view.camP = null;
+  view.chaseGoal = null;
+  view.rotateReturn = true;
+  view.rotateReturnProgress = 0;
+  view.snap = false;
+}
+
+export function advanceRotatedChase(view, dt, moving) {
+  if (!view.rotateReturn) return false;
+  if (moving) view.rotateReturnProgress = Math.min(1, view.rotateReturnProgress + dt * ROTATE_CHASE_RETURN_RATE);
+  return view.rotateReturnProgress >= 1;
+}
+
 // Chase zoom 0..100: 100 = fully zoomed in (CHASE_TILES tiles visible vertically), 0 = zoomed out by CHASE_OUT (80%).
 export function chaseTiles(zoom) {
   return CHASE_TILES / (1 - CHASE_OUT * (1 - Math.min(100, Math.max(0, zoom)) / 100));

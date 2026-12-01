@@ -51,6 +51,18 @@
       <button type="submit">Save</button>
     </form>
   </div>
+  <div id="crashPrompt" class="hide" role="dialog" aria-modal="true" aria-labelledby="crashPromptTitle">
+    <div class="box">
+      <h2 id="crashPromptTitle">A bot exploded</h2>
+      <p>Send a crash report so the bug can be fixed? It contains the level and the warehouse state just before the explosion &ndash; no personal data. You can change this later in the menu.</p>
+      <div class="choices">
+        <button type="button" data-answer="yes">Yes</button>
+        <button type="button" data-answer="yesOnce">Yes, once</button>
+        <button type="button" data-answer="noOnce" class="sec">No, once</button>
+        <button type="button" data-answer="no" class="sec">No</button>
+      </div>
+    </div>
+  </div>
   <div id="menu" class="hide">
     <div class="panel">
       <h2>Menu</h2>
@@ -59,6 +71,7 @@
         <button type="button" id="menuLeave" class="sec" data-observer>End game</button>
         <label class="item"><input type="checkbox" id="muteOpt"> <u>M</u>ute all sounds</label>
         <button type="button" id="menuRestart" class="sec" data-hostonly data-observer>Restart level</button>
+        <div class="row" id="crashOpt" role="radiogroup" aria-label="Send crash reports" title="Send a report when a bot explodes: ✓ always, ? ask each time, ✗ never"><span>Send crash reports</span> <span class="tri"><button type="button" data-consent="yes" role="radio" aria-label="Always">&#10003;</button><button type="button" data-consent="ask" role="radio" aria-label="Ask">?</button><button type="button" data-consent="no" role="radio" aria-label="Never">&#10007;</button></span></div>
         <hr>
         <button type="button" class="nav" data-go="play" data-observer><span>Play</span><i>&#9656;</i></button>
         <button type="button" class="nav" data-go="sound"><span>Sound</span><i>&#9656;</i></button>
@@ -99,6 +112,7 @@
         <label title="Limit game and splash drawing to 30 fps; on by default on touch devices"><input type="checkbox" id="batteryFrameRateOpt"> Limit frame rate to 30 fps</label>
         <label title="Reduce decorative effects; off by default"><input type="checkbox" id="batteryEffectsOpt"> Reduce decorative effects</label>
         <label class="row" data-observer><span>Colour mode</span> <select id="themeSel"><option value="auto">Follow OS</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+        <label class="row" title="Soft shadows and ambient occlusion; Low halves the cost, Off restores simple blob shadows"><span>Shadows</span> <select id="shadowSel"><option value="high">High</option><option value="low">Low</option><option value="off">Off</option></select></label>
         <label><input type="checkbox" id="decalOpt"> Decals</label>
         <label title="Cabin view hide the forklift body and mast, leaving only the carriage and tines"><input type="checkbox" id="bareOpt"> Bare forks <small>(cabin view)</small></label>
         <label title="Glitter balls and coloured lights (dark mode only)"><input type="checkbox" id="discoOpt"> Disco lights <small>(dark mode only)</small></label>
@@ -139,6 +153,8 @@
             <li><b>Tab</b>/<b>M</b>: swap overview and cab view</li>
             <li class="k-arrows"><b>A</b>/<b>Z</b>: forks up / down (hard mode: hold for fluid movement)</li>
             <li class="k-wasd"><b>E</b>/<b>Q</b>: forks up / down (hard mode: hold for fluid movement)</li>
+            <li class="k-wasd"><b>Z</b>/<b>X</b>: rotate the camera</li>
+            <li><b>V</b>: reset the camera</li>
             <li><b>H</b>: hold to honk &middot; <b>F</b>: full screen &middot; <b>Enter</b>: next level after winning</li>
           </ul>
         </div>
@@ -229,6 +245,8 @@
           <tr><td><b>Tab</b>/<b>M</b></td><td>Swap overview and cab view</td></tr>
           <tr><td><b>C</b></td><td>Third-person chase camera (or double-click the overview)</td></tr>
           <tr><td><b>,</b>/<b>.</b></td><td>Rotate the camera (or drag it)</td></tr>
+          <tr class="k-wasd"><td><b>Z</b>/<b>X</b></td><td>Rotate the camera</td></tr>
+          <tr><td><b>V</b></td><td>Reset the camera</td></tr>
           <tr><td><b>H</b></td><td>Hold to honk (touch: two fingers on the canvas)</td></tr>
           <tr><td><b>F</b></td><td>Full screen</td></tr>
           <tr><td><b>P</b>/<b>Esc</b></td><td>Menu</td></tr>
@@ -263,7 +281,9 @@
     <form id="seedForm" autocomplete="off">
       <button type="submit" id="startBtn">Start</button>
       <button type="submit" id="endlessStart" title="Unload incoming trucks and fill the delivery trucks">&#9854; Start endless</button>
+      <button type="submit" id="dailyStart" title="One resumable attempt per browser each UTC day, on maximum difficulty and hard mode">Daily challenge</button>
     </form>
+    <div id="dailyPositions" aria-live="polite" hidden></div>
     <label class="opt"><input type="checkbox" id="tutorialOpt"> Show tutorial</label>
     <label class="opt" title="Line up with the pallet slots. The inspector reports rotated and off-centre boxes; no instant placement warnings."><input type="checkbox" id="hardOpt"> Hard mode (pallets + inspections)</label>
     <div id="party">
@@ -301,7 +321,7 @@
   </div>
   <footer>
     <span class="k-arrows"><b>↑/↓</b></span><span class="k-wasd"><b>W/S</b></span> drive &nbsp; <span class="k-arrows"><b>←/→</b></span><span class="k-wasd"><b>A/D</b></span> steer (rear wheels steer!) &nbsp;
-    <span class="k-arrows"><b>A</b> forks up &nbsp; <b>Z</b> forks down &nbsp;</span><span class="k-wasd"><b>E</b> forks up &nbsp; <b>Q</b> forks down &nbsp;</span> <b>Esc</b>/<b>P</b> menu (pause) &nbsp;  <b>,</b>/<b>.</b> look around &nbsp; <b>M</b>/<b>Tab</b> overview/cab view &nbsp; <b>F</b> full screen
+    <span class="k-arrows"><b>A</b> forks up &nbsp; <b>Z</b> forks down &nbsp;</span><span class="k-wasd"><b>E</b> forks up &nbsp; <b>Q</b> forks down &nbsp; <b>Z</b>/<b>X</b> camera &nbsp;</span> <b>V</b> reset camera &nbsp; <b>Esc</b>/<b>P</b> menu (pause) &nbsp;  <b>,</b>/<b>.</b> look around &nbsp; <b>M</b>/<b>Tab</b> overview/cab view &nbsp; <b>F</b> full screen
   </footer>
   <script type="module" src="js/main.js"></script>
   <script>if ('serviceWorker' in navigator) addEventListener('load', async () => {

@@ -33,7 +33,7 @@ Do not persist derived camera or transient frame state into gameplay saves. Visu
 
 ## Settings
 
-Preferences are stored directly by `main.js` and focused modules in `localStorage`. Examples include theme, sound buses, music choice, control scheme, camera mode, hard mode, tutorial completion, player name, and battery-saver options. `?firstplay` swaps in isolated storage for QA.
+Preferences are stored directly by `main.js` and focused modules in `localStorage`. Examples include theme, sound buses, music choice, control scheme, camera mode, hard mode, tutorial completion, player name, crash-report consent (`forklift-crash-reports`), and battery-saver options. `?firstplay` swaps in isolated storage for QA.
 
 ## Branch and review conventions
 

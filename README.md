@@ -25,6 +25,7 @@ The warehouse includes:
 - oil barrels that leak finite puddles;
 - damage, cosmetic dents, repairable placement penalties, and hard-mode inspections;
 - bots that clean, inspect, place cones and tape, and handle repairs;
+- a hatch tall enough for every bot; if its exit is blocked, bots share one reusable floor hatch and wait their turn while it is occupied;
 - delivery trucks, gates, docks, and cargo handling in endless mode.
 
 ## Game modes
@@ -36,6 +37,12 @@ The warehouse includes:
 - **Online party** — a host runs the authoritative simulation for up to four trucks. Friends join with a five-character code or QR link.
 - **Observer party** — host or join without occupying a driving slot; voting and overview controls remain available where permitted.
 
+## Seeds
+
+For normal and endless play the seed is only set through the URL parameter `?seed=` (a number or any text), intended for tournaments; there is no seed field on the splash screen. The same seed and level number always give the same layout; no seed = the default levels.
+
+**Daily challenge** on the start screen gives everyone the same UTC-date seed on level 22 (maximum generator difficulty), with hard mode enabled. There is one attempt per UTC day in this browser: restart is unavailable, but reopening the daily challenge resumes today's saved progress. An unfinished attempt cannot be resumed after the UTC date changes. The game saves during play and when paused or leaving; an unexpected crash can roll back to the last checkpoint. Daily scores have their own date-specific leaderboard. Enter a player name on the start screen to see matching global positions for today and yesterday (UTC); positions beyond the server's top 100 are shown as “outside top 100”. Names are not unique, so the best matching name is shown, not a verified identity. This is a best-effort browser-storage limit, not anti-cheat: clearing storage, using another browser or device, changing the device clock, using concurrent tabs, or manipulating saved data can bypass it. A damaged or incompatible daily save cannot be restarted that day.
+
 ## Controls
 
 ### Keyboard and mouse
@@ -45,6 +52,8 @@ The warehouse includes:
 | Arrow keys | Drive and steer (`↑/↓` drive, `←/→` steer) |
 | A / Z | Forks up / down |
 | W/S, A/D, E/Q | Optional WASD scheme: drive, steer, forks |
+| Z / X | Rotate the camera in the WASD scheme |
+| V | Reset the camera |
 | `,` / `.` | Look or rotate the camera |
 | C / double-click | Switch overview and chase camera |
 | Tab / M | Switch overview and cabin view |
@@ -53,6 +62,8 @@ The warehouse includes:
 | F | Toggle full screen |
 | Esc / P | Open or close the menu |
 | Enter | Start, continue, or advance after a win |
+
+Rotating the overview camera enters a temporary, angled chase view. While the truck moves, the camera slowly springs back toward the map overview; it pauses whenever the truck stops.
 
 Hard mode uses held fork keys for continuous movement. In normal mode the fork actions move one logical level at a time.
 
@@ -79,6 +90,10 @@ Controller rumble and supported phone vibration can be configured under **Menu �
 Solo and endless checkpoints are stored in browser storage when a level starts or is loaded and when the pause menu opens. Import and export tools are available under **Scores & saves**. Scores can be stored locally and synchronized with the configured score service where available.
 
 The pause menu also contains audio, music, camera, graphics, battery-saver, theme, controls, multiplayer, hard-mode, and level settings.
+
+### Crash reports
+
+When a bot gives up on a route and explodes, the game can send a crash report (level, mode and the warehouse state just before the explosion; no personal data) to the game API so the bug can be reproduced. **Menu → Send crash reports** has three settings: ✓ always send, ? ask each time (default), ✗ never send. On ?, the game pauses and asks **Yes** (send, switch to ✓), **Yes, once**, **No, once** (both keep ?), or **No** (switch to ✗).
 
 The site is a PWA. Once loaded on the official host, its service worker caches the application for offline use and checks for updates on later visits.
 

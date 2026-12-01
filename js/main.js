@@ -3,7 +3,7 @@ import { newGame, update, endPhotos, forkUp, forkDown, zoneDone, zoneWonky, scor
 import { newEndless, stepEndless, endEndless, endlessScore } from './endless.js';
 import { createInput, createCameraPointerInput, inTouchControlZone } from './input.js';
 import { createLocal } from './local.js';
-import { syncScores, fetchTopList, pullScores, submitPartyScore, partyBoard, observerPartyScore } from './globalscores.js';
+import { syncScores, fetchTopList, fetchDailyPositions, pullScores, submitPartyScore, partyBoard, observerPartyScore } from './globalscores.js';
 import { createRelay } from './net/relay.js';
 import { createHost } from './net/host.js';
 import { createGuest, withoutJoinParam } from './net/guest.js';
@@ -14,17 +14,20 @@ import { getBest, getTop, addTop, lowestUnscored, beats, saveBest, finalScore, t
 import { serializeGame, deserializeGame, serializeEndless, deserializeEndless, encodeState, decodeState, HardPhysicsVersionError } from './savestate.js';
 import { createStateHistory } from './state-history.js';
 import { parseSeed } from './level.js';
+import { DAILY_BOARD, dailyDate, dailySeed, startDaily, saveDaily } from './daily.js';
 import { draw, drawResults } from './render.js';
 import { showPhoto, dodgePhoto, startGallery, stopGallery, clearPhotos } from './photo.js';
 import { debugEnabled, createDebug } from './debug.js';
-import { startBotExplosions } from './bot/recovery.js';
+import { startBotExplosions, setBotCrashHook } from './bot/recovery.js';
+import { getConsent, setConsent, resolveAnswer, buildBotCrash, reportCrash } from './crashreport.js';
 import { setBareForks, bareForksEnabled } from './gl/models.js';
 import { setParticlesEnabled } from './gl/particles.js';
 import { setDecalsEnabled } from './decals.js';
 import { glAvailable, attachGlCanvas, onGlLost } from './gl/renderer.js';
 import { themeMode, setThemeMode, theme } from './theme.js';
+import { shadowQuality, setShadowQuality } from './gl/shadow.js';
 import { setDiscoEnabled } from './disco.js';
-import { chaseDrift, chaseOrbit, lookYawDelta, toggleCabinView, CHASE_TILES, CHASE_DEFAULT, CHASE_TILT, chaseZoom as chaseZoomOf } from './gl/camera.js';
+import { chaseDrift, chaseOrbit, lookYawDelta, toggleCabinView, enterRotatedChase, advanceRotatedChase, CHASE_TILES, CHASE_DEFAULT, CHASE_TILT, chaseZoom as chaseZoomOf } from './gl/camera.js';
 import { initTestingBanner, isTesting } from './testing.js';
 import { startSplash3d } from './splash3d.js';
 import { repairHintWanted, setRepairHint, REPAIRED_KEY } from './repairhint.js';
@@ -91,7 +94,7 @@ if (levelParam >= 1) localStorage.removeItem('forklift-state'); // ?level always
 else loadSaved();
 // Local best now; global top fetched in the background (stale replies are ignored).
 // Endless scores live on level 0 of the seed's boards.
-const boardLevel = () => (game.endless ? 0 : level);
+const boardLevel = () => (game.daily ? DAILY_BOARD : game.endless ? 0 : level);
 function refreshGlobal() {
   const board = `${seed || 0}:${boardLevel()}`;
   fetchTopList(board).then((list) => {
@@ -154,8 +157,19 @@ roundReadyButton.addEventListener('click', () => {
   roundReadyButton.disabled = true;
 });
 const ENDLESS_KEY = 'forklift-endless-state';
+let dailySaveFailed = false;
 function saveState() {
   if (mp) return;
+  if (game.daily) {
+    if (dailySaveFailed) return false;
+    try { saveDaily(localStorage, game); return true; }
+    catch (err) {
+      dailySaveFailed = true;
+      view.paused = true;
+      window.alert(`Could not save the daily challenge: ${err.message}. The game is paused to protect your attempt.`);
+      return false;
+    }
+  }
   if (game.endless) {
     if (game.status === 'over') localStorage.removeItem(ENDLESS_KEY);
     else localStorage.setItem(ENDLESS_KEY, JSON.stringify(serializeEndless(game)));
@@ -242,6 +256,50 @@ function honkTrucks() {
   }
 }
 let recordOpen = false, recorded = false, manualEnd = false; // manualEnd: the endless run was ended from the menu, so always offer the name prompt
+let crashOpen = false; // crash-report consent popup
+const crashQueue = [];
+const crashPromptEl = document.getElementById('crashPrompt');
+const crashOptButtons = [...document.querySelectorAll('#crashOpt [data-consent]')];
+function showCrashConsent() {
+  const v = getConsent(localStorage);
+  for (const b of crashOptButtons) b.setAttribute('aria-checked', String(b.dataset.consent === v));
+}
+for (const b of crashOptButtons) b.addEventListener('click', () => { setConsent(localStorage, b.dataset.consent); showCrashConsent(); });
+showCrashConsent();
+function closeCrashPrompt(answer) {
+  const { send, consent } = resolveAnswer(answer, getConsent(localStorage));
+  setConsent(localStorage, consent);
+  showCrashConsent();
+  for (const r of crashQueue.splice(0)) if (send) reportCrash(r);
+  crashOpen = false;
+  crashPromptEl.classList.add('hide');
+  document.activeElement?.blur?.();
+  input.clear();
+  applyPause();
+}
+crashPromptEl.addEventListener('click', (e) => { const a = e.target.closest?.('[data-answer]')?.dataset.answer; if (a) closeCrashPrompt(a); });
+crashPromptEl.addEventListener('keydown', (e) => {
+  e.stopPropagation();
+  if (e.key === 'Escape') { e.preventDefault(); closeCrashPrompt('noOnce'); }
+  else if (e.key.startsWith('Arrow')) { e.preventDefault(); padMenuNav(e.key.slice(5).toLowerCase()); }
+});
+const crashMode = () => (game.endless ? 'endless' : mp ? (mp.observer ? 'observer' : 'host') : localOpt.checked && local.players ? 'local' : 'solo') + (game.hard ? '-hard' : '');
+// A bot exploded on its own: snapshot now (before the explosion) and send it per the player's consent.
+setBotCrashHook((g, bot, info) => {
+  if (!game || splashOn || g.root !== game.root || mp?.role === 'guest') return;
+  const consent = getConsent(localStorage);
+  if (consent === 'no') return;
+  const snapshot = game.endless ? serializeEndless(game) : serializeGame(game, seedText);
+  const report = buildBotCrash(info, { level: game.level, seed: game.seed, mode: crashMode(), snapshot });
+  if (consent === 'yes') { reportCrash(report); return; }
+  crashQueue.push(report);
+  if (crashOpen) return;
+  crashOpen = true;
+  crashPromptEl.classList.remove('hide');
+  input.clear();
+  applyPause();
+  crashPromptEl.querySelector('[data-answer="yesOnce"]').focus();
+});
 const recordEl = document.getElementById('record');
 const recordName = document.getElementById('recordName');
 
@@ -253,7 +311,7 @@ function closeRecord() {
 }
 
 function load(n) {
-  if (mp?.role === 'guest') return; // only the host changes levels
+  if (game.daily || mp?.role === 'guest') return; // only the host changes levels
   stateHistory?.clear();
   hard = hardOpt.checked;
   if (recordOpen) closeRecord();
@@ -273,7 +331,7 @@ function load(n) {
 }
 // Resumes the saved endless game of this seed and mode unless `fresh`.
 function loadEndless(fresh = false) {
-  if (mp?.role === 'guest') return;
+  if (game.daily || mp?.role === 'guest') return;
   stateHistory?.clear();
   hard = hardOpt.checked;
   if (recordOpen) closeRecord();
@@ -339,6 +397,10 @@ canvas.addEventListener('mousemove', wakeCursor);
 document.addEventListener('fullscreenchange', wakeCursor);
 
 function nextLevel() {
+  if (game.daily) {
+    if (game.status === 'won') returnToSplash();
+    return;
+  }
   if (mp?.observer && mp.host.roundState()) return;
   if (game.status === 'won') load(level + 1);
   else if (game.endless && game.status === 'over') loadEndless(true);
@@ -346,6 +408,7 @@ function nextLevel() {
 
 function toggleChase() {
   if (mp?.observer) return;
+  view.rotateReturn = false;
   if (view.mode === 'cabin') {
     view.mode = 'chase';
     localStorage.setItem('forklift-cab-view', '0');
@@ -359,6 +422,8 @@ function toggleChase() {
 function clearCameraMotion() {
   view.look = null;
   view.orbit = null;
+  view.rotateReturn = false;
+  view.rotateReturnProgress = 0;
   view.manualCab = false;
   view.touchManualCab = false;
   view.chaseGoal = null;
@@ -393,7 +458,8 @@ function setCameraChase() {
 }
 
 function resetCamera() {
-  clearCameraMotion();
+  if (view.rotateReturn) setCameraOverview();
+  else clearCameraMotion();
   view.camA = null;
   view.snap = false;
   view.chaseLiftTarget = 0;
@@ -452,13 +518,13 @@ const input = createInput({
     if (mp?.role === 'guest' && roundDisplay?.eligible) roundReadyButton.click();
     else nextLevel();
   },
-  menu: () => { if (!splashOn && !recordOpen) toggleMenu(true); },
-  pause: () => { if (!splashOn && !recordOpen) toggleMenu(true); },
-  menuToggle: () => { if (view.menuOpen) toggleMenu(false); else if (!splashOn && !recordOpen) toggleMenu(true); else if (splashOn && !document.documentElement.classList.contains('autostart')) startBtn.click(); },
+  menu: () => { if (!splashOn && !recordOpen && !crashOpen) toggleMenu(true); },
+  pause: () => { if (!splashOn && !recordOpen && !crashOpen) toggleMenu(true); },
+  menuToggle: () => { if (crashOpen) return; if (view.menuOpen) toggleMenu(false); else if (!splashOn && !recordOpen) toggleMenu(true); else if (splashOn && !document.documentElement.classList.contains('autostart')) startBtn.click(); },
   menuNav: (dir) => padMenuNav(dir),
-  menuSelect: () => { if (!mp && view.vote?.status === 'active') return; if (splashOn && !document.documentElement.classList.contains('autostart')) startBtn.click(); else if (!splashOn && view.menuOpen) document.activeElement?.click?.(); },
-  menuBack: () => { if (!mp && view.vote?.status === 'active') return; if (!view.menuOpen) return; if (menuEl.dataset.page !== 'main') showPage(parentPage()); else toggleMenu(false); },
-  blocked: () => splashOn || recordOpen || !!view.menuOpen,
+  menuSelect: () => { if (crashOpen) { crashPromptEl.contains(document.activeElement) ? document.activeElement.click() : closeCrashPrompt('yesOnce'); return; } if (!mp && view.vote?.status === 'active') return; if (splashOn && !document.documentElement.classList.contains('autostart')) startBtn.click(); else if (!splashOn && view.menuOpen) document.activeElement?.click?.(); },
+  menuBack: () => { if (crashOpen) { closeCrashPrompt('noOnce'); return; } if (!mp && view.vote?.status === 'active') return; if (!view.menuOpen) return; if (menuEl.dataset.page !== 'main') showPage(parentPage()); else toggleMenu(false); },
+  blocked: () => splashOn || recordOpen || crashOpen || !!view.menuOpen,
 });
 
 // On touch, tapping the "Level complete" board goes to the next level.
@@ -485,7 +551,11 @@ const CHASE_TURN = Math.PI / 4; // a ,/. press swings the chase camera this far 
 const ORBIT_HOME = 0.35, ORBIT_TILT_MAX = 1.3, LOOK_PITCH_MAX = 0.7, LOOK_SPEED = 2;
 // Flat overview: a ,/. press springs the camera a quarter turn (o.goal = target yaw) instead of turning continuously.
 function quarterTurn(dir) {
-  if (view.mode === 'chase') { view.chaseGoal = (view.chaseGoal || 0) - dir * CHASE_TURN; lookState(); return; }
+  if (view.mode === 'overview') { enterRotatedChase(view, -dir * CHASE_TURN); return; }
+  if (view.mode === 'chase') {
+    if (view.rotateReturn && !view.camP) { const o = lookState(); o.yaw = wrap(o.yaw - dir * CHASE_TURN); return; }
+    view.chaseGoal = (view.chaseGoal || 0) - dir * CHASE_TURN; lookState(); return;
+  }
   const o = lookState(), q = Math.PI / 2;
   o.goal = (Math.round((o.goal ?? o.yaw) / q) - dir) * q;
 }
@@ -514,9 +584,16 @@ function lookState() {
   return view.mode === 'cabin' ? (view.look ||= { yaw: 0, pitch: 0 }) : (view.orbit ||= { yaw: 0, tilt: orbitHome() });
 }
 function lookBy(dyaw, dpitch, manualCab = false) {
+  const fromOverview = view.mode === 'overview' && dyaw !== 0;
+  if (fromOverview) enterRotatedChase(view, lookYawDelta(dyaw, false));
   const o = lookState();
   o.goal = null;
-  if (view.mode === 'chase') { view.chaseGoal = null; swingChase(-dyaw); } else o.yaw = wrap(o.yaw + lookYawDelta(dyaw, view.mode === 'cabin'));
+  if (view.mode === 'chase') {
+    view.chaseGoal = null;
+    if (fromOverview || (view.rotateReturn && !view.camP)) {
+      if (!fromOverview) o.yaw = wrap(o.yaw + lookYawDelta(dyaw, false));
+    } else swingChase(-dyaw);
+  } else o.yaw = wrap(o.yaw + lookYawDelta(dyaw, view.mode === 'cabin'));
   if (view.mode === 'cabin') o.pitch = Math.min(LOOK_PITCH_MAX, Math.max(-LOOK_PITCH_MAX, o.pitch + dpitch));
   else o.tilt = Math.min(ORBIT_TILT_MAX, Math.max(0.05, o.tilt + dpitch));
   if (view.mode === 'cabin' && manualCab) view.manualCab = true;
@@ -583,7 +660,7 @@ document.getElementById('recordForm').addEventListener('submit', (e) => {
     view.localList = getTop(localStorage, seed, boardLevel());
   }
   closeRecord();
-  syncScores(localStorage).then(() => refreshGlobal());
+  syncScores(localStorage).then(() => { refreshGlobal(); refreshDailyPositions(); });
 });
 
 // Game over in endless mode: the run's points go to the local and global lists (level 0 of the seed).
@@ -608,6 +685,7 @@ function recordEndless(force = false) {
 
 function checkRecord() {
   if ((game.status !== 'won' && !(game.endless && game.status === 'over')) || recorded) return;
+  if (game.daily && !saveState()) return;
   recorded = true;
   if (mp?.role === 'guest') return; // the host submits the shared score
   if (mp?.observer) {
@@ -631,12 +709,13 @@ function checkRecord() {
     return;
   }
   const result = { score: finalScore(score(game), game.time), time: game.time };
-  if (!beats(result, getBest(localStorage, seed, level))) {
-    if (addTop(localStorage, seed, level, { ...result, name: localStorage.getItem('forklift-player') || 'Anonymous' })) view.localList = getTop(localStorage, seed, level);
+  const scoreLevel = boardLevel();
+  if (!beats(result, getBest(localStorage, seed, scoreLevel))) {
+    if (!game.daily && addTop(localStorage, seed, scoreLevel, { ...result, name: localStorage.getItem('forklift-player') || 'Anonymous' })) view.localList = getTop(localStorage, seed, scoreLevel);
     return;
   }
-  Object.assign(pending, { seed, level, result });
-  document.getElementById('recordInfo').textContent = `Level ${level}: ${score(game)} − ${timePenalty(game.time)} time = ${result.score} points (${formatTime(result.time)})`;
+  Object.assign(pending, { seed, level: scoreLevel, result });
+  document.getElementById('recordInfo').textContent = `${game.daily ? `Daily ${game.daily}` : `Level ${level}`}: ${score(game)} − ${timePenalty(game.time)} time = ${result.score} points (${formatTime(result.time)})`;
   recordName.value = localStorage.getItem('forklift-player') || '';
   recordOpen = true;
   recordEl.classList.remove('hide');
@@ -645,7 +724,7 @@ function checkRecord() {
   if (!(touch && recordName.value)) recordName.focus();
 }
 
-syncScores(localStorage).then(refreshGlobal); // upload bests that never reached the global list
+syncScores(localStorage).then(() => { refreshGlobal(); refreshDailyPositions(); }); // upload bests that never reached the global list
 
 const splash = document.getElementById('splash');
 let splashOn = true;
@@ -659,13 +738,14 @@ const TUTORIAL = [
   { done: 'fork', get html() { return isTouch
     ? 'Tap <b>Fork ▲</b> to raise the forks and <b>Fork ▼</b> to lower them. Drive the forks in under a stack to lift it.'
     : `Press <b>${wasd() ? 'E' : 'A'}</b> to raise the forks and <b>${wasd() ? 'Q' : 'Z'}</b> to lower them. Drive the forks in under a stack to lift it.`; } },
-  { done: 'zone', html: isTouch
-    ? 'Set a stack down on the zone of the matching colour (exactly the shown count), then park on the marked spot. Use <b>Menu</b> → Restart if you get stuck.'
-    : 'Set a stack down on the zone of the matching colour (exactly the shown count), then park on the marked spot. Use <b>Menu</b> → Restart level if you get stuck.' },
+  { done: 'zone', get html() {
+    const tip = game.daily ? 'The daily challenge cannot be restarted.' : `Use <b>Menu</b> → ${isTouch ? 'Restart' : 'Restart level'} if you get stuck.`;
+    return `Set a stack down on the zone of the matching colour (exactly the shown count), then park on the marked spot. ${tip}`;
+  } },
   { done: 'cab', html: 'For a more immersive experience, press <b>Tab</b> or <b>M</b> to switch to the cab view (and again to return to the overview).' },
   { done: 'info', get html() { return isTouch
     ? 'Hold two fingers on the canvas to <b>honk</b>. Open <b>Menu</b> → <b>Info</b> for scoring and more tips.'
-    : 'Extras: <b>C</b> chase camera, <b>,</b>/<b>.</b> rotate the camera (or drag it), hold <b>H</b> to honk, <b>F</b> full screen. Press <b>P</b> / <b>Esc</b> for the menu → <b>Info</b> for scoring and more tips.'; },
+    : 'Extras: <b>C</b> chase camera, <b>,</b>/<b>.</b> rotate the camera (<b>Z</b>/<b>X</b> with WASD), <b>V</b> reset camera (or drag it), hold <b>H</b> to honk, <b>F</b> full screen. Press <b>P</b> / <b>Esc</b> for the menu → <b>Info</b> for scoring and more tips.'; },
     extra: () => (theme().dark
       ? ' Prefer a brighter scene? Switch <b>Colour mode</b> to <b>Light</b> under Graphics.'
       : ' Try <b>Dark</b> colour mode under Graphics for headlights, ambient lights and disco lights.') },
@@ -818,7 +898,7 @@ showTutorial();
 function startGame(endless = false) {
   if (hostBtn.disabled && !mp) return;
   if (mp?.role === 'guest' && !mp.go) return; // waiting for the host
-  if (mp?.role !== 'guest' && hardOpt.checked !== hard) {
+  if (!game.daily && mp?.role !== 'guest' && hardOpt.checked !== hard) {
     load(level);
   }
   if (endless && mp?.role !== 'guest') loadEndless();
@@ -848,6 +928,24 @@ function startGame(endless = false) {
 document.getElementById('seedForm').addEventListener('submit', (e) => {
   e.preventDefault();
   startAudio();
+  if (e.submitter?.id === 'dailyStart') {
+    if (mp) { window.alert('Leave the party before starting the daily challenge.'); return; }
+    let daily;
+    try { daily = startDaily(localStorage, dailyDate()); }
+    catch (err) { window.alert(`Could not start or resume the daily challenge: ${err.message}`); return; }
+    stopLocal();
+    dailySaveFailed = false;
+    game = daily;
+    level = game.level;
+    seed = game.seed;
+    hard = true;
+    recorded = false;
+    doneZones = doneSet();
+    hitCount = game.hitCount;
+    bonkCount = game.bonks;
+    otherBonks.clear();
+    otherH.clear();
+  }
   startGame(e.submitter && e.submitter.id === 'endlessStart');
 });
 window.addEventListener('keydown', (e) => {
@@ -892,7 +990,12 @@ function returnToSplash() {
 }
 document.getElementById('partyLeave').addEventListener('click', leaveParty);
 menuLeave.addEventListener('click', leaveParty);
-window.addEventListener('pagehide', () => { screenWakeLock.release(); mp?.host?.close(); mp?.guest?.close(); });
+window.addEventListener('pagehide', () => {
+  if (game.daily && !splashOn) saveState();
+  screenWakeLock.release();
+  mp?.host?.close();
+  mp?.guest?.close();
+});
 const busy = (on) => { hostBtn.disabled = observerStart.disabled = joinBtn.disabled = on; };
 function playerName() {
   const name = partyName.value.trim() || 'Player';
@@ -1224,6 +1327,8 @@ startSplash3d(document.getElementById('splashGl'), () => splashOn, () => lowerRe
 let decalsPreference = localStorage.getItem('forklift-decals-off') !== '1';
 setDecalsEnabled(decalsPreference && !reduceEffectsOn);
 const themeSel = document.getElementById('themeSel');
+const shadowSel = document.getElementById('shadowSel');
+if (shadowQuality() !== 'off') setShadowQuality(localStorage.getItem('forklift-shadows') || (matchMedia('(pointer: coarse)').matches ? 'low' : 'high')); // ?shadows=0 wins; touch devices default to Low
 setThemeMode(localStorage.getItem('forklift-theme'));
 const bareOpt = document.getElementById('bareOpt');
 const chaseOpt = document.getElementById('chaseOpt');
@@ -1328,6 +1433,12 @@ menuEl.addEventListener('click', (e) => {
 });
 // Gamepad menu navigation: up/down move the focus between the visible controls, left/right adjust sliders, drop-downs and number fields.
 function padMenuNav(dir) {
+  if (crashOpen) {
+    const items = [...crashPromptEl.querySelectorAll('button')], i = items.indexOf(document.activeElement);
+    const d = dir === 'down' || dir === 'right' ? 1 : -1;
+    items[(i + d + items.length) % items.length]?.focus();
+    return;
+  }
   if (!view.menuOpen) return;
   const items = [...menuEl.querySelectorAll('button, input:not([type=hidden]), select, textarea')].filter((el) => !el.disabled && el.offsetParent !== null);
   const cur = document.activeElement;
@@ -1367,6 +1478,7 @@ function toggleMenu(open) {
     chaseOpt.checked = view.mode === 'chase' || (view.mode === 'cabin' && view.cabReturnMode === 'chase');
     chaseZoomSel.value = view.chaseZoom ?? chaseZoomOf(Math.max(CHASE_TILES, (view.ovTiles || 14) * CHASE_DEFAULT));
     themeSel.value = themeMode();
+    shadowSel.value = shadowQuality();
     menuHardOpt.checked = hardOpt.checked;
     const mainPage = menuEl.querySelector('.page[data-page="main"]');
     const partyButton = document.getElementById('menuParty');
@@ -1377,6 +1489,12 @@ function toggleMenu(open) {
     localOpt.disabled = !!mp;
     menuLevel.value = level;
     for (const el of menuEl.querySelectorAll('[data-hostonly]')) el.hidden = mp?.role === 'guest';
+    document.getElementById('menuRestart').hidden = !!game.daily || mp?.role === 'guest';
+    menuEl.querySelector('[data-go="play"]').hidden = !!game.daily;
+    partyButton.hidden = !!game.daily;
+    localOpt.disabled = !!mp || !!game.daily;
+    const stateSection = document.getElementById('stateSection');
+    if (stateSection) stateSection.hidden = !!game.daily;
     document.getElementById('menuDebug').hidden = !debug || mp?.role === 'guest';
     menuEndRun.hidden = !game.endless || game.status === 'over' || mp?.role === 'guest';
     mpName.value = localStorage.getItem('forklift-player') || '';
@@ -1421,6 +1539,10 @@ batteryEffectsOpt.addEventListener('change', () => {
     galleryGame = null;
   }
 });
+shadowSel.addEventListener('change', () => {
+  setShadowQuality(shadowSel.value);
+  localStorage.setItem('forklift-shadows', shadowQuality());
+});
 themeSel.addEventListener('change', () => {
   setThemeMode(themeSel.value);
   localStorage.setItem('forklift-theme', themeMode());
@@ -1458,6 +1580,8 @@ document.getElementById('chaseZoomReset').addEventListener('click', (e) => {
   chaseZoomSel.value = chaseZoomOf(Math.max(CHASE_TILES, (view.ovTiles || 14) * CHASE_DEFAULT));
 });
 chaseOpt.addEventListener('change', () => {
+  view.rotateReturn = false;
+  view.rotateReturnProgress = 0;
   if (view.mode === 'cabin') view.cabReturnMode = chaseOpt.checked ? 'chase' : 'overview';
   else view.mode = chaseOpt.checked ? 'chase' : 'overview';
   view.orbit = null;
@@ -1514,17 +1638,50 @@ const pullMsg = document.getElementById('pullMsg');
 const pullName = document.getElementById('pullName');
 // One player name shared by the record form, the party fields, the multiplayer menu page and the pull-scores field.
 const nameInputs = [recordName, partyName, mpName, pullName];
+const dailyPositions = document.getElementById('dailyPositions');
+let dailyLookup = 0, dailyLookupTimer, dailyShownDate = '';
+function refreshDailyPositions() {
+  clearTimeout(dailyLookupTimer);
+  const request = ++dailyLookup;
+  const name = partyName.value.trim();
+  const now = new Date();
+  const today = dailyDate(now);
+  dailyShownDate = today;
+  if (!name) { dailyPositions.hidden = true; dailyPositions.textContent = ''; return; }
+  const yesterday = dailyDate(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 1)));
+  const dates = [today, yesterday];
+  dailyPositions.hidden = false;
+  dailyPositions.textContent = 'Loading daily leaderboard positions…';
+  dailyLookupTimer = setTimeout(async () => {
+    const results = await fetchDailyPositions(name, dates.map((date) => `${dailySeed(date)}:${DAILY_BOARD}`));
+    if (request !== dailyLookup) return;
+    const labels = ['Today', 'Yesterday'];
+    const lines = results.map((r, i) => {
+      const prefix = `${labels[i]} (${dates[i]})`;
+      if (r.status === 'ranked') return `${prefix}: #${r.rank} — ${r.points} points${r.time == null ? '' : ` (${formatTime(r.time)})`}`;
+      if (r.status === 'outside') return `${prefix}: outside top 100`;
+      if (r.status === 'offline') return `${prefix}: leaderboard unavailable`;
+      if (r.status === 'incomplete') return `${prefix}: too many scores to search`;
+      return null;
+    }).filter(Boolean);
+    dailyPositions.textContent = lines.length ? lines.join(' · ') : 'No daily scores found for this name.';
+  }, 400);
+}
 function savePlayerName(name) {
   name = name.slice(0, 24);
   localStorage.setItem('forklift-player', name);
   for (const el of nameInputs) if (el.value !== name) el.value = name;
+  refreshDailyPositions();
 }
 for (const el of nameInputs) el.addEventListener('input', () => {
   const name = el.value.slice(0, 24);
   localStorage.setItem('forklift-player', name);
   for (const o of nameInputs) if (o !== el) o.value = name;
+  refreshDailyPositions();
 });
 for (const el of nameInputs) el.value = localStorage.getItem('forklift-player') || '';
+refreshDailyPositions();
+setInterval(() => { if (splashOn && dailyDate() !== dailyShownDate) refreshDailyPositions(); }, 30000);
 document.getElementById('menuPull').addEventListener('click', async () => {
   let name = pullName.value.trim() || (localStorage.getItem('forklift-player') || '').trim();
   if (!name) name = (prompt('Player name to pull scores for:') || '').trim();
@@ -1580,12 +1737,12 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Escape' || (e.code === 'KeyP' && !typing)) { e.preventDefault(); toggleMenu(false); return; }
   if (e.code === 'Enter' && e.target.closest?.('#mpVote, #mpList, #mpVotingSetting')) return;
   if (e.code === 'Enter' && e.target !== menuLevel && e.target !== pullName && e.target !== menuLeave) { e.preventDefault(); toggleMenu(false); return; }
-  if (e.target === trackSel || e.target === themeSel) return;
+  if (e.target === trackSel || e.target === themeSel || e.target === shadowSel) return;
   if (typing || e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
   if (mp?.observer && e.code === 'KeyM') return;
   const actions = {
     KeyM: () => { muteOpt.checked = !muteOpt.checked; muteOpt.dispatchEvent(new Event('change')); },
-    KeyG: () => { showPage('play'); menuLevel.focus(); menuLevel.select(); },
+    KeyG: () => { if (!game.daily) { showPage('play'); menuLevel.focus(); menuLevel.select(); } },
   };
   if (actions[e.code]) { e.preventDefault(); actions[e.code](); }
 }, true);
@@ -1608,7 +1765,7 @@ document.getElementById('stateExportEarlier').addEventListener('click', () => {
   exportSnapshot(snap);
 });
 document.getElementById('stateImport').addEventListener('click', async () => {
-  if (mp?.role === 'guest') return;
+  if (game.daily || mp?.role === 'guest') return;
   let g, data;
   try {
     data = await decodeState(stateText.value);
@@ -1639,14 +1796,14 @@ document.getElementById('stateImport').addEventListener('click', async () => {
 });
 const lostFocus = () => document.hidden || !document.hasFocus();
 function applyPause() {
-  const p = !!view.menuOpen && !mp; // the others keep driving, so a party never pauses
+  const p = dailySaveFailed || ((!!view.menuOpen || crashOpen) && !mp); // the others keep driving, so a party never pauses
   if (!p && view.paused) last = performance.now();
   view.paused = p;
   setSilenced(!!view.menuOpen || splashOn); // the splash diorama stays quiet
   if (!p) scheduleFrame();
 }
 // Losing focus opens the same pause menu as Esc/P; the player must click Resume (or press Esc/P) to continue, just like any other pause.
-const pauseOnBlur = () => { if (!splashOn && !recordOpen && !mp && lostFocus()) toggleMenu(true); };
+const pauseOnBlur = () => { if (!splashOn && !recordOpen && !crashOpen && !mp && lostFocus()) toggleMenu(true); };
 window.addEventListener('blur', pauseOnBlur);
 window.addEventListener('focus', applyPause);
 document.addEventListener('visibilitychange', () => {
@@ -1686,6 +1843,7 @@ if (new URLSearchParams(location.search).has('observer') && !multiplayerParam) {
 }
 const START_BOARD_SECS = 10;
 let lastDraw = -Infinity;
+let dailySavedAt = 0;
 function frame(now) {
   rafPending = false;
   if (view.paused) return;
@@ -1717,6 +1875,7 @@ function frame(now) {
       view.lookHeld = { L: inp.lookL, R: inp.lookR };
     }
     if (view.snap) springBack(dt);
+    if (advanceRotatedChase(view, dt, Math.abs(game.fl.speed) > 0.08)) setCameraOverview();
     // the chase camera slowly eases back to its default height while it moves (driving, swinging or pitching)
     if (view.mode === 'chase' && view.orbit && (inp.up || inp.down || inp.left || inp.right || inp.lookL || inp.lookR || view.chaseGoal || cameraDragging())) {
       const o = view.orbit;
@@ -1760,6 +1919,7 @@ function frame(now) {
     acc -= STEP;
     steps++;
   }
+  if (game.daily && !splashOn && now - dailySavedAt >= 1000) { dailySavedAt = now; saveState(); }
   if (mp?.role === 'host' && !splashOn) mp.host.broadcast(game);
   const t1 = performance.now();
   checkTutorial();

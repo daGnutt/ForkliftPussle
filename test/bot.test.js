@@ -10,7 +10,7 @@ import { floorDecals } from '../js/decals.js';
 import { BOT_WORK_SPACE, FLEE_TURN_RATE, makeHatch, rectDist, truckCircles } from '../js/bot/common.js';
 import { clearConeSpot, conePlacement, coneDoorsOpen } from '../js/bot/conebot.js';
 import { FIX_LEAVE_DIST } from '../js/bot/fixbot.js';
-import { MAX_ROUTE_FAILURES, BOT_OIL_RADIUS, TILE_SECS, hatchBlocked, floorArrivalSpot, routeResult, explodeBot, startBotExplosions, stepBotExplosions } from '../js/bot/recovery.js';
+import { MAX_ROUTE_FAILURES, BOT_OIL_RADIUS, TILE_SECS, hatchBlocked, floorArrivalSpot, routeResult, explodeBot, startBotExplosions, stepBotExplosions, setBotCrashHook } from '../js/bot/recovery.js';
 import { stepHead } from '../js/bot/state.js';
 import { viewingSpot } from '../js/bot/loiter.js';
 import { snapshot, applySnapshot } from '../js/net/protocol.js';
@@ -60,6 +60,12 @@ assert.deepEqual(newGame(4, 0).hatch, newGame(4, 0).hatch, 'the hatch is determi
   const other = makeHatch(g);
   assert.equal(other.y, 0);
   assert.ok(Math.abs(Math.abs(other.x - g.parking.x) - offset) < 1e-9 && other.x !== h.x, 'a wall obstruction selects the other equally close point');
+
+  g.walls.pop();
+  g.repair = { x: 10, y: 1 };
+  const awayFromRepair = makeHatch(g);
+  const p = { x: awayFromRepair.x + awayFromRepair.nx * 0.5, y: awayFromRepair.y + awayFromRepair.ny * 0.5 };
+  assert.ok(Math.hypot(p.x - g.repair.x, p.y - g.repair.y) >= 2.5, 'hatch exit stays clear of the repair pad');
 }
 
 // Generated levels choose no farther than any clear sampled point on the perimeter.
@@ -77,8 +83,13 @@ assert.deepEqual(newGame(4, 0).hatch, newGame(4, 0).hatch, 'the hatch is determi
       if (Math.hypot(p.x - g.start.x, p.y - g.start.y) < 2.5 ||
           g.stacks.some((s) => Math.hypot(p.x - s.x, p.y - s.y) < 1.5) ||
           g.zones.some((z) => Math.hypot(p.x - z.x, p.y - z.y) < 1.2) ||
+          g.repair && Math.hypot(p.x - g.repair.x, p.y - g.repair.y) < 2.5 ||
           g.walls.slice(4).some((w) => rectDist(p.x, p.y, w) < 1)) continue;
       assert.ok(distance <= Math.hypot(q.x - g.parking.x, q.y - g.parking.y) + 1e-8, `level ${n}, seed ${seed}: nearest clear hatch`);
+    }
+    if (g.repair) {
+      const p = { x: h.x + h.nx * 0.5, y: h.y + h.ny * 0.5 };
+      assert.ok(Math.hypot(p.x - g.repair.x, p.y - g.repair.y) >= 2.5, `level ${n}, seed ${seed}: hatch avoids repair pad`);
     }
   }
 }
@@ -481,6 +492,58 @@ const loiterStep = (g, kind, dt) => stepWorker(g, g[kind], dt, false, null, null
   }
 }
 
+// All bot kinds queue for one floor lid and reuse it once the preceding bot moves away.
+{
+  const kinds = [...botKinds, 'fixBot'], g = solo(...kinds);
+  g.hatch = { x: 0, y: 6, nx: 1, ny: 0, a: 0 };
+  g.stacks = [{ x: 1.1, y: 6, layers: [0] }];
+  const arriving = () => kinds.filter((kind) => g[kind].floorTile);
+  let spot;
+  for (const [index, kind] of kinds.entries()) {
+    const b = g[kind];
+    g.clock += 2;
+    for (const pending of kinds.slice(index)) stepHead(g, g[pending], 1 / 120, true);
+    assert.deepEqual(arriving(), [kind], 'only one bot can open a floor tile');
+    spot ||= { x: b.floorTile.x, y: b.floorTile.y };
+    assert.deepEqual(g.botArrivalTile, spot);
+    assert.deepEqual({ x: b.x, y: b.y }, spot, 'every bot reuses the first tile');
+    for (let i = 0; i < Math.ceil(TILE_SECS * 120) + 2; i++) {
+      g.clock += 1 / 120;
+      for (const pending of kinds.slice(index)) stepHead(g, g[pending], 1 / 120, true);
+      assert.ok(arriving().length <= 1, 'no second lid opens during emergence or closing');
+    }
+    assert.equal(b.show, 1);
+    assert.equal(b.floorTile, undefined);
+    g.clock += 2;
+    for (const pending of kinds.slice(index + 1)) {
+      stepHead(g, g[pending], 1 / 120, true);
+      assert.equal(g[pending].floorTile, undefined, 'the emerged bot blocks reuse until it moves away');
+      assert.equal(g[pending].show, 0);
+    }
+    assert.deepEqual(g.botArrivalTile, spot, 'waiting does not pick another tile');
+    Object.assign(b, { x: spot.x < g.w / 2 ? g.w - 2 : 2, y: spot.y < g.h / 2 ? g.h - 2 : 2 });
+  }
+}
+
+// An arrival pauses in place if another bot steps onto its open floor tile.
+{
+  const g = solo('bot', 'coneBot'), b = g.bot;
+  g.hatch = { x: 0, y: 6, nx: 1, ny: 0, a: 0 };
+  g.stacks = [{ x: 1.1, y: 6, layers: [0] }];
+  stepHead(g, b, 1 / 120, true);
+  stepHead(g, b, 0.6, true);
+  const tile = b.floorTile, t = tile.t, show = b.show;
+  out(g.coneBot, { x: tile.x, y: tile.y });
+  stepHead(g, b, 0.5, true);
+  assert.equal(b.floorTile, tile);
+  assert.equal(tile.t, t);
+  assert.equal(b.show, show, 'blocked emergence waits without advancing');
+  g.coneBot.show = 0;
+  stepHead(g, b, 0.1, true);
+  assert.equal(b.floorTile, tile, 'emergence resumes through the same lid');
+  assert.ok(tile.t > t && b.show > show);
+}
+
 // With no free floor tile, arrivals wait safely and can retry once space is available.
 {
   const g = solo('bot'), b = g.bot;
@@ -564,16 +627,64 @@ const loiterStep = (g, kind, dt) => stepWorker(g, g[kind], dt, false, null, null
   assert.equal(g.oil.length, 6, 'an independently exploded bot is skipped, not exploded again');
 }
 
+// A bot exploding on its own reports its pre-explosion state; debug explosions do not report.
+{
+  const calls = [];
+  setBotCrashHook((g, bot, info) => calls.push({ info, x: bot.x, gen: bot.generation || 0, oil: g.oil?.length || 0, snap: serializeGame(g) }));
+  try {
+    const g = solo('fixBot'), b = out(g.fixBot, { x: 5, y: 6, routeFailed: true, routeFailures: MAX_ROUTE_FAILURES });
+    stepFixBot(g, 1 / 120);
+    assert.equal(calls.length, 1);
+    const [c] = calls;
+    assert.equal(c.info.bot, 'fixBot');
+    assert.equal(c.info.reason, 'route');
+    assert.equal(c.info.routeFailures, MAX_ROUTE_FAILURES);
+    assert.equal(c.x, 5);
+    assert.equal(c.gen, 0, 'hook runs before the replacement is built');
+    assert.equal(c.oil, 0, 'no oil splat yet');
+    assert.equal(c.snap.state.fixBot.routeFailed, true);
+    assert.equal(b.generation, 1);
+
+    const s = solo('fixBot'), cb = out(s.fixBot, { x: 5, y: 6, routeFailed: true, stuckFailures: MAX_ROUTE_FAILURES });
+    stepFixBot(s, 1 / 120);
+    assert.equal(calls.at(-1).info.reason, 'stuck');
+    assert.equal(cb.generation, 1);
+
+    const d = solo('bot', 'coneBot');
+    startBotExplosions(d);
+    for (let second = 1; second <= 3; second++) { d.clock = second; stepBotExplosions(d); }
+    assert.equal(d.oil.length, 2);
+    assert.equal(calls.length, 2, 'debug explosions are not crashes');
+
+    setBotCrashHook(() => { throw new Error('boom'); });
+    const t = solo('fixBot');
+    out(t.fixBot, { x: 5, y: 6, routeFailed: true });
+    stepFixBot(t, 1 / 120);
+    assert.equal(t.fixBot.generation, 1, 'a throwing hook never breaks the simulation');
+  } finally {
+    setBotCrashHook(null);
+  }
+}
+
 // Floor emergence, retry counters and replacement generations survive saving mid-animation.
 {
   const g = botGame();
+  g.botArrivalTile = { x: 5.5, y: 6.5 };
   g.bot.floorTile = { x: 5.5, y: 6.5, t: 0.7 };
   Object.assign(g.bot, { x: 5.5, y: 6.5, mode: 'out', show: 0.375, routeFailures: 3, generation: 2 });
   const loaded = deserializeGame(serializeGame(g));
   assert.deepEqual(loaded.bot, g.bot);
+  assert.deepEqual(loaded.botArrivalTile, g.botArrivalTile);
   const guest = botGame();
   applySnapshot(guest, JSON.parse(JSON.stringify(snapshot(g))));
   assert.deepEqual(guest.bot, g.bot, 'party snapshots retain the recovery and emergence state');
+  assert.deepEqual(guest.botArrivalTile, g.botArrivalTile, 'party snapshots retain the shared tile');
+  delete g.bot.floorTile;
+  const closed = deserializeGame(serializeGame(g));
+  assert.deepEqual(closed.botArrivalTile, g.botArrivalTile, 'the tile location survives saving after the lid closes');
+  const invalid = serializeGame(g);
+  invalid.state.botArrivalTile.x = 'bad';
+  assert.throws(() => deserializeGame(invalid), /Corrupt state/);
 }
 
 // Cone placement keeps the exhaustive search's result without checking every cell's obstacles.

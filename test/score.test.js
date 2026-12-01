@@ -220,6 +220,15 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.deepEqual(getBest(st4, 7, 2), { score: 20, time: 6, name: 'me', synced: true }, 'a pulled best counts as synced');
   assert.equal(getTop(st4, 7, 1).length, 2, 'the pulled run joins the local top list');
   assert.deepEqual(await pullScores(st4, 'me', fetchPage), { fetched: 3, added: 0 }, 'pulling twice adds nothing');
+  saveBest(st4, 20261130, -1, { score: 100, time: 20, name: 'daily' });
+  const dailyCalls = [];
+  await syncScores(st4, async (board, entry) => { dailyCalls.push([board, entry]); return 1; });
+  const daily = dailyCalls.find(([board]) => board === '20261130:-1');
+  assert.ok(daily, 'daily board is submitted');
+  assert.equal('level' in daily[1], false, 'server does not accept a negative level');
+  const { mergeRemote } = await import('../js/highscores.js');
+  assert.ok(mergeRemote(st4, '20261201:-1', { score: 120, time: 10, name: 'daily' }));
+  assert.equal(getBest(st4, 20261201, -1).score, 120);
   assert.equal(await pullScores(st4, 'me', async () => null), null, 'offline');
   const offsets = [];
   await pullScores(st4, 'me', async (n, o) => { offsets.push(o); return { data: [remote[0]], total: 150 }; });
@@ -409,3 +418,47 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
 
 
 console.log('score tests passed');
+
+// Crash reports: consent answers, payload shape, 64 KB state limit and the client-side rate limit.
+{
+  const { getConsent, setConsent, resolveAnswer, buildBotCrash, fitState, reportCrash, CONSENT_KEY, MAX_STATE } = await import('../js/crashreport.js');
+  const store = new Map(), storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
+  assert.equal(getConsent(storage), 'ask', '? is the default');
+  setConsent(storage, 'yes'); assert.equal(getConsent(storage), 'yes');
+  setConsent(storage, 'bogus'); assert.equal(store.get(CONSENT_KEY), 'ask');
+  assert.deepEqual(resolveAnswer('yes'), { send: true, consent: 'yes' });
+  assert.deepEqual(resolveAnswer('no'), { send: false, consent: 'no' });
+  assert.deepEqual(resolveAnswer('yesOnce'), { send: true, consent: 'ask' });
+  assert.deepEqual(resolveAnswer('noOnce'), { send: false, consent: 'ask' });
+
+  const g = newGame(3, 7, true);
+  const info = { bot: 'inspector', reason: 'route', routeFailures: 5, stuckFailures: 0, clock: 83.21234, x: 1.5, y: 2.5, a: 0, state: 'working', planKey: 'k', task: null, goal: { x: 3, y: 4 } };
+  const r = buildBotCrash(info, { level: g.level, seed: g.seed, mode: 'solo-hard', snapshot: serializeGame(g) });
+  assert.equal(r.category, 'bot_navigation');
+  assert.match(r.category, /^[a-z][a-z0-9_]{1,31}$/);
+  assert.ok(r.message.length <= 300 && r.message.includes('inspector'));
+  assert.equal(r.level, 3); assert.equal(r.seed, 7); assert.equal(r.mode, 'solo-hard');
+  assert.equal(r.detail.clock, 83.212);
+  assert.ok(deserializeGame(r.state), 'the state reloads as a level save');
+  assert.equal(buildBotCrash({ ...info, reason: 'stuck' }, {}).category, 'bot_stuck');
+
+  const big = serializeGame(g);
+  big.state.skidMarks = Array.from({ length: 2000 }, (_, i) => ({ id: `s${i}`, x: 1.123456, y: 2.123456, a: 0.5, left: 1 }));
+  const fitted = fitState(big);
+  assert.equal(fitted.state.skidMarks, undefined, 'skid marks go first');
+  assert.ok(JSON.stringify(fitted).length <= MAX_STATE);
+  big.state.stacks = Array.from({ length: 3000 }, () => ({ x: 1, y: 1, layers: [0, 1, 2] }));
+  const dropped = buildBotCrash(info, { snapshot: big });
+  assert.equal(dropped.state, undefined);
+  assert.equal(dropped.detail.stateDropped, true);
+
+  const posts = [];
+  const fetchFn = (url, opts) => { posts.push({ url, opts }); return Promise.reject(new Error('offline')); };
+  for (let i = 0; i < 12; i++) reportCrash(r, { fetchFn, now: 1000 + i });
+  assert.equal(posts.length, 10, 'at most 10 per minute');
+  assert.equal(posts[0].url, 'https://gameapi.gnutt.se/api/games/forklift/crashes');
+  assert.equal(posts[0].opts.method, 'POST');
+  assert.equal(typeof posts[0].opts.body, 'string', 'plain-text body avoids a CORS preflight');
+  assert.equal(reportCrash(r, { fetchFn, now: 70_000 }), true, 'the window slides');
+  assert.equal(reportCrash(r, { fetchFn: () => { throw new Error('x'); }, now: 200_000 }), true, 'never throws');
+}

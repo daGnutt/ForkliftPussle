@@ -5,7 +5,7 @@ import { FL, toLocal, toWorld, maxSteerFor } from '../js/forklift.js';
 import { reverseLight, REV_RADIUS } from '../js/revlight.js';
 import { serializeGame, deserializeGame, encodeState, decodeState, serializeEndless, deserializeEndless } from '../js/savestate.js';
 import { chaseOrbit, lookYawDelta, toggleCabinView } from '../js/gl/camera.js';
-import { chaseDrift, povCamera, overviewCamera, chaseCamera, chaseRig, chaseTiles, chaseZoom, clearChaseTilt, groundFootprint, blendCameras, CHASE_TILT } from '../js/gl/camera.js';
+import { chaseDrift, povCamera, overviewCamera, chaseCamera, chaseRig, chaseTiles, chaseZoom, clearChaseTilt, groundFootprint, blendCameras, enterRotatedChase, advanceRotatedChase, CHASE_TILT } from '../js/gl/camera.js';
 import { staticMeshes, dynamicMeshes, ceilingClip, renderMode, CEILING_HIDE_Z } from '../js/gl/scene.js';
 import { addStack as addGLStack, addForks as addGLForks, addForklift as addGLForklift, PAL, PALLET_COLOR } from '../js/gl/models.js';
 import { tapeShapes, TAPE_FILL } from '../js/repair.js';
@@ -32,13 +32,58 @@ import { Mesh, parseColor } from '../js/gl/mesh.js';
 import { areaMarkKey, BEACON_COLORS, BOT_KEYS, IDLE_SECS, beaconState, cleanBotShape, inspectorBotShape, coneBotShape, tapeBotShape, fixBotShape, tapeCorners, makePhoto } from '../js/bot.js';
 import { addBotMeshes } from '../js/bot/render.js';
 import { addBotShape } from '../js/bot/mesh.js';
+import { addBotHatch } from '../js/bot/common.js';
 import { explodeBot, TILE_OPEN_SECS, TILE_SECS } from '../js/bot/recovery.js';
 
 import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
 
+// Rotating the overview enters a temporary chase camera, with the selected orbit and automatic-return state.
+{
+  const view = { mode: 'overview', camP: [1, 2], chaseGoal: 3, snap: true };
+  enterRotatedChase(view, Math.PI / 4);
+  assert.equal(view.mode, 'chase');
+  assert.equal(view.orbit.yaw, Math.PI / 4);
+  assert.equal(view.orbit.tilt, CHASE_TILT);
+  assert.equal(view.camP, null);
+  assert.equal(view.chaseGoal, null);
+  assert.equal(view.rotateReturn, true);
+  assert.equal(view.rotateReturnProgress, 0);
+  assert.equal(advanceRotatedChase(view, 1, false), false);
+  assert.equal(view.rotateReturnProgress, 0, 'the camera return pauses while the truck is stopped');
+  assert.equal(advanceRotatedChase(view, 1, true), false);
+  assert.equal(view.rotateReturnProgress, 0.2, 'the camera return advances while the truck moves');
+  assert.equal(advanceRotatedChase(view, 4, true), true);
+  assert.equal(view.rotateReturnProgress, 1, 'the camera eventually reaches the overview');
+}
+
+// Every bot's complete travel mesh fits below the hatch header and between its sides.
+{
+  const g = newGame(1), bot = { x: 0, y: 0, a: 0, show: 1, state: 'going-to-work' };
+  g.hatch = { x: 0, y: 0, nx: 1, ny: 0, a: 0 };
+  const parts = [];
+  addBotHatch({ cuboid: (...args) => parts.push(args) }, g);
+  const halfWidth = parts[0][4], header = parts[1][5];
+  for (const [kind, shape] of [
+    ['cleaner', cleanBotShape(bot, g)],
+    ['inspector', inspectorBotShape(bot, LEVEL_H - PAL, PAL)],
+    ['cone bot', coneBotShape(bot)],
+    ['tape bot', tapeBotShape(bot)],
+    ['fix bot', fixBotShape(0)],
+  ]) {
+    const mesh = new Mesh();
+    addBotShape(mesh, bot, g.hatch, shape);
+    assert.ok(mesh.count > 0);
+    for (let i = 0; i < mesh.n; i += 10) {
+      assert.ok(Math.abs(mesh.a[i + 1]) < halfWidth, `${kind} clears both sides`);
+      assert.ok(mesh.a[i + 2] < header, `${kind} clears the header`);
+    }
+  }
+}
+
 // Floor lids hinge open and close, emerging meshes rise vertically, and explosions draw while the bot is hidden.
 {
-  const g = newGame(1);
+  const g = newGame(1), hatch = g.hatch;
+  g.hatch = null;
   g.inspector = null; g.coneBot = null; g.tapeBot = null; g.fixBot = null;
   g.bot.floorTile = { x: 6.5, y: 6.5, t: 0 };
   Object.assign(g.bot, { x: 6.5, y: 6.5, show: 0 });
@@ -56,8 +101,9 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     assert.ok(om.a.subarray(0, om.n).every(Number.isFinite));
     heights.push(top(om));
   }
-  assert.ok(heights[1] > 1.3 && heights[1] > heights[0] + 0.7, 'open lid stands up above the wall hatch');
+  assert.ok(heights[1] > 1.3 && heights[1] > heights[0] + 0.7, 'open lid stands up above the floor');
   assert.ok(Math.abs(heights[0] - heights[2]) < 1e-6, 'closed lid returns flat');
+  g.hatch = hatch;
   const shape = { cuboids: [[0, 0, 0.2, 0.2, 0.1, 0.4, '#ffffff']] };
   const risen = [];
   for (const show of [0.25, 1]) {
@@ -1078,14 +1124,16 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   setThemeMode('dark');
   setDiscoEnabled(false);
   let ls = dynamicMeshes(g, 'pov', eye).lights;
-  assert.equal(ls.filter((l) => l.cone === 0.62).length, 2, 'two headlights');
-  assert.equal(ls.length, 4, 'headlights plus idle tail glow while standing still');
-  assert.ok(ls.filter((l) => l.cone === 0.62).every((l) => l.z > 1.3), 'headlights are high up');
+  const heads = ls.filter((l) => l.cone === 0.78);
+  assert.equal(heads.length, 2, 'two headlights');
+  assert.equal(ls.length, 5, 'headlights, fork carriage light and idle tail glow while standing still');
+  assert.ok(heads.every((l) => l.z > 1.2 && !l.noShadow && Math.abs(l.y - g.fl.y) > 0.3), 'headlights sit on the overhead guard corners and cast shadows');
+  assert.ok(ls.filter((l) => l.cone === 0.8).every((l) => l.noShadow && l.z < 1.2), 'the fork carriage light casts no shadows');
   run(g, { down: true }, 0.5);
   ls = dynamicMeshes(g, 'pov', eye).lights;
-  assert.ok(g.fl.speed < -0.05 && ls.length === 6, 'reversing adds two reverse lights');
+  assert.ok(g.fl.speed < -0.05 && ls.length === 7, 'reversing adds two reverse lights');
   run(g, { up: true }, 0.03);
-  assert.ok(g.fl.brake && dynamicMeshes(g, 'pov', eye).lights.length >= 6, 'throttle against the motion brakes');
+  assert.ok(g.fl.brake && dynamicMeshes(g, 'pov', eye).lights.length >= 7, 'throttle against the motion brakes');
   setThemeMode('light');
   setDiscoEnabled(true);
   console.log('dark lights ok');
