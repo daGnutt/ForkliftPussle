@@ -3,7 +3,7 @@ import { theme } from '../theme.js';
 import { staticMeshes, dynamicMeshes, wallClip, wallCaps, ceilingClip, renderMode, LIGHT_MAX } from './scene.js';
 import { parseColor } from './mesh.js';
 import { projectPoint } from './mat.js';
-import { initShadow, sunMatrix, heightMatrix, shadowsEnabled, SHADOW_RES, HEIGHT_RES } from './shadow.js';
+import { initShadow, ensureTargets, sunMatrix, heightMatrix, shadowsEnabled, shadowConfig } from './shadow.js';
 
 // WebGL2 renderer. In the game, the GL canvas (`attachGlCanvas`) sits visibly behind the transparent 2D canvas, which
 // punches holes (clearRect) where a 3D view goes, so the HUD, minimap and menus stay plain 2D without any per-frame
@@ -47,6 +47,7 @@ uniform sampler2D uUm; // lowest downward-facing surface (0 = none)
 uniform mat4 uSM;
 uniform vec4 uHB; // height map: level w, h; z top, z range
 uniform vec2 uFX; // x: shadows/AO on (0|1), y: sun texel size
+uniform vec4 uQ; // quality: sun taps, AO taps, light march steps, nearest lights that cast shadows
 out vec4 o;
 float noise(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
 float heightAt(vec2 q) { return uHB.z - texture(uHm, q / uHB.xy).r * uHB.w; }
@@ -58,17 +59,19 @@ float sunShadow(vec3 p, vec3 n) {
   if (c.x < 0.0 || c.x > 1.0 || c.y < 0.0 || c.y > 1.0 || c.z > 1.0) return 1.0;
   float rot = noise(gl_FragCoord.xy) * 6.2831853, sum = 0.0;
   for (int i = 0; i < 16; i++) {
-    float a = float(i) * 2.3999632 + rot, r = sqrt((float(i) + 0.5) / 16.0) * 3.5 * uFX.y;
+    if (float(i) >= uQ.x) break;
+    float a = float(i) * 2.3999632 + rot, r = sqrt((float(i) + 0.5) / uQ.x) * 3.5 * uFX.y;
     sum += texture(uSh, vec3(c.xy + vec2(cos(a), sin(a)) * r, c.z - 0.0004));
   }
-  return sum / 16.0;
+  return sum / uQ.x;
 }
 // Ambient occlusion from the height map: taller neighbours within ~0.7 tiles darken the point.
 float ambientOcc(vec3 p, vec3 n) {
   float side = length(n.xy), rot = noise(gl_FragCoord.xy + 17.0) * 6.2831853, occ = 0.0, tot = 0.0;
   vec2 o0 = p.xy + n.xy * 0.03;
   for (int i = 0; i < 12; i++) {
-    float a = float(i) * 2.3999632 + rot, r = 0.08 + 0.62 * sqrt((float(i) + 0.5) / 12.0);
+    if (float(i) >= uQ.y) break;
+    float a = float(i) * 2.3999632 + rot, r = 0.08 + 0.62 * sqrt((float(i) + 0.5) / uQ.y);
     vec2 d = vec2(cos(a), sin(a));
     float w = side > 0.5 ? step(0.0, dot(d, n.xy)) : 1.0; // on a wall face only look outwards
     vec2 q = o0 + d * r;
@@ -86,7 +89,8 @@ float lightVis(vec3 p, vec3 n, vec3 lp) {
   float j = noise(gl_FragCoord.xy + 31.0), occ = 0.0;
   float tMax = max(0.1, 1.0 - 0.6 / max(length(d), 1e-3)); // stop short of the lamp so its own truck (roof, mast) doesn't flicker-shadow the beam
   for (int i = 0; i < 16; i++) {
-    float t = (float(i) + 0.3 + 0.6 * j) / 16.5 * tMax;
+    if (float(i) >= uQ.z) break;
+    float t = (float(i) + 0.3 + 0.6 * j) / (uQ.z + 0.5) * tMax;
     vec3 q = s + d * t;
     vec2 uv = q.xy;
     occ = max(occ, smoothstep(0.02, 0.4, heightAt(uv) - q.z) * smoothstep(-0.2, -0.03, q.z - underAt(uv))); // inside the slab between underside and top
@@ -112,7 +116,7 @@ void main() {
       vec3 l = d / max(dist, 1e-3);
       float spot = uLD[i].w < -1.0 ? 1.0 : smoothstep(uLD[i].w, uLD[i].w + 0.2, dot(-l, uLD[i].xyz));
       float k = pow(a, uLE[i]) * 1.6 * spot * max(dot(n, l), 0.0);
-      if (uFX.x > 0.5 && k > 0.01 && uLS[i] < 0.5) k *= lightVis(vW, n, uLP[i].xyz);
+      if (uFX.x > 0.5 && k > 0.01 && uLS[i] < 0.5 && float(i) < uQ.w) k *= lightVis(vW, n, uLP[i].xyz);
       lit += uLC[i] * k;
     }
     col *= lit;
@@ -218,7 +222,7 @@ function init(visible) {
   u.uLS = gl.getUniformLocation(prog, 'uLS[0]');
   u.uLE = gl.getUniformLocation(prog, 'uLE[0]');
   u.uTM = gl.getUniformLocation(prog, 'uTM');
-  for (const n of ['uVP', 'uEye', 'uSun', 'uSunCol', 'uAmbUp', 'uAmbDown', 'uFogCol', 'uFogA', 'uFogB', 'uFogMax', 'uAdd', 'uNL', 'uClip', 'uSM', 'uHB', 'uFX', 'uSh', 'uHm', 'uUm']) u[n] = gl.getUniformLocation(prog, n);
+  for (const n of ['uVP', 'uEye', 'uSun', 'uSunCol', 'uAmbUp', 'uAmbDown', 'uFogCol', 'uFogA', 'uFogB', 'uFogMax', 'uAdd', 'uNL', 'uClip', 'uSM', 'uHB', 'uFX', 'uQ', 'uSh', 'uHm', 'uUm']) u[n] = gl.getUniformLocation(prog, n);
   const sky = gl.createProgram();
   gl.attachShader(sky, compile(gl, gl.VERTEX_SHADER, SKY_VS));
   gl.attachShader(sky, compile(gl, gl.FRAGMENT_SHADER, SKY_FS));
@@ -333,26 +337,42 @@ function depthPasses(r, g, st, parts, sun, clip) {
   gl.depthMask(true);
   gl.colorMask(false, false, false, false);
   gl.uniform1f(sh.u.uTop, top);
-  const pass = (target, vp, res, under = false) => {
-    gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
-    gl.viewport(0, 0, res, res);
+  const { sun: sunRes, height: heightRes } = sh.res;
+  const state = (vp, under) => {
     gl.uniform1f(sh.u.uUnder, under ? 1 : 0);
     gl.depthFunc(under ? gl.GREATER : gl.LESS); // the underside map keeps the lowest face
-    gl.clearDepth(under ? 0 : 1);
-    gl.clear(gl.DEPTH_BUFFER_BIT);
     gl.uniformMatrix4fv(sh.u.uVP, false, vp);
+  };
+  // Static geometry is rendered into the map's cache twin only when it, the matrix or the clip changed, then blitted in.
+  const pass = (name, vp, res, under = false) => {
+    const target = sh[name], cache = sh['c' + name], key = `${res}|${clip.join()}|${vp.join()}`, old = sh.cacheKey[name];
+    if (!old || old.st !== st || old.key !== key) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, cache.fbo);
+      gl.viewport(0, 0, res, res);
+      state(vp, under);
+      gl.clearDepth(under ? 0 : 1);
+      gl.clear(gl.DEPTH_BUFFER_BIT);
+      gl.uniform4fv(sh.u.uClip, clip);
+      drawBuffer(r, st.opaque.buf, st.opaque.count);
+      gl.uniform4fv(sh.u.uClip, off);
+      drawBuffer(r, st.cabs.buf, st.cabs.count);
+      sh.cacheKey[name] = { st, key };
+    }
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, cache.fbo);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, target.fbo);
+    gl.blitFramebuffer(0, 0, res, res, 0, 0, res, res, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
+    gl.viewport(0, 0, res, res);
+    state(vp, under);
     gl.uniform4fv(sh.u.uClip, clip);
-    drawBuffer(r, st.opaque.buf, st.opaque.count);
-    gl.uniform4fv(sh.u.uClip, off);
-    drawBuffer(r, st.cabs.buf, st.cabs.count);
     drawBuffer(r, parts.caps.buf, parts.caps.count);
     drawBuffer(r, parts.dyn.buf, parts.dyn.count);
   };
   const sm = sunMatrix(g, [sun[0] / sl, sun[1] / sl, sun[2] / sl]);
   const hm = heightMatrix(g, -0.1, HEIGHT_TOP);
-  pass(sh.sun, sm, SHADOW_RES);
-  pass(sh.height, hm, HEIGHT_RES);
-  pass(sh.under, hm, HEIGHT_RES, true);
+  pass('sun', sm, sunRes);
+  pass('height', hm, heightRes);
+  pass('under', hm, heightRes, true);
   gl.clearDepth(1);
   gl.depthFunc(gl.LESS);
   gl.colorMask(true, true, true, true);
@@ -388,7 +408,8 @@ export function drawGl(ctx, g, mode, cam, x, y, dpr) {
 
   const off = [0, 0, 1e9, 1e9];
   const clip = (mode === 'pov' && ceilingClip(cam)) || (mode === 'ov' && wallClip(cam)) || off;
-  const fx = shadowsEnabled();
+  const fx = shadowsEnabled(), cfg = shadowConfig();
+  ensureTargets(gl, r.sh);
   const parts = { dyn: uploadMesh(r, dyn.opaque, r.dynBuf), caps: clip !== off ? uploadMesh(r, wallCaps(g, clip), r.capBuf) : { buf: r.capBuf, count: 0 } };
 
   gl.bindVertexArray(r.vao);
@@ -445,7 +466,8 @@ export function drawGl(ctx, g, mode, cam, x, y, dpr) {
   gl.uniform1i(u.uSh, 0);
   gl.uniform1i(u.uHm, 1);
   gl.uniform1i(u.uUm, 2);
-  gl.uniform2f(u.uFX, fx ? 1 : 0, 1 / SHADOW_RES);
+  gl.uniform2f(u.uFX, fx ? 1 : 0, 1 / cfg.sun);
+  gl.uniform4f(u.uQ, cfg.sunTaps, cfg.aoTaps, cfg.lightSteps, cfg.lights);
   if (fx) {
     gl.uniformMatrix4fv(u.uSM, false, sm);
     gl.uniform4f(u.uHB, g.w, g.h, HEIGHT_TOP, HEIGHT_TOP + 0.1);

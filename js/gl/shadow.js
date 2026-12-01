@@ -4,8 +4,17 @@ import { mul, viewBasis } from './mat.js';
 // lowest downward-facing surface per texel, so raised boxes are slabs, not columns) used for ambient occlusion and
 // point-light shadows.
 
-export const SHADOW_RES = 2048, HEIGHT_RES = 1024;
-export const shadowsEnabled = () => typeof location === 'undefined' || !/[?&]shadows=0\b/.test(location.search);
+// Quality tiers: map resolutions, then shader sample counts (sun PCF taps, AO taps, light march steps, nearest lights that cast shadows).
+export const QUALITY = {
+  high: { sun: 2048, height: 1024, sunTaps: 16, aoTaps: 12, lightSteps: 16, lights: 24 },
+  low: { sun: 1024, height: 512, sunTaps: 8, aoTaps: 6, lightSteps: 8, lights: 4 },
+  off: { sun: 1, height: 1, sunTaps: 0, aoTaps: 0, lightSteps: 0, lights: 0 }, // 1x1 placeholders keep the samplers valid
+};
+let quality = typeof location !== 'undefined' && /[?&]shadows=0\b/.test(location.search) ? 'off' : 'high';
+export const shadowQuality = () => quality;
+export const setShadowQuality = (q) => { quality = q === 'low' || q === 'off' ? q : 'high'; };
+export const shadowsEnabled = () => quality !== 'off';
+export const shadowConfig = () => QUALITY[quality];
 
 export const DEPTH_VS = `#version 300 es
 layout(location=0) in vec3 aPos;
@@ -59,10 +68,26 @@ export function initShadow(gl, compile) {
   return {
     prog,
     u: { uVP: gl.getUniformLocation(prog, 'uVP'), uClip: gl.getUniformLocation(prog, 'uClip'), uTop: gl.getUniformLocation(prog, 'uTop'), uUnder: gl.getUniformLocation(prog, 'uUnder') },
-    sun: depthTarget(gl, SHADOW_RES, SHADOW_RES, true),
-    height: depthTarget(gl, HEIGHT_RES, HEIGHT_RES, false),
-    under: depthTarget(gl, HEIGHT_RES, HEIGHT_RES, false),
+    res: null,
   };
+}
+
+// (Re)allocates the maps when the quality tier's resolutions change. Each map has a cache twin holding the static geometry's
+// depth: it is re-rendered only when the static scene, view matrix or clip changes, then blitted into the working map each frame.
+export function ensureTargets(gl, sh) {
+  const { sun, height } = shadowConfig();
+  if (sh.res && sh.res.sun === sun && sh.res.height === height) return;
+  for (const k of ['sun', 'height', 'under', 'csun', 'cheight', 'cunder']) {
+    if (sh[k]) { gl.deleteTexture(sh[k].tex); gl.deleteFramebuffer(sh[k].fbo); }
+  }
+  sh.res = { sun, height };
+  sh.sun = depthTarget(gl, sun, sun, true);
+  sh.height = depthTarget(gl, height, height, false);
+  sh.under = depthTarget(gl, height, height, false);
+  sh.csun = depthTarget(gl, sun, sun, false);
+  sh.cheight = depthTarget(gl, height, height, false);
+  sh.cunder = depthTarget(gl, height, height, false);
+  sh.cacheKey = {};
 }
 
 // Orthographic sun view fitted around the level; returns the view-projection matrix (world -> light clip).

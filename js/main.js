@@ -25,6 +25,7 @@ import { setParticlesEnabled } from './gl/particles.js';
 import { setDecalsEnabled } from './decals.js';
 import { glAvailable, attachGlCanvas, onGlLost } from './gl/renderer.js';
 import { themeMode, setThemeMode, theme } from './theme.js';
+import { shadowQuality, setShadowQuality } from './gl/shadow.js';
 import { setDiscoEnabled } from './disco.js';
 import { chaseDrift, chaseOrbit, lookYawDelta, toggleCabinView, enterRotatedChase, advanceRotatedChase, CHASE_TILES, CHASE_DEFAULT, CHASE_TILT, chaseZoom as chaseZoomOf } from './gl/camera.js';
 import { initTestingBanner, isTesting } from './testing.js';
@@ -1326,6 +1327,8 @@ startSplash3d(document.getElementById('splashGl'), () => splashOn, () => lowerRe
 let decalsPreference = localStorage.getItem('forklift-decals-off') !== '1';
 setDecalsEnabled(decalsPreference && !reduceEffectsOn);
 const themeSel = document.getElementById('themeSel');
+const shadowSel = document.getElementById('shadowSel');
+if (shadowQuality() !== 'off') setShadowQuality(localStorage.getItem('forklift-shadows') || (matchMedia('(pointer: coarse)').matches ? 'low' : 'high')); // ?shadows=0 wins; touch devices default to Low
 setThemeMode(localStorage.getItem('forklift-theme'));
 const bareOpt = document.getElementById('bareOpt');
 const chaseOpt = document.getElementById('chaseOpt');
@@ -1475,6 +1478,7 @@ function toggleMenu(open) {
     chaseOpt.checked = view.mode === 'chase' || (view.mode === 'cabin' && view.cabReturnMode === 'chase');
     chaseZoomSel.value = view.chaseZoom ?? chaseZoomOf(Math.max(CHASE_TILES, (view.ovTiles || 14) * CHASE_DEFAULT));
     themeSel.value = themeMode();
+    shadowSel.value = shadowQuality();
     menuHardOpt.checked = hardOpt.checked;
     const mainPage = menuEl.querySelector('.page[data-page="main"]');
     const partyButton = document.getElementById('menuParty');
@@ -1534,6 +1538,10 @@ batteryEffectsOpt.addEventListener('change', () => {
     clearPhotos();
     galleryGame = null;
   }
+});
+shadowSel.addEventListener('change', () => {
+  setShadowQuality(shadowSel.value);
+  localStorage.setItem('forklift-shadows', shadowQuality());
 });
 themeSel.addEventListener('change', () => {
   setThemeMode(themeSel.value);
@@ -1729,7 +1737,7 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Escape' || (e.code === 'KeyP' && !typing)) { e.preventDefault(); toggleMenu(false); return; }
   if (e.code === 'Enter' && e.target.closest?.('#mpVote, #mpList, #mpVotingSetting')) return;
   if (e.code === 'Enter' && e.target !== menuLevel && e.target !== pullName && e.target !== menuLeave) { e.preventDefault(); toggleMenu(false); return; }
-  if (e.target === trackSel || e.target === themeSel) return;
+  if (e.target === trackSel || e.target === themeSel || e.target === shadowSel) return;
   if (typing || e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
   if (mp?.observer && e.code === 'KeyM') return;
   const actions = {
