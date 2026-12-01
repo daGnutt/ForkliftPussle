@@ -10,7 +10,7 @@ import { floorDecals } from '../js/decals.js';
 import { BOT_WORK_SPACE, FLEE_TURN_RATE, makeHatch, rectDist, truckCircles } from '../js/bot/common.js';
 import { clearConeSpot, conePlacement, coneDoorsOpen } from '../js/bot/conebot.js';
 import { FIX_LEAVE_DIST } from '../js/bot/fixbot.js';
-import { MAX_ROUTE_FAILURES, BOT_OIL_RADIUS, TILE_SECS, hatchBlocked, floorArrivalSpot, routeResult, explodeBot, startBotExplosions, stepBotExplosions } from '../js/bot/recovery.js';
+import { MAX_ROUTE_FAILURES, BOT_OIL_RADIUS, TILE_SECS, hatchBlocked, floorArrivalSpot, routeResult, explodeBot, startBotExplosions, stepBotExplosions, setBotCrashHook } from '../js/bot/recovery.js';
 import { stepHead } from '../js/bot/state.js';
 import { viewingSpot } from '../js/bot/loiter.js';
 import { snapshot, applySnapshot } from '../js/net/protocol.js';
@@ -562,6 +562,45 @@ const loiterStep = (g, kind, dt) => stepWorker(g, g[kind], dt, false, null, null
   explodeBot(g, g.coneBot);
   for (let second = 21; second <= 24; second++) { g.clock = second; stepBotExplosions(g); }
   assert.equal(g.oil.length, 6, 'an independently exploded bot is skipped, not exploded again');
+}
+
+// A bot exploding on its own reports its pre-explosion state; debug explosions do not report.
+{
+  const calls = [];
+  setBotCrashHook((g, bot, info) => calls.push({ info, x: bot.x, gen: bot.generation || 0, oil: g.oil?.length || 0, snap: serializeGame(g) }));
+  try {
+    const g = solo('fixBot'), b = out(g.fixBot, { x: 5, y: 6, routeFailed: true, routeFailures: MAX_ROUTE_FAILURES });
+    stepFixBot(g, 1 / 120);
+    assert.equal(calls.length, 1);
+    const [c] = calls;
+    assert.equal(c.info.bot, 'fixBot');
+    assert.equal(c.info.reason, 'route');
+    assert.equal(c.info.routeFailures, MAX_ROUTE_FAILURES);
+    assert.equal(c.x, 5);
+    assert.equal(c.gen, 0, 'hook runs before the replacement is built');
+    assert.equal(c.oil, 0, 'no oil splat yet');
+    assert.equal(c.snap.state.fixBot.routeFailed, true);
+    assert.equal(b.generation, 1);
+
+    const s = solo('fixBot'), cb = out(s.fixBot, { x: 5, y: 6, routeFailed: true, stuckFailures: MAX_ROUTE_FAILURES });
+    stepFixBot(s, 1 / 120);
+    assert.equal(calls.at(-1).info.reason, 'stuck');
+    assert.equal(cb.generation, 1);
+
+    const d = solo('bot', 'coneBot');
+    startBotExplosions(d);
+    for (let second = 1; second <= 3; second++) { d.clock = second; stepBotExplosions(d); }
+    assert.equal(d.oil.length, 2);
+    assert.equal(calls.length, 2, 'debug explosions are not crashes');
+
+    setBotCrashHook(() => { throw new Error('boom'); });
+    const t = solo('fixBot');
+    out(t.fixBot, { x: 5, y: 6, routeFailed: true });
+    stepFixBot(t, 1 / 120);
+    assert.equal(t.fixBot.generation, 1, 'a throwing hook never breaks the simulation');
+  } finally {
+    setBotCrashHook(null);
+  }
 }
 
 // Floor emergence, retry counters and replacement generations survive saving mid-animation.

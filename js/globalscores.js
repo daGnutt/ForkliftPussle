@@ -1,8 +1,8 @@
-// Online high score server (https://highscore.gnutt.se). Every call fails soft: offline keeps the local score.
+// Online high score server (https://gameapi.gnutt.se). Every call fails soft: offline keeps the local score.
 import { unsynced, markSynced, mergeRemote } from './highscores.js';
 import { isTesting } from './testing.js';
 
-const API = 'https://highscore.gnutt.se/api/games';
+const API = 'https://gameapi.gnutt.se/api/games';
 const GAME = 'forklift';
 const MAX_PER_SYNC = 25; // server allows 30 writes/min per IP
 

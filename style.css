@@ -56,6 +56,14 @@ html.autostart #splash .splash-panel > :is(form, .opt, #party, .press) { display
 
 #record { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.6); color: var(--fg); z-index: 20; }
 #record.hide { display: none; }
+#crashPrompt { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.6); color: var(--fg); z-index: 40; }
+#crashPrompt.hide { display: none; }
+#crashPrompt .box { background: var(--splash1); padding: 20px 28px; border-radius: 8px; text-align: center; display: flex; flex-direction: column; gap: 10px; max-width: min(420px, 90vw); }
+#crashPrompt h2 { margin: 0; color: var(--accent); }
+#crashPrompt p { margin: 0; }
+#crashPrompt .choices { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+#crashPrompt button { padding: 6px 14px; font: inherit; font-weight: bold; color: #111; background: #f9a825; border: 0; border-radius: 4px; cursor: pointer; }
+#crashPrompt button.sec { background: transparent; color: var(--fg); border: 1px solid rgba(128,128,128,.6); }
 #roundReady { position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); z-index: 19; display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 8px; background: rgba(0,0,0,.85); color: white; }
 #roundReady[hidden] { display: none; }
 #roundReady button { cursor: pointer; }
@@ -133,6 +141,12 @@ html.autostart #splash .splash-panel > :is(form, .opt, #party, .press) { display
 #menu #menuLevel { width: 4.5em; font: inherit; }
 #menu label.sub { margin-left: 22px; }
 #menu label.row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+#menu #crashOpt { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+#menu #crashOpt .tri { display: flex; }
+#menu #crashOpt .tri button { min-width: 2.4em; padding: 4px 8px; background: transparent; color: var(--fg); border: 1px solid rgba(128,128,128,.6); border-radius: 0; }
+#menu #crashOpt .tri button:first-child { border-radius: 4px 0 0 4px; }
+#menu #crashOpt .tri button:last-child { border-radius: 0 4px 4px 0; }
+#menu #crashOpt .tri button[aria-checked="true"] { background: var(--accent); color: #111; border-color: var(--accent); }
 #menu label[hidden] { display: none; }
 #menu select { max-width: 60%; }
 #menu button.sec { background: transparent; color: var(--fg); border: 1px solid rgba(128,128,128,.6); padding: 6px 10px; }
@@ -168,7 +182,7 @@ body.observer-party #mpLeave { display: none; }
   #touch .left button { height: 180px; }
   #touch button.sm { width: auto; height: 40px; padding: 0 12px; font-size: 14px; border-radius: 8px; }
   #touch button.on { background: rgba(249,168,37,.8); color: #111; }
-  #splash, #menu, #record { touch-action: manipulation; }
+  #splash, #menu, #record, #crashPrompt { touch-action: manipulation; }
   /* Rotated: forks in the left column (up above down), drive in the right column (forward above back). */
   #touch[data-scheme="rotated"] .right { grid-auto-flow: column; grid-template-rows: repeat(2, auto); }
   #touch[data-scheme="rotated"] [data-key="KeyA"] { order: 1; }

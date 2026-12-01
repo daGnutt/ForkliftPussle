@@ -80,6 +80,10 @@ Solo and endless checkpoints are stored in browser storage when a level starts o
 
 The pause menu also contains audio, music, camera, graphics, battery-saver, theme, controls, multiplayer, hard-mode, and level settings.
 
+### Crash reports
+
+When a bot gives up on a route and explodes, the game can send a crash report (level, mode and the warehouse state just before the explosion; no personal data) to the game API so the bug can be reproduced. **Menu → Send crash reports** has three settings: ✓ always send, ? ask each time (default), ✗ never send. On ?, the game pauses and asks **Yes** (send, switch to ✓), **Yes, once**, **No, once** (both keep ?), or **No** (switch to ✗).
+
 The site is a PWA. Once loaded on the official host, its service worker caches the application for offline use and checks for updates on later visits.
 
 ## URL options

@@ -81,9 +81,26 @@ export function explodeBot(g, bot) {
   Object.assign(bot, fresh, { burst, generation, respawnAt: g.clock + RESPAWN_SECS, replacement: true });
 }
 
+let crashHook = null;
+// fn(g, bot, info) runs just before a bot explodes on its own (route/stuck failure), while its state is intact.
+export function setBotCrashHook(fn) { crashHook = fn; }
+
+function reportCrash(g, bot) {
+  if (!crashHook) return;
+  try {
+    crashHook(g, bot, {
+      bot: botKey(g, bot), reason: bot.stuckFailures >= MAX_ROUTE_FAILURES ? 'stuck' : 'route',
+      routeFailures: bot.routeFailures || 0, stuckFailures: bot.stuckFailures || 0, clock: g.clock,
+      x: bot.x, y: bot.y, a: bot.a, state: bot.state, planKey: bot.planKey ?? null,
+      task: bot.task?.key ?? null, goal: bot.goal ?? null,
+    });
+  } catch { /* reporting must never break the simulation */ }
+}
+
 // Returns true while a replacement or floor arrival owns this simulation step.
 export function stepRecovery(g, bot, dt) {
   if (bot.routeFailed) {
+    reportCrash(g, bot);
     explodeBot(g, bot);
     return true;
   }

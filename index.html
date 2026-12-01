@@ -51,6 +51,18 @@
       <button type="submit">Save</button>
     </form>
   </div>
+  <div id="crashPrompt" class="hide" role="dialog" aria-modal="true" aria-labelledby="crashPromptTitle">
+    <div class="box">
+      <h2 id="crashPromptTitle">A bot exploded</h2>
+      <p>Send a crash report so the bug can be fixed? It contains the level and the warehouse state just before the explosion &ndash; no personal data. You can change this later in the menu.</p>
+      <div class="choices">
+        <button type="button" data-answer="yes">Yes</button>
+        <button type="button" data-answer="yesOnce">Yes, once</button>
+        <button type="button" data-answer="noOnce" class="sec">No, once</button>
+        <button type="button" data-answer="no" class="sec">No</button>
+      </div>
+    </div>
+  </div>
   <div id="menu" class="hide">
     <div class="panel">
       <h2>Menu</h2>
@@ -59,6 +71,7 @@
         <button type="button" id="menuLeave" class="sec" data-observer>End game</button>
         <label class="item"><input type="checkbox" id="muteOpt"> <u>M</u>ute all sounds</label>
         <button type="button" id="menuRestart" class="sec" data-hostonly data-observer>Restart level</button>
+        <div class="row" id="crashOpt" role="radiogroup" aria-label="Send crash reports" title="Send a report when a bot explodes: ✓ always, ? ask each time, ✗ never"><span>Send crash reports</span> <span class="tri"><button type="button" data-consent="yes" role="radio" aria-label="Always">&#10003;</button><button type="button" data-consent="ask" role="radio" aria-label="Ask">?</button><button type="button" data-consent="no" role="radio" aria-label="Never">&#10007;</button></span></div>
         <hr>
         <button type="button" class="nav" data-go="play" data-observer><span>Play</span><i>&#9656;</i></button>
         <button type="button" class="nav" data-go="sound"><span>Sound</span><i>&#9656;</i></button>

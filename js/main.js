@@ -17,7 +17,8 @@ import { parseSeed } from './level.js';
 import { draw, drawResults } from './render.js';
 import { showPhoto, dodgePhoto, startGallery, stopGallery, clearPhotos } from './photo.js';
 import { debugEnabled, createDebug } from './debug.js';
-import { startBotExplosions } from './bot/recovery.js';
+import { startBotExplosions, setBotCrashHook } from './bot/recovery.js';
+import { getConsent, setConsent, resolveAnswer, buildBotCrash, reportCrash } from './crashreport.js';
 import { setBareForks, bareForksEnabled } from './gl/models.js';
 import { setParticlesEnabled } from './gl/particles.js';
 import { setDecalsEnabled } from './decals.js';
@@ -242,6 +243,50 @@ function honkTrucks() {
   }
 }
 let recordOpen = false, recorded = false, manualEnd = false; // manualEnd: the endless run was ended from the menu, so always offer the name prompt
+let crashOpen = false; // crash-report consent popup
+const crashQueue = [];
+const crashPromptEl = document.getElementById('crashPrompt');
+const crashOptButtons = [...document.querySelectorAll('#crashOpt [data-consent]')];
+function showCrashConsent() {
+  const v = getConsent(localStorage);
+  for (const b of crashOptButtons) b.setAttribute('aria-checked', String(b.dataset.consent === v));
+}
+for (const b of crashOptButtons) b.addEventListener('click', () => { setConsent(localStorage, b.dataset.consent); showCrashConsent(); });
+showCrashConsent();
+function closeCrashPrompt(answer) {
+  const { send, consent } = resolveAnswer(answer, getConsent(localStorage));
+  setConsent(localStorage, consent);
+  showCrashConsent();
+  for (const r of crashQueue.splice(0)) if (send) reportCrash(r);
+  crashOpen = false;
+  crashPromptEl.classList.add('hide');
+  document.activeElement?.blur?.();
+  input.clear();
+  applyPause();
+}
+crashPromptEl.addEventListener('click', (e) => { const a = e.target.closest?.('[data-answer]')?.dataset.answer; if (a) closeCrashPrompt(a); });
+crashPromptEl.addEventListener('keydown', (e) => {
+  e.stopPropagation();
+  if (e.key === 'Escape') { e.preventDefault(); closeCrashPrompt('noOnce'); }
+  else if (e.key.startsWith('Arrow')) { e.preventDefault(); padMenuNav(e.key.slice(5).toLowerCase()); }
+});
+const crashMode = () => (game.endless ? 'endless' : mp ? (mp.observer ? 'observer' : 'host') : localOpt.checked && local.players ? 'local' : 'solo') + (game.hard ? '-hard' : '');
+// A bot exploded on its own: snapshot now (before the explosion) and send it per the player's consent.
+setBotCrashHook((g, bot, info) => {
+  if (!game || splashOn || g.root !== game.root || mp?.role === 'guest') return;
+  const consent = getConsent(localStorage);
+  if (consent === 'no') return;
+  const snapshot = game.endless ? serializeEndless(game) : serializeGame(game, seedText);
+  const report = buildBotCrash(info, { level: game.level, seed: game.seed, mode: crashMode(), snapshot });
+  if (consent === 'yes') { reportCrash(report); return; }
+  crashQueue.push(report);
+  if (crashOpen) return;
+  crashOpen = true;
+  crashPromptEl.classList.remove('hide');
+  input.clear();
+  applyPause();
+  crashPromptEl.querySelector('[data-answer="yesOnce"]').focus();
+});
 const recordEl = document.getElementById('record');
 const recordName = document.getElementById('recordName');
 
@@ -452,13 +497,13 @@ const input = createInput({
     if (mp?.role === 'guest' && roundDisplay?.eligible) roundReadyButton.click();
     else nextLevel();
   },
-  menu: () => { if (!splashOn && !recordOpen) toggleMenu(true); },
-  pause: () => { if (!splashOn && !recordOpen) toggleMenu(true); },
-  menuToggle: () => { if (view.menuOpen) toggleMenu(false); else if (!splashOn && !recordOpen) toggleMenu(true); else if (splashOn && !document.documentElement.classList.contains('autostart')) startBtn.click(); },
+  menu: () => { if (!splashOn && !recordOpen && !crashOpen) toggleMenu(true); },
+  pause: () => { if (!splashOn && !recordOpen && !crashOpen) toggleMenu(true); },
+  menuToggle: () => { if (crashOpen) return; if (view.menuOpen) toggleMenu(false); else if (!splashOn && !recordOpen) toggleMenu(true); else if (splashOn && !document.documentElement.classList.contains('autostart')) startBtn.click(); },
   menuNav: (dir) => padMenuNav(dir),
-  menuSelect: () => { if (!mp && view.vote?.status === 'active') return; if (splashOn && !document.documentElement.classList.contains('autostart')) startBtn.click(); else if (!splashOn && view.menuOpen) document.activeElement?.click?.(); },
-  menuBack: () => { if (!mp && view.vote?.status === 'active') return; if (!view.menuOpen) return; if (menuEl.dataset.page !== 'main') showPage(parentPage()); else toggleMenu(false); },
-  blocked: () => splashOn || recordOpen || !!view.menuOpen,
+  menuSelect: () => { if (crashOpen) { crashPromptEl.contains(document.activeElement) ? document.activeElement.click() : closeCrashPrompt('yesOnce'); return; } if (!mp && view.vote?.status === 'active') return; if (splashOn && !document.documentElement.classList.contains('autostart')) startBtn.click(); else if (!splashOn && view.menuOpen) document.activeElement?.click?.(); },
+  menuBack: () => { if (crashOpen) { closeCrashPrompt('noOnce'); return; } if (!mp && view.vote?.status === 'active') return; if (!view.menuOpen) return; if (menuEl.dataset.page !== 'main') showPage(parentPage()); else toggleMenu(false); },
+  blocked: () => splashOn || recordOpen || crashOpen || !!view.menuOpen,
 });
 
 // On touch, tapping the "Level complete" board goes to the next level.
@@ -1328,6 +1373,12 @@ menuEl.addEventListener('click', (e) => {
 });
 // Gamepad menu navigation: up/down move the focus between the visible controls, left/right adjust sliders, drop-downs and number fields.
 function padMenuNav(dir) {
+  if (crashOpen) {
+    const items = [...crashPromptEl.querySelectorAll('button')], i = items.indexOf(document.activeElement);
+    const d = dir === 'down' || dir === 'right' ? 1 : -1;
+    items[(i + d + items.length) % items.length]?.focus();
+    return;
+  }
   if (!view.menuOpen) return;
   const items = [...menuEl.querySelectorAll('button, input:not([type=hidden]), select, textarea')].filter((el) => !el.disabled && el.offsetParent !== null);
   const cur = document.activeElement;
@@ -1639,14 +1690,14 @@ document.getElementById('stateImport').addEventListener('click', async () => {
 });
 const lostFocus = () => document.hidden || !document.hasFocus();
 function applyPause() {
-  const p = !!view.menuOpen && !mp; // the others keep driving, so a party never pauses
+  const p = (!!view.menuOpen || crashOpen) && !mp; // the others keep driving, so a party never pauses
   if (!p && view.paused) last = performance.now();
   view.paused = p;
   setSilenced(!!view.menuOpen || splashOn); // the splash diorama stays quiet
   if (!p) scheduleFrame();
 }
 // Losing focus opens the same pause menu as Esc/P; the player must click Resume (or press Esc/P) to continue, just like any other pause.
-const pauseOnBlur = () => { if (!splashOn && !recordOpen && !mp && lostFocus()) toggleMenu(true); };
+const pauseOnBlur = () => { if (!splashOn && !recordOpen && !crashOpen && !mp && lostFocus()) toggleMenu(true); };
 window.addEventListener('blur', pauseOnBlur);
 window.addEventListener('focus', applyPause);
 document.addEventListener('visibilitychange', () => {
