@@ -84,8 +84,9 @@ float ambientOcc(vec3 p, vec3 n) {
 float lightVis(vec3 p, vec3 n, vec3 lp) {
   vec3 s = p + n * 0.06, d = lp - s;
   float j = noise(gl_FragCoord.xy + 31.0), occ = 0.0;
+  float tMax = max(0.1, 1.0 - 0.6 / max(length(d), 1e-3)); // stop short of the lamp so its own truck (roof, mast) doesn't flicker-shadow the beam
   for (int i = 0; i < 16; i++) {
-    float t = (float(i) + 0.3 + 0.6 * j) / 16.5;
+    float t = (float(i) + 0.3 + 0.6 * j) / 16.5 * tMax;
     vec3 q = s + d * t;
     vec2 uv = q.xy;
     occ = max(occ, smoothstep(0.02, 0.4, heightAt(uv) - q.z) * smoothstep(-0.2, -0.03, q.z - underAt(uv))); // inside the slab between underside and top

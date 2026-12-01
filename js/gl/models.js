@@ -17,8 +17,8 @@ const WHITE = [1, 1, 1, 1];
 // Dark-mode lamps in the forklift frame: low headlights on the chassis front (below a load carried at level 1, so they
 // cast shadows from boxes), fill lamps high on the A-pillars, tail lamps on the counterweight.
 export const TAIL_Z = 0.7, LAMP_Y = 0.38, TAIL_X = FL.back - 0.03;
-// Headlights sit on the outer front corners of the overhead guard; a small low lamp rides on the fork carriage.
-export const ROOF_LAMP_X = 0.05, ROOF_LAMP_Y = 0.5, ROOF_LAMP_Z = 1.3, CARRIAGE_LAMP_UP = 0.88;
+// Headlights sit on the outer front corners of the overhead guard; an unseen low lamp rides on the fork carriage.
+export const ROOF_LAMP_X = 0.05, ROOF_LAMP_Y = 0.5, ROOF_LAMP_Z = 1.4, CARRIAGE_LAMP_UP = 0.88;
 
 const SLATS = [-0.42, -0.21, 0, 0.21, 0.42];
 
@@ -154,7 +154,10 @@ export function addForklift(m, g, solidRoof) {
   }
   if (solidRoof) box(FL.front - 0.1, -0.35, FL.front, 0.35, 1.31, 1.46, '#555');
   const alert = crashBlink(g);
-  const roofLamp = (s, col) => box(ROOF_LAMP_X - 0.02, s * ROOF_LAMP_Y - 0.06, ROOF_LAMP_X + 0.1, s * ROOF_LAMP_Y + 0.06, ROOF_LAMP_Z - 0.06, ROOF_LAMP_Z + 0.06, col, { emissive: true });
+  const roofLamp = (s, col) => {
+    box(ROOF_LAMP_X + 0.02, s * ROOF_LAMP_Y - 0.015, ROOF_LAMP_X + 0.06, s * ROOF_LAMP_Y + 0.015, 1.24, ROOF_LAMP_Z - 0.06, '#555');
+    box(ROOF_LAMP_X - 0.02, s * ROOF_LAMP_Y - 0.06, ROOF_LAMP_X + 0.1, s * ROOF_LAMP_Y + 0.06, ROOF_LAMP_Z - 0.06, ROOF_LAMP_Z + 0.06, col, { emissive: true });
+  };
   if (alert && !theme().dark) for (const s of [-1, 1]) roofLamp(s, '#ff2a1a');
   if (theme().dark) {
     const tail = g.fl.gear === 'R' ? '#ffffff' : g.fl.brake ? '#ff2a1a' : '#6a0d0a';
@@ -196,7 +199,6 @@ export function addForks(m, g, hideMast = false) {
   for (const s of [-0.45, -0.15, 0.15, 0.45]) cub(x0 - 0.04, s - 0.02, x0, s + 0.02, tz + 0.1, tz + 0.85, col);
   cub(x0 - 0.04, -0.47, x0, 0.47, tz + 0.82, tz + 0.86, col);
   cub(x0 - 0.06, -0.47, x0, 0.47, tz, tz + 0.06, col);
-  if (theme().dark) cub(x0 - 0.1, -0.05, x0 - 0.04, 0.05, tz + CARRIAGE_LAMP_UP - 0.03, tz + CARRIAGE_LAMP_UP + 0.03, '#fff4cf', true);
   if (hideMast) return;
   const mast = '#8a8f96', chain = '#3a3d42', top = Math.max(1.5, tz + 0.9);
   for (const s of [-1, 1]) {
