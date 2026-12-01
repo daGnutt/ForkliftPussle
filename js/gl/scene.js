@@ -393,7 +393,7 @@ function discoLights(g, eye) {
 }
 
 // Dark mode: headlights, reverse and brake lights; the ceiling fixtures are only decals, the room's glow is ambient (`DARK_LIGHT`).
-const HEAD_I = 2.4, FILL_I = 1.6, WARM = [1, 0.95, 0.8];
+const HEAD_I = 0.9, FILL_I = 0.6, WARM = [1, 0.95, 0.8];
 function darkLights(g, eye) {
   const out = [];
   const trucks = [...(!g.truck.gone ? [g] : []), ...otherTrucksShown(g).filter((t) => !isGhost(g, t.truck.id))];
