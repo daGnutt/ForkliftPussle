@@ -10,7 +10,6 @@ import { staticMeshes, dynamicMeshes, ceilingClip, renderMode, CEILING_HIDE_Z } 
 import { addStack as addGLStack, addForks as addGLForks, addForklift as addGLForklift, PAL, PALLET_COLOR } from '../js/gl/models.js';
 import { tapeShapes, TAPE_FILL } from '../js/repair.js';
 import { popupScale, placePhoto, drawPhoto, damageSpots, boxStatus, issues, stripHeight, scoreText } from '../js/photo.js';
-import { stalkSway, STALK_TIP_X, STALK_TIP_Y } from '../js/gl/stalk.js';
 import { projectPoint } from '../js/gl/mat.js';
 import { photoCamera } from '../js/gl/photoview.js';
 import { floorGrateDecal, setDecalsEnabled } from '../js/decals.js';
@@ -1117,21 +1116,6 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.ok(hasInnerRoof, 'the cab has a broad downward-facing ceiling panel');
 }
 
-// Headlight stalks: the tip bends aside off a wall instead of poking through, and springs back once it is gone
-{
-  const g = newGame(1);
-  g.truck.id = 'stalk-test';
-  const rest = toWorld(g.fl, STALK_TIP_X, STALK_TIP_Y);
-  g.walls = [{ poly: [{ x: rest.x - 0.5, y: rest.y - 0.5 }, { x: rest.x + 0.5, y: rest.y - 0.5 }, { x: rest.x + 0.5, y: rest.y + 0.5 }, { x: rest.x - 0.5, y: rest.y + 0.5 }] }];
-  let sw;
-  for (let t = 0; t < 1; t += 0.05) sw = stalkSway(g, t);
-  assert.ok(Math.hypot(sw[1].x, sw[1].y) > 0.1, 'the tip inside a wall is pushed out');
-  assert.equal(Math.hypot(sw[0].x, sw[0].y), 0, 'the other stalk stays put');
-  g.walls = [];
-  for (let t = 1; t < 3; t += 0.05) sw = stalkSway(g, t);
-  assert.ok(Math.hypot(sw[1].x, sw[1].y) < 0.01, 'the stalk springs back');
-}
-
 // Dark mode: headlights, reverse/brake lights; ceiling fixtures give no point light
 {
   const g = newGame(1);
@@ -1140,14 +1124,16 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   setThemeMode('dark');
   setDiscoEnabled(false);
   let ls = dynamicMeshes(g, 'pov', eye).lights;
-  assert.equal(ls.filter((l) => l.cone === 0.6).length, 2, 'two headlights');
-  assert.equal(ls.length, 4, 'headlights plus idle tail glow while standing still');
-  assert.ok(ls.filter((l) => l.cone === 0.6).every((l) => l.z > 1.3 && !l.noShadow && Math.abs(l.y - g.fl.y) > 0.5), 'headlights sit on mast stalks outside a one-wide load and cast shadows');
+  const heads = ls.filter((l) => l.cone === 0.78);
+  assert.equal(heads.length, 2, 'two headlights');
+  assert.equal(ls.length, 5, 'headlights, fork carriage light and idle tail glow while standing still');
+  assert.ok(heads.every((l) => l.z > 1.2 && !l.noShadow && Math.abs(l.y - g.fl.y) > 0.3), 'headlights sit on the overhead guard corners and cast shadows');
+  assert.ok(ls.filter((l) => l.cone === 0.8).every((l) => l.noShadow && l.z < 1.2), 'the fork carriage light casts no shadows');
   run(g, { down: true }, 0.5);
   ls = dynamicMeshes(g, 'pov', eye).lights;
-  assert.ok(g.fl.speed < -0.05 && ls.length === 6, 'reversing adds two reverse lights');
+  assert.ok(g.fl.speed < -0.05 && ls.length === 7, 'reversing adds two reverse lights');
   run(g, { up: true }, 0.03);
-  assert.ok(g.fl.brake && dynamicMeshes(g, 'pov', eye).lights.length >= 6, 'throttle against the motion brakes');
+  assert.ok(g.fl.brake && dynamicMeshes(g, 'pov', eye).lights.length >= 7, 'throttle against the motion brakes');
   setThemeMode('light');
   setDiscoEnabled(true);
   console.log('dark lights ok');

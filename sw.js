@@ -1,5 +1,5 @@
 // Bump CACHE when shipping changes so clients drop stale files.
-const CACHE = 'forklift-v62';
+const CACHE = 'forklift-v61';
 const CORE = [
   './', 'index.html', 'style.css', 'assets/icons/favicon.svg', 'manifest.webmanifest',
   'assets/icons/icon-192.png', 'assets/icons/icon-512.png', 'assets/icons/maskable-512.png',
@@ -8,7 +8,7 @@ const CORE = [
     'rumble',
     'revlight', 'savestate', 'state-history', 'schemepicker', 'splash3d', 'testing', 'theme', 'visible-loop',
     'bot/cleanbot', 'bot/common', 'bot/conebot', 'bot/fixbot', 'bot/inspector', 'bot/loiter', 'bot/mesh', 'bot/nav', 'bot/recovery', 'bot/render', 'bot/spawn', 'bot/speech', 'bot/state', 'bot/tapebot', 'bot/worker',
-    'gl/camera', 'gl/mat', 'gl/mesh', 'gl/models', 'gl/overlay', 'gl/particles', 'gl/photoview', 'gl/renderer', 'gl/scene', 'gl/shadow', 'gl/stalk', 'gl/views', 'gl/wall-decals',
+    'gl/camera', 'gl/mat', 'gl/mesh', 'gl/models', 'gl/overlay', 'gl/particles', 'gl/photoview', 'gl/renderer', 'gl/scene', 'gl/shadow', 'gl/views', 'gl/wall-decals',
     'net/guest', 'net/host', 'net/peer', 'net/predict', 'net/protocol', 'net/relay', 'net/round', 'net/vote'].map(m => `js/${m}.js`),
 ];
 

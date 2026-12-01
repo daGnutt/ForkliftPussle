@@ -5,7 +5,6 @@ import { topShapes, DENT_FILL } from '../dents.js';
 import { tapeShapes, TAPE_FILL } from '../repair.js';
 import { decalsEnabled, boxDeco, boxDecalShapes, OPEN_BOX_DECAL_EDGES } from '../decals.js';
 import { carriedDrawH, carriedWorldOffs, carriedJoltZ, liftedHf, crashBlink } from '../game.js';
-import { stalkSway, STALK_BASE_X, STALK_BASE_Y, STALK_TIP_X, STALK_TIP_Y } from './stalk.js';
 import { parseColor, shade, mix } from './mesh.js';
 import { BOX_SCALE, BOX_HALF_X, halfY, palletRunnerDims, BOX_H, PAL, LEVEL_H, TINE_H, PALLET_DECK_H } from '../geom.js';
 
@@ -17,8 +16,9 @@ const WHITE = [1, 1, 1, 1];
 
 // Dark-mode lamps in the forklift frame: low headlights on the chassis front (below a load carried at level 1, so they
 // cast shadows from boxes), fill lamps high on the A-pillars, tail lamps on the counterweight.
-export const HEAD_Z = 1.4, TAIL_Z = 0.7, LAMP_Y = 0.38;
-export const TAIL_X = FL.back - 0.03;
+export const TAIL_Z = 0.7, LAMP_Y = 0.38, TAIL_X = FL.back - 0.03;
+// Headlights sit on the outer front corners of the overhead guard; a small low lamp rides on the fork carriage.
+export const ROOF_LAMP_X = 0.05, ROOF_LAMP_Y = 0.5, ROOF_LAMP_Z = 1.3, CARRIAGE_LAMP_UP = 0.88;
 
 const SLATS = [-0.42, -0.21, 0, 0.21, 0.42];
 
@@ -153,26 +153,13 @@ export function addForklift(m, g, solidRoof) {
     for (const px of [-1.1, -0.05]) box(px - pw, s * 0.42 - pw, px + pw, s * 0.42 + pw, solidRoof ? 0.5 : 0.3, 1.15, '#37474f');
   }
   if (solidRoof) box(FL.front - 0.1, -0.35, FL.front, 0.35, 1.31, 1.46, '#555');
-  const sways = stalkSway(g);
-  // Lamp stalk: a curved chain of thin segments from the mast out past a one-wide box; the tip lags behind the truck's motion.
-  const stalk = (s, col, lit) => {
-    const sway = sways[s < 0 ? 0 : 1];
-    const tx = STALK_TIP_X + sway.x, ty = s * STALK_TIP_Y + sway.y, N = 5;
-    let px = STALK_BASE_X, py = s * STALK_BASE_Y;
-    for (let i = 1; i <= N; i++) {
-      const t = i / N, bend = t * t;
-      const qx = STALK_BASE_X + (STALK_TIP_X - STALK_BASE_X) * t + sway.x * bend, qy = s * (STALK_BASE_Y + (STALK_TIP_Y - STALK_BASE_Y) * t) + sway.y * bend;
-      const c = toWorld(f, (px + qx) / 2, (py + qy) / 2);
-      m.cuboid(c.x, c.y, a + Math.atan2(qy - py, qx - px), Math.hypot(qx - px, qy - py) / 2 + 0.005, 0.012, HEAD_Z - 0.012 + dz, HEAD_Z + 0.012 + dz, '#555');
-      px = qx; py = qy;
-    }
-    box(tx - 0.07, ty - 0.05, tx + 0.04, ty + 0.05, HEAD_Z - 0.05, HEAD_Z + 0.05, col, lit ? { emissive: true } : undefined);
-  };
   const alert = crashBlink(g);
-  for (const s of [-1, 1]) stalk(s, alert ? '#ff2a1a' : theme().dark ? '#fff4cf' : '#8a8f96', alert || theme().dark);
+  const roofLamp = (s, col) => box(ROOF_LAMP_X - 0.02, s * ROOF_LAMP_Y - 0.06, ROOF_LAMP_X + 0.1, s * ROOF_LAMP_Y + 0.06, ROOF_LAMP_Z - 0.06, ROOF_LAMP_Z + 0.06, col, { emissive: true });
+  if (alert && !theme().dark) for (const s of [-1, 1]) roofLamp(s, '#ff2a1a');
   if (theme().dark) {
     const tail = g.fl.gear === 'R' ? '#ffffff' : g.fl.brake ? '#ff2a1a' : '#6a0d0a';
     for (const s of [-1, 1]) {
+      roofLamp(s, alert ? '#ff2a1a' : '#fff4cf');
       box(TAIL_X - 0.02, s * LAMP_Y - 0.08, TAIL_X + 0.1, s * LAMP_Y + 0.08, TAIL_Z - 0.04, TAIL_Z + 0.04, tail, { emissive: true });
     }
   }
@@ -194,9 +181,9 @@ export function addForklift(m, g, solidRoof) {
 export function addForks(m, g, hideMast = false) {
   const tz = g.hf * (BOX_H + PAL) + liftDz(g), col = theme().tine, a = g.fl.a;
   const { tineX0: x0, tineX1: x1, tineOff: off, tineHalf: hw } = FL;
-  const cub = (lx0, ly0, lx1, ly1, z0, z1, c) => {
+  const cub = (lx0, ly0, lx1, ly1, z0, z1, c, emissive = false) => {
     const p = toWorld(g.fl, (lx0 + lx1) / 2, (ly0 + ly1) / 2);
-    m.cuboid(p.x, p.y, a, (lx1 - lx0) / 2, (ly1 - ly0) / 2, z0, z1, c);
+    m.cuboid(p.x, p.y, a, (lx1 - lx0) / 2, (ly1 - ly0) / 2, z0, z1, c, emissive ? { emissive: true } : undefined);
   };
   const tipX = x1 - 0.3;
   for (const side of [-1, 1]) {
@@ -209,6 +196,7 @@ export function addForks(m, g, hideMast = false) {
   for (const s of [-0.45, -0.15, 0.15, 0.45]) cub(x0 - 0.04, s - 0.02, x0, s + 0.02, tz + 0.1, tz + 0.85, col);
   cub(x0 - 0.04, -0.47, x0, 0.47, tz + 0.82, tz + 0.86, col);
   cub(x0 - 0.06, -0.47, x0, 0.47, tz, tz + 0.06, col);
+  if (theme().dark) cub(x0 - 0.1, -0.05, x0 - 0.04, 0.05, tz + CARRIAGE_LAMP_UP - 0.03, tz + CARRIAGE_LAMP_UP + 0.03, '#fff4cf', true);
   if (hideMast) return;
   const mast = '#8a8f96', chain = '#3a3d42', top = Math.max(1.5, tz + 0.9);
   for (const s of [-1, 1]) {

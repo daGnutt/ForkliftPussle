@@ -39,6 +39,8 @@ uniform vec4 uLP[NL]; // xyz position, w radius
 uniform vec3 uLC[NL];
 uniform vec4 uLD[NL]; // xyz spot direction, w cone cosine (-2 = omni)
 uniform float uLS[NL]; // 1: the light casts no shadows
+uniform float uLE[NL]; // falloff exponent of the light's windowed distance curve (2 = steep, lower = flatter)
+uniform float uTM; // > 0: ACES filmic tone mapping at this exposure (dark mode), so strong lights roll off instead of clipping
 uniform mediump sampler2DShadow uSh; // sun shadow map
 uniform sampler2D uHm; // top-down height map: highest surface
 uniform sampler2D uUm; // lowest downward-facing surface (0 = none)
@@ -108,11 +110,12 @@ void main() {
       float a = clamp(1.0 - dist / uLP[i].w, 0.0, 1.0);
       vec3 l = d / max(dist, 1e-3);
       float spot = uLD[i].w < -1.0 ? 1.0 : smoothstep(uLD[i].w, uLD[i].w + 0.2, dot(-l, uLD[i].xyz));
-      float k = a * a * 1.6 * spot * max(dot(n, l), 0.0);
+      float k = pow(a, uLE[i]) * 1.6 * spot * max(dot(n, l), 0.0);
       if (uFX.x > 0.5 && k > 0.01 && uLS[i] < 0.5) k *= lightVis(vW, n, uLP[i].xyz);
       lit += uLC[i] * k;
     }
     col *= lit;
+    if (uTM > 0.0) { vec3 x = col * uTM; col = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
   }
   float f = clamp((distance(vW, uEye) - uFogA) / (uFogB - uFogA), 0.0, 1.0) * uFogMax;
   col = uAdd > 0.5 ? col * (1.0 - f) : mix(col, uFogCol, f);
@@ -125,8 +128,8 @@ const LIGHT = {
 };
 // Dark mode: little ambient light; the truck's point lights do the work.
 const DARK_LIGHT = {
-  pov: { sun: [0.35, 0.25, 0.9], sunCol: [0.06, 0.06, 0.07], up: [0.27, 0.28, 0.33], down: [0.18, 0.18, 0.22], fogA: 6, fogB: 48, fogMax: 0.8 },
-  ov: { sun: [-0.4, -0.5, 0.8], sunCol: [0.08, 0.08, 0.09], up: [0.4, 0.41, 0.46], down: [0.27, 0.27, 0.31], fogA: 1e4, fogB: 2e4, fogMax: 0 },
+  pov: { tm: 0.85, sun: [0.35, 0.25, 0.9], sunCol: [0.06, 0.06, 0.07], up: [0.27, 0.28, 0.33], down: [0.18, 0.18, 0.22], fogA: 6, fogB: 48, fogMax: 0.8 },
+  ov: { tm: 0.85, sun: [-0.4, -0.5, 0.8], sunCol: [0.08, 0.08, 0.09], up: [0.4, 0.41, 0.46], down: [0.27, 0.27, 0.31], fogA: 1e4, fogB: 2e4, fogMax: 0 },
 };
 
 
@@ -212,6 +215,8 @@ function init(visible) {
   u.uLC = gl.getUniformLocation(prog, 'uLC[0]');
   u.uLD = gl.getUniformLocation(prog, 'uLD[0]');
   u.uLS = gl.getUniformLocation(prog, 'uLS[0]');
+  u.uLE = gl.getUniformLocation(prog, 'uLE[0]');
+  u.uTM = gl.getUniformLocation(prog, 'uTM');
   for (const n of ['uVP', 'uEye', 'uSun', 'uSunCol', 'uAmbUp', 'uAmbDown', 'uFogCol', 'uFogA', 'uFogB', 'uFogMax', 'uAdd', 'uNL', 'uClip', 'uSM', 'uHB', 'uFX', 'uSh', 'uHm', 'uUm']) u[n] = gl.getUniformLocation(prog, n);
   const sky = gl.createProgram();
   gl.attachShader(sky, compile(gl, gl.VERTEX_SHADER, SKY_VS));
@@ -420,11 +425,12 @@ export function drawGl(ctx, g, mode, cam, x, y, dpr) {
   gl.uniform1f(u.uFogB, L.fogB);
   gl.uniform1f(u.uFogMax, L.fogMax);
   gl.uniform1f(u.uAdd, 0);
-  const lp = new Float32Array(LIGHT_MAX * 4), lc = new Float32Array(LIGHT_MAX * 3), ld = new Float32Array(LIGHT_MAX * 4), ls = new Float32Array(LIGHT_MAX);
+  const lp = new Float32Array(LIGHT_MAX * 4), lc = new Float32Array(LIGHT_MAX * 3), ld = new Float32Array(LIGHT_MAX * 4), ls = new Float32Array(LIGHT_MAX), le = new Float32Array(LIGHT_MAX).fill(2);
   dyn.lights.forEach((l, i) => {
     lp.set([l.x, l.y, l.z, l.r], i * 4);
     lc.set(l.col.slice(0, 3), i * 3);
     ls[i] = l.noShadow ? 1 : 0;
+    le[i] = l.decay ?? 2;
     if (l.dir) { const n = Math.hypot(...l.dir); ld.set([l.dir[0] / n, l.dir[1] / n, l.dir[2] / n, l.cone], i * 4); } else ld[i * 4 + 3] = -2;
   });
   gl.uniform1i(u.uNL, dyn.lights.length);
@@ -432,6 +438,8 @@ export function drawGl(ctx, g, mode, cam, x, y, dpr) {
   gl.uniform3fv(u.uLC, lc);
   gl.uniform4fv(u.uLD, ld);
   gl.uniform1fv(u.uLS, ls);
+  gl.uniform1fv(u.uLE, le);
+  gl.uniform1f(u.uTM, L.tm || 0);
 
   gl.uniform1i(u.uSh, 0);
   gl.uniform1i(u.uHm, 1);
@@ -518,6 +526,8 @@ export function renderPhotoScene(opaque, trans, cam, w, h, bg) {
   gl.uniform4fv(u.uLP, lp);
   gl.uniform3fv(u.uLC, lc);
   gl.uniform4fv(u.uLD, ld);
+  gl.uniform1fv(u.uLE, new Float32Array(LIGHT_MAX).fill(2));
+  gl.uniform1f(u.uTM, 0);
   drawMesh(r, opaque);
   gl.enable(gl.BLEND);
   gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
