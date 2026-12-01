@@ -105,11 +105,16 @@ function swoopCamera(cam, mode) {
 // third-person camera at floor position `eye2` (null: behind `heading`), looking at the tines' middle (cx, cy, s ignored); `orbit` then swings it around the truck.
 // Returns false without WebGL, else true (chase: the floor footprint polygon, for the minimap).
 // `onProject`, when supplied, receives the active world-to-screen projector for floating observer overlays.
-export function drawOverview3d(ctx, g, rx, ry, rw, rh, cx, cy, s, dpr, orbit = null, chase = 0, heading = g.fl.a, eye2 = null, onProject = null) {
+export function drawOverview3d(ctx, g, rx, ry, rw, rh, cx, cy, s, dpr, orbit = null, chase = 0, heading = g.fl.a, eye2 = null, onProject = null, returnOverview = null) {
   if (!glAvailable()) return false;
   let cam, foot = true;
   if (chase) {
     cam = chaseCamera(g, rw, rh, chase, heading, orbit, eye2);
+    if (returnOverview) {
+      const target = overviewCamera(returnOverview.cx, returnOverview.cy, returnOverview.tilesH, rw, rh);
+      const k = Math.max(0, Math.min(1, returnOverview.progress));
+      cam = blendCameras(cam, target, k * k * (3 - 2 * k));
+    }
     s = rh / chase;
     foot = groundFootprint(cam);
   } else if (orbit) {

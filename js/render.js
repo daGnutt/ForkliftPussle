@@ -85,8 +85,17 @@ function drawOverview(ctx, g, view, rx, ry, rw, rh, maxScale, follow = false, pa
     // wall in the way: orbit upwards (smaller tilt) until half the forklift is visible; main.js eases view.chaseLift toward the target
     view.chaseLiftTarget = base - clearChaseTilt(g, chaseTiles, rig.heading, yaw, base, rig.pos);
   }
+  const returnZoomed = view.zoom != null || fit < MIN_FOLLOW_SCALE;
+  const returnS = view.zoom != null ? rh / chaseTilesFor(view.zoom) : returnZoomed ? MIN_FOLLOW_SCALE : fit;
+  const returnCentre = returnZoomed ? toWorld(g.fl, (FL.front - FL.back) / 2, 0) : { x: g.w / 2, y: g.h / 2 };
+  const returnOverview = view.rotateReturn ? {
+    progress: view.rotateReturnProgress,
+    cx: returnCentre.x,
+    cy: returnCentre.y,
+    tilesH: rh / returnS,
+  } : null;
   const lifted = view.mode === 'chase' && view.chaseLift > 0.001 ? { yaw: view.orbit ? view.orbit.yaw : 0, tilt: Math.max(0.05, (view.orbit ? view.orbit.tilt : CHASE_TILT) - view.chaseLift) } : view.orbit;
-  const foot = follow && view.mode === 'chase' && !shared && drawOverview3d(ctx, g, rx, ry, rw, rh, 0, 0, 0, view.dpr, lifted, chaseTiles, view.camA ?? g.fl.a, view.camP);
+  const foot = follow && view.mode === 'chase' && !shared && drawOverview3d(ctx, g, rx, ry, rw, rh, 0, 0, 0, view.dpr, lifted, chaseTiles, view.camA ?? g.fl.a, view.camP, null, returnOverview);
   if (foot) {
     if (zoomed) ctx.restore();
     return { x: 0, y: 0, w: g.w, h: g.h, poly: foot }; // chase: the minimap outlines the tilted floor footprint

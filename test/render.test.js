@@ -5,7 +5,7 @@ import { FL, toLocal, toWorld, maxSteerFor } from '../js/forklift.js';
 import { reverseLight, REV_RADIUS } from '../js/revlight.js';
 import { serializeGame, deserializeGame, encodeState, decodeState, serializeEndless, deserializeEndless } from '../js/savestate.js';
 import { chaseOrbit, lookYawDelta, toggleCabinView } from '../js/gl/camera.js';
-import { chaseDrift, povCamera, overviewCamera, chaseCamera, chaseRig, chaseTiles, chaseZoom, clearChaseTilt, groundFootprint, blendCameras, CHASE_TILT } from '../js/gl/camera.js';
+import { chaseDrift, povCamera, overviewCamera, chaseCamera, chaseRig, chaseTiles, chaseZoom, clearChaseTilt, groundFootprint, blendCameras, enterRotatedChase, advanceRotatedChase, CHASE_TILT } from '../js/gl/camera.js';
 import { staticMeshes, dynamicMeshes, ceilingClip, renderMode, CEILING_HIDE_Z } from '../js/gl/scene.js';
 import { addStack as addGLStack, addForks as addGLForks, addForklift as addGLForklift, PAL, PALLET_COLOR } from '../js/gl/models.js';
 import { tapeShapes, TAPE_FILL } from '../js/repair.js';
@@ -36,6 +36,25 @@ import { addBotHatch } from '../js/bot/common.js';
 import { explodeBot, TILE_OPEN_SECS, TILE_SECS } from '../js/bot/recovery.js';
 
 import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
+
+// Rotating the overview enters a temporary chase camera, with the selected orbit and automatic-return state.
+{
+  const view = { mode: 'overview', camP: [1, 2], chaseGoal: 3, snap: true };
+  enterRotatedChase(view, Math.PI / 4);
+  assert.equal(view.mode, 'chase');
+  assert.equal(view.orbit.yaw, Math.PI / 4);
+  assert.equal(view.orbit.tilt, CHASE_TILT);
+  assert.equal(view.camP, null);
+  assert.equal(view.chaseGoal, null);
+  assert.equal(view.rotateReturn, true);
+  assert.equal(view.rotateReturnProgress, 0);
+  assert.equal(advanceRotatedChase(view, 1, false), false);
+  assert.equal(view.rotateReturnProgress, 0, 'the camera return pauses while the truck is stopped');
+  assert.equal(advanceRotatedChase(view, 1, true), false);
+  assert.equal(view.rotateReturnProgress, 0.2, 'the camera return advances while the truck moves');
+  assert.equal(advanceRotatedChase(view, 4, true), true);
+  assert.equal(view.rotateReturnProgress, 1, 'the camera eventually reaches the overview');
+}
 
 // Every bot's complete travel mesh fits below the hatch header and between its sides.
 {

@@ -26,7 +26,7 @@ import { setDecalsEnabled } from './decals.js';
 import { glAvailable, attachGlCanvas, onGlLost } from './gl/renderer.js';
 import { themeMode, setThemeMode, theme } from './theme.js';
 import { setDiscoEnabled } from './disco.js';
-import { chaseDrift, chaseOrbit, lookYawDelta, toggleCabinView, CHASE_TILES, CHASE_DEFAULT, CHASE_TILT, chaseZoom as chaseZoomOf } from './gl/camera.js';
+import { chaseDrift, chaseOrbit, lookYawDelta, toggleCabinView, enterRotatedChase, advanceRotatedChase, CHASE_TILES, CHASE_DEFAULT, CHASE_TILT, chaseZoom as chaseZoomOf } from './gl/camera.js';
 import { initTestingBanner, isTesting } from './testing.js';
 import { startSplash3d } from './splash3d.js';
 import { repairHintWanted, setRepairHint, REPAIRED_KEY } from './repairhint.js';
@@ -407,6 +407,7 @@ function nextLevel() {
 
 function toggleChase() {
   if (mp?.observer) return;
+  view.rotateReturn = false;
   if (view.mode === 'cabin') {
     view.mode = 'chase';
     localStorage.setItem('forklift-cab-view', '0');
@@ -420,6 +421,8 @@ function toggleChase() {
 function clearCameraMotion() {
   view.look = null;
   view.orbit = null;
+  view.rotateReturn = false;
+  view.rotateReturnProgress = 0;
   view.manualCab = false;
   view.touchManualCab = false;
   view.chaseGoal = null;
@@ -454,7 +457,8 @@ function setCameraChase() {
 }
 
 function resetCamera() {
-  clearCameraMotion();
+  if (view.rotateReturn) setCameraOverview();
+  else clearCameraMotion();
   view.camA = null;
   view.snap = false;
   view.chaseLiftTarget = 0;
@@ -546,7 +550,11 @@ const CHASE_TURN = Math.PI / 4; // a ,/. press swings the chase camera this far 
 const ORBIT_HOME = 0.35, ORBIT_TILT_MAX = 1.3, LOOK_PITCH_MAX = 0.7, LOOK_SPEED = 2;
 // Flat overview: a ,/. press springs the camera a quarter turn (o.goal = target yaw) instead of turning continuously.
 function quarterTurn(dir) {
-  if (view.mode === 'chase') { view.chaseGoal = (view.chaseGoal || 0) - dir * CHASE_TURN; lookState(); return; }
+  if (view.mode === 'overview') { enterRotatedChase(view, -dir * CHASE_TURN); return; }
+  if (view.mode === 'chase') {
+    if (view.rotateReturn && !view.camP) { const o = lookState(); o.yaw = wrap(o.yaw - dir * CHASE_TURN); return; }
+    view.chaseGoal = (view.chaseGoal || 0) - dir * CHASE_TURN; lookState(); return;
+  }
   const o = lookState(), q = Math.PI / 2;
   o.goal = (Math.round((o.goal ?? o.yaw) / q) - dir) * q;
 }
@@ -575,9 +583,16 @@ function lookState() {
   return view.mode === 'cabin' ? (view.look ||= { yaw: 0, pitch: 0 }) : (view.orbit ||= { yaw: 0, tilt: orbitHome() });
 }
 function lookBy(dyaw, dpitch, manualCab = false) {
+  const fromOverview = view.mode === 'overview' && dyaw !== 0;
+  if (fromOverview) enterRotatedChase(view, lookYawDelta(dyaw, false));
   const o = lookState();
   o.goal = null;
-  if (view.mode === 'chase') { view.chaseGoal = null; swingChase(-dyaw); } else o.yaw = wrap(o.yaw + lookYawDelta(dyaw, view.mode === 'cabin'));
+  if (view.mode === 'chase') {
+    view.chaseGoal = null;
+    if (fromOverview || (view.rotateReturn && !view.camP)) {
+      if (!fromOverview) o.yaw = wrap(o.yaw + lookYawDelta(dyaw, false));
+    } else swingChase(-dyaw);
+  } else o.yaw = wrap(o.yaw + lookYawDelta(dyaw, view.mode === 'cabin'));
   if (view.mode === 'cabin') o.pitch = Math.min(LOOK_PITCH_MAX, Math.max(-LOOK_PITCH_MAX, o.pitch + dpitch));
   else o.tilt = Math.min(ORBIT_TILT_MAX, Math.max(0.05, o.tilt + dpitch));
   if (view.mode === 'cabin' && manualCab) view.manualCab = true;
@@ -1557,6 +1572,8 @@ document.getElementById('chaseZoomReset').addEventListener('click', (e) => {
   chaseZoomSel.value = chaseZoomOf(Math.max(CHASE_TILES, (view.ovTiles || 14) * CHASE_DEFAULT));
 });
 chaseOpt.addEventListener('change', () => {
+  view.rotateReturn = false;
+  view.rotateReturnProgress = 0;
   if (view.mode === 'cabin') view.cabReturnMode = chaseOpt.checked ? 'chase' : 'overview';
   else view.mode = chaseOpt.checked ? 'chase' : 'overview';
   view.orbit = null;
@@ -1850,6 +1867,7 @@ function frame(now) {
       view.lookHeld = { L: inp.lookL, R: inp.lookR };
     }
     if (view.snap) springBack(dt);
+    if (advanceRotatedChase(view, dt, Math.abs(game.fl.speed) > 0.08)) setCameraOverview();
     // the chase camera slowly eases back to its default height while it moves (driving, swinging or pitching)
     if (view.mode === 'chase' && view.orbit && (inp.up || inp.down || inp.left || inp.right || inp.lookL || inp.lookR || view.chaseGoal || cameraDragging())) {
       const o = view.orbit;

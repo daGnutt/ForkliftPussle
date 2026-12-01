@@ -63,6 +63,8 @@ For normal and endless play the seed is only set through the URL parameter `?see
 | Esc / P | Open or close the menu |
 | Enter | Start, continue, or advance after a win |
 
+Rotating the overview camera enters a temporary, angled chase view. While the truck moves, the camera slowly springs back toward the map overview; it pauses whenever the truck stops.
+
 Hard mode uses held fork keys for continuous movement. In normal mode the fork actions move one logical level at a time.
 
 ### Touch
