@@ -193,6 +193,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.ok(tipped, 'some toppled boxes land on their side or upside down');
   const t = tipped.stacks.find((s) => s.pen[0].tip);
   assert.ok([1, 2].includes(t.pen[0].tip));
+  assert.ok(t.pen[0].dent.t && t.pen[0].dent.s.every(Boolean), 'a toppled box is crumpled on the top and all sides');
   assert.ok(fallView(tipped, t).pen[0].tipShow < Math.PI, 'the tumble is animated');
   const g = newGame(1);
   flatWorld(g);
@@ -1225,4 +1226,20 @@ console.log('stacks tests passed');
   s.x = w.x + w.w / 2 + 0.02;
   run(g, NONE, 0.05);
   assert.ok(s.x < w.x, 'box did not tunnel through the inner wall');
+}
+
+// A fallen box is dented on its top and all sides even when it lands upright.
+{
+  const g = newGame(1);
+  flatWorld(g);
+  const y = 4.13;
+  g.stacks = [{ x: 10, y, layers: [0, 1], rots: [0, 0], pen: [{ crash: 0, sq: 0 }, { crash: 0, sq: 0 }], a: 0, offs: [{ x: 0, y: 0 }, { x: 0.45, y: 0 }] }];
+  Object.assign(g.fl, { x: 8, y, a: 0, speed: 0 });
+  for (let i = 0; i < 600 && !g.stacks.some((s) => s.fall); i++) {
+    g.fl.speed = 2;
+    update(g, { up: true }, 1 / 120);
+  }
+  const landed = g.stacks.find((s) => s.fall);
+  assert.ok(landed && !landed.pen[0].tip, 'scenario lands upright');
+  assert.ok(landed.pen[0].dent.t && landed.pen[0].dent.s.every(Boolean), 'an upright fallen box is crumpled on the top and all sides');
 }

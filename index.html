@@ -51,6 +51,18 @@
       <button type="submit">Save</button>
     </form>
   </div>
+  <div id="crashPrompt" class="hide" role="dialog" aria-modal="true" aria-labelledby="crashPromptTitle">
+    <div class="box">
+      <h2 id="crashPromptTitle">A bot exploded</h2>
+      <p>Send a crash report so the bug can be fixed? It contains the level and the warehouse state just before the explosion &ndash; no personal data. You can change this later in the menu.</p>
+      <div class="choices">
+        <button type="button" data-answer="yes">Yes</button>
+        <button type="button" data-answer="yesOnce">Yes, once</button>
+        <button type="button" data-answer="noOnce" class="sec">No, once</button>
+        <button type="button" data-answer="no" class="sec">No</button>
+      </div>
+    </div>
+  </div>
   <div id="menu" class="hide">
     <div class="panel">
       <h2>Menu</h2>
@@ -59,6 +71,7 @@
         <button type="button" id="menuLeave" class="sec" data-observer>End game</button>
         <label class="item"><input type="checkbox" id="muteOpt"> <u>M</u>ute all sounds</label>
         <button type="button" id="menuRestart" class="sec" data-hostonly data-observer>Restart level</button>
+        <div class="row" id="crashOpt" role="radiogroup" aria-label="Send crash reports" title="Send a report when a bot explodes: ✓ always, ? ask each time, ✗ never"><span>Send crash reports</span> <span class="tri"><button type="button" data-consent="yes" role="radio" aria-label="Always">&#10003;</button><button type="button" data-consent="ask" role="radio" aria-label="Ask">?</button><button type="button" data-consent="no" role="radio" aria-label="Never">&#10007;</button></span></div>
         <hr>
         <button type="button" class="nav" data-go="play" data-observer><span>Play</span><i>&#9656;</i></button>
         <button type="button" class="nav" data-go="sound"><span>Sound</span><i>&#9656;</i></button>
@@ -68,7 +81,14 @@
         <button type="button" id="menuParty" class="nav" data-go="party" data-observer><span>Multiplayer</span><i>&#9656;</i></button>
         <button type="button" class="nav" data-go="scores"><span>Scores &amp; saves</span><i>&#9656;</i></button>
         <button type="button" class="nav" data-go="info"><span>Info &amp; scoring</span><i>&#9656;</i></button>
+        <button type="button" id="menuDebug" class="nav" data-go="debug" data-observer hidden><span>Debug</span><i>&#9656;</i></button>
         <a class="nav" href="https://github.com/daGnutt/ForkliftPussle/issues" target="_blank" rel="noopener"><span>Report a bug / request a feature</span><i>&#8599;</i></a>
+      </div>
+      <div class="page" data-page="debug" hidden>
+        <h3>Debug</h3>
+        <button type="button" id="menuExplodeBots" class="primary" data-hostonly data-observer>Explode current bots</button>
+        <small>Explodes one current bot per second, then stops. Replacement bots are not targeted.</small>
+        <button type="button" class="back" data-go="main">&#9666; Back</button>
       </div>
       <div class="page" data-page="sound" hidden>
         <h3>Sound</h3>
@@ -250,6 +270,7 @@
   </div>
   <div id="splash">
     <canvas id="splashGl" aria-hidden="true"></canvas>
+    <div class="splash-panel">
     <h1>Pallet <span>Polka</span></h1>
     <p>Stack the boxes. Park the forklift. Mind the tail swing.</p>
     <form id="seedForm" autocomplete="off">
@@ -284,6 +305,7 @@
     <p class="credits">Designed by Gnutt &middot; Coded by Copilot for GitHub</p>
     <p class="credits">MIDI music: Beethoven &amp; Mozart (<a href="https://www.mutopiaproject.org/" target="_blank" rel="noopener">Mutopia Project</a>), northivanastan &amp; Dizzy Crow (<a href="https://opengameart.org/" target="_blank" rel="noopener">OpenGameArt</a>), m-malandro (<a href="https://github.com/m-malandro/CC0-midis" target="_blank" rel="noopener">CC0-midis</a>) &middot; Public Domain / CC0</p>
     <p class="press">Press Enter to start</p>
+    </div>
   </div>
   <div id="tutorial" class="hide"></div>
   <div id="touch" data-scheme="classic">

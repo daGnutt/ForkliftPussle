@@ -107,16 +107,6 @@ export function drawAlertMarks(ctx, g, proj, unit = 1) {
   }
 }
 
-// 2D overview: the canvas currently carries the world transform, so project through it and draw in device pixels.
-export function drawBotDebugWorld(ctx, g, dpr) {
-  const m = ctx.getTransform();
-  ctx.save();
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  const proj = (x, y) => [m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f];
-  drawBotDebug(ctx, g, proj, dpr);
-  ctx.restore();
-}
-
 export const debugEnabled = (search) => new URLSearchParams(search).has('debug');
 
 const WINDOW = 120;

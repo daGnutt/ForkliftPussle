@@ -84,6 +84,7 @@ export const botHome = (h) => ({ x: h.x + h.nx * (BOT_R + 0.1), y: h.y + h.ny * 
 // which hides it; `show` is the progress of that slide.
 export const BOT_SLIDE = BOT_R + 0.1 + 0.5; // from home to fully inside the wall
 export function botDrawPos(b, h) {
+  if (b.floorTile) return { x: b.x, y: b.y, z: -1.6 * (1 - b.show) };
   const s = (1 - b.show) * BOT_SLIDE;
   return h ? { x: b.x - h.nx * s, y: b.y - h.ny * s } : { x: b.x, y: b.y };
 }
@@ -101,6 +102,7 @@ export const LANE = 1.1; // distance of the lane point (the bot's goal when goin
 export const laneAt = (h, show) => { const d = (LANE - (BOT_R + 0.1)) * show + BOT_R + 0.1; return { x: h.x + h.nx * d, y: h.y + h.ny * d }; };
 export const botLane = (h) => laneAt(h, 1);
 export const BOT_SPACE = BOT_R * 2 + 0.04;
+export const BOT_WORK_SPACE = BOT_SPACE + 0.12;
 export const botsCollide = (a, b) => a.state !== 'right-of-way' && b.state !== 'right-of-way';
 export const BOT_KEYS = ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot'];
 export const bots = (g) => BOT_KEYS.map((k) => g[k]).filter(Boolean);
@@ -110,7 +112,7 @@ export const PRIORITY = ['fixBot', 'inspector', 'tapeBot', 'bot', 'coneBot'];
 export const outranks = (g, a, b) => PRIORITY.indexOf(botKey(g, a)) < PRIORITY.indexOf(botKey(g, b));
 export function hatchBusy(g, bot) {
   const lane = botLane(g.hatch);
-  return bots(g).some((o) => o !== bot && o.show > 0
+  return bots(g).some((o) => o !== bot && !o.floorTile && o.show > 0
     && (o.show < 1 || Math.hypot(o.x - lane.x, o.y - lane.y) < BOT_SPACE));
 }
 export function place(g, bot, a) { const p = laneAt(g.hatch, bot.show); bot.x = p.x; bot.y = p.y; bot.a = a; }
@@ -154,6 +156,10 @@ export function truckCircles(g, movingOnly = false) {
   }
   return out;
 }
+
+export const JOB_TRUCK_CLEARANCE = 2;
+export const clearOfTrucks = (point, trucks) => trucks.every((c) =>
+  Math.hypot(point.x - c.x, point.y - c.y) >= c.r + JOB_TRUCK_CLEARANCE);
 
 // Smallest gap between the bot and a forklift that is moving towards it (stationary ones and ones driving away are no threat).
 export function approachGap(g, p) {

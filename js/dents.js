@@ -5,7 +5,6 @@ import { hash } from './decals.js';
 // the edge from corner i to corner i + 1 (its outward normal is up, right, down, left).
 
 export const DENT_FILL = '#2b1d12';
-export const DENT_LINE = '#d9b98a';
 
 export function addDent(pen, kind, i = 0) {
   const d = (pen.dent ||= { t: 0, c: [0, 0, 0, 0], s: [0, 0, 0, 0] });
@@ -67,19 +66,5 @@ export function topShapes(pen, seed = 0) {
     const rot = [Math.PI, -Math.PI / 2, 0, Math.PI / 2][i], c = Math.cos(rot), s = Math.sin(rot);
     out.push(pts.map(([x, y]) => [x * c - y * s, x * s + y * c]));
   });
-  return out;
-}
-
-// Patches on side face i, in face coordinates: u = 0..1 along the edge (corner i to corner i + 1), v = 0 (bottom)..1 (top).
-export function sideShapes(pen, i, seed = 0) {
-  const d = severity(pen), out = [];
-  const s = d.s[i];
-  if (s > 0) out.push(blob(0.5 + jit(seed, 60) * 0.2, 0.5, 0.1 + 0.25 * s, 0.12 + 0.25 * s, seed + i).map(([u, v]) => [Math.min(1, Math.max(0, u)), Math.min(1, Math.max(0, v))]));
-  for (const [k, u0, dir] of [[i, 0, 1], [(i + 1) % 4, 1, -1]]) {
-    const v = d.c[k];
-    if (v <= 0) continue;
-    const l = 0.1 + 0.3 * v;
-    out.push([[u0, 1], [u0 + dir * l, 1], [u0 + dir * l * 0.5, 1 - l * 0.6], [u0 + dir * l * 0.2, 1 - l * 1.1], [u0, 1 - l]]);
-  }
   return out;
 }

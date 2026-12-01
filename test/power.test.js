@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { batterySaverOption, canvasDpr, shouldDraw } from '../js/power.js';
+import { batterySaverOption, canvasDpr, shouldDraw, createScreenWakeLock } from '../js/power.js';
 import { startVisibleLoop } from '../js/visible-loop.js';
 
 const storage = (values = {}) => ({ getItem: (key) => values[key] ?? null });
@@ -91,4 +91,41 @@ const storage = (values = {}) => ({ getItem: (key) => values[key] ?? null });
   listeners.get('visibilitychange')();
   assert.equal(listeners.size, 0, 'a splash that is no longer active does not restart');
   assert.equal(frames.size, 0);
+}
+
+// Screen wake locks stay active for observer parties and are reacquired after returning to the page.
+{
+  const listeners = new Map();
+  let requests = 0, releases = 0;
+  const sentinel = {
+    addEventListener: () => {},
+    release: async () => { releases++; },
+  };
+  const doc = {
+    hidden: false,
+    addEventListener: (name, fn) => listeners.set(name, fn),
+    removeEventListener: (name) => listeners.delete(name),
+  };
+  const nav = { wakeLock: { request: async (type) => { assert.equal(type, 'screen'); requests++; return sentinel; } } };
+  const wake = createScreenWakeLock(nav, doc);
+
+  await wake.setActive(true);
+  assert.equal(requests, 1, 'observer activation requests a screen wake lock');
+
+  doc.hidden = true;
+  listeners.get('visibilitychange')();
+  assert.equal(releases, 1, 'hiding releases the wake lock');
+
+  doc.hidden = false;
+  listeners.get('visibilitychange')();
+  assert.equal(requests, 2, 'returning requests the screen lock again');
+
+  await wake.setActive(false);
+  assert.equal(releases, 2, 'leaving observer mode releases the lock');
+  wake.destroy();
+  assert.equal(listeners.size, 0, 'destroy removes the visibility listener');
+
+  const unsupported = createScreenWakeLock({}, doc);
+  await unsupported.setActive(true);
+  unsupported.destroy();
 }

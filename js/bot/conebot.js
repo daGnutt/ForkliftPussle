@@ -1,12 +1,11 @@
 import { repairable } from '../repair.js';
 import { BOX_HALF_X, halfY, zoneExt } from '../geom.js';
-import { BOT_R, hash, botHome, place, rectDist, circlesOf, truckCircles, STACK_R, zoneMarkKey, areaMarkKey, zonesInArea, bots, beaconState, beaconPartStyle } from './common.js';
-import { nearBox, buildGrid, plan, routeDistances, SKIP_SECS, REPLAN, skipped, preferLive } from './nav.js';
+import { BOT_R, hash, botHome, place, rectDist, circlesOf, truckCircles, clearOfTrucks, JOB_TRUCK_CLEARANCE, STACK_R, zoneMarkKey, areaMarkKey, zonesInArea, bots, beaconState, beaconPartStyle } from './common.js';
+import { nearBox, buildGrid, plan, routeDistances, SKIP_SECS, REPLAN, skipped, preferLive, clearWorkingSpot } from './nav.js';
 import { sightHits } from './loiter.js';
 import { tapeCorners } from './tapebot.js';
 import { stepWorker } from './worker.js';
 import { startSpawn, startDespawn, stepSeq, registerCommit } from './spawn.js';
-import { LEVEL_H } from '../geom.js';
 import { addBotShape } from './mesh.js';
 import { beaconColor, beaconPulse, proximityBeaconOn } from './state.js';
 
@@ -14,9 +13,8 @@ import { beaconColor, beaconPulse, proximityBeaconOn } from './state.js';
 // 1. CONSTANTS & FACTORY
 // ============================================================================
 
-export const CONE_RETRY_SECS = 10, CONE_PLAN_SECS = 3, CONE_R = 0.13, CONE_TRUCK_CLEARANCE = 2;
-const clearOfTrucks = (point, trucks) => trucks.every((c) =>
-  Math.hypot(point.x - c.x, point.y - c.y) >= c.r + CONE_TRUCK_CLEARANCE);
+export const CONE_RETRY_SECS = 10, CONE_PLAN_SECS = 3, CONE_R = 0.13;
+export const CONE_TRUCK_CLEARANCE = JOB_TRUCK_CLEARANCE;
 
 export function makeConeBot(g) {
   if (!g.hatch) return null;
@@ -250,7 +248,7 @@ export function conePlacement(g, bot, target, areas = []) {
   const end = path.at(-1) || { x: bot.x, y: bot.y };
   if (bot.show !== 1) return null; // still in the hatch
   const clearLine = !g.walls.some((w) => sightHits(end, target, w.x + w.w / 2, w.y + w.h / 2, w.w / 2 + CONE_R, w.h / 2 + CONE_R));
-  if (!clearOfTrucks(end, trucks) || !clearConeSpot(g, end)) return null;
+  if (!clearOfTrucks(end, trucks) || !clearConeSpot(g, end) || !clearWorkingSpot(g, bot, end)) return null;
   return { goal: end, spot: end, misplaced: Math.hypot(end.x - target.x, end.y - target.y) >= 0.22 || !clearLine };
 }
 
@@ -498,6 +496,10 @@ export function stepConeBot(g, dt, doneZones, stackAt) {
     return;
   }
 
+  if (bot.task && !clearWorkingSpot(g, bot, bot.task.goal)) {
+    abortConeJob(g, bot, bot.task.type === 'retrieve' ? SKIP_SECS : 0);
+    bot.path = []; bot.passing = null; bot.repath = 0;
+  }
   if (!bot.task) {
     const jobs = findConeJobs(g, bot, doneZones, stackAt);
     if (jobs.length && bot.show !== 1) {

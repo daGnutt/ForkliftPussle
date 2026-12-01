@@ -1,4 +1,4 @@
-import { BOT_R, SPEED, angDiff, turnTo, turnAfterPath, rectDist, truckCircles, beaconPartStyle, beaconState, botDrawPos, botHome } from './common.js';
+import { BOT_R, SPEED, angDiff, turnTo, turnAfterPath, rectDist, truckCircles, clearOfTrucks, beaconPartStyle, beaconState, botDrawPos, botHome } from './common.js';
 import { buildGrid, plan, routeDistance, nearBox, moveBot, SKIP_SECS, skipped } from './nav.js';
 import { stepWorker } from './worker.js';
 import { BOX_H, BOX_HALF_X, halfY, PAL } from '../geom.js';
@@ -110,7 +110,7 @@ export function fixTargets(g, bot) {
     if (!toppled(p) || s.roll || s.fall) continue;
     const kind = p.loose && !p.loose.set ? 'pallet' : 'box';
     const at = kind === 'pallet' ? p.loose : s, key = `${kind}:${s.x.toFixed(2)},${s.y.toFixed(2)}`;
-    if (!skipped(g, bot, key)) out.push({ kind, key, sx: s.x, sy: s.y, x: at.x, y: at.y });
+    if (!skipped(g, bot, key) && clearOfTrucks(at, truckCircles(g))) out.push({ kind, key, sx: s.x, sy: s.y, x: at.x, y: at.y });
   }
   return out;
 }
@@ -247,6 +247,7 @@ export function stepFixBot(g, dt) {
   const task = bot.task;
   if (task) goal = task.goal;
   stepWorker(g, bot, dt, hasWork, job?.phase === 'face' ? null : goal, job ? `${job.phase}:${job.key}` : null, SPEED, !!job && job.phase !== 'go');
+  if (bot.replacement) return;
   if (job && bot.task !== task) { fixAbort(g, bot, job); return; }
   // It drives collapsed, and only unfolds to pick something up and to move with it.
   const working = !!job && job.phase !== 'go' && job.phase !== 'face' && bot.show === 1 && bot.state !== 'loiter';

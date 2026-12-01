@@ -3,6 +3,7 @@ import { hash } from './common.js';
 // Botspeak: what a bot says (shown as a speech bubble for SAY_SECS) and why. The texts are meant to be funny; every reason has several.
 export const SAY_SECS = 2.2;
 export const COOLDOWN_SECS = 5;
+export const BUBBLE_CHANCE = 0.2;
 
 export const BOTSPEAK = {
   "yell": [
@@ -178,7 +179,7 @@ export function speak(g, bot, reason) {
   if (!pool || !bot || !canSpeak(g, bot)) return;
   g.speechN = (g.speechN || 0) + 1;
   const text = pool[Math.floor(hash(g.speechN + (bot.x + bot.y) * 7) * pool.length) % pool.length];
-  bot.say = { text, reason, until: g.clock + SAY_SECS };
+  bot.say = { text, reason, until: g.clock + SAY_SECS, bubble: Math.random() < BUBBLE_CHANCE };
   bot.canSpeakAt = g.clock + COOLDOWN_SECS;
 }
 

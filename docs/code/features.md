@@ -1,5 +1,32 @@
-# Special box types
+# Special cargo and gameplay features
 
-**Open-top boxes**: a box whose `pen.open` is true (layouts mark a stack's top box with `stack.open`; `wonkyStack` sets it) cannot carry anything: `topOpen(pens)` blocks `forkDown` release (rest height stays one above it), `settle` landings, and handovers onto a carried stack with an open top. They get the "do not stack" decal on top and on the two fork-entry faces, but not on the runner-blocked sides (`boxDecalShapes(4)`, `OPEN_BOX_DECAL_EDGES`); the fork gauge shows 🚫. Renderers show a dark opening instead of a lid and tape. A dark-gray tape strap crosses the opening in the same direction as standard-box tape, showing the fork-entry axis; it rotates with the box and remains visible when decorative decals are disabled. `level.js` `markOpenTops` (own RNG, level ≥ 2) marks ≤ 1 per stack and ≤ zones of that colour; endless `loadDock` makes each stack's top box open with probability `OPEN_CHANCE` (1 in 10).
+## Open-top boxes
 
-**Oil barrels**: a dedicated dark gray type (`BARREL_COLOR`) occupies two rigid layers; nothing can be stacked on top. From level 3, the generator can place up to four barrels, each with its own zone whose `count: 1` measures barrels rather than box heights. Zones use a brighter blue-gray tint with a floor-grate decal (hidden by the Decals option); oil that touches the grate disappears immediately, and drops landing on it drain without forming or merging into puddles. The cylindrical exterior uses the generic barrel paint, with oil-drop decals in the 2D and 3D renderers.
+A box marked `pen.open` cannot accept another box. It must remain on top of its stack. The generator only places open-top boxes at the top of a source stack, and stacking/lowering logic rejects attempts to cover them.
+
+## Wide boxes
+
+Wide boxes occupy 1 × 2 tiles and are identified by `pen.wide` or stack `wide`. They:
+
+- require both tines to be under the long footprint;
+- stack only with wide boxes;
+- use wide drop-zone geometry;
+- have wider collision, support, and pallet geometry.
+
+Use `halfY(pen)` and shared `geom.js` helpers rather than assuming every box is square.
+
+## Oil barrels
+
+A barrel uses two box-level entries on one pallet. Its base and top carry a shared `barrelId` and `barrelPart`. Barrels are rigid as a unit, roll when toppled, and release a finite sequence of oil drops. Puddles merge, tracks retain owner/life state, and oil changes tyre grip until removed by the cleaner.
+
+## Toppling and unstable stacks
+
+Each box has its own rotation and offset in hard mode. Unsupported or displaced boxes can fall, tip, scatter, or become loose. Render-only fall views should not be confused with the logical landing position already stored in `stacks`.
+
+## Repairs and damage
+
+Damage is recorded in `pen.crash` and affects both score and visual dents. Some damage/placement effects are repairable. The fix bot and repair station own repair jobs; normal scoring functions consume the resulting condition.
+
+## Horn jolt
+
+Holding the horn emits a sound and bounded warehouse impulse. It makes nearby and carried boxes hop/wiggle for presentation and mild displacement, while stack/layer ownership remains stable.

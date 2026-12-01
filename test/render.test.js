@@ -30,8 +30,50 @@ import { capturePhotoScene } from '../js/photo-scene.js';
 import { addParticles, setParticlesEnabled, shouldSpawnSetdownDust } from '../js/gl/particles.js';
 import { Mesh, parseColor } from '../js/gl/mesh.js';
 import { areaMarkKey, BEACON_COLORS, BOT_KEYS, IDLE_SECS, beaconState, cleanBotShape, inspectorBotShape, coneBotShape, tapeBotShape, fixBotShape, tapeCorners, makePhoto } from '../js/bot.js';
+import { addBotMeshes } from '../js/bot/render.js';
+import { addBotShape } from '../js/bot/mesh.js';
+import { explodeBot, TILE_OPEN_SECS, TILE_SECS } from '../js/bot/recovery.js';
 
 import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
+
+// Floor lids hinge open and close, emerging meshes rise vertically, and explosions draw while the bot is hidden.
+{
+  const g = newGame(1);
+  g.inspector = null; g.coneBot = null; g.tapeBot = null; g.fixBot = null;
+  g.bot.floorTile = { x: 6.5, y: 6.5, t: 0 };
+  Object.assign(g.bot, { x: 6.5, y: 6.5, show: 0 });
+  const top = (mesh) => {
+    let z = -Infinity;
+    for (let i = 2; i < mesh.n; i += 10) z = Math.max(z, mesh.a[i]);
+    return z;
+  };
+  const heights = [];
+  for (const t of [0, TILE_OPEN_SECS, TILE_SECS]) {
+    g.bot.floorTile.t = t;
+    const om = new Mesh(), tm = new Mesh();
+    addBotMeshes(om, tm, g);
+    assert.equal(om.tilt, undefined, 'lid tilt does not leak into bot or world meshes');
+    assert.ok(om.a.subarray(0, om.n).every(Number.isFinite));
+    heights.push(top(om));
+  }
+  assert.ok(heights[1] > 1.3 && heights[1] > heights[0] + 0.7, 'open lid stands up above the wall hatch');
+  assert.ok(Math.abs(heights[0] - heights[2]) < 1e-6, 'closed lid returns flat');
+  const shape = { cuboids: [[0, 0, 0.2, 0.2, 0.1, 0.4, '#ffffff']] };
+  const risen = [];
+  for (const show of [0.25, 1]) {
+    g.bot.show = show;
+    const mesh = new Mesh();
+    addBotShape(mesh, g.bot, g.hatch, shape);
+    risen.push(top(mesh));
+  }
+  assert.ok(Math.abs(risen[1] - risen[0] - 1.2) < 1e-6, 'full-size bot rises from below the floor');
+  explodeBot(g, g.bot);
+  const om = new Mesh(), tm = new Mesh();
+  addBotMeshes(om, tm, g);
+  assert.equal(g.bot.show, 0);
+  assert.ok(tm.count > 0, 'explosion smoke renders even while the replacement is hidden');
+  assert.ok(om.a.subarray(0, om.n).every(Number.isFinite));
+}
 
 // Fresh skid marks are dynamic in all views, even when cosmetic decals are disabled.
 {
@@ -423,6 +465,15 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     assert.ok(boxes.some((p) => Math.abs(p[5] - (carriedDrawH(g) * LEVEL_H + PAL)) < 1e-8 &&
       Math.abs(p[6] - ((carriedDrawH(g) + 1) * LEVEL_H)) < 1e-8), 'box grows down to the deck while its top stays at the same level');
   }
+}
+
+// Crumple decals follow a toppled box's tilt instead of being hidden with its upright pose.
+{
+  const m = new Mesh(), tm = new Mesh();
+  addGLStack(m, tm, 0, 0, [0], [0], 0, [], 0, 0, [{ tip: 1, crash: 50, dent: { t: 0, c: [0, 0, 0, 0], s: [1, 1, 1, 1] } }]);
+  assert.ok(tm.count > 0, 'toppled box crumple decals are rendered');
+  assert.equal(m.tilt, null);
+  assert.equal(tm.tilt, null);
 }
 
 // Barrel pallets retain the full-size footprint and leave room for the tines beneath the deck.
@@ -1269,7 +1320,7 @@ console.log('render tests passed');
 // Botspeak bubbles are drawn above a talking bot for SAY_SECS only, in the bot's own text.
 {
   const { drawBotSpeech } = await import('../js/gl/overlay.js');
-  const { speak, BOTSPEAK, SAY_SECS } = await import('../js/bot.js');
+  const { speak, BOTSPEAK, SAY_SECS, COOLDOWN_SECS, BUBBLE_CHANCE } = await import('../js/bot.js');
   const g = newGame(1, 0), texts = [];
   Object.assign(g.bot, { x: 5, y: 5, a: 0, show: 1 });
   const ctx = new Proxy({}, {
@@ -1279,7 +1330,27 @@ console.log('render tests passed');
   const proj = (x, y) => [x * 10, y * 10, 5];
   drawBotSpeech(ctx, g, proj, 400);
   assert.equal(texts.length, 0, 'a silent bot has no bubble');
-  speak(g, g.bot, 'yell');
+  const random = Math.random;
+  try {
+    for (const roll of [0, BUBBLE_CHANCE - 1e-6, BUBBLE_CHANCE, 0.999999]) {
+      Math.random = () => roll;
+      g.clock = g.bot.canSpeakAt ?? 0;
+      speak(g, g.bot, 'yell');
+      assert.equal(g.bot.say.bubble, roll < 0.2, `20% bubble threshold at ${roll}`);
+      assert.ok(BOTSPEAK.yell.includes(g.bot.say.text), 'every utterance retains its audio event');
+      assert.equal(g.bot.canSpeakAt, g.clock + COOLDOWN_SECS, 'non-bubble speech still respects cooldown');
+      texts.length = 0;
+      drawBotSpeech(ctx, g, proj, 400);
+      drawBotSpeech(ctx, g, proj, 400);
+      assert.equal(texts.length, roll < 0.2 ? 2 : 0, 'bubble choice stays fixed across frames');
+    }
+    Math.random = () => 0;
+    g.clock = g.bot.canSpeakAt;
+    speak(g, g.bot, 'yell');
+  } finally {
+    Math.random = random;
+  }
+  texts.length = 0;
   drawBotSpeech(ctx, g, proj, 400);
   assert.ok(texts.length === 1 && BOTSPEAK.yell.includes(texts[0]), 'a yelling bot shows a botspeak bubble');
   const previousStorage = globalThis.localStorage;

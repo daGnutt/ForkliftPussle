@@ -1,6 +1,6 @@
 import { toWorld } from '../forklift.js';
 import { rectPoly, sat } from '../geom.js';
-import { BOT_R, CELL, SPEED, WORK_SPEED, botHome, zoneMarkKey, areaMarkKey, zonesInArea, beaconState, beaconPartStyle } from './common.js';
+import { BOT_R, CELL, SPEED, WORK_SPEED, botHome, zoneMarkKey, areaMarkKey, zonesInArea, truckCircles, clearOfTrucks, beaconState, beaconPartStyle } from './common.js';
 import { currentInspection } from './inspector.js';
 import { stepWorker } from './worker.js';
 import { startSpawn, startDespawn, stepSeq, registerCommit } from './spawn.js';
@@ -213,7 +213,10 @@ function findTapeJobs(g, bot, doneZones, stackAt) {
   for (const tape of g.tapes) initTape(tape, g);
 
   const jobs = [];
+  const trucks = truckCircles(g);
   for (const [key, area] of liveAreas) {
+    const point = { x: area.x + area.w / 2, y: area.y + area.h / 2 };
+    if (!clearOfTrucks(point, trucks)) continue;
     const tape = g.tapes.find((item) => item.key === key);
     const action = tapeAction(g, area, tape, doneZones, stackAt);
     const available = !tape || (action === 'remove'

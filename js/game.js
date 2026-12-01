@@ -8,6 +8,7 @@ import { makeStation, stepRepair, repairable, recordDropAngle } from './repair.j
 import { makeHatch, makeBot, makeInspector, makeConeBot, makeTapeBot, makeFixBot, stepBot, stepInspector, stepConeBot, stepTapeBot, stepFixBot, stepConeCollisions, stepTapeCollisions, stackSig, makePhoto } from './bot.js';
 import { closingSpeed, contactCorrection, palletSupported, solveContacts, tinesInPallet, supported } from './hard-physics.js';
 import { capturePhotoScene } from './photo-scene.js';
+import { stepBotExplosions } from './bot/recovery.js';
 
 const FORKLIFT_MASS = 6;
 const MIN_SUPPORT = 0.5; // fraction of a box that must rest on the box below, else it falls off the stack
@@ -590,6 +591,10 @@ function fallOff(g, S, i, dx, dy) {
       const ang = rolls ? Math.atan2(dy, dx) : rots[j];
       for (const q of ps) {
         if (tip) q.tip = tip;
+        if (!q.barrelPart) {
+          addDent(q, 't');
+          for (let side = 0; side < 4; side++) addDent(q, 's', side);
+        }
         if (gone) q.loose = { x: spot.x + gone.x, y: spot.y + gone.y, a: gone.a };
       }
       const st = { x: spot.x, y: spot.y, layers: layers.slice(j, j + n), rots: rots.slice(j, j + n).map(() => ang), pen: ps, a: ang,
@@ -1741,6 +1746,7 @@ function stepRoll(g, s, dt) {
 function updateStep(g, input, dt) {
   const root = g.root;
   root.clock += dt;
+  stepBotExplosions(root);
   for (const s of root.stacks) {
     if (s.fall && root.clock - s.fall.t0 >= FALL_TIME) delete s.fall;
     if (s.jolt != null && root.clock - s.jolt >= JOLT_TIME) delete s.jolt;
@@ -1787,7 +1793,7 @@ function updateStep(g, input, dt) {
   if (root.status === 'play' && !root.endless && isFinished(root)) root.status = 'won';
 }
 
-function stepSkidMarks(g) {
+export function stepSkidMarks(g) {
   for (const t of g.trucks) {
     if (t.gone || t.liftedBy >= 0 || t.perchZ > 0 || t.slip <= 0.05) continue;
     if (g.clock - (t.skidAt ?? -Infinity) < 0.12) continue;
@@ -1881,7 +1887,8 @@ function oilDrift(f, rear, dt) {
   f.sy = clamp((f.sy || 0) + Math.cos(f.a) * side, -MAX_SKID, MAX_SKID);
 }
 
-const OIL_DROPS = 50, OIL_FULL_R = 1.15, OIL_DROP_AREA = OIL_FULL_R ** 2 / OIL_DROPS;
+const OIL_DROPS = 50, OIL_FULL_R = 1.15;
+export const OIL_DROP_AREA = OIL_FULL_R ** 2 / OIL_DROPS;
 
 function oilTouchesDrain(root, oil) {
   const half = OIL_DRAIN_SIZE / 2;

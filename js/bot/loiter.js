@@ -1,8 +1,9 @@
 import { toWorld } from '../forklift.js';
 import { BOX_HALF_X, halfY, rectPoly } from '../geom.js';
-import { BOT_R, SPEED, TURN_FIRST, turnTo, turnAfterPath, BOT_SPACE, circlesOf, truckGap, bots, botLane, retract } from './common.js';
-import { buildGrid, plan, REPLAN, KEEP_ROUTE, blockedAhead, followPath, pushOut, moveBot } from './nav.js';
+import { BOT_R, SPEED, TURN_FIRST, turnTo, turnAfterPath, BOT_SPACE, circlesOf, truckGap, bots, laneAt, botLane, retract } from './common.js';
+import { buildGrid, plan, REPLAN, KEEP_ROUTE, blockedAhead, followPath, pushOut, moveBot, watchStuck } from './nav.js';
 import { IDLE_SECS } from './state.js';
+import { routeReady, routeResult, hatchBlocked } from './recovery.js';
 
 export function sightHits(p, end, x, y, hx, hy, a = 0) {
   const c = Math.cos(a), s = Math.sin(a), dx = end.x - p.x, dy = end.y - p.y;
@@ -30,8 +31,16 @@ export function truckSight(g, p, truck) {
     }));
 }
 
+function inHatchLane(g, p) {
+  const start = laneAt(g.hatch, 0), end = botLane(g.hatch);
+  const dx = end.x - start.x, dy = end.y - start.y;
+  const t = Math.max(0, Math.min(1, ((p.x - start.x) * dx + (p.y - start.y) * dy) / (dx * dx + dy * dy)));
+  return Math.hypot(p.x - start.x - t * dx, p.y - start.y - t * dy) < BOT_SPACE;
+}
+
 export function viewingSpot(g, bot, p, truck) {
-  return truckGap(g, p) >= 2.5
+  return !inHatchLane(g, p)
+    && truckGap(g, p) >= 2.5
     && Math.hypot(p.x - truck.fl.x, p.y - truck.fl.y) < 8
     && bots(g).every((b) => b === bot || b.show <= 0 || Math.hypot(p.x - b.x, p.y - b.y) >= BOT_SPACE + 0.2)
     && truckSight(g, p, truck);
@@ -96,11 +105,15 @@ export function goHome(g, bot, dt) {
   const lane = botLane(g.hatch);
   bot.goal = { x: lane.x, y: lane.y };
   if (bot.planKey !== 'home') { bot.planKey = 'home'; bot.repath = 0; }
-  if (blockedAhead(g, bot)) bot.repath = 0;
-  if (bot.repath <= 0 && Math.hypot(lane.x - bot.x, lane.y - bot.y) > 0.15) {
+  if (routeReady(g, bot) && blockedAhead(g, bot)) bot.repath = 0;
+  if (bot.repath <= 0 && routeReady(g, bot) && Math.hypot(lane.x - bot.x, lane.y - bot.y) > 0.15) {
     bot.path = plan(buildGrid(g, 0.45, bot === g.tapeBot, bot), bot, 80, (x, y, c) => Math.hypot(x - lane.x, y - lane.y) * 10 + c * 0.02);
+    const end = bot.path.at(-1) || bot;
+    routeResult(g, bot, Math.hypot(end.x - lane.x, end.y - lane.y) < 0.2);
+    if (bot.routeFailed) return;
     bot.repath = bot.path.length ? KEEP_ROUTE : REPLAN;
   }
+  const start = { x: bot.x, y: bot.y };
   const left = followPath(g, bot, SPEED * dt, dt);
   if (!bot.path.length && left > 0) {
     const dx = lane.x - bot.x, dy = lane.y - bot.y, d = Math.hypot(dx, dy);
@@ -108,5 +121,11 @@ export function goHome(g, bot, dt) {
     else if (d >= 0.5 && bot.repath > REPLAN) bot.repath = REPLAN;
   }
   pushOut(g, bot);
-  if (Math.hypot(lane.x - bot.x, lane.y - bot.y) < 0.2 && !bot.path.length) retract(g, bot, dt);
+  watchStuck(g, bot, dt, start, SPEED * dt);
+  if (bot.routeFailed) return;
+  if (Math.hypot(lane.x - bot.x, lane.y - bot.y) < 0.2 && !bot.path.length) {
+    if (hatchBlocked(g, bot)) {
+      if (routeReady(g, bot)) routeResult(g, bot, false);
+    } else retract(g, bot, dt);
+  }
 }

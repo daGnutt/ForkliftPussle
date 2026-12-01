@@ -1,6 +1,6 @@
-// Client of the party relay in the high score service (https://highscore.gnutt.se): creates/joins parties and carries the
+// Client of the party relay in the high score service (https://gameapi.gnutt.se): creates/joins parties and carries the
 // WebRTC signalling (SSE in, POST out). `fetchFn` and `EventSourceCls` can be replaced for tests.
-const PARTY_BASE = 'https://highscore.gnutt.se/api/games/forklift';
+const PARTY_BASE = 'https://gameapi.gnutt.se/api/games/forklift';
 
 class RelayError extends Error {
   constructor(message, status = 0) { super(message); this.status = status; }
