@@ -10,6 +10,7 @@ import { staticMeshes, dynamicMeshes, ceilingClip, renderMode, CEILING_HIDE_Z } 
 import { addStack as addGLStack, addForks as addGLForks, addForklift as addGLForklift, PAL, PALLET_COLOR } from '../js/gl/models.js';
 import { tapeShapes, TAPE_FILL } from '../js/repair.js';
 import { popupScale, placePhoto, drawPhoto, damageSpots, boxStatus, issues, stripHeight, scoreText } from '../js/photo.js';
+import { stalkSway, STALK_TIP_X, STALK_TIP_Y } from '../js/gl/stalk.js';
 import { projectPoint } from '../js/gl/mat.js';
 import { photoCamera } from '../js/gl/photoview.js';
 import { floorGrateDecal, setDecalsEnabled } from '../js/decals.js';
@@ -1114,6 +1115,21 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     }
   }
   assert.ok(hasInnerRoof, 'the cab has a broad downward-facing ceiling panel');
+}
+
+// Headlight stalks: the tip bends aside off a wall instead of poking through, and springs back once it is gone
+{
+  const g = newGame(1);
+  g.truck.id = 'stalk-test';
+  const rest = toWorld(g.fl, STALK_TIP_X, STALK_TIP_Y);
+  g.walls = [{ poly: [{ x: rest.x - 0.5, y: rest.y - 0.5 }, { x: rest.x + 0.5, y: rest.y - 0.5 }, { x: rest.x + 0.5, y: rest.y + 0.5 }, { x: rest.x - 0.5, y: rest.y + 0.5 }] }];
+  let sw;
+  for (let t = 0; t < 1; t += 0.05) sw = stalkSway(g, t);
+  assert.ok(Math.hypot(sw[1].x, sw[1].y) > 0.1, 'the tip inside a wall is pushed out');
+  assert.equal(Math.hypot(sw[0].x, sw[0].y), 0, 'the other stalk stays put');
+  g.walls = [];
+  for (let t = 1; t < 3; t += 0.05) sw = stalkSway(g, t);
+  assert.ok(Math.hypot(sw[1].x, sw[1].y) < 0.01, 'the stalk springs back');
 }
 
 // Dark mode: headlights, reverse/brake lights; ceiling fixtures give no point light

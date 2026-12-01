@@ -411,9 +411,9 @@ function truckLights(g, out, headsOnly = false) {
   };
   const fwd = [c * 0.95, s * 0.95, -0.25];
   const alert = crashBlink(g);
-  const sway = stalkSway(g);
+  const sways = stalkSway(g);
   for (const side of [-1, 1]) { // lamps on the swaying mast stalks, outside a one-wide load, so cargo never blocks their shadows
-    lamp(STALK_TIP_X + sway.x, side * STALK_TIP_Y + side * sway.y, HEAD_Z, alert ? 6 : 11, alert ? [1.6, 0.08, 0.04] : WARM.map((v) => v * HEAD_I), fwd, 0.6);
+    lamp(STALK_TIP_X + sways[side < 0 ? 0 : 1].x, side * STALK_TIP_Y + sways[side < 0 ? 0 : 1].y, HEAD_Z, alert ? 6 : 11, alert ? [1.6, 0.08, 0.04] : WARM.map((v) => v * HEAD_I), fwd, 0.6);
   }
   if (headsOnly) return;
   const back = [-c * 0.8, -s * 0.8, -0.6];

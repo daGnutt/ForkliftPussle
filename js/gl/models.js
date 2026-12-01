@@ -153,14 +153,15 @@ export function addForklift(m, g, solidRoof) {
     for (const px of [-1.1, -0.05]) box(px - pw, s * 0.42 - pw, px + pw, s * 0.42 + pw, solidRoof ? 0.5 : 0.3, 1.15, '#37474f');
   }
   if (solidRoof) box(FL.front - 0.1, -0.35, FL.front, 0.35, 1.31, 1.46, '#555');
-  const sway = stalkSway(g);
+  const sways = stalkSway(g);
   // Lamp stalk: a curved chain of thin segments from the mast out past a one-wide box; the tip lags behind the truck's motion.
   const stalk = (s, col, lit) => {
-    const tx = STALK_TIP_X + sway.x, ty = s * STALK_TIP_Y + sway.y * s, N = 5;
+    const sway = sways[s < 0 ? 0 : 1];
+    const tx = STALK_TIP_X + sway.x, ty = s * STALK_TIP_Y + sway.y, N = 5;
     let px = STALK_BASE_X, py = s * STALK_BASE_Y;
     for (let i = 1; i <= N; i++) {
       const t = i / N, bend = t * t;
-      const qx = STALK_BASE_X + (STALK_TIP_X - STALK_BASE_X) * t + sway.x * bend, qy = s * (STALK_BASE_Y + (STALK_TIP_Y - STALK_BASE_Y) * t) + sway.y * s * bend;
+      const qx = STALK_BASE_X + (STALK_TIP_X - STALK_BASE_X) * t + sway.x * bend, qy = s * (STALK_BASE_Y + (STALK_TIP_Y - STALK_BASE_Y) * t) + sway.y * bend;
       const c = toWorld(f, (px + qx) / 2, (py + qy) / 2);
       m.cuboid(c.x, c.y, a + Math.atan2(qy - py, qx - px), Math.hypot(qx - px, qy - py) / 2 + 0.005, 0.012, HEAD_Z - 0.012 + dz, HEAD_Z + 0.012 + dz, '#555');
       px = qx; py = qy;
