@@ -31,6 +31,14 @@ html.autostart #splash .splash-panel > :is(form, .opt, #party, .press, #dailyPos
 #splash .credits { font-size: 14px; opacity: .7; max-width: min(640px, calc(100% - 24px)); } #splash .credits a { color: inherit; }
 #splash .press { color: #f9a825; font-weight: bold; animation: blink 1.2s infinite; }
 #splash .opt { font-size: 16px; cursor: pointer; } #splash .opt input { width: auto; vertical-align: middle; }
+#splash .opt.hard-hint input { box-shadow: 0 0 4px 3px #ffd45a, 0 0 14px 6px #f9a825; }
+@media (prefers-reduced-motion: no-preference) {
+  #splash:not(.hide) .opt.hard-hint input { animation: hard-hint-pulse 2s ease-in-out infinite; }
+}
+@keyframes hard-hint-pulse {
+  0%, 100% { box-shadow: 0 0 2px 1px #ffd45a, 0 0 5px 2px #f9a825; }
+  50% { box-shadow: 0 0 4px 3px #ffd45a, 0 0 14px 6px #f9a825; }
+}
 #dailyPositions { font-size: 14px; max-width: min(90vw, 600px); }
 #party { display: flex; flex-direction: column; align-items: center; gap: 6px; }
 #party .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: center; }
@@ -53,6 +61,8 @@ html.autostart #splash .splash-panel > :is(form, .opt, #party, .press, #dailyPos
 #splash input { width: 160px; padding: 6px 8px; font: inherit; color: var(--title); background: var(--input); border: 1px solid var(--border); border-radius: 4px; }
 #splash input:focus { outline: 2px solid #f9a825; }
 #splash button { padding: 6px 14px; font: inherit; font-weight: bold; color: #111; background: #f9a825; border: 0; border-radius: 4px; cursor: pointer; }
+#splash form button.recommended { background: #82c8ff; box-shadow: 0 0 0 2px #c5e7ff, 0 0 12px #3a9be8; }
+#splash form button:disabled { background: #888; color: #333; box-shadow: none; cursor: not-allowed; }
 #splash button svg { display: block; }
 @keyframes blink { 50% { opacity: .25; } }
 #splashGl { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }

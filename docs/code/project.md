@@ -39,6 +39,8 @@ Preferences are stored directly by `main.js` and focused modules in `localStorag
 
 Daily challenge saves are stored as a date-tagged array under `forklift-daily`. Only the current UTC day and previous UTC day are retained; old per-date keys are discarded rather than migrated.
 
+Splash recommendations use `forklift-highest-level`, `forklift-hard-played`, and `forklift-last-mode`. The daily recommendation takes precedence at level 26 with hard mode selected, unless today's attempt is complete or a party is active. The completed daily button is disabled until the UTC date changes.
+
 ## Branch and review conventions
 
 - Create a separate local branch for each fix or feature.

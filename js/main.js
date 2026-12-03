@@ -14,7 +14,8 @@ import { getBest, getTop, addTop, lowestUnscored, beats, saveBest, finalScore, t
 import { serializeGame, deserializeGame, serializeEndless, deserializeEndless, encodeState, decodeState, HardPhysicsVersionError } from './savestate.js';
 import { createStateHistory } from './state-history.js';
 import { parseSeed } from './level.js';
-import { DAILY_BOARD, dailyDate, dailySeed, startDaily, saveDaily } from './daily.js';
+import { DAILY_BOARD, dailyDate, dailySeed, dailyAttempt, startDaily, saveDaily } from './daily.js';
+import { restoreHardPlayed, rememberLevel, rememberGame, splashMode } from './splash-mode.js';
 import { draw, drawResults } from './render.js';
 import { showPhoto, dodgePhoto, startGallery, stopGallery, clearPhotos } from './photo.js';
 import { debugEnabled, createDebug } from './debug.js';
@@ -76,6 +77,8 @@ resize();
 // ?level=N always starts that level on every page load (overrides the saved level)
 const levelParam = Math.floor(Number(new URLSearchParams(location.search).get('level')));
 let level = levelParam >= 1 ? levelParam : Number(localStorage.getItem('forklift-level')) || 1;
+restoreHardPlayed(localStorage);
+rememberLevel(localStorage, Number(localStorage.getItem('forklift-level')) || 1);
 // The seed only comes from the URL (?seed=...), meant for tournaments.
 let seedText = (new URLSearchParams(location.search).get('seed') || '').trim().slice(0, 32);
 let seed = parseSeed(seedText);
@@ -320,6 +323,7 @@ function load(n) {
   level = Math.max(1, n);
   localStorage.setItem('forklift-level', String(level));
   game = newGame(level, seed, hard);
+  if (!splashOn) rememberGame(localStorage, game);
   doneZones = doneSet();
   hitCount = game.hitCount;
   bonkCount = game.bonks;
@@ -348,6 +352,7 @@ function loadEndless(fresh = false) {
     }
   }
   game ||= newEndless(seed, hard);
+  if (!splashOn) rememberGame(localStorage, game);
   partyGameChanged();
   refreshBest();
   saveState();
@@ -520,9 +525,9 @@ const input = createInput({
   },
   menu: () => { if (!splashOn && !recordOpen && !crashOpen) toggleMenu(true); },
   pause: () => { if (!splashOn && !recordOpen && !crashOpen) toggleMenu(true); },
-  menuToggle: () => { if (crashOpen) return; if (view.menuOpen) toggleMenu(false); else if (!splashOn && !recordOpen) toggleMenu(true); else if (splashOn && !document.documentElement.classList.contains('autostart')) startBtn.click(); },
+  menuToggle: () => { if (crashOpen) return; if (view.menuOpen) toggleMenu(false); else if (!splashOn && !recordOpen) toggleMenu(true); else if (splashOn && !document.documentElement.classList.contains('autostart')) highlightedStart().click(); },
   menuNav: (dir) => padMenuNav(dir),
-  menuSelect: () => { if (crashOpen) { crashPromptEl.contains(document.activeElement) ? document.activeElement.click() : closeCrashPrompt('yesOnce'); return; } if (!mp && view.vote?.status === 'active') return; if (splashOn && !document.documentElement.classList.contains('autostart')) startBtn.click(); else if (!splashOn && view.menuOpen) document.activeElement?.click?.(); },
+  menuSelect: () => { if (crashOpen) { crashPromptEl.contains(document.activeElement) ? document.activeElement.click() : closeCrashPrompt('yesOnce'); return; } if (!mp && view.vote?.status === 'active') return; if (splashOn && !document.documentElement.classList.contains('autostart')) highlightedStart().click(); else if (!splashOn && view.menuOpen) document.activeElement?.click?.(); },
   menuBack: () => { if (crashOpen) { closeCrashPrompt('noOnce'); return; } if (!mp && view.vote?.status === 'active') return; if (!view.menuOpen) return; if (menuEl.dataset.page !== 'main') showPage(parentPage()); else toggleMenu(false); },
   blocked: () => splashOn || recordOpen || crashOpen || !!view.menuOpen,
 });
@@ -889,10 +894,25 @@ let tutLastH = game.H;
 const tutorialOpt = document.getElementById('tutorialOpt');
 tutorialOpt.checked = tutStep >= 0;
 const hardOpt = document.getElementById('hardOpt');
+const modeButtons = { normal: startBtn, endless: document.getElementById('endlessStart'), daily: document.getElementById('dailyStart') };
+function refreshSplashMode() {
+  let attempt;
+  try { attempt = dailyAttempt(localStorage, dailyDate()); } catch { /* Starting reports invalid saves. */ }
+  if (attempt?.hard) localStorage.setItem('forklift-hard-played', '1');
+  const completed = attempt?.status === 'won';
+  modeButtons.daily.disabled = completed;
+  const { mode, hardHint } = splashMode(localStorage, { hard: hardOpt.checked, dailyCompleted: completed, party: !!mp });
+  for (const [name, button] of Object.entries(modeButtons)) button.classList.toggle('recommended', name === mode);
+  hardOpt.closest('label').classList.toggle('hard-hint', hardHint);
+  return modeButtons[mode];
+}
+const highlightedStart = () => refreshSplashMode();
 hardOpt.checked = hard;
 hardOpt.addEventListener('change', () => {
   localStorage.setItem('forklift-hard', hardOpt.checked ? '1' : '0');
+  refreshSplashMode();
 });
+refreshSplashMode();
 showTutorial();
 
 function startGame(endless = false) {
@@ -918,6 +938,7 @@ function startGame(endless = false) {
   showTutorial();
   setFullscreen(true);
   splashOn = false;
+  if (!mp?.observer) rememberGame(localStorage, game);
   saveState();
   applyPause();
   splash.classList.add('hide');
@@ -927,6 +948,8 @@ function startGame(endless = false) {
 
 document.getElementById('seedForm').addEventListener('submit', (e) => {
   e.preventDefault();
+  refreshSplashMode();
+  if (e.submitter?.disabled) return;
   startAudio();
   if (e.submitter?.id === 'dailyStart') {
     if (mp) { window.alert('Leave the party before starting the daily challenge.'); return; }
@@ -953,7 +976,7 @@ window.addEventListener('keydown', (e) => {
   e.stopImmediatePropagation();
   if (document.documentElement.classList.contains('autostart')) { e.preventDefault(); return; }
   if (e.target instanceof HTMLButtonElement) return;
-  if (e.code === 'Enter' || e.code === 'NumpadEnter') { e.preventDefault(); startAudio(); startGame(); }
+  if (e.code === 'Enter' || e.code === 'NumpadEnter') { e.preventDefault(); highlightedStart().click(); }
 }, true);
 
 // ---- Party (multiplayer): host a game from the splash and share the code, or join with a code ----
@@ -1235,6 +1258,7 @@ async function hostParty(nameText = partyName.value, observer = false) {
   mpErr.textContent = '';
   stopLocal();
   mp = { role: 'host', code: host.code, name, host, observer };
+  refreshSplashMode();
   screenWakeLock.setActive(observer);
   if (observer) {
     removeTruck(game, 0);
@@ -1276,7 +1300,8 @@ async function joinParty() {
   stateHistory?.clear();
   stopLocal();
   mp = { role: 'guest', code, name, guest, go: false, connected: false, lastH: null };
-  try { await guest.join(); } catch (e) { mp = null; busy(false); partyErr.textContent = e.message; return; }
+  refreshSplashMode();
+  try { await guest.join(); } catch (e) { mp = null; refreshSplashMode(); busy(false); partyErr.textContent = e.message; return; }
   showParty('Connecting…');
   mp.timer = setTimeout(() => { if (mp && !mp.connected) partyClosed('Could not connect to the host (a firewall may be blocking the connection)'); }, 20000);
 }
@@ -1681,7 +1706,7 @@ for (const el of nameInputs) el.addEventListener('input', () => {
 });
 for (const el of nameInputs) el.value = localStorage.getItem('forklift-player') || '';
 refreshDailyPositions();
-setInterval(() => { if (splashOn && dailyDate() !== dailyShownDate) refreshDailyPositions(); }, 30000);
+setInterval(() => { if (splashOn && dailyDate() !== dailyShownDate) { refreshDailyPositions(); refreshSplashMode(); } }, 30000);
 document.getElementById('menuPull').addEventListener('click', async () => {
   let name = pullName.value.trim() || (localStorage.getItem('forklift-player') || '').trim();
   if (!name) name = (prompt('Player name to pull scores for:') || '').trim();
@@ -1783,6 +1808,7 @@ document.getElementById('stateImport').addEventListener('click', async () => {
   if (!g.endless) localStorage.setItem('forklift-level', String(level));
   hardOpt.checked = hard;
   game = g;
+  rememberGame(localStorage, game);
   recorded = g.status === 'won';
   doneZones = doneSet();
   hitCount = g.hitCount;
