@@ -3,6 +3,7 @@ import { addInspectorMeshes } from './inspector.js';
 import { addConeBotMeshes } from './conebot.js';
 import { addTapeBotMeshes } from './tapebot.js';
 import { addFixBotMeshes } from './fixbot.js';
+import { addSorterBotMeshes } from './sorterbot.js';
 import { addBotHatch, bots } from './common.js';
 import { tileOpening, RESPAWN_SECS } from './recovery.js';
 import { addPallet, addStack } from '../gl/models.js';
@@ -33,4 +34,5 @@ export function addBotMeshes(om, tm, g) {
   addInspectorMeshes(om, tm, g);
   addCleanBotMeshes(om, g);
   addFixBotMeshes(om, tm, g, { addPallet, addStack });
+  addSorterBotMeshes(om, tm, g, addStack);
 }

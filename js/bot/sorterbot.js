@@ -1,0 +1,867 @@
+import { BOT_R, SPEED, SCARE, CALM, botHome, botHeight, circlesOf, turnTo, angDiff, clearOfTrucks, truckCircles, beaconState, beaconPartStyle, rectDist } from './common.js';
+import { stepWorker } from './worker.js';
+import { nearBox } from './nav.js';
+import { beaconPulse } from './state.js';
+import { addBotShape } from './mesh.js';
+import { LEVEL_H } from '../geom.js';
+import { clearSorterPoint, clearSorterSweep, planSorterFan, planSorterAlignment, sorterDistance, SORTER_FAN_RADIUS, SORTER_SLOT_RADIUS } from './sorter-plan.js';
+import { explodeBot, RESPAWN_SECS } from './recovery.js';
+import { BARREL_COLOR } from '../level.js';
+
+export const SORTER_SCAN_SECS = 1;
+export const SORTER_SCARE_DISTANCE = SCARE;
+export const SORTER_CALM_DISTANCE = CALM;
+export const SORTER_WORK_SECS = 0.5;
+export const SORTER_HOVER = 4 * LEVEL_H;
+export const SORTER_RELOCATE_RADIUS = 8;
+export const SORTER_IMPACT_SPEED = 2.6;
+export const SORTER_TRANSPORT_REACH = 0.9;
+const SORTER_TRANSPORT_Z = 0.16;
+const ARM_REST_X = 0.34, ARM_REST_Z = 0.76;
+const ALIGN_EPS = 1e-8;
+const PICKUP_REACH = 1.8, PICKUP_ROUTE_REACH = 1.65;
+
+const event = (g, bot, type, job) => {
+  bot.event = { type, time: g.clock, job: job?.id ?? null, pad: job?.pad ?? null };
+  (bot.events ||= []).push(bot.event);
+  if (bot.events.length > 16) bot.events.shift();
+};
+const signature = (s) => JSON.stringify(s.layers);
+const tagged = (g, token) => g.stacks.find((s) => s.sorterToken === token);
+function placeCargo(g, cargo) {
+  // The wall-tunnelling guard must not compare a carried stack with its old floor position.
+  delete cargo.safe;
+  g.stacks.push(cargo);
+}
+function clearPickup(g, target, from, reach) {
+  const d = sorterDistance(from, target);
+  if (d >= reach) return false;
+  const steps = Math.max(1, Math.ceil(d / 0.1));
+  for (let i = 0; i <= steps; i++) {
+    const x = from.x + (target.x - from.x) * i / steps, y = from.y + (target.y - from.y) * i / steps;
+    if (g.walls.some((w) => rectDist(x, y, w) < 0.05)
+      || g.stacks.some((s) => s !== target && nearBox(s, x, y, 0.05))) return false;
+  }
+  return true;
+}
+const mixed = (s) => s.layers.length > 1 && new Set(s.layers).size > 1;
+const trueAngle = (angle) => (Math.round(angle / Math.PI) || 0) * Math.PI;
+function needsAlignment(s) {
+  return s.layers.some((_, i) => {
+    const angle = s.rots?.[i] ?? s.a ?? 0;
+    return Math.abs(angDiff(angle, trueAngle(angle))) > ALIGN_EPS
+      || Math.hypot(s.offs?.[i]?.x || 0, s.offs?.[i]?.y || 0) > ALIGN_EPS;
+  });
+}
+function sortOrder(g, stack) {
+  const counts = new Map();
+  const add = (color, count = 1) => counts.set(color, (counts.get(color) || 0) + count);
+  if (!g.endless && g.zones?.length) {
+    for (const zone of g.zones) add(zone.color, zone.count * (zone.color === BARREL_COLOR ? 2 : 1));
+  } else {
+    for (const s of g.stacks) for (const color of s.layers) add(color);
+    for (const t of g.trucks || []) for (const color of t.carried || []) add(color);
+    for (const s of [g.fixBot?.carry, g.sorterBot?.carry]) for (const color of s?.layers || []) add(color);
+  }
+  const open = stack.pen?.at(-1)?.open ? stack.layers.at(-1) : null;
+  const priority = (c) => c === BARREL_COLOR ? 2 : c === open ? 1 : 0;
+  return [...new Set(stack.layers)].sort((a, b) =>
+    priority(a) - priority(b) || (counts.get(b) || 0) - (counts.get(a) || 0) || a - b);
+}
+function needsSorting(g, s) {
+  if (!mixed(s) || s.sorterSorted === signature(s) || s.pen?.some((p) => p?.wide)) return false;
+  const order = sortOrder(g, s);
+  return s.layers.some((color, i) => i > 0 && order.indexOf(color) < order.indexOf(s.layers[i - 1]));
+}
+function eligible(g, s, padOnly) {
+  if (!s.layers.length || s.layers.length > 5 || s.roll || s.fall || s.leaving || s.ghost?.length
+    || s.pen?.some((p, i) => p?.tip || p?.loose || p?.open && i !== s.layers.length - 1)) return false;
+  const parts = (s.pen || []).filter((p) => p?.barrelPart);
+  if (parts.length) {
+    const n = s.layers.length;
+    if (!(parts.length === 2 && s.pen[n - 2]?.barrelPart === 'base' && s.pen[n - 1]?.barrelPart === 'top'
+      && s.pen[n - 2].barrelId === s.pen[n - 1].barrelId && s.layers[n - 2] === s.layers[n - 1])) return false;
+  }
+  return needsSorting(g, s) || padOnly && needsAlignment(s);
+}
+const sourceKey = (s) => `sorter-stack:${s.x.toFixed(2)},${s.y.toFixed(2)}`;
+
+export function makeSorterBot(g) {
+  if (!g.hatch) return null;
+  const home = botHome(g.hatch);
+  return {
+    x: home.x, y: home.y, a: g.hatch.a, show: 0, mode: 'hidden', state: 'loiter',
+    path: [], repath: 0, task: null, jobs: [], active: null, serial: 0, arm: 0, carry: null,
+    scareDistance: SORTER_SCARE_DISTANCE, calmDistance: SORTER_CALM_DISTANCE,
+  };
+}
+
+function createJob(g, bot, stack, pad = null) {
+  const id = `sorter:${++bot.serial}`;
+  stack.sorterToken = `${id}:source`;
+  const order = sortOrder(g, stack);
+  let keepBottom = 0;
+  while (stack.layers[keepBottom] === order[0]) keepBottom++;
+  const job = {
+    id, pad: pad?.id ?? null, source: stack.sorterToken, sourceAt: { x: stack.x, y: stack.y },
+    origin: { x: stack.x, y: stack.y }, expected: signature(stack), plan: null,
+    phase: 'plan', slots: [], sourceGone: false,
+    order, orderIndex: 0, keepBottom, alignOnly: !needsSorting(g, stack),
+    assembled: null, assembledAt: null, assembledExpected: null,
+  };
+  bot.jobs.push(job);
+  return job;
+}
+
+export function onDropOffLoaded(g, bot, pad, stack) {
+  const job = createJob(g, bot, stack, pad);
+  event(g, bot, 'onDropOffLoaded', job);
+  return job;
+}
+
+function releaseTokens(g, job) {
+  for (const s of g.stacks) if (s.sorterToken === job.source || s.sorterToken === job.assembled
+    || job.slots.some((slot) => slot.token === s.sorterToken)) delete s.sorterToken;
+}
+
+function putPieceBack(g, bot, job) {
+  const piece = bot.carry;
+  if (!piece) return true;
+  let source = tagged(g, job.source);
+  if (!source && job.sourceGone && clearSorterPoint(g, job.sourceAt, SORTER_SLOT_RADIUS)) {
+    source = { x: job.sourceAt.x, y: job.sourceAt.y, a: piece.a, layers: [], rots: [], offs: [], pen: [], sorterToken: job.source };
+    g.stacks.push(source);
+  }
+  const restored = !!source && sorterDistance(source, job.sourceAt) < 0.2 && source.layers.length + piece.layers.length <= 5;
+  if (restored) {
+    for (const k of ['layers', 'rots', 'offs', 'pen']) source[k].push(...piece[k]);
+    job.expected = signature(source); job.sourceGone = false;
+    if (job.assembled === job.source) {
+      job.assembled = null; job.assembledAt = null; job.assembledExpected = null; job.orderIndex = 0;
+    }
+  } else {
+    const spot = findClearFloor(g, piece, bot, job.sourceAt);
+    Object.assign(piece, spot);
+    placeCargo(g, piece);
+  }
+  bot.carry = null; bot.carryZ = 0; bot.arm = 0; bot.navRadius = BOT_R;
+  return restored;
+}
+
+function putOpenBack(g, bot, job) {
+  const slot = job.slots[job.openSlot], piece = bot.carry;
+  if (piece && slot && clearSorterPoint(g, slot, SORTER_SLOT_RADIUS)) {
+    slot.token = `${job.id}:slot:${job.openSlot}`; slot.height = piece.layers.length;
+    Object.assign(piece, { x: slot.x, y: slot.y, sorterToken: slot.token });
+    placeCargo(g, piece);
+    bot.carry = null; bot.carryZ = 0; bot.arm = 0; bot.navRadius = BOT_R; job.phase = 'open-face';
+    return true;
+  }
+  if (putPieceBack(g, bot, job)) { job.phase = 'face'; return true; }
+  return false;
+}
+
+function findClearFloor(g, cargo, bot, preferred) {
+  for (const origin of [preferred, bot]) for (let r = 0; r <= 4; r += 0.5) {
+    for (let i = 0; i < (r ? 16 : 1); i++) {
+      const a = i * Math.PI / 8, p = { x: origin.x + r * Math.cos(a), y: origin.y + r * Math.sin(a) };
+      if (clearSorterPoint(g, p, SORTER_SLOT_RADIUS)) return p;
+    }
+  }
+  return { x: cargo.x, y: cargo.y };
+}
+
+function putWholeBack(g, bot, job) {
+  const cargo = bot.carry;
+  if (!cargo) return;
+  const slot = job.carryKind === 'restack' ? job.slots[job.returnSlot] : job.slots.find((s) => s.token === cargo.sorterToken);
+  const remaining = slot && job.carryKind === 'restack' && tagged(g, slot.token);
+  if (remaining) {
+    for (const k of ['layers', 'rots', 'offs', 'pen']) remaining[k].push(...cargo[k]);
+    slot.height = remaining.layers.length; job.phase = 'restack-select';
+    bot.carry = null; bot.carryZ = 0; bot.arm = 0; bot.navRadius = BOT_R;
+    return;
+  }
+  if (slot && job.carryKind === 'restack') cargo.sorterToken = slot.token;
+  const preferred = job.carryKind === 'restack' && slot ? slot : { x: cargo.x, y: cargo.y };
+  const spot = findClearFloor(g, cargo, bot, preferred);
+  Object.assign(cargo, spot);
+  placeCargo(g, cargo);
+  job.dropProgress = 0;
+  if (job.carryKind === 'relocate') {
+    job.sourceAt = { ...spot }; job.expected = signature(cargo); job.plan = null; job.phase = 'plan';
+  } else if (job.carryKind === 'return') {
+    job.assembledAt = { ...spot }; job.phase = 'recover-return';
+  } else {
+    if (slot) { slot.x = spot.x; slot.y = spot.y; }
+    job.phase = 'restack-select';
+  }
+  bot.carry = null; bot.carryZ = 0; bot.arm = 0; bot.navRadius = BOT_R;
+}
+
+export function abortSorterJob(g, bot, job, reason = 'cargo-stolen') {
+  if (!job) return;
+  if (bot.carry && bot.active === job.id) {
+    if (job.carryKind === 'piece' || job.carryKind === 'open') putPieceBack(g, bot, job);
+    else putWholeBack(g, bot, job);
+  }
+  releaseTokens(g, job);
+  bot.jobs = bot.jobs.filter((item) => item !== job);
+  if (bot.active === job.id) bot.active = null;
+  bot.path = []; bot.repath = 0; bot.arm = 0; bot.navRadius = BOT_R;
+  if (reason === 'cargo-stolen') bot.confusedUntil = g.clock + 3;
+  event(g, bot, reason, job);
+}
+
+export function abortSorterBot(g, bot) {
+  for (const job of [...(bot.jobs || [])]) abortSorterJob(g, bot, job, 'disabled');
+}
+
+function validJob(g, bot, job) {
+  if (job.carryKind === 'relocate' && bot.active === job.id && bot.carry) return true;
+  if (!job.sourceGone) {
+    const source = tagged(g, job.source);
+    if (!source || sorterDistance(source, job.sourceAt) > 0.2 || signature(source) !== job.expected) return false;
+  }
+  if (job.assembled && !(bot.active === job.id && job.carryKind === 'return' && bot.carry?.sorterToken === job.assembled)) {
+    const assembled = tagged(g, job.assembled);
+    if (!assembled || sorterDistance(assembled, job.assembledAt) > 0.2 || signature(assembled) !== job.assembledExpected) return false;
+  }
+  return job.slots.every((slot) => {
+    if (!slot.token) return true;
+    if (bot.active === job.id && (job.carryKind === 'return' || job.carryKind === 'restack')
+      && bot.carry?.sorterToken === slot.token) return true;
+    const s = tagged(g, slot.token);
+    return !!s && sorterDistance(s, slot) < 0.2 && s.layers.length === slot.height && s.layers.every((c) => c === slot.color);
+  });
+}
+
+function jobClear(g, job) {
+  if (!job.plan) return false;
+  const owned = g.stacks.filter((s) => s.sorterToken === job.source || s.sorterToken === job.assembled
+    || job.slots.some((slot) => s.sorterToken === slot.token));
+  return [job.plan.center, job.plan.anchor, ...job.slots].every((p, i) =>
+    clearSorterPoint(g, p, i === 0 ? BOT_R + 0.1 : i === 1 ? job.plan.cargoRadius || SORTER_SLOT_RADIUS : SORTER_SLOT_RADIUS, owned))
+    && (job.alignOnly || clearSorterSweep(g, job.plan.center, job.plan.anchor, owned));
+}
+
+function relocationPlan(g, source) {
+  for (let r = 2; r <= SORTER_RELOCATE_RADIUS; r += 1) for (let i = 0; i < 16; i++) {
+    const a = i * Math.PI / 8, anchor = { x: source.x + Math.cos(a) * r, y: source.y + Math.sin(a) * r };
+    const plan = planSorterFan(g, source, anchor);
+    if (plan) return plan;
+  }
+  return null;
+}
+
+function scanJobs(g, bot) {
+  const padOnly = g.hard || !!g.endless;
+  if (padOnly) {
+    for (const pad of g.sorterPads || []) {
+      if (bot.jobs.some((job) => job.pad === pad.id)) continue;
+      const stack = g.stacks.find((s) => eligible(g, s, true) && !s.sorterToken && sorterDistance(s, pad) < 0.45);
+      if (stack) onDropOffLoaded(g, bot, pad, stack);
+    }
+  } else if (!bot.jobs.length) {
+    const trucks = truckCircles(g);
+    const candidates = g.stacks.filter((s) => eligible(g, s, false) && !s.sorterToken && clearOfTrucks(s, trucks)
+      && !((bot.skip || {})[sourceKey(s)] > g.clock));
+    candidates.sort((a, b) => {
+      const gap = (s) => Math.min(20, ...trucks.map((c) => sorterDistance(s, c) - c.r));
+      return gap(b) - gap(a) || sorterDistance(a, bot) - sorterDistance(b, bot);
+    });
+    if (candidates.length) createJob(g, bot, candidates[0]);
+  }
+  for (const job of [...bot.jobs]) {
+    if (job.phase !== 'plan') continue;
+    const source = tagged(g, job.source);
+    if (!source) continue;
+    job.plan = job.alignOnly ? planSorterAlignment(g, source) : planSorterFan(g, source);
+    if (!job.plan && !padOnly) job.plan = relocationPlan(g, source);
+    if (!job.plan) {
+      if (!padOnly) {
+        (bot.skip ||= {})[sourceKey(source)] = g.clock + 10;
+        abortSorterJob(g, bot, job, 'no-space');
+      }
+      continue;
+    }
+    job.slots = job.plan.slots.map((slot) => ({ ...slot, token: null, height: 0 }));
+    job.phase = sorterDistance(job.plan.anchor, source) > 0.2 ? 'pickup' : 'go';
+  }
+}
+
+function sourcePickupIndex(source, job) {
+  let i = source.layers.length - 1;
+  if (source.pen[i]?.barrelPart === 'top') return i - 1;
+  while (i > (job.keepBottom || 0) && source.layers[i - 1] === source.layers[i]
+    && !source.pen[i - 1]?.barrelPart) i--;
+  return i;
+}
+
+function detachPiece(g, bot, job) {
+  const source = tagged(g, job.source), i = sourcePickupIndex(source, job);
+  const piece = { x: source.x, y: source.y, a: source.a || 0, layers: [], rots: [], offs: [], pen: [] };
+  for (const k of ['layers', 'rots', 'offs', 'pen']) piece[k].push(...source[k].splice(i));
+  if (!source.layers.length) { g.stacks.splice(g.stacks.indexOf(source), 1); job.sourceGone = true; }
+  else if (job.keepBottom && source.layers.length === job.keepBottom) {
+    job.sourceGone = true; job.assembled = job.source; job.assembledAt = { ...job.sourceAt };
+    job.assembledExpected = signature(source);
+  }
+  else job.expected = signature(source);
+  bot.carry = piece; bot.carryZ = i * LEVEL_H; job.carryKind = 'piece';
+  job.destination = job.slots.findIndex((slot) => slot.color === piece.layers[0]
+    && !!slot.buffer === !!(piece.pen.at(-1)?.open && job.slots.some((s) => s.buffer)));
+  if (job.slots[job.destination].buffer) job.slots[job.destination].count = piece.layers.length;
+  job.phase = 'lift';
+}
+
+function nextSortPhase(g, job) {
+  const source = job.sourceGone ? null : tagged(g, job.source);
+  while (job.orderIndex < job.order.length) {
+    const color = job.order[job.orderIndex];
+    if (job.slots.some((slot) => slot.token && slot.color === color && !slot.buffer)) return 'restack-select';
+    if (source?.layers.includes(color)) return 'face';
+    if (job.slots.some((slot) => slot.token && slot.color === color)) return 'restack-select';
+    job.orderIndex++;
+  }
+  return source ? 'face' : 'complete';
+}
+
+function pieceAssembly(g, job) {
+  const slot = job.slots[job.destination];
+  return job.assembled && job.assembled !== job.source && !slot.buffer
+    && slot.color === job.order[job.orderIndex] ? tagged(g, job.assembled) : null;
+}
+
+function deliverPiece(g, bot, job) {
+  const slot = job.slots[job.destination], piece = bot.carry;
+  const base = pieceAssembly(g, job);
+  let target = base || slot.token && tagged(g, slot.token);
+  const start = target?.layers.length || 0;
+  if (!target) {
+    slot.token = `${job.id}:slot:${job.destination}`;
+    target = { x: slot.x, y: slot.y, a: piece.a, layers: [], rots: [], offs: [], pen: [], sorterToken: slot.token };
+    g.stacks.push(target);
+  }
+  for (const k of ['layers', 'rots', 'offs', 'pen']) target[k].push(...piece[k]);
+  if (!base) slot.height = target.layers.length;
+  bot.carry = null; bot.carryZ = 0;
+  if (base || !job.keepBottom && !job.assembled && !slot.buffer && slot.color === job.order[0]) {
+    if (!base) {
+      job.assembled = slot.token; job.assembledAt = { x: slot.x, y: slot.y };
+      slot.token = null; job.baseAligned = true;
+    }
+    job.assembledExpected = signature(target);
+    beginAlignment(g, job, nextSortPhase(g, job), start, true);
+    return;
+  }
+  if (job.assembled && job.assembled !== job.source) {
+    job.phase = nextSortPhase(g, job);
+    return;
+  }
+  if (job.sourceGone && job.assembled === job.source && job.orderIndex === 0
+    && !job.slots.some((s) => !s.buffer && s.token && s.color === job.order[0])) job.orderIndex = 1;
+  if (!job.sourceGone) job.phase = 'face';
+  else if (job.assembled && !job.baseAligned) {
+    job.baseAligned = true; beginAlignment(g, job, 'restack-select');
+  } else job.phase = 'restack-select';
+}
+
+function extendArm(bot, dt) {
+  bot.arm = Math.min(1, bot.arm + dt / SORTER_WORK_SECS);
+  const target = armTarget(bot);
+  return bot.arm === 1 && (!bot.armPose || Math.abs(bot.armPose.x - target.x) < 0.06
+    && Math.abs(bot.armPose.z - target.z) < 0.06);
+}
+
+function moveCargo(bot, p, z) {
+  Object.assign(bot.carry, { x: p.x, y: p.y });
+  bot.carryZ = z;
+}
+
+function pickUpTransport(g, bot, job, target, kind) {
+  g.stacks.splice(g.stacks.indexOf(target), 1);
+  bot.carry = target; bot.carryZ = 0; bot.armZ = 0;
+  job.carryKind = kind; job.phase = 'transport-pickup'; job.dropProgress = 0;
+}
+
+function finishJob(g, bot, job) {
+  const assembled = tagged(g, job.assembled);
+  if (assembled) assembled.sorterSorted = signature(assembled);
+  releaseTokens(g, job);
+  bot.jobs = bot.jobs.filter((item) => item !== job);
+  bot.active = null; bot.arm = 0; bot.navRadius = BOT_R; bot.path = []; bot.repath = 0;
+  event(g, bot, 'sort-complete', job);
+}
+
+function beginAlignment(g, job, next = 'complete', start = 0, contact = false) {
+  const stack = tagged(g, job.assembled);
+  stack.rots ||= stack.layers.map(() => stack.a || 0);
+  stack.offs ||= stack.layers.map(() => ({ x: 0, y: 0 }));
+  job.alignAngle = trueAngle(stack.rots[start]); job.alignTargetIndex = start; job.alignIndex = start; job.alignNext = next;
+  job.alignGrip = contact ? start : null; job.phase = 'align';
+}
+
+function sorterStep(g, dt) {
+  const bot = g.sorterBot;
+  if (!bot) return;
+  bot.jobs ||= [];
+  for (const job of [...bot.jobs]) if (!validJob(g, bot, job)) abortSorterJob(g, bot, job);
+  if (g.clock >= (bot.nextScan || 0) && bot.state !== 'flee') {
+    bot.nextScan = g.clock + SORTER_SCAN_SECS;
+    scanJobs(g, bot);
+  }
+  let job = bot.jobs.find((item) => item.id === bot.active), suspended = null;
+  const traveling = (j) => ['pickup', 'transport-pickup', 'relocate', 'return-carry', 'return-drop', 'recover-return'].includes(j.phase);
+  if (job && !traveling(job) && !jobClear(g, job)) {
+    if (job.phase === 'align') job.alignGrip = null;
+    if (bot.carry && job.carryKind === 'piece') {
+      if (putPieceBack(g, bot, job)) job.phase = 'face';
+      else abortSorterJob(g, bot, job, 'obstructed');
+    } else if (bot.carry && job.carryKind === 'open') {
+      if (!putOpenBack(g, bot, job)) abortSorterJob(g, bot, job, 'obstructed');
+    } else if (bot.carry) putWholeBack(g, bot, job);
+    suspended = job; bot.active = null; job = null; bot.arm = 0;
+    bot.path = []; bot.repath = 0;
+  }
+  if (!job && bot.state !== 'flee') {
+    job = bot.jobs.find((item) => item.phase !== 'plan' && (traveling(item) || jobClear(g, item)));
+    if (job) bot.active = job.id;
+  }
+  if (!job) {
+    bot.debugTask = bot.jobs.length ? 'waiting for a clear sorting station' : null;
+    const wasFleeing = bot.state === 'flee';
+    stepWorker(g, bot, dt, false, null, null);
+    if (!wasFleeing && bot.state === 'flee') event(g, bot, 'scare-flee', suspended);
+    return;
+  }
+  bot.debugTask = `sorting: ${job.phase}`;
+
+  const source = tagged(g, job.source);
+  let goal = null, goalRegion = null;
+  if (!traveling(job) && sorterDistance(bot, job.plan.center) >= 0.35) goal = job.plan.center;
+  if (job.phase === 'go') goal = job.plan.center;
+  const pickup = job.phase === 'pickup' ? source : job.phase === 'recover-return' ? tagged(g, job.assembled) : null;
+  if (pickup) {
+    if (clearPickup(g, pickup, bot, PICKUP_REACH)) {
+      if (bot.state !== 'flee') bot.path = [];
+    }
+    else {
+      goal = { x: pickup.x, y: pickup.y };
+      goalRegion = (p) => clearPickup(g, pickup, p, PICKUP_ROUTE_REACH);
+    }
+  }
+  if (job.phase === 'relocate') goal = job.plan.center;
+  if (job.phase === 'return-carry') {
+    const dx = job.origin.x - bot.x, dy = job.origin.y - bot.y, d = Math.hypot(dx, dy) || 1;
+    if (d <= SORTER_TRANSPORT_REACH + 0.25) job.phase = 'return-drop';
+    else goal = { x: job.origin.x - dx / d * SORTER_TRANSPORT_REACH, y: job.origin.y - dy / d * SORTER_TRANSPORT_REACH };
+  }
+  const wasFleeing = bot.state === 'flee';
+  bot.navRadius = bot.carry && (job.carryKind === 'return' || job.carryKind === 'relocate')
+    ? SORTER_SLOT_RADIUS + BOT_R : BOT_R;
+  stepWorker(g, bot, dt, true, goal, `${job.id}:${job.phase}`, SPEED, goal ? null : true, goalRegion);
+  if (bot.state === 'flee') {
+    if (job.phase === 'align') job.alignGrip = null;
+    if (bot.carry) {
+      if (job.carryKind === 'piece') {
+        if (putPieceBack(g, bot, job)) job.phase = 'face';
+        else abortSorterJob(g, bot, job, 'obstructed');
+      } else if (job.carryKind === 'open') {
+        if (!putOpenBack(g, bot, job)) abortSorterJob(g, bot, job, 'obstructed');
+      }
+      else putWholeBack(g, bot, job);
+    }
+    bot.arm = 0; bot.navRadius = BOT_R;
+    if (!wasFleeing) event(g, bot, 'scare-flee', job);
+    return;
+  }
+  if (bot.carry && (['relocate', 'return-carry'].includes(job.phase)
+    || ['relocate-drop', 'return-drop'].includes(job.phase) && !job.dropProgress)) {
+    bot.arm = 1; bot.armReach = SORTER_TRANSPORT_REACH; bot.armZ = SORTER_TRANSPORT_Z;
+    moveCargo(bot, { x: bot.x + Math.cos(bot.a) * SORTER_TRANSPORT_REACH,
+      y: bot.y + Math.sin(bot.a) * SORTER_TRANSPORT_REACH }, SORTER_TRANSPORT_Z);
+  }
+  if (bot.show !== 1 || bot.routeLoiter || bot.replacement || bot.state !== 'working') return;
+
+  if (job.phase === 'go') {
+    if (sorterDistance(bot, job.plan.center) < 0.35) {
+      if (job.alignOnly) {
+        job.sourceGone = true; job.assembled = job.source; job.assembledAt = { ...job.sourceAt };
+        job.assembledExpected = signature(source); beginAlignment(g, job);
+      } else job.phase = 'face';
+    }
+  } else if (job.phase === 'pickup' && source && clearPickup(g, source, bot, PICKUP_REACH)) {
+    bot.armReach = sorterDistance(bot, source);
+    const desired = Math.atan2(source.y - bot.y, source.x - bot.x);
+    if (Math.abs(turnTo(bot, desired, dt)) < 0.05) {
+      if (extendArm(bot, dt)) {
+        pickUpTransport(g, bot, job, source, 'relocate');
+      }
+    }
+  } else if (job.phase === 'transport-pickup' && bot.carry) {
+    job.dropProgress = Math.min(1, (job.dropProgress || 0) + dt / SORTER_WORK_SECS);
+    const t = job.dropProgress * job.dropProgress * (3 - 2 * job.dropProgress);
+    const from = job.carryKind === 'return' ? job.assembledAt : job.sourceAt;
+    const x = bot.x + Math.cos(bot.a) * SORTER_TRANSPORT_REACH;
+    const y = bot.y + Math.sin(bot.a) * SORTER_TRANSPORT_REACH;
+    moveCargo(bot, { x: from.x + (x - from.x) * t, y: from.y + (y - from.y) * t }, SORTER_TRANSPORT_Z * t);
+    bot.armReach = sorterDistance(bot, bot.carry); bot.armZ = bot.carryZ;
+    if (job.dropProgress === 1) {
+      job.phase = job.carryKind === 'return' ? 'return-carry' : 'relocate';
+      job.dropProgress = 0;
+    }
+  } else if (job.phase === 'relocate' && bot.carry) {
+    if (sorterDistance(bot, job.plan.center) < 0.35 && clearSorterPoint(g, job.plan.anchor, SORTER_SLOT_RADIUS)) {
+      job.phase = 'relocate-drop';
+    }
+  } else if (job.phase === 'relocate-drop' && bot.carry) {
+    const anchor = job.plan.anchor;
+    bot.armReach = sorterDistance(bot, anchor);
+    const desired = Math.atan2(anchor.y - bot.y, anchor.x - bot.x);
+    if (Math.abs(turnTo(bot, desired, dt)) < 0.05) {
+      job.dropProgress = Math.min(1, (job.dropProgress || 0) + dt / SORTER_WORK_SECS);
+      const start = { x: bot.x + Math.cos(bot.a) * SORTER_TRANSPORT_REACH, y: bot.y + Math.sin(bot.a) * SORTER_TRANSPORT_REACH };
+      moveCargo(bot, { x: start.x + (anchor.x - start.x) * job.dropProgress,
+        y: start.y + (anchor.y - start.y) * job.dropProgress }, SORTER_TRANSPORT_Z * (1 - job.dropProgress));
+      bot.armReach = sorterDistance(bot, bot.carry); bot.armZ = bot.carryZ;
+      if (job.dropProgress < 1) return;
+      Object.assign(bot.carry, job.plan.anchor);
+      placeCargo(g, bot.carry); job.sourceAt = { ...job.plan.anchor }; job.expected = signature(bot.carry);
+      bot.carry = null; bot.carryZ = 0;
+      job.carryKind = null; job.dropProgress = 0; job.phase = 'face';
+    }
+  } else if (job.phase === 'face' && source) {
+    bot.armReach = sorterDistance(bot, source);
+    bot.armZ = sourcePickupIndex(source, job) * LEVEL_H;
+    const desired = Math.atan2(source.y - bot.y, source.x - bot.x);
+    if (Math.abs(turnTo(bot, desired, dt)) < 0.05) {
+      if (extendArm(bot, dt)) detachPiece(g, bot, job);
+    }
+  } else if (job.phase === 'lift' && bot.carry) {
+    bot.carryZ = Math.min(SORTER_HOVER, bot.carryZ + dt * 2);
+    bot.armZ = bot.carryZ;
+    if (bot.carryZ >= SORTER_HOVER) job.phase = job.carryKind === 'open' ? 'pivot-anchor' : 'pivot';
+  } else if (job.phase === 'pivot-anchor' && bot.carry) {
+    const anchor = job.plan.anchor;
+    const desired = Math.atan2(anchor.y - job.plan.center.y, anchor.x - job.plan.center.x);
+    const left = turnTo(bot, desired, dt);
+    moveCargo(bot, { x: job.plan.center.x + Math.cos(bot.a) * SORTER_FAN_RADIUS,
+      y: job.plan.center.y + Math.sin(bot.a) * SORTER_FAN_RADIUS }, SORTER_HOVER);
+    if (Math.abs(left) < 0.02) job.phase = 'pivot';
+  } else if (job.phase === 'pivot' && bot.carry) {
+    const target = pieceAssembly(g, job) || job.slots[job.destination];
+    const desired = Math.atan2(target.y - job.plan.center.y, target.x - job.plan.center.x);
+    const left = turnTo(bot, desired, dt);
+    const a = bot.a;
+    moveCargo(bot, { x: job.plan.center.x + Math.cos(a) * SORTER_FAN_RADIUS, y: job.plan.center.y + Math.sin(a) * SORTER_FAN_RADIUS }, SORTER_HOVER);
+    if (Math.abs(left) < 0.02) { moveCargo(bot, target, SORTER_HOVER); job.phase = 'lower'; }
+  } else if (job.phase === 'lower' && bot.carry) {
+    const base = pieceAssembly(g, job);
+    // Older saves may already be lowering over the color slot.
+    if (base && sorterDistance(bot.carry, base) > 0.02) {
+      job.phase = 'lift';
+      return;
+    }
+    const z = (base ? base.layers.length : job.slots[job.destination].height) * LEVEL_H;
+    bot.carryZ = Math.max(z, bot.carryZ - dt * 2);
+    bot.armZ = bot.carryZ;
+    if (bot.carryZ <= z) deliverPiece(g, bot, job);
+  } else if (job.phase === 'open-face') {
+    const index = job.slots.findIndex((slot) => slot.buffer && slot.token);
+    const slot = job.slots[index], target = slot && tagged(g, slot.token);
+    if (!target) { abortSorterJob(g, bot, job); return; }
+    bot.armReach = sorterDistance(bot, slot);
+    const desired = Math.atan2(slot.y - bot.y, slot.x - bot.x);
+    if (Math.abs(turnTo(bot, desired, dt)) < 0.05) {
+      bot.armZ = 0;
+      if (extendArm(bot, dt)) {
+        g.stacks.splice(g.stacks.indexOf(target), 1);
+        bot.carry = target; bot.carryZ = 0; delete target.sorterToken;
+        slot.token = null; slot.height = 0; job.openSlot = index;
+        job.destination = job.slots.findIndex((s) => !s.buffer && s.color === target.layers[0]);
+        job.carryKind = 'open'; job.phase = 'lift';
+      }
+    }
+  } else if (job.phase === 'restack-select') {
+    const color = job.order[job.orderIndex];
+    const slot = job.slots.find((s) => !s.buffer && s.token && s.color === color)
+      || job.slots.find((s) => s.buffer && s.token && s.color === color);
+    if (!slot) { abortSorterJob(g, bot, job); return; }
+    const target = tagged(g, slot.token);
+    const assembled = job.assembled && tagged(g, job.assembled);
+    if (!assembled) {
+      job.assembled = slot.token; job.assembledAt = { x: slot.x, y: slot.y };
+      job.assembledExpected = signature(target);
+      slot.token = null; slot.height = 0;
+      if (!job.slots.some((s) => s.token && s.color === color)) job.orderIndex++;
+      beginAlignment(g, job, job.orderIndex < job.order.length ? 'restack-select' : 'complete');
+      return;
+    }
+    const owned = g.stacks.filter((s) => s.sorterToken === job.assembled || job.slots.some((item) => item.token === s.sorterToken));
+    if (!clearSorterPoint(g, job.assembledAt, SORTER_SLOT_RADIUS, owned)) return;
+    bot.armReach = sorterDistance(bot, slot);
+    const desired = Math.atan2(slot.y - bot.y, slot.x - bot.x);
+    if (Math.abs(turnTo(bot, desired, dt)) < 0.05) {
+      const count = slot.buffer ? target.layers.length : target.pen.at(-1)?.barrelPart === 'top' ? 2 : 1;
+      bot.armZ = (target.layers.length - count) * LEVEL_H;
+      if (extendArm(bot, dt)) {
+        const index = target.layers.length - count;
+        if (index) {
+          bot.carry = { x: target.x, y: target.y, a: target.a, layers: [], rots: [], offs: [], pen: [], sorterToken: `${slot.token}:carry` };
+          for (const k of ['layers', 'rots', 'offs', 'pen']) bot.carry[k].push(...target[k].splice(index));
+          slot.height = target.layers.length;
+        } else {
+          g.stacks.splice(g.stacks.indexOf(target), 1); bot.carry = target;
+        }
+        bot.carryZ = index * LEVEL_H;
+        job.carryKind = 'restack'; job.returnSlot = job.slots.indexOf(slot);
+        job.returnRadius = sorterDistance(slot, job.plan.center);
+        job.returnAngle = bot.a;
+        job.returnHeight = Math.max(assembled?.layers.length || 0, ...job.slots.map((s) => s.height)) * LEVEL_H + 0.05;
+        job.phase = 'restack-lift';
+      }
+    }
+  } else if (job.phase === 'restack-lift' && bot.carry) {
+    bot.carryZ = Math.min(job.returnHeight, bot.carryZ + dt * 2);
+    bot.armZ = bot.carryZ;
+    if (bot.carryZ >= job.returnHeight) job.phase = 'restack-pivot';
+  } else if (job.phase === 'restack-pivot' && bot.carry) {
+    const anchor = job.assembledAt || job.plan.anchor;
+    const desired = Math.atan2(anchor.y - job.plan.center.y, anchor.x - job.plan.center.x);
+    const left = turnTo(bot, desired, dt);
+    const total = Math.abs(angDiff(job.returnAngle, desired));
+    const progress = total > 1e-6 ? 1 - Math.abs(left) / total : 1;
+    const targetRadius = sorterDistance(anchor, job.plan.center);
+    const radius = job.returnRadius + (targetRadius - job.returnRadius) * Math.max(0, Math.min(1, progress));
+    bot.armReach = radius;
+    moveCargo(bot, { x: job.plan.center.x + Math.cos(bot.a) * radius,
+      y: job.plan.center.y + Math.sin(bot.a) * radius }, job.returnHeight);
+    if (Math.abs(left) < 0.02) { moveCargo(bot, anchor, job.returnHeight); job.phase = 'restack-lower'; }
+  } else if (job.phase === 'restack-lower' && bot.carry) {
+    let assembled = job.assembled && tagged(g, job.assembled);
+    const height = (assembled?.layers.length || 0) * LEVEL_H;
+    bot.carryZ = Math.max(height, bot.carryZ - dt * 2);
+    bot.armZ = bot.carryZ;
+    if (bot.carryZ === height) {
+      const slot = job.slots[job.returnSlot];
+      const last = bot.carry.sorterToken === slot.token, start = assembled?.layers.length || 0;
+      if (!assembled) {
+        job.assembled = `${job.id}:assembled`; job.assembledAt = { ...job.plan.anchor };
+        assembled = { ...bot.carry, ...job.plan.anchor, sorterToken: job.assembled };
+        placeCargo(g, assembled);
+      } else {
+        for (const k of ['layers', 'rots', 'offs', 'pen']) assembled[k].push(...bot.carry[k]);
+      }
+      job.assembledExpected = signature(assembled);
+      if (last) {
+        slot.token = null; slot.height = 0;
+        if (job.assembled === job.source && !job.slots.some((s) => s.token && s.color === job.order[job.orderIndex])) job.orderIndex++;
+      }
+      bot.carry = null; bot.carryZ = 0; job.carryKind = null;
+      const next = job.assembled === job.source
+        ? job.orderIndex < job.order.length ? 'restack-select' : 'complete'
+        : nextSortPhase(g, job);
+      beginAlignment(g, job, next, start, true);
+    }
+  } else if (job.phase === 'align') {
+    const stack = tagged(g, job.assembled);
+    while (job.alignIndex < stack.layers.length) {
+      const i = job.alignIndex, off = stack.offs[i];
+      const target = job.alignTargetIndex === i ? job.alignAngle : trueAngle(stack.rots[i]);
+      if (Math.abs(angDiff(stack.rots[i], target)) > ALIGN_EPS || Math.hypot(off.x, off.y) > ALIGN_EPS) break;
+      stack.rots[i] = target; off.x = 0; off.y = 0;
+      if (i === 0) stack.a = target;
+      job.alignIndex++;
+    }
+    if (job.alignIndex >= stack.layers.length) {
+      if (job.alignNext === 'restack-select' || job.alignNext === 'face') job.phase = job.alignNext;
+      else if (sorterDistance(job.assembledAt, job.origin) < 0.2) finishJob(g, bot, job);
+      else job.phase = 'pickup-return';
+      return;
+    }
+    const i = job.alignIndex, off = stack.offs[i];
+    if (job.alignTargetIndex !== i) {
+      job.alignTargetIndex = i; job.alignAngle = trueAngle(stack.rots[i]);
+    }
+    const angle = job.alignAngle;
+    bot.armReach = sorterDistance(bot, stack); bot.armZ = i * LEVEL_H;
+    const desired = Math.atan2(stack.y - bot.y, stack.x - bot.x);
+    if (Math.abs(turnTo(bot, desired, dt)) < 0.05 && (job.alignGrip === i || extendArm(bot, dt))) {
+      job.alignGrip = i;
+      const da = angDiff(stack.rots[i], angle), step = Math.min(Math.abs(da), dt * 1.5);
+      stack.rots[i] = Math.abs(da) <= step + 1e-8 ? angle : stack.rots[i] + Math.sign(da) * step;
+      const d = Math.hypot(off.x, off.y), scale = d > 0 ? Math.max(0, 1 - dt * 0.3 / d) : 0;
+      off.x *= scale; off.y *= scale;
+      if (i === 0) stack.a = stack.rots[i];
+      if (stack.pen?.[i]?.barrelPart === 'base' && stack.pen[i + 1]?.barrelPart === 'top') {
+        stack.rots[i + 1] = stack.rots[i]; stack.offs[i + 1] = { ...off };
+      }
+      if (Math.abs(angDiff(stack.rots[i], angle)) <= ALIGN_EPS && Math.hypot(off.x, off.y) <= ALIGN_EPS) {
+        stack.rots[i] = angle; off.x = 0; off.y = 0;
+        if (i === 0) stack.a = angle;
+        job.alignIndex++; job.alignGrip = null;
+      }
+    }
+  } else if (job.phase === 'pickup-return') {
+    const target = tagged(g, job.assembled);
+    if (!clearSorterPoint(g, job.origin, SORTER_SLOT_RADIUS)) return;
+    bot.armReach = sorterDistance(bot, target);
+    const desired = Math.atan2(target.y - bot.y, target.x - bot.x);
+    if (Math.abs(turnTo(bot, desired, dt)) < 0.05) {
+      bot.armZ = 0;
+      if (extendArm(bot, dt)) {
+        pickUpTransport(g, bot, job, target, 'return');
+      }
+    }
+  } else if (job.phase === 'recover-return') {
+    const target = tagged(g, job.assembled);
+    if (target && clearPickup(g, target, bot, PICKUP_REACH) && clearSorterPoint(g, job.origin, SORTER_SLOT_RADIUS)) {
+      bot.armReach = sorterDistance(bot, target);
+      const desired = Math.atan2(target.y - bot.y, target.x - bot.x);
+      if (Math.abs(turnTo(bot, desired, dt)) < 0.05) {
+        bot.armZ = 0;
+        if (extendArm(bot, dt)) {
+          pickUpTransport(g, bot, job, target, 'return');
+        }
+      }
+    }
+  } else if (job.phase === 'return-drop' && bot.carry) {
+    const desired = Math.atan2(job.origin.y - bot.y, job.origin.x - bot.x);
+    if (clearSorterPoint(g, job.origin, SORTER_SLOT_RADIUS) && Math.abs(turnTo(bot, desired, dt)) < 0.05) {
+      job.dropProgress = Math.min(1, (job.dropProgress || 0) + dt / SORTER_WORK_SECS);
+      const start = { x: bot.x + Math.cos(bot.a) * SORTER_TRANSPORT_REACH, y: bot.y + Math.sin(bot.a) * SORTER_TRANSPORT_REACH };
+      moveCargo(bot, { x: start.x + (job.origin.x - start.x) * job.dropProgress,
+        y: start.y + (job.origin.y - start.y) * job.dropProgress }, SORTER_TRANSPORT_Z * (1 - job.dropProgress));
+      bot.armReach = sorterDistance(bot, bot.carry); bot.armZ = bot.carryZ;
+      if (job.dropProgress < 1) return;
+      Object.assign(bot.carry, job.origin); placeCargo(g, bot.carry);
+      bot.carry = null; bot.carryZ = 0; finishJob(g, bot, job);
+    }
+  }
+}
+
+export function stepSorterBot(g, dt) {
+  const bot = g.sorterBot;
+  if (!bot) return;
+  if (bot.show === 1 && !bot.floorTile && g.trucks.some((t) => !t.gone && Math.abs(t.fl.speed) > SORTER_IMPACT_SPEED
+    && circlesOf(t, botHeight(g, bot)).some((c) => sorterDistance(bot, c) < c.r + BOT_R))) {
+    explodeBot(g, bot);
+    return;
+  }
+  const x = bot.x, y = bot.y, a = bot.a;
+  sorterStep(g, dt);
+  const travel = (bot.x - x) * Math.cos(bot.a) + (bot.y - y) * Math.sin(bot.a);
+  const turn = angDiff(a, bot.a) * 0.24;
+  bot.trackLeft = ((bot.trackLeft || 0) + travel - turn) % 0.16;
+  bot.trackRight = ((bot.trackRight || 0) + travel + turn) % 0.16;
+  const speed = dt > 0 ? travel / dt : 0, turnRate = dt > 0 ? turn / (0.24 * dt) : 0;
+  const target = armTarget(bot);
+  target.x -= Math.max(-0.1, Math.min(0.1, speed * 0.035));
+  target.z += Math.min(0.06, Math.abs(speed) * 0.015);
+  target.y = Math.max(-0.1, Math.min(0.1, -turnRate * 0.025));
+  const pose = bot.armPose ||= { ...armTarget({}), vx: 0, vy: 0, vz: 0 };
+  const job = bot.jobs.find((item) => item.id === bot.active);
+  const gripping = !!bot.carry || job?.phase === 'align' && job.alignGrip != null;
+  const load = Math.min(1, (bot.carry?.layers.length || 0) / 5);
+  const blend = 1 - Math.exp(-dt * 12);
+  pose.grip = (pose.grip || 0) + (Number(gripping) - (pose.grip || 0)) * blend;
+  pose.load = (pose.load || 0) + (load - (pose.load || 0)) * blend;
+  pose.wrist = (pose.wrist || 0) + ((gripping ? -0.12 : 0.18) - (pose.wrist || 0)) * blend;
+  target.z -= pose.load * 0.04;
+  target.y *= 1 + pose.load * 0.6;
+  const omega = 14, damping = 0.75, decay = Math.exp(-damping * omega * dt);
+  const wd = omega * Math.sqrt(1 - damping * damping), c = Math.cos(wd * dt), s = Math.sin(wd * dt);
+  for (const axis of ['x', 'y', 'z']) {
+    const velocity = `v${axis}`, offset = pose[axis] - target[axis], v = pose[velocity] || 0;
+    pose[axis] = target[axis] + decay * (offset * c + (v + damping * omega * offset) / wd * s);
+    pose[velocity] = decay * (v * c - (damping * omega * v + omega * omega * offset) / wd * s);
+  }
+}
+
+function armTarget(bot) {
+  const arm = Math.max(0, Math.min(1, bot.arm || 0));
+  return {
+    x: ARM_REST_X + ((bot.armReach || SORTER_FAN_RADIUS) + 0.05 - ARM_REST_X) * arm,
+    y: 0,
+    z: ARM_REST_Z + (Math.max(0.14, bot.armZ || 0) - ARM_REST_Z) * arm,
+  };
+}
+
+export function sorterBotShape(bot, g) {
+  if (!bot || bot.show <= 0) return null;
+  const [color, emissive] = beaconPartStyle(beaconState(bot), beaconPulse(g));
+  const eyes = bot.state === 'disabled' ? '#556166' : bot.state === 'flee' ? '#ff795e' : bot.confusedUntil > g.clock ? '#e5c4ff' : bot.state === 'working' ? '#ffe06a' : '#8cdeff';
+  const height = bot.state === 'disabled' ? 0.02 : bot.state === 'flee' ? 0.12 : bot.confusedUntil > g.clock ? 0.04 : bot.state === 'working' ? 0.045 : 0.08;
+  const pose = bot.armPose || armTarget(bot);
+  const parts = [
+    [0, -0.24, 0.34, 0.085, 0, 0.2, '#292d30'], [0, 0.24, 0.34, 0.085, 0, 0.2, '#292d30'],
+    [0, 0, 0.32, 0.22, 0.18, 0.47, '#e47a1d'],
+    [-0.28, 0, 0.09, 0.20, 0.18, 0.43, '#a84e18'],
+    [0.02, 0, 0.20, 0.19, 0.47, 0.78, '#ef922b'],
+    [0.225, 0, 0.006, 0.16, 0.52, 0.72, '#18232a'],
+    [0.233, -0.075, 0.005, 0.035, 0.62 - height / 2, 0.62 + height / 2, eyes, bot.state !== 'disabled'],
+    [0.233, 0.075, 0.005, 0.035, 0.62 - height / 2, 0.62 + height / 2, eyes, bot.state !== 'disabled'],
+    [0.02, 0, 0.06, 0.15, 0.78, 0.83, color, emissive, 'beacon'],
+  ];
+  const links = [];
+  const grip = pose.grip || 0, load = pose.load || 0;
+  const wrist = pose.wrist || 0;
+  for (const side of [-1, 1]) {
+    const start = -0.38, extension = Math.max(0, Math.min(1, (pose.x - ARM_REST_X) / (SORTER_FAN_RADIUS - ARM_REST_X)));
+    const wave = Math.min(0.035, Math.abs(pose.vy || 0) * 0.025);
+    const spread = 0.25 + extension * (0.37 - 0.12 * grip);
+    const point = (t) => [start + (pose.x - 0.12 * extension - start) * t,
+      side * (0.25 + (spread - 0.25) * t + 0.06 * extension * Math.sin(Math.PI * t)) + pose.y * t
+        + wave * Math.sin((g.clock || 0) * 8 - t * 5) * Math.sin(Math.PI * t),
+      0.23 + (pose.z - 0.23) * t + (0.38 + 0.27 * extension - load * 0.16) * Math.sin(Math.PI * t)];
+    for (let i = 0; i < 10; i++) {
+      const from = point(i / 10), to = point((i + 1) / 10);
+      links.push([from, to, i % 2 ? 0.039 : 0.047, i % 2 ? '#768286' : '#bbc5c6']);
+      links.push([[from[0], from[1] - 0.065, from[2]], [from[0], from[1] + 0.065, from[2]], 0.057, '#39464b']);
+      links.push([[from[0], from[1] + side * 0.065, from[2]], [from[0], from[1] + side * 0.072, from[2]], 0.027, '#65d9ee', true]);
+      links.push([[from[0], from[1] - side * 0.03, from[2] - 0.055],
+        [to[0], to[1] - side * 0.03, to[2] - 0.055], 0.019, '#202a30']);
+    }
+    links.push([point(0), point(0.18), 0.055, '#414d53']);
+    links.push([point(0.18), point(0.32), 0.025, '#d6dfe0']);
+    const tip = point(1);
+    const hand = (x, y, z) => [tip[0] + x * Math.cos(wrist) - z * Math.sin(wrist),
+      tip[1] + y, tip[2] + x * Math.sin(wrist) + z * Math.cos(wrist)];
+    links.push([hand(-0.04, 0, 0), hand(0.06, 0, 0), 0.075, '#e47a1d']);
+    links.push([hand(0, -0.11, 0), hand(0, 0.11, 0), 0.043, '#39464b']);
+    for (const finger of [-1, 1]) {
+      const opening = 0.14 - grip * 0.07;
+      links.push([hand(0, finger * 0.09, 0), hand(0.13, finger * opening, -0.015), 0.035, '#bbc5c6']);
+      links.push([hand(0.13, finger * opening, -0.015),
+        hand(0.22, finger * opening - side * 0.055, -0.055), 0.03, '#bbc5c6']);
+      links.push([hand(0.16, finger * opening - side * 0.035, -0.045),
+        hand(0.23, finger * opening - side * 0.055, -0.055), 0.046, '#263438']);
+    }
+    const phase = ((side < 0 ? bot.trackLeft : bot.trackRight) || 0) % 0.16;
+    for (let x = -0.30; x <= 0.30; x += 0.16) {
+      const u = x + phase;
+      if (u >= -0.34 && u <= 0.34) parts.push([u, side * 0.24, 0.015, 0.082, 0.20, 0.21, '#555b5b']);
+    }
+  }
+  return { parts, links };
+}
+
+export function addSorterBotMeshes(om, tm, g, addStack) {
+  for (const p of g.sorterPads || []) {
+    om.cuboid(p.x, p.y, 0, 0.72, 0.72, 0.004, 0.014, '#a95b17');
+    om.cuboid(p.x, p.y, 0, 0.58, 0.58, 0.014, 0.019, '#282d30');
+    om.cuboid(p.x, p.y, 0, 0.42, 0.04, 0.019, 0.022, '#ffb52e');
+    om.cuboid(p.x, p.y, 0, 0.04, 0.42, 0.019, 0.022, '#ffb52e');
+  }
+  const bot = g.sorterBot;
+  addBotShape(om, bot, g.hatch, sorterBotShape(bot, g));
+  if (bot?.burst && g.clock - bot.burst.t < RESPAWN_SECS) {
+    const disabled = { ...bot, x: bot.burst.x, y: bot.burst.y, show: 1, floorTile: null, state: 'disabled', arm: 0, armPose: null };
+    addBotShape(om, disabled, g.hatch, sorterBotShape(disabled, g));
+  }
+  if (bot?.carry) {
+    const s = bot.carry;
+    addStack(om, tm, s.x, s.y, s.rots || [], s.layers, (bot.carryZ || 0) / LEVEL_H, s.offs, 0, 0, s.pen);
+  }
+}

@@ -113,11 +113,11 @@ export const botLane = (h) => laneAt(h, 1);
 export const BOT_SPACE = BOT_R * 2 + 0.04;
 export const BOT_WORK_SPACE = BOT_SPACE + 0.12;
 export const botsCollide = (a, b) => a.state !== 'right-of-way' && b.state !== 'right-of-way';
-export const BOT_KEYS = ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot'];
+export const BOT_KEYS = ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot'];
 export const bots = (g) => BOT_KEYS.map((k) => g[k]).filter(Boolean);
 export const botKey = (g, bot) => BOT_KEYS.find((key) => g[key] === bot);
 // Priority, highest first: box resetter, inspector, tape bot, cleaner, cone bot.
-export const PRIORITY = ['fixBot', 'inspector', 'tapeBot', 'bot', 'coneBot'];
+export const PRIORITY = ['fixBot', 'inspector', 'sorterBot', 'tapeBot', 'bot', 'coneBot'];
 export const outranks = (g, a, b) => PRIORITY.indexOf(botKey(g, a)) < PRIORITY.indexOf(botKey(g, b));
 export function hatchBusy(g, bot) {
   const lane = botLane(g.hatch);
@@ -156,6 +156,7 @@ export function botHeight(g, bot) {
   if (bot === g.coneBot) return 0.70;
   if (bot === g.inspector) return 0.51;
   if (bot === g.fixBot) return 0.52 + 1.72 * Math.max(0, Math.min(1, bot.unfold || 0));
+  if (bot === g.sorterBot) return 0.83;
   return 0.46;
 }
 

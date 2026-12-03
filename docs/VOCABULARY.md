@@ -72,6 +72,9 @@ Use these terms consistently in code, UI, tests, and documentation. Prefer the f
 | cone bot | Places and manages safety cones. |
 | tape bot | Places perimeter tape and posts. |
 | fix bot | Handles repairable cargo jobs. |
+| sorter bot | Groups mixed cargo by color and reassembles it in level-frequency order. |
+| sorter drop-off pad | Station where players leave mixed stacks for sorting in hard and endless modes. |
+| sorting fan | Reserved work area containing a source and temporary color-staging positions. |
 | bot state | Shared lifecycle such as hidden, loiter, right-of-way, working, or fleeing. |
 | job | A valid bot objective with key/goal/progress state. |
 | task | Movement target derived from an active job or loiter/recovery need. |

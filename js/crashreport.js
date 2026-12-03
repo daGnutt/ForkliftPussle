@@ -39,7 +39,7 @@ export async function fitState(snapshot) {
   const s = JSON.parse(JSON.stringify(snapshot)), st = s.state || {};
   delete st.skidMarks;
   if (bytes(s) <= MAX_STATE) return s;
-  for (const k of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot']) if (st[k]) st[k].path = [];
+  for (const k of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot']) if (st[k]) st[k].path = [];
   return bytes(s) <= MAX_STATE ? s : null;
 }
 

@@ -6,10 +6,11 @@ import { makeInspector } from './inspector.js';
 import { makeConeBot } from './conebot.js';
 import { makeTapeBot } from './tapebot.js';
 import { makeFixBot, fixAbort } from './fixbot.js';
+import { makeSorterBot, abortSorterBot } from './sorterbot.js';
 
 export const MAX_ROUTE_FAILURES = 5, BOT_OIL_RADIUS = 0.65, RESPAWN_SECS = 1;
 export const TILE_OPEN_SECS = 0.4, TILE_RISE_SECS = 0.8, TILE_SECS = TILE_OPEN_SECS * 2 + TILE_RISE_SECS;
-const factories = { bot: makeBot, inspector: makeInspector, coneBot: makeConeBot, tapeBot: makeTapeBot, fixBot: makeFixBot };
+const factories = { bot: makeBot, inspector: makeInspector, coneBot: makeConeBot, tapeBot: makeTapeBot, fixBot: makeFixBot, sorterBot: makeSorterBot };
 const explosionQueues = new WeakMap();
 
 export function startBotExplosions(g) {
@@ -76,6 +77,7 @@ export const tileOpening = (tile) => Math.max(0, Math.min(1, tile.t / TILE_OPEN_
 export function explodeBot(g, bot) {
   const burst = { x: bot.x, y: bot.y, t: g.clock }, generation = (bot.generation || 0) + 1;
   if (bot === g.fixBot) fixAbort(g, bot, bot.fix);
+  if (bot === g.sorterBot) abortSorterBot(g, bot);
   (g.oil ||= []).push({ id: `bot:${botKey(g, bot)}:${generation}:${g.clock}`, x: burst.x, y: burst.y, r: BOT_OIL_RADIUS });
   const fresh = factories[botKey(g, bot)](g);
   for (const key of Object.keys(bot)) delete bot[key];
