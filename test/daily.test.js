@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { DAILY_BOARD, DAILY_LEVEL, dailyDate, dailySeed, dailyAttempt, startDaily, saveDaily } from '../js/daily.js';
 import { generateLevel } from '../js/level.js';
 import { fetchDailyPositions } from '../js/globalscores.js';
+import { restoreHardPlayed, rememberLevel, rememberGame, splashMode } from '../js/splash-mode.js';
 
 const makeStore = () => ({
   data: new Map(),
@@ -12,6 +13,39 @@ const makeStore = () => ({
   get length() { return this.data.size; },
 });
 const store = makeStore();
+{
+  const prefs = makeStore();
+  const selection = (hard = false, dailyCompleted = false, party = false) => splashMode(prefs, { hard, dailyCompleted, party });
+  assert.deepEqual(selection(), { mode: 'normal', hardHint: false });
+  rememberLevel(prefs, 9);
+  assert.equal(selection().hardHint, false);
+  rememberLevel(prefs, 10);
+  assert.equal(selection().hardHint, true);
+  rememberGame(prefs, { level: 2, hard: false, endless: {} });
+  assert.deepEqual(selection(), { mode: 'endless', hardHint: true });
+  rememberGame(prefs, { level: 2, hard: true, endless: {} });
+  assert.equal(selection().hardHint, false);
+  rememberLevel(prefs, 25);
+  assert.equal(selection(true).mode, 'endless');
+  rememberLevel(prefs, 26);
+  rememberLevel(prefs, 1);
+  assert.equal(selection(true).mode, 'daily');
+  assert.equal(selection(false).mode, 'endless');
+  assert.equal(selection(true, true).mode, 'endless');
+  assert.equal(selection(true, false, true).mode, 'endless');
+  rememberGame(prefs, { daily: '2026-11-30', hard: true });
+  assert.equal(selection(false).mode, 'daily');
+  assert.equal(selection(true, true).mode, 'normal');
+  assert.equal(selection(true, false, true).mode, 'normal');
+}
+{
+  const prefs = makeStore();
+  prefs.setItem('forklift-level', '10');
+  prefs.setItem('forklift-state', '{');
+  prefs.setItem('forklift-daily', JSON.stringify([{ save: { hard: true, state: {} } }]));
+  restoreHardPlayed(prefs);
+  assert.equal(splashMode(prefs, { hard: false }).hardHint, false, 'existing hard saves count as having tried hard mode');
+}
 const date = dailyDate(new Date('2026-11-30T23:59:59Z'));
 assert.equal(date, '2026-11-30');
 assert.equal(dailyDate(new Date('2026-12-01T00:00:00Z')), '2026-12-01');
