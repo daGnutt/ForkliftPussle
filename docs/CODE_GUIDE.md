@@ -41,6 +41,7 @@ index.html
 - `geom.js` contains shared collision and spatial helpers.
 - `input.js`, `gamepad.js`, and `local.js` normalize controls and local players.
 - `savestate.js` serializes and validates versioned save/import data.
+- Oversized crash-report snapshots use a gzip/base64 JSON envelope; `savestate.js` imports these alongside normal saves.
 - `endless.js` is a mode layered on the same game state.
 - `bot.js` is the public bot barrel; concrete behavior lives under `js/bot/`.
 - The wall hatch clears every bot's travel pose. Blocked-hatch arrivals share one reusable floor tile (`botArrivalTile`), opening it for one bot at a time and waiting while it is occupied.

@@ -270,7 +270,7 @@ function closeCrashPrompt(answer) {
   const { send, consent } = resolveAnswer(answer, getConsent(localStorage));
   setConsent(localStorage, consent);
   showCrashConsent();
-  for (const r of crashQueue.splice(0)) if (send) reportCrash(r);
+  for (const pending of crashQueue.splice(0)) if (send) pending.then((r) => { if (r) reportCrash(r); });
   crashOpen = false;
   crashPromptEl.classList.add('hide');
   document.activeElement?.blur?.();
@@ -290,8 +290,8 @@ setBotCrashHook((g, bot, info) => {
   const consent = getConsent(localStorage);
   if (consent === 'no') return;
   const snapshot = game.endless ? serializeEndless(game) : serializeGame(game, seedText);
-  const report = buildBotCrash(info, { level: game.level, seed: game.seed, mode: crashMode(), snapshot });
-  if (consent === 'yes') { reportCrash(report); return; }
+  const report = buildBotCrash(info, { level: game.level, seed: game.seed, mode: crashMode(), snapshot }).catch(() => null);
+  if (consent === 'yes') { report.then((r) => { if (r) reportCrash(r); }); return; }
   crashQueue.push(report);
   if (crashOpen) return;
   crashOpen = true;

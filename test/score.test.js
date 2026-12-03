@@ -433,22 +433,57 @@ console.log('score tests passed');
 
   const g = newGame(3, 7, true);
   const info = { bot: 'inspector', reason: 'route', routeFailures: 5, stuckFailures: 0, clock: 83.21234, x: 1.5, y: 2.5, a: 0, state: 'working', planKey: 'k', task: null, goal: { x: 3, y: 4 } };
-  const r = buildBotCrash(info, { level: g.level, seed: g.seed, mode: 'solo-hard', snapshot: serializeGame(g) });
+  const r = await buildBotCrash(info, { level: g.level, seed: g.seed, mode: 'solo-hard', snapshot: serializeGame(g) });
   assert.equal(r.category, 'bot_navigation');
   assert.match(r.category, /^[a-z][a-z0-9_]{1,31}$/);
   assert.ok(r.message.length <= 300 && r.message.includes('inspector'));
   assert.equal(r.level, 3); assert.equal(r.seed, 7); assert.equal(r.mode, 'solo-hard');
   assert.equal(r.detail.clock, 83.212);
   assert.ok(deserializeGame(r.state), 'the state reloads as a level save');
-  assert.equal(buildBotCrash({ ...info, reason: 'stuck' }, {}).category, 'bot_stuck');
+  assert.equal((await buildBotCrash({ ...info, reason: 'stuck' }, {})).category, 'bot_stuck');
 
   const big = serializeGame(g);
   big.state.skidMarks = Array.from({ length: 2000 }, (_, i) => ({ id: `s${i}`, x: 1.123456, y: 2.123456, a: 0.5, left: 1 }));
-  const fitted = fitState(big);
-  assert.equal(fitted.state.skidMarks, undefined, 'skid marks go first');
-  assert.ok(JSON.stringify(fitted).length <= MAX_STATE);
-  big.state.stacks = Array.from({ length: 3000 }, () => ({ x: 1, y: 1, layers: [0, 1, 2] }));
-  const dropped = buildBotCrash(info, { snapshot: big });
+  const fitted = await fitState(big);
+  assert.equal(fitted.encoding, 'gzip');
+  assert.deepEqual(await decodeState(JSON.stringify(fitted)), big, 'compression preserves skid marks and bot routes');
+  assert.ok(new TextEncoder().encode(JSON.stringify(fitted)).length <= MAX_STATE);
+
+  for (const endless of [false, true]) {
+    const game = endless ? newEndless(20261202, true) : newGame(22, 20261202, true);
+    game.clock = 873.983;
+    game.oil = Array.from({ length: 2000 }, (_, i) => ({ id: `bot:inspector:${i}`, x: 13.375, y: 9.125, r: 0.65 }));
+    const snapshot = endless ? serializeEndless(game) : serializeGame(game);
+    assert.ok(new TextEncoder().encode(JSON.stringify(snapshot)).length > MAX_STATE);
+    const report = await buildBotCrash(info, { level: game.level, seed: game.seed, snapshot });
+    assert.equal(report.state.encoding, 'gzip', 'large snapshots are attached rather than dropped');
+    assert.equal(report.detail.stateDropped, undefined);
+    assert.ok(new TextEncoder().encode(JSON.stringify(report.state)).length <= MAX_STATE);
+    const downloaded = await decodeState(JSON.stringify(report.state, null, 2));
+    assert.deepEqual(downloaded, snapshot, 'the downloaded state imports without losing simulation data');
+    const restored = endless ? deserializeEndless(downloaded) : deserializeGame(downloaded);
+    assert.deepEqual(restored.oil, game.oil);
+    assert.equal(restored.clock, game.clock);
+  }
+
+  const compression = globalThis.CompressionStream;
+  try {
+    globalThis.CompressionStream = class { constructor() { throw new Error('unavailable'); } };
+    const trimmed = await fitState(big);
+    assert.equal(trimmed.state.skidMarks, undefined, 'skid marks go first when compression is unavailable');
+    assert.equal(big.state.skidMarks.length, 2000, 'trimming leaves the original snapshot unchanged');
+    assert.ok(deserializeGame(trimmed), 'the trimming fallback remains importable');
+    big.state.stacks = Array.from({ length: 3000 }, () => ({ x: 1, y: 1, layers: [0, 1, 2] }));
+    const dropped = await buildBotCrash(info, { snapshot: big });
+    assert.equal(dropped.state, undefined);
+    assert.equal(dropped.detail.stateDropped, true);
+  } finally {
+    globalThis.CompressionStream = compression;
+  }
+  const { randomBytes } = await import('node:crypto');
+  const uncompressible = serializeGame(g);
+  uncompressible.state.inspector.planKey = randomBytes(MAX_STATE).toString('base64');
+  const dropped = await buildBotCrash(info, { snapshot: uncompressible });
   assert.equal(dropped.state, undefined);
   assert.equal(dropped.detail.stateDropped, true);
 
