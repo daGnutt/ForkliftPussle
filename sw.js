@@ -1,12 +1,12 @@
 // Bump CACHE when shipping changes so clients drop stale files.
-const CACHE = 'forklift-v68';
+const CACHE = 'forklift-v69';
 const CORE = [
   './', 'index.html', 'style.css', 'assets/icons/favicon.svg', 'manifest.webmanifest',
   'assets/icons/icon-192.png', 'assets/icons/icon-512.png', 'assets/icons/maskable-512.png',
   ...['audio', 'bot', 'crashreport', 'daily', 'debug', 'decals', 'demo', 'dents', 'disco', 'endless', 'firstplay', 'forklift', 'game', 'gamepad', 'geom',
     'globalscores', 'hard-physics', 'highscores', 'input', 'level', 'local', 'main', 'midi', 'photo', 'photo-scene', 'power', 'qr', 'render', 'repair', 'repairhint',
     'rumble',
-    'revlight', 'savestate', 'state-history', 'schemepicker', 'splash3d', 'testing', 'theme', 'visible-loop',
+    'revlight', 'savestate', 'state-history', 'schemepicker', 'splash-mode', 'splash3d', 'testing', 'theme', 'visible-loop',
     'bot/cleanbot', 'bot/common', 'bot/conebot', 'bot/fixbot', 'bot/inspector', 'bot/loiter', 'bot/mesh', 'bot/nav', 'bot/recovery', 'bot/render', 'bot/sorter-pad', 'bot/sorter-plan', 'bot/sorterbot', 'bot/spawn', 'bot/speech', 'bot/state', 'bot/tapebot', 'bot/worker',
     'gl/camera', 'gl/mat', 'gl/mesh', 'gl/models', 'gl/overlay', 'gl/particles', 'gl/photoview', 'gl/renderer', 'gl/scene', 'gl/shadow', 'gl/views', 'gl/wall-decals',
     'net/guest', 'net/host', 'net/peer', 'net/predict', 'net/protocol', 'net/relay', 'net/round', 'net/vote'].map(m => `js/${m}.js`),
