@@ -1,4 +1,6 @@
 // Crash reports to the game API (https://gameapi.gnutt.se): fire-and-forget, never throws, consent stored in localStorage.
+import { encodeState } from './savestate.js';
+
 const API = 'https://gameapi.gnutt.se/api/games';
 const GAME = 'forklift';
 export const CONSENT_KEY = 'forklift-crash-reports';
@@ -26,10 +28,14 @@ export function resolveAnswer(answer, current = 'ask') {
 
 const bytes = (v) => new TextEncoder().encode(JSON.stringify(v)).length;
 
-// Shrinks a serialized game snapshot below MAX_STATE: drops skid marks, then bot paths; null when still too big.
-export function fitState(snapshot) {
+// Preserve oversized snapshots with gzip before falling back to trimming; null when still too big.
+export async function fitState(snapshot) {
   if (!snapshot) return null;
   if (bytes(snapshot) <= MAX_STATE) return snapshot;
+  try {
+    const compressed = { encoding: 'gzip', data: await encodeState(snapshot, 'gzip') };
+    if (bytes(compressed) <= MAX_STATE) return compressed;
+  } catch { /* compression unavailable: retain the existing trimming fallback */ }
   const s = JSON.parse(JSON.stringify(snapshot)), st = s.state || {};
   delete st.skidMarks;
   if (bytes(s) <= MAX_STATE) return s;
@@ -40,8 +46,8 @@ export function fitState(snapshot) {
 const round = (v) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 1000) / 1000 : v);
 
 // Report body for a bot that exploded on its own; `snapshot` is the serialized game from just before.
-export function buildBotCrash(info, { level, seed, mode, snapshot }) {
-  const state = fitState(snapshot);
+export async function buildBotCrash(info, { level, seed, mode, snapshot }) {
+  const state = await fitState(snapshot);
   let detail = {
     bot: info.bot, reason: info.reason, routeFailures: info.routeFailures, stuckFailures: info.stuckFailures,
     clock: round(info.clock), x: round(info.x), y: round(info.y), a: round(info.a), botState: info.state,
