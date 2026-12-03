@@ -24,7 +24,7 @@ function clearAt(g, bot, p) {
   return p.x >= BOT_R && p.y >= BOT_R && p.x <= g.w - BOT_R && p.y <= g.h - BOT_R
     && !g.walls.some((w) => rectDist(p.x, p.y, w) < BOT_R)
     && !g.stacks.some((s) => Math.hypot(p.x - s.x, p.y - s.y) < STACK_R * 0.6 || nearBox(s, p.x, p.y, BOT_R))
-    && !truckCircles(g).some((c) => Math.hypot(p.x - c.x, p.y - c.y) < c.r + BOT_R)
+    && !truckCircles(g, false, bot).some((c) => Math.hypot(p.x - c.x, p.y - c.y) < c.r + BOT_R)
     && !bots(g).some((o) => o !== bot && o.show > 0 && botsCollide(bot, o) && Math.hypot(p.x - o.x, p.y - o.y) < BOT_SPACE);
 }
 const clearHeading = (g, bot, a, size, reach = [size + 0.1, size + 0.4]) => reach.every((d) => clearAt(g, bot, { x: bot.x + Math.cos(a) * d, y: bot.y + Math.sin(a) * d }));

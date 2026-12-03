@@ -1,5 +1,5 @@
 import { BOX_HALF_X, halfY } from '../geom.js';
-import { BOT_R, CELL, TURN_RATE, TURN_FIRST, FLEE_TURN_RATE, angDiff, turnTo, BOT_SPACE, BOT_WORK_SPACE, rectDist, truckCircles, truckGap, STACK_R, bots, botsCollide, outranks } from './common.js';
+import { BOT_R, CELL, SPEED, TURN_RATE, TURN_FIRST, FLEE_TURN_RATE, angDiff, turnTo, BOT_SPACE, BOT_WORK_SPACE, rectDist, truckCircles, truckGap, STACK_R, bots, botsCollide, outranks } from './common.js';
 import { routeResult, MAX_ROUTE_FAILURES } from './recovery.js';
 // A lower-priority bot flees from a bot in right-of-way, so the planner may route through it; higher-priority bots stay put.
 export const canYield = (g, me, other) => other.show === 1 && outranks(g, me, other);
@@ -21,7 +21,7 @@ export function nearBox(s, x, y, margin) {
   });
 }
 
-export function buildGrid(g, margin, slim = false, avoidBots = null) {
+export function buildGrid(g, margin, slim = false, avoidBots = null, ignoreTrucks = false) {
   const nx = Math.ceil(g.w / CELL), ny = Math.ceil(g.h / CELL), blocked = new Uint8Array(nx * ny);
   const stamp = (x0, y0, x1, y1, hit) => {
     for (let j = Math.max(0, Math.floor(y0 / CELL)); j <= Math.min(ny - 1, Math.floor(y1 / CELL)); j++) {
@@ -43,7 +43,7 @@ export function buildGrid(g, margin, slim = false, avoidBots = null) {
     }
   }
   const fixed = blocked.slice(); // cells blocked by walls and boxes only (forklifts move away on their own)
-  for (const c of truckCircles(g)) circle(c, c.r + BOT_R + margin);
+  if (!ignoreTrucks) for (const c of truckCircles(g, false, avoidBots)) circle(c, c.r + BOT_R + margin);
   if (avoidBots) for (const b of bots(g)) {
     if (b === avoidBots || b.show <= 0) continue;
     const workSpace = workingClearance(g, avoidBots, b);
@@ -247,7 +247,7 @@ export function blockedAhead(g, bot) {
     if (left <= 1e-8) break;
     from = w;
   }
-  const trucks = truckCircles(g);
+  const trucks = truckCircles(g, false, bot);
   return pts.some((p) => g.walls.some((w) => rectDist(p.x, p.y, w) < (bot === g.tapeBot ? 0.25 : BOT_R))
     || trucks.some((c) => Math.hypot(p.x - c.x, p.y - c.y) < c.r + BOT_R * 0.9)
     || bots(g).some((b) => b !== bot && b.show > 0 && Math.hypot(p.x - b.x, p.y - b.y)
@@ -257,30 +257,67 @@ export function blockedAhead(g, bot) {
 
 // Where to wait while the way is blocked: a nearby free cell with room around it (away from forklifts, walls and boxes), so the bot
 // is not in anybody's way. Staying put is free, so it only moves when its spot is bad.
-export function waitPlan(g, bot, grid) {
-  const trucks = truckCircles(g);
-  return plan(grid, bot, 6, (x, y, c) => {
+export function waitPlan(g, bot, grid, minTravel = 0) {
+  const trucks = truckCircles(g, false, bot);
+  const score = (minimum) => (x, y, c) => {
+    if (c < minimum) return Infinity;
     let clear = 3;
     for (const t of trucks) clear = Math.min(clear, Math.hypot(x - t.x, y - t.y) - t.r);
     let room = 1.2;
     for (const w of g.walls) room = Math.min(room, rectDist(x, y, w));
     for (const s of g.stacks) room = Math.min(room, Math.hypot(x - s.x, y - s.y) - STACK_R);
     return -Math.max(0, clear) * 3 - Math.max(0, room) * 2 + c * 0.6;
-  });
+  };
+  const path = plan(grid, bot, 6, score(minTravel));
+  return path.length || !minTravel ? path : plan(grid, bot, 6, score(0));
 }
 
-// Plans the way to a goal on the grid with forklifts as obstacles. `reached(end)` tells whether a route ending there gets the bot where it
-// wants to be; if not (forklifts or boxes block every way), the bot picks a waiting spot, replans every REPLAN seconds so it sets off as soon
-// as a way opens (the Dijkstra search finds a detour on its own), and gives the target up for a while after GIVE_UP_SECS of waiting.
+export function reachableWithoutTrucks(g, bot, score, reached, slim = false) {
+  const grid = buildGrid(g, 0.45, slim, bot, true);
+  const path = plan(grid, bot, 80, score);
+  return reached(path.at(-1) || bot);
+}
+
+export function startRouteLoiter(g, bot, grid) {
+  bot.waiting = true;
+  bot.path = waitPlan(g, bot, grid, 1);
+  bot.passing = null;
+  bot.routeLoiter = { x: bot.x, y: bot.y, time: 0, elapsed: 0 };
+}
+
+export function stepRouteLoiter(g, bot, dt) {
+  const loiter = bot.routeLoiter;
+  if (!loiter) return false;
+  loiter.time += dt; loiter.elapsed += dt;
+  if (bot.path.length && blockedAhead(g, bot)) bot.path = [];
+  if (bot.path.length || bot.passing) followPath(g, bot, SPEED * dt, dt);
+  pushOut(g, bot);
+  if (loiter.time >= STUCK_SECS && Math.hypot(bot.x - loiter.x, bot.y - loiter.y) >= 0.3) {
+    loiter.x = bot.x; loiter.y = bot.y; loiter.time = 0;
+  }
+  if ((!bot.path.length && !bot.passing && loiter.elapsed >= 2) || loiter.time >= STUCK_SECS) {
+    bot.path = []; bot.passing = null; bot.routeLoiter = null; bot.repath = 0;
+    bot.stuckTime = 0; bot.stuckAnchor = null;
+  }
+  return true;
+}
+
+// Forklift-blocked routes trigger a counted loiter recovery; other unreachable goals retain the normal waiting/skip behavior.
 export function goalPlan(g, bot, key, score, reached) {
   const grid = buildGrid(g, 0.45, bot === g.tapeBot, bot);
   const path = plan(grid, bot, 80, score);
   const end = path.length ? path[path.length - 1] : bot;
   const reachable = reached(end);
+  const truckBlocked = !reachable && reachableWithoutTrucks(g, bot, score, reached, bot === g.tapeBot);
   routeResult(g, bot, reachable);
   if (reachable) { bot.waiting = false; bot.waitT = 0; return path; }
   if (bot.routeFailed) return [];
   bot.waiting = true;
+  if (truckBlocked) {
+    bot.waitT = 0;
+    startRouteLoiter(g, bot, grid);
+    return bot.path;
+  }
   bot.waitT = (bot.waitT || 0) + REPLAN;
   if (key != null && bot.waitT >= GIVE_UP_SECS) {
     (bot.skip ||= {})[bot.task?.skipKey ?? bot.task?.key ?? key] = g.clock + SKIP_SECS;
@@ -296,7 +333,7 @@ export function clearBotSpot(g, bot, p) {
     && !g.walls.some((w) => rectDist(p.x, p.y, w) < BOT_R)
     && !g.stacks.some((s) => bot === g.tapeBot ? nearBox(s, p.x, p.y, 0.2) : Math.hypot(p.x - s.x, p.y - s.y) < STACK_R + BOT_R)
     && clearWorkingSpot(g, bot, p)
-    && truckGap(g, p) >= 0;
+    && truckGap(g, p, false, bot) >= 0;
 }
 
 export function moveBot(g, bot, x, y) {
@@ -431,7 +468,7 @@ export function followPath(g, bot, move, dt) {
 
 // Get pushed out of a forklift that reached the bot anyway (and off the other bot).
 export function pushOut(g, bot) {
-  for (const c of truckCircles(g)) {
+  for (const c of truckCircles(g, false, bot)) {
     const d = Math.hypot(bot.x - c.x, bot.y - c.y), min = c.r + BOT_R * 0.8;
     if (d < min && d > 1e-6) { bot.x = c.x + (bot.x - c.x) / d * min; bot.y = c.y + (bot.y - c.y) / d * min; }
   }
@@ -462,7 +499,7 @@ export function pushOut(g, bot) {
 
 // Flee plan: the reachable cell furthest from every forklift and from each threatening bot (and the route it is about to drive).
 export function fleePlan(g, bot, threats = []) {
-  const trucks = truckCircles(g);
+  const trucks = truckCircles(g, false, bot);
   return plan(buildGrid(g, 0, bot === g.tapeBot, bot), bot, 7, (x, y, c) => {
     let clear = Infinity;
     for (const t of trucks) clear = Math.min(clear, Math.hypot(x - t.x, y - t.y) - t.r);

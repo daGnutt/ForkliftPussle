@@ -5,10 +5,10 @@ import { FL, MAX_H, MAX_LAYERS, MAX_PLAYERS, makeForklift, drive, toWorld, toLoc
 import { addDent, dentIndex, toLocalDir } from './dents.js';
 import { BARREL_COLOR, OIL_DRAIN_SIZE, generateLevel } from './level.js';
 import { makeStation, stepRepair, repairable, recordDropAngle } from './repair.js';
-import { makeHatch, makeBot, makeInspector, makeConeBot, makeTapeBot, makeFixBot, stepBot, stepInspector, stepConeBot, stepTapeBot, stepFixBot, stepConeCollisions, stepTapeCollisions, stackSig, makePhoto } from './bot.js';
+import { BOT_R, botDrawPos, botHeight, bots, makeHatch, makeBot, makeInspector, makeConeBot, makeTapeBot, makeFixBot, stepBot, stepInspector, stepConeBot, stepTapeBot, stepFixBot, stepConeCollisions, stepTapeCollisions, stackSig, makePhoto } from './bot.js';
 import { closingSpeed, contactCorrection, palletSupported, solveContacts, tinesInPallet, supported } from './hard-physics.js';
 import { capturePhotoScene } from './photo-scene.js';
-import { stepBotExplosions } from './bot/recovery.js';
+import { explodeBot, stepBotExplosions } from './bot/recovery.js';
 
 const FORKLIFT_MASS = 6;
 const MIN_SUPPORT = 0.5; // fraction of a box that must rest on the box below, else it falls off the stack
@@ -2457,7 +2457,8 @@ function fluidUp(g, k, dt) {
 function fluidDown(g, k, dt) {
   if (g.carried) {
     const { S, n, minH } = carriedRest(g);
-    const hy = forkHeight(g) - FORK_RATE * dt;
+    const from = forkHeight(g), hy = from - FORK_RATE * dt;
+    squishBots(g, from, Math.max(minH, hy));
     if (hy <= minH + 1e-6) {
       if (minH !== n) { setHy(g, Math.max(minH, hy)); return; } // cannot be merged: it rests on top
       putDown(g, S, n);
@@ -2500,6 +2501,7 @@ function forkDownStep(g) {
     const o = tinesUnderMyStack(g);
     const rest = o ? o.H + (o.carried ? o.carried.length : 0) : 0;
     if (o && g.H - 1 <= rest) {
+      squishBots(g, forkHeight(g), rest);
       transferCarried(g, o, 0, !!o.carried);
       g.H = Math.max(0, g.H - 1);
       return;
@@ -2518,9 +2520,33 @@ function forkDownStep(g) {
     return;
   }
   const { S, n, minH } = carriedRest(g);
-  if (g.H > minH) g.H = Math.max(minH, g.H - 1);
+  if (g.H > minH) {
+    const next = Math.max(minH, g.H - 1);
+    squishBots(g, forkHeight(g), next);
+    g.H = next;
+  }
   // Reaching the resting height puts the boxes down.
   if (g.H === n && minH === n) putDown(g, S, n);
+}
+
+function squishBots(g, from, to) {
+  if (!g.carried || to >= from) return;
+  for (const bot of bots(g.root)) {
+    if (!(bot.show > 0)) continue;
+    const position = botDrawPos(bot, g.root.hatch);
+    const height = botHeight(g.root, bot) + (position.z || 0);
+    if (height <= 0) continue;
+    for (let i = 0; i < g.carried.length; i++) {
+      if ((from + i) * LEVEL_H <= 0 || (to + i) * LEVEL_H > height) continue;
+      const centre = carriedCenter(g, i);
+      const p = toLocal({ ...centre, a: g.fl.a + (g.carriedRots?.[i] ?? g.carriedRel ?? 0) }, position.x, position.y);
+      const dx = Math.max(Math.abs(p.x) - BOX_HALF_X, 0);
+      const dy = Math.max(Math.abs(p.y) - halfY(g.carriedPen?.[i]), 0);
+      if (Math.hypot(dx, dy) >= BOT_R) continue;
+      explodeBot(g.root, bot);
+      break;
+    }
+  }
 }
 
 // The stack under the carried boxes (or null), its height n and the lowest the carried boxes can go: n, or n + 1 when they cannot be merged onto it.

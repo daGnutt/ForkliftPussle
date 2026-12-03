@@ -1,7 +1,7 @@
 import { toWorld } from '../forklift.js';
 import { BOX_HALF_X, halfY, rectPoly } from '../geom.js';
-import { BOT_R, SPEED, TURN_FIRST, turnTo, turnAfterPath, BOT_SPACE, circlesOf, truckGap, bots, laneAt, botLane, retract } from './common.js';
-import { buildGrid, plan, REPLAN, KEEP_ROUTE, blockedAhead, followPath, pushOut, moveBot, watchStuck } from './nav.js';
+import { BOT_R, SPEED, TURN_FIRST, turnTo, turnAfterPath, BOT_SPACE, botHeight, circlesOf, truckGap, bots, laneAt, botLane, retract } from './common.js';
+import { buildGrid, plan, REPLAN, KEEP_ROUTE, blockedAhead, followPath, pushOut, moveBot, watchStuck, reachableWithoutTrucks, startRouteLoiter } from './nav.js';
 import { IDLE_SECS } from './state.js';
 import { routeReady, routeResult, hatchBlocked } from './recovery.js';
 
@@ -40,7 +40,7 @@ function inHatchLane(g, p) {
 
 export function viewingSpot(g, bot, p, truck) {
   return !inHatchLane(g, p)
-    && truckGap(g, p) >= 2.5
+    && truckGap(g, p, false, bot) >= 2.5
     && Math.hypot(p.x - truck.fl.x, p.y - truck.fl.y) < 8
     && bots(g).every((b) => b === bot || b.show <= 0 || Math.hypot(p.x - b.x, p.y - b.y) >= BOT_SPACE + 0.2)
     && truckSight(g, p, truck);
@@ -87,7 +87,7 @@ export function stepLoiter(g, bot, dt) {
     const grid = buildGrid(g, 0.45, bot === g.tapeBot, bot), cover = viewCover(g);
     let best = null;
     for (const truck of trucks) {
-      const circles = circlesOf(truck), centre = toWorld(truck.fl, -0.7, 0);
+      const circles = circlesOf(truck, botHeight(g, bot)), centre = toWorld(truck.fl, -0.7, 0);
       const path = plan(grid, bot, 80, (x, y, cost) => {
         const gap = Math.min(...circles.map((c) => Math.hypot(x - c.x, y - c.y) - c.r - BOT_R));
         if (gap < 2.5 || !viewingSpot(g, bot, { x, y }, truck)) return Infinity;
@@ -107,10 +107,17 @@ export function goHome(g, bot, dt) {
   if (bot.planKey !== 'home') { bot.planKey = 'home'; bot.repath = 0; }
   if (routeReady(g, bot) && blockedAhead(g, bot)) bot.repath = 0;
   if (bot.repath <= 0 && routeReady(g, bot) && Math.hypot(lane.x - bot.x, lane.y - bot.y) > 0.15) {
-    bot.path = plan(buildGrid(g, 0.45, bot === g.tapeBot, bot), bot, 80, (x, y, c) => Math.hypot(x - lane.x, y - lane.y) * 10 + c * 0.02);
+    const grid = buildGrid(g, 0.45, bot === g.tapeBot, bot);
+    const score = (x, y, c) => Math.hypot(x - lane.x, y - lane.y) * 10 + c * 0.02;
+    bot.path = plan(grid, bot, 80, score);
     const end = bot.path.at(-1) || bot;
-    routeResult(g, bot, Math.hypot(end.x - lane.x, end.y - lane.y) < 0.2);
+    const reached = Math.hypot(end.x - lane.x, end.y - lane.y) < 0.2;
+    const truckBlocked = !reached && reachableWithoutTrucks(g, bot, score,
+      (p) => Math.hypot(p.x - lane.x, p.y - lane.y) < 0.2, bot === g.tapeBot);
+    routeResult(g, bot, reached);
     if (bot.routeFailed) return;
+    if (truckBlocked) { startRouteLoiter(g, bot, grid); return; }
+    bot.waiting = false;
     bot.repath = bot.path.length ? KEEP_ROUTE : REPLAN;
   }
   const start = { x: bot.x, y: bot.y };
@@ -125,7 +132,11 @@ export function goHome(g, bot, dt) {
   if (bot.routeFailed) return;
   if (Math.hypot(lane.x - bot.x, lane.y - bot.y) < 0.2 && !bot.path.length) {
     if (hatchBlocked(g, bot)) {
-      if (routeReady(g, bot)) routeResult(g, bot, false);
+      if (routeReady(g, bot)) {
+        routeResult(g, bot, false);
+        if (!bot.routeFailed && !hatchBlocked(g, bot, true))
+          startRouteLoiter(g, bot, buildGrid(g, 0.45, bot === g.tapeBot, bot));
+      }
     } else retract(g, bot, dt);
   }
 }

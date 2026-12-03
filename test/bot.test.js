@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { newGame, update, addTruck, forkUp, forkDown, zoneDone, zoneWonky, flaggedStacks, flagSymbol, endPhotos, score } from '../js/game.js';
+import { newGame, update, addTruck, truckView, forkUp, forkDown, zoneDone, zoneWonky, flaggedStacks, flagSymbol, endPhotos, score } from '../js/game.js';
 import { issues } from '../js/photo.js';
 import { buildGrid, plan, blockedAhead, routeDistance, routeDistances, moveBot, pushOut, watchStuck, STUCK_SECS } from '../js/bot/nav.js';
 import { BOT_R, CLEAN_SECS, JOB_TRUCK_CLEARANCE, clearOfTrucks, truckGap, botDrawPos, TURN_RATE, stepBot, stepInspector, stepConeBot, stepFixBot, coneTargets, areaComplete, areaMarkKey, stackSig, stepConeCollisions, stepTapeBot, stepTapeCollisions, tapeCorners, trailingTape, stepSeq, startSpawn } from '../js/bot.js';
@@ -455,6 +455,40 @@ const loiterStep = (g, kind, dt) => stepWorker(g, g[kind], dt, false, null, null
   assert.ok(b.path.length);
 }
 
+// Forklift-blocked routes count failures, with a completed loiter move between retries.
+{
+  const g = solo('coneBot'), mx = g.w / 2, cy = g.h / 2, gap = 1.6;
+  const b = out(g.coneBot, { x: mx - 4.5, y: cy, state: 'going-to-work', repath: 0 });
+  const wall = (y, h) => g.walls.push({ x: mx - 0.1, y, w: 0.2, h });
+  wall(0, cy - gap / 2);
+  wall(cy + gap / 2, g.h - (cy + gap / 2));
+  Object.assign(g.fl, { x: mx - 1, y: cy, a: 0, speed: 0 });
+  const start = { x: b.x, y: b.y }, dt = 1 / 120;
+  for (let i = 0; i < 120; i++) {
+    g.clock += dt;
+    work(g, 'coneBot', dt, { x: mx + 5, y: cy });
+  }
+  assert.equal(b.routeFailures, 1, 'loitering does not retry or clear the first failure');
+  assert.ok(b.routeLoiter, 'the recovery movement is still in progress');
+  assert.ok(Math.hypot(b.x - start.x, b.y - start.y) > 0.1, 'the bot moves to a new loiter position');
+  for (let i = 0; i < 120 * 12 && b.routeFailures < 2; i++) {
+    g.clock += dt;
+    work(g, 'coneBot', dt, { x: mx + 5, y: cy });
+  }
+  assert.equal(b.routeFailures, 2, 'the next failed route increments the existing count');
+  assert.equal(b.routeFailed, undefined);
+  assert.ok(truckGap(g, b) >= 0, 'the bot waits clear of the forklift');
+
+  Object.assign(g.fl, { x: mx - 5, y: 2, a: 0, speed: 0 });
+  for (let i = 0; i < 120 * 25 && b.x < mx + 4; i++) {
+    g.clock += dt;
+    work(g, 'coneBot', dt, { x: mx + 5, y: cy });
+  }
+  assert.ok(b.x > mx + 4, 'the bot retries and reaches the original goal once the forklift moves');
+  assert.equal(b.routeFailures, 0, 'a successful job route clears the failures');
+  assert.equal(b.routeFailed, undefined);
+}
+
 // Returning bots give up on an inaccessible hatch instead of endlessly searching for home.
 {
   const g = solo('coneBot'), b = out(g.coneBot, { x: 10, y: 6, state: 'loiter', idle: 60, repath: 0 });
@@ -466,6 +500,28 @@ const loiterStep = (g, kind, dt) => stepWorker(g, g[kind], dt, false, null, null
   }
   assert.equal(b.generation, 1);
   assert.equal(g.oil.length, 1);
+}
+
+// Inspector job selection also preserves failures while moving to a new loiter position.
+{
+  const g = solo('inspector'), mx = g.w / 2, cy = g.h / 2;
+  const b = out(g.inspector, { x: mx - 4.5, y: cy, state: 'going-to-work', repath: 0 });
+  g.walls.push({ x: mx - 0.1, y: 0, w: 0.2, h: cy - 0.8 });
+  g.walls.push({ x: mx - 0.1, y: cy + 0.8, w: 0.2, h: g.h - cy - 0.8 });
+  Object.assign(g.fl, { x: mx - 1, y: cy, a: 0, speed: 0 });
+  const zone = { x: mx + 5, y: cy, color: 0, count: 1 };
+  const stack = { x: zone.x, y: zone.y, layers: [0], rots: [0], pen: [{ crash: 0, sq: 0 }] };
+  g.zones = [zone]; g.stacks = [stack];
+  const tick = () => { g.clock += 1 / 120; stepInspector(g, 1 / 120, [zone], () => stack, () => false); };
+  for (let i = 0; i < 120; i++) tick();
+  assert.equal(b.routeFailures, 1);
+  assert.ok(b.routeLoiter, 'no task is committed while the inspector relocates');
+  for (let i = 0; i < 120 * 12 && b.routeFailures < 2; i++) tick();
+  assert.equal(b.routeFailures, 2, 'the second blocked inspection increments the failure count');
+  Object.assign(g.fl, { x: mx - 5, y: 2, a: 0, speed: 0 });
+  for (let i = 0; i < 120 * 30 && !b.seen.length; i++) tick();
+  assert.equal(b.seen.length, 1, 'the inspector resumes once the route opens');
+  assert.equal(b.routeFailures, 0);
 }
 
 // Blocked arrivals open a safe random floor tile, preferably visible to a forklift, then close it.
@@ -671,7 +727,8 @@ const loiterStep = (g, kind, dt) => stepWorker(g, g[kind], dt, false, null, null
   const g = botGame();
   g.botArrivalTile = { x: 5.5, y: 6.5 };
   g.bot.floorTile = { x: 5.5, y: 6.5, t: 0.7 };
-  Object.assign(g.bot, { x: 5.5, y: 6.5, mode: 'out', show: 0.375, routeFailures: 3, generation: 2 });
+  Object.assign(g.bot, { x: 5.5, y: 6.5, mode: 'out', show: 0.375, routeFailures: 3, generation: 2,
+    routeLoiter: { x: 5, y: 6, time: 0.5, elapsed: 1.5 } });
   const loaded = deserializeGame(serializeGame(g));
   assert.deepEqual(loaded.bot, g.bot);
   assert.deepEqual(loaded.botArrivalTile, g.botArrivalTile);
@@ -1211,6 +1268,138 @@ for (const interruption of ['moved', 'flee']) {
   assert.equal(clearOfTrucks({ x: 13, y: 6 }, [truck]), true, 'a point exactly two tiles outside is accepted');
 }
 
+// Raised tines and cargo clear bots that fit underneath.
+{
+  const g = solo('bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot');
+  Object.assign(g.fl, { x: 8, y: 6, a: 0, speed: 0 });
+  const truck = g.trucks[0], p = { x: 9.625, y: 6.125 };
+  const blocked = (bot) => {
+    const grid = buildGrid(g, 0.45, bot === g.tapeBot, bot);
+    return grid.blocked[Math.floor(p.y / 0.25) * grid.nx + Math.floor(p.x / 0.25)];
+  };
+  for (const kind of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot']) g[kind].show = 0;
+  truck.hy = truck.hf = 0;
+  assert.equal(blocked(g.bot), 1, 'low forks block the cleaner');
+  truck.hy = truck.hf = 1;
+  assert.equal(blocked(g.bot), 0, 'the cleaner fits under one raised level');
+  assert.equal(blocked(g.inspector), 0, 'the inspector fits under one raised level');
+  assert.equal(blocked(g.coneBot), 1, 'the cone bot is too tall for one raised level');
+  assert.equal(blocked(g.tapeBot), 1, 'the tape bot is too tall for one raised level');
+  assert.equal(blocked(g.fixBot), 0, 'the folded righting bot fits underneath');
+  g.fixBot.unfold = 1;
+  assert.equal(blocked(g.fixBot), 1, 'the unfolded righting bot remains blocked');
+  truck.hy = truck.hf = 3;
+  assert.equal(blocked(g.tapeBot), 0, 'the tape bot fits under three raised levels');
+  assert.equal(blocked(g.fixBot), 1, 'the open arch remains taller than three levels');
+  truck.hy = truck.hf = 0.46 / 0.6;
+  assert.equal(blocked(g.bot), 1, 'tines exactly at the bot height still block it');
+  truck.hy = 3; truck.hf = 0;
+  assert.equal(blocked(g.bot), 1, 'the bot waits for the visible forks to rise');
+  truck.hy = truck.hf = 3;
+  const b = out(g.bot, { ...p, state: 'going-to-work', path: [{ x: 9.875, y: p.y }] });
+  const before = { x: b.x, y: b.y };
+  assert.equal(blockedAhead(g, b), false, 'raised forks do not trigger replanning');
+  pushOut(g, b);
+  assert.deepEqual({ x: b.x, y: b.y }, before, 'raised forks do not push the bot away');
+  truck.carried = [0]; truck.carriedPen = [{}]; truck.carriedOffs = [{ x: 0, y: 0 }];
+  assert.equal(blocked(g.bot), 0, 'raised cargo does not block the cleaner');
+  truck.hy = truck.hf = 1;
+  assert.equal(blocked(g.coneBot), 1, 'cargo too low for the cone bot still blocks it');
+  truck.hy = truck.hf = 3;
+  const other = g.trucks[addTruck(g, 'Other')];
+  Object.assign(other.fl, { x: 8, y: 6, a: 0 });
+  other.hy = other.hf = 0;
+  assert.equal(blocked(g.bot), 1, 'another forklift with low tines still blocks the route');
+  other.hy = other.hf = 3;
+  assert.equal(blocked(g.bot), 0, 'each forklift uses its own fork and cargo height');
+  Object.assign(b, { x: 9.625, y: 4, a: Math.PI / 2, path: [], repath: 0, planKey: null });
+  let crossed = false;
+  for (let i = 0; i < 400 && !crossed; i++) {
+    g.clock += 0.025;
+    work(g, 'bot', 0.025, { x: 9.625, y: 8 });
+    if (b.y >= 6) {
+      crossed = true;
+      assert.ok(Math.abs(b.x - 9.625) < 0.3, 'the bot drives under raised cargo instead of detouring');
+    }
+  }
+  assert.ok(crossed);
+}
+
+// Lowering cargo onto a bot explodes it, including a discrete drop and a hard-mode continuous descent.
+{
+  const setup = (kind, hard = false) => {
+    const g = solo(kind), b = out(g[kind], { x: 9.4, y: 6, state: 'going-to-work' });
+    g.hard = hard;
+    Object.assign(g.fl, { x: 8, y: 6, a: 0, speed: 0 });
+    Object.assign(g.trucks[0], { H: 2, hy: 2 + (hard ? 0.075 : 0), hf: 2.075,
+      carried: [0], carriedPen: [{}], carriedRots: [0], carriedOffs: [{ x: 0, y: 0 }], carriedRest: 0 });
+    return { g, b };
+  };
+  for (const kind of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot']) {
+    const { g, b } = setup(kind);
+    if (kind === 'tapeBot') {
+      g.H = 3; g.hy = 3; g.hf = 3.075;
+      forkDown(g);
+    } else {
+      forkDown(g);
+      if (kind !== 'coneBot') {
+        assert.equal(b.generation || 0, 0, `${kind} fits below the first level`);
+        forkDown(g);
+      }
+    }
+    assert.equal(b.generation, 1, `${kind} explodes when the load descends onto it`);
+    assert.equal(g.oil.length, 1, 'the normal explosion leaves one oil spill');
+  }
+  {
+    const { g, b } = setup('bot', true);
+    for (let i = 0; i < 600 && !b.generation; i++) {
+      b.x = 9.4; b.y = 6;
+      update(g, { forkDown: true }, 1 / 120);
+    }
+    assert.equal(b.generation, 1, 'continuous fork movement can crush a bot');
+  }
+  {
+    const { g, b } = setup('bot');
+    b.y = 7.1;
+    forkDown(g); forkDown(g);
+    assert.equal(b.generation || 0, 0, 'a bot outside the cargo footprint is safe');
+  }
+  {
+    const { g, b } = setup('bot');
+    b.x = 10.1; b.y = 6.7;
+    g.carriedOffs = [{ x: 1, y: 0 }];
+    g.carriedPen = [{ wide: true }];
+    g.carriedRots = [Math.PI / 2];
+    forkDown(g); forkDown(g);
+    assert.equal(b.generation, 1, 'a rotated, offset wide load crushes within its actual footprint');
+  }
+  {
+    const { g, b } = setup('tapeBot');
+    b.x = 10.4;
+    g.carried = [0, 0];
+    g.carriedOffs = [{ x: 0, y: 0 }, { x: 1, y: 0 }];
+    g.carriedRots = [0, 0];
+    g.carriedPen = [{}, {}];
+    forkDown(g);
+    assert.equal(b.generation, 1, 'a protruding upper box can crush independently of the bottom box');
+  }
+  {
+    const { g, b } = setup('bot');
+    forkUp(g);
+    assert.equal(b.generation || 0, 0, 'raising cargo does not crush a bot underneath');
+  }
+  {
+    const { g, b } = setup('bot');
+    const remote = truckView(g, addTruck(g, 'Other'));
+    Object.assign(remote.fl, { x: 8, y: 6, a: 0 });
+    Object.assign(remote.truck, { H: 1, hy: 1, hf: 1.075, carried: [0],
+      carriedPen: [{}], carriedRots: [0], carriedOffs: [{ x: 0, y: 0 }] });
+    g.carried = null;
+    forkDown(remote);
+    assert.equal(b.generation, 1, 'another player can lower cargo onto a bot');
+  }
+}
+
 // Loiter: a bot without a job finds a spot with a line of sight to a forklift, keeps a distance, faces it, and moves at 0.75x.
 {
   for (const kind of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot']) {
@@ -1444,7 +1633,7 @@ for (const interruption of ['moved', 'flee']) {
   assert.ok(i4.state !== 'flee', 'a stationary forklift is ignored');
 }
 
-// A wall splits the room: with a forklift in the only gap the bot waits (away from it), eventually explodes, and its replacement cleans once free;
+// A wall splits the room: with a forklift in the only gap the bot loiters between failures and eventually gets replaced;
 // with a second gap it takes the detour.
 {
   const room = (gapsOf) => {
@@ -1473,7 +1662,7 @@ for (const interruption of ['moved', 'flee']) {
       if (g.bot.waiting) waited = true;
     }
     assert.ok(waited && !crossed && g.oil.length, 'the bot waits while the only way is blocked');
-    assert.ok(g.bot.generation > 0, 'persistent path failures replace the bot');
+    assert.ok(g.bot.generation > 0, 'repeated failed routes eventually replace the bot');
     assert.ok(truckGap(g, g.bot) > -BOT_R * 0.5, 'and is not run over');
     g.fl.x = mx; g.fl.y = 1;
     let t = 0;

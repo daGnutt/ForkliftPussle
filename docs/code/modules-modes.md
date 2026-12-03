@@ -18,7 +18,7 @@ When an incoming dock lorry leaves, `clearDock` removes skid marks, cones and oi
 - Hatch placement keeps its inner entry point at least 2.5 tiles from the repair pad so boxes set down for repair do not obstruct bot arrivals.
 - The wall hatch is 0.9 tiles wide and 1.65 tiles tall, clearing every bot in its travel pose, including the tape bot's antennas.
 - `state.js` and `worker.js` — shared state transitions, fleeing, right-of-way, job progress, and movement integration.
-- `nav.js` — grid building, routes, replanning, path following, and recovery helpers.
+- `nav.js` — grid building, routes, replanning, path following, and recovery helpers. A forklift-blocked route counts as a failure; the bot travels to a new clear loiter position before retrying without resetting that count. Repeated failures still trigger replacement. Tines and carried cargo above a bot's height do not obstruct it; bodies remain obstacles. Lowering a carried box onto an exposed bot explodes it.
 - `spawn.js` — hatch spawn/despawn sequences and commit registration.
 - `recovery.js` — route or floor-arrival repair, replacement bots, and debug explosions. `setBotCrashHook(fn)` registers a callback that runs just before a bot explodes on its own (`routeFailed` from route or stuck failures), with `{ bot, reason: 'route'|'stuck', … }`; debug explosions never call it and hook errors are swallowed. Bots in the hatch lane delay emergence but do not force floor-tile arrivals; loitering bots avoid the hatch lane.
 - Floor arrivals open only one lid at a time. The first safe tile is retained as `g.botArrivalTile` for subsequent arrivals (including across saves and party snapshots); an occupied tile delays the next bot rather than selecting another tile.
