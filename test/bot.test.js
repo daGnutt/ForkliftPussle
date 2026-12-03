@@ -401,7 +401,7 @@ const { stepWorker, PRIORITY, beaconState, beaconPartStyle, beaconPulse, BEACON_
 const solo = (...kinds) => {
   const g = botGame();
   g.stacks = []; flatWorld(g); g.areas = [];
-  for (const k of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot']) if (!kinds.includes(k)) g[k] = null;
+  for (const k of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot']) if (!kinds.includes(k)) g[k] = null;
   Object.assign(g.fl, { x: 17, y: 12, a: 0, speed: 0 });
   g.clock = 0;
   return g;
@@ -1034,9 +1034,9 @@ for (const interruption of ['moved', 'flee']) {
 }
 
 {
-  assert.deepEqual(PRIORITY, ['fixBot', 'inspector', 'tapeBot', 'bot', 'coneBot'], 'priority order, highest first');
+  assert.deepEqual(PRIORITY, ['fixBot', 'inspector', 'sorterBot', 'tapeBot', 'bot', 'coneBot'], 'priority order, highest first');
   const g = botGame();
-  assert.ok(['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot'].every((k) => !g[k] || g[k].state === 'loiter'), 'every bot starts out loitering');
+  assert.ok(['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot'].every((k) => !g[k] || g[k].state === 'loiter'), 'every bot starts out loitering');
 }
 
 // Going to work and working move at 0.75x the forklift top speed (the tape bot at 0.25x while laying tape), fleeing at 1.2x.

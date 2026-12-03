@@ -44,6 +44,7 @@ index.html
 - Oversized crash-report snapshots use a gzip/base64 JSON envelope; `savestate.js` imports these alongside normal saves.
 - `endless.js` is a mode layered on the same game state.
 - `bot.js` is the public bot barrel; concrete behavior lives under `js/bot/`.
+- `bot/sorterbot.js`, `bot/sorter-plan.js`, and `bot/sorter-pad.js` own the sorting bot, reserved fan jobs, and drop-off pads; see [modes and bots](code/modules-modes.md).
 - Bot navigation ignores tines and carried cargo above the bot's height. Lowering a carried box onto an exposed bot explodes it; forklift bodies remain obstacles.
 - The wall hatch clears every bot's travel pose. Blocked-hatch arrivals share one reusable floor tile (`botArrivalTile`), opening it for one bot at a time and waiting while it is occupied.
 - `demo.js` controls the splash forklift's random roaming and pallet jobs through the normal fixed-step hard-mode simulation and supplies its dedicated warehouse layout.
@@ -59,6 +60,9 @@ index.html
 - Stack `layers` are bottom-to-top colour indices. `rots`, `offs`, and `pen` use the same indexing.
 - Tines do not collide with ordinary box sides in easy mode; pallet and box contact rules differ in hard mode.
 - Carried layers are everything from the fork level upward. Lowering releases and merges the carried stack at its resting height.
+- The sorter retains an already-correct bottom group or rebuilds incrementally on the staged bottom color while unloading the source. It lifts consecutive same-color source layers together, gripping below the group and preserving barrel pairs and open-top placement. When a source group is the next required color, it goes directly onto the staged rebuild rather than through a color slot. Boxes are straightened as it rebuilds, and the result returns to its pickup point; hard and endless pads also accept crooked stacks without sorting them.
+- Sorter arm rendering uses padded animated grippers, wrist tilt, articulated joints and load-sensitive flex/sway; these visual poses never move cargo or change sorting rules.
+- Whole-stack transport uses an eased pickup from the floor into the travel grip before moving; blocked set-downs hold their current cargo pose rather than resetting it.
 - A zone is complete only for an exact height of one colour, subject to special cargo rules.
 - Hard-mode save/network compatibility is guarded by `HARD_PHYSICS_VERSION`.
 - Do not change serialization, stack indexing, truck-field lists, level generation, or snapshot field lists casually; saves and online parties depend on them.

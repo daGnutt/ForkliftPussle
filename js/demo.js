@@ -56,6 +56,8 @@ export function createDemo(random = Math.random) {
   g.coneBot = makeConeBot(g);
   g.tapeBot = makeTapeBot(g);
   g.fixBot = null;
+  g.sorterBot = null;
+  g.sorterPads = [];
 
   let phase = 'roam', acc = 0, roamUntil = 0, target = null, targetUntil = 0;
   let roamAngle = null, roamWinding = 0, roamMin = 0, roamMax = 0;

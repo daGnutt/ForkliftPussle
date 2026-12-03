@@ -2,6 +2,7 @@ import { zoneDone, score, maxScore, crashProbes, crashAlert, alertTriggers } fro
 import { unloadRate, interval, DOCKS } from './endless.js';
 
 import { truckCircles, BOT_R, IDLE_SECS } from './bot.js';
+import { COLORS } from './level.js';
 
 function botTask(b, name) {
   if (b.state === 'flee') return `fleeing (${b.fleeKind === 'truck' ? 'forklift' : 'bot'})`;
@@ -20,7 +21,8 @@ export function drawBotDebug(ctx, g, proj, unit = 1) {
   drawAlertProbes(ctx, g, proj, unit);
   drawAlertMarks(ctx, g, proj, unit);
   const bots = [[g.bot, '#ffb84a', 'cleaner'], [g.inspector, '#4ad8ff', 'inspector'],
-    [g.coneBot, '#ff785a', 'cone'], [g.tapeBot, '#e8be26', 'tape'], [g.fixBot, '#6fe08a', 'fix']].filter(([b]) => b && b.mode === 'out');
+    [g.coneBot, '#ff785a', 'cone'], [g.tapeBot, '#e8be26', 'tape'], [g.fixBot, '#6fe08a', 'fix'],
+    [g.sorterBot, '#ff9d27', 'sorter']].filter(([b]) => b && b.mode === 'out');
   if (!bots.length) return;
   ctx.save();
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
@@ -58,6 +60,23 @@ export function drawBotDebug(ctx, g, proj, unit = 1) {
       const text = `${name}: ${state} · task: ${botTask(b, name)}`, x = at[0] + 12 * unit, y = at[1] - 10 * unit;
       ctx.lineWidth = 3 * unit; ctx.strokeStyle = '#000'; ctx.strokeText(text, x, y);
       ctx.fillStyle = col; ctx.fillText(text, x, y);
+    }
+    if (name === 'sorter') for (const job of b.jobs || []) {
+      if (!job.plan) continue;
+      const label = (p, text, color) => {
+        const q = proj(p.x, p.y);
+        if (!q) return;
+        ctx.strokeStyle = '#000'; ctx.lineWidth = 3 * unit;
+        ctx.strokeText(text, q[0] + 5 * unit, q[1] - 5 * unit);
+        ctx.fillStyle = color; ctx.fillText(text, q[0] + 5 * unit, q[1] - 5 * unit);
+      };
+      ring(job.plan.anchor.x, job.plan.anchor.y, 0.55, '#fff', 1);
+      label(job.assembledAt || job.plan.anchor, `bottom ${job.order.join(' > ')} top`, '#fff');
+      for (const slot of job.slots) {
+        const color = COLORS[slot.color] || '#fff';
+        ring(slot.x, slot.y, 0.55, color, 1);
+        label(slot, `${slot.buffer ? 'buffer' : `#${job.order.indexOf(slot.color) + 1}`} C${slot.color} ${slot.height}/${slot.count}`, color);
+      }
     }
   }
   ctx.restore();

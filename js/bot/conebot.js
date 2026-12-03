@@ -125,6 +125,7 @@ export function stepConeCollisions(g) {
       }
       const dx = cone.x - bot.x, dy = cone.y - bot.y, d = Math.hypot(dx, dy), min = BOT_R * 0.8 + 0.13;
       if (d >= min) continue;
+      if (bot === g.sorterBot) { cone.squished = true; break; }
       const a = d > 1e-6 ? Math.atan2(dy, dx) : hash((cone.id || '').length + bot.x * 7 + bot.y * 11) * Math.PI * 2;
       cone.x = bot.x + Math.cos(a) * min;
       cone.y = bot.y + Math.sin(a) * min;

@@ -5,7 +5,7 @@ import { tapeDeploying } from './tapebot.js';
 import { routeReady, routeResult } from './recovery.js';
 
 export const AT_JOB = 0.35; // within this of the goal (with the route finished) the bot is at its job
-export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, atJob = null) {
+export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, atJob = null, goalRegion = null) {
   if (!bot || !g.hatch) return;
   bot.goal = null;
   if (stepHead(g, bot, dt, hasWork)) return;
@@ -20,12 +20,14 @@ export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, at
   if (bot.repath <= 0 && ready) {
     bot.planKey = goalKey;
     const grid = buildGrid(g, 0.45, bot === g.tapeBot, bot);
-    const score = (x, y, c) => Math.hypot(x - goal.x, y - goal.y) * 10 + c * 0.02;
+    const reachedGoal = (p) => goalRegion ? goalRegion(p) : Math.hypot(p.x - goal.x, p.y - goal.y) < 0.5;
+    const score = (x, y, c) => goalRegion
+      ? (reachedGoal({ x, y }) ? 0 : 1000 + Math.hypot(x - goal.x, y - goal.y) * 10) + c * 0.02
+      : Math.hypot(x - goal.x, y - goal.y) * 10 + c * 0.02;
     bot.path = plan(grid, bot, 80, score);
     const end = bot.path.at(-1) || bot;
-    const reached = Math.hypot(end.x - goal.x, end.y - goal.y) < 0.5;
-    const truckBlocked = !reached && reachableWithoutTrucks(g, bot, score,
-      (p) => Math.hypot(p.x - goal.x, p.y - goal.y) < 0.5, bot === g.tapeBot);
+    const reached = reachedGoal(end);
+    const truckBlocked = !reached && reachableWithoutTrucks(g, bot, score, reachedGoal, bot === g.tapeBot);
     routeResult(g, bot, reached);
     if (bot.routeFailed) return;
     if (truckBlocked) {
@@ -50,7 +52,7 @@ export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, at
   });
   if (!bot.path.length && left > 0) {
     const dx = goal.x - bot.x, dy = goal.y - bot.y, d = Math.hypot(dx, dy);
-    if (d > 1e-6 && d < 0.5) {
+    if (!goalRegion && d > 1e-6 && d < 0.5) {
       const step = Math.min(left, d), a = Math.atan2(dy, dx);
       if (Math.abs(turnAfterPath(bot, a, dt)) < TURN_FIRST) moveBot(g, bot, bot.x + dx / d * step, bot.y + dy / d * step);
     } else if (d >= 0.5 && bot.repath > REPLAN) bot.repath = REPLAN;

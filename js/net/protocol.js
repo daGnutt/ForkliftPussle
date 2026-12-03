@@ -34,6 +34,8 @@ export function snapshot(g, withStacks = true, withPhotoScenes = true) {
     inspector,
     coneBot: r.coneBot,
     tapeBot: r.tapeBot,
+    sorterBot: r.sorterBot,
+    sorterPads: r.sorterPads,
     botArrivalTile: r.botArrivalTile,
     hitCount: r.hitCount,
     status: r.status, time: r.time, started: r.started, clock: r.clock,
@@ -76,6 +78,8 @@ export function applySnapshot(g, s) {
   if (s.inspector !== undefined) g.inspector = s.inspector;
   if (s.coneBot !== undefined) g.coneBot = s.coneBot;
   if (s.tapeBot !== undefined) g.tapeBot = s.tapeBot;
+  if (s.sorterBot !== undefined) g.sorterBot = s.sorterBot;
+  if (s.sorterPads !== undefined) g.sorterPads = s.sorterPads;
   if (s.botArrivalTile !== undefined) g.botArrivalTile = s.botArrivalTile;
   if (s.endless && g.endless && g.endlessSrc !== s.endless) { restoreEndless(g, s.endless); g.endlessSrc = s.endless; }
   Object.assign(g, { ghostPairs: s.ghostPairs, hits: s.hits, hitCount: s.hitCount, status: s.status, time: s.time, started: s.started, clock: s.clock });

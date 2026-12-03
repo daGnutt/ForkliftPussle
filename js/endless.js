@@ -3,6 +3,8 @@ import { FL, toWorld } from './forklift.js';
 import { COLORS } from './level.js';
 import { gameFromLayout, liveTrucks, wonkyStack, solidPolys, zoneDone, zonePoints } from './game.js';
 import { fixAbort, freeSpot } from './bot/fixbot.js';
+import { makeSorterBot, abortSorterBot } from './bot/sorterbot.js';
+import { makeSorterPads, sorterPadCount } from './bot/sorter-pad.js';
 
 // Endless mode: incoming trucks park in bays along the west wall, each carrying 2x3 stacks of random height and colour. The player
 // carries them to the delivery truck of their colour south of the warehouse (one bay per colour). A full delivery truck (6 stacks
@@ -179,6 +181,12 @@ export function newEndless(seed = 0, hard = false, rs = (Math.random() * 4294967
     g.walls.push(d.parts.gate); g.pillars.push(d.parts.gate); // closed until a truck arrives
   }
   animateDoors(g, 1e3);
+  g.sorterBot = makeSorterBot(g);
+  g.sorterPads = makeSorterPads(g, {
+    enabled: true,
+    bounds: { x0: WX + 1.5, y0: 1.5, x1: XE - 1, y1: WH_H - 1 },
+    count: sorterPadCount({ w: WH_W, h: WH_H }),
+  });
   return g;
 }
 
@@ -316,7 +324,7 @@ function clearDock(g, d) {
   g.skidMarks = (g.skidMarks || []).filter((m) => !inside(m));
   g.cones = (g.cones || []).filter((c) => !inside(c));
   g.oil = (g.oil || []).filter((s) => !inside(s));
-  for (const bot of [g.bot, g.inspector, g.coneBot, g.tapeBot, g.fixBot]) {
+  for (const bot of [g.bot, g.inspector, g.coneBot, g.tapeBot, g.fixBot, g.sorterBot]) {
     if (!bot || !inside(bot)) continue;
     if (bot === g.fixBot && bot.carry) {
       const carried = bot.carry;
@@ -326,6 +334,7 @@ function clearDock(g, d) {
       carried.rots = carried.rots.map(() => spot.a);
       carried.offs = carried.offs.map(() => ({ x: 0, y: 0 }));
     }
+    if (bot === g.sorterBot) abortSorterBot(g, bot);
     Object.assign(bot, {
       x: g.hatch.x + g.hatch.nx * 0.4,
       y: g.hatch.y + g.hatch.ny * 0.4,

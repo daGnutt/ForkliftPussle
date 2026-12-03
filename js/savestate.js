@@ -29,7 +29,7 @@ const okPen = (p) => !!p && num(p.crash) && num(p.sq) &&
 const OLD_BOT_FIELDS = ['activity', 'scared', 'curiosity', 'observing', 'lastView', 'yieldFor', 'yieldPath'];
 // Saves from before the unified bot state machine: drop the legacy fields and let each bot re-evaluate its jobs fresh.
 function migrateBots(g) {
-  for (const k of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot']) {
+  for (const k of BOT_KEYS) {
     const b = g[k];
     if (!b) continue;
     for (const f of OLD_BOT_FIELDS) delete b[f];
@@ -51,7 +51,7 @@ function migrateHatch(g, data) {
   }
 }
 
-const DYNAMIC = ['stacks', 'fl', 'carried', 'carriedRel', 'carriedRots', 'carriedPen', 'carriedOffs', 'carriedRest', 'oil', 'skidMarks', 'cones', 'tapes', 'repair', 'bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'botArrivalTile', 'photo', 'bonks', 'H', 'hy', 'hf', 'dropH', 'status', 'time', 'started', 'clock'];
+const DYNAMIC = ['stacks', 'fl', 'carried', 'carriedRel', 'carriedRots', 'carriedPen', 'carriedOffs', 'carriedRest', 'oil', 'skidMarks', 'cones', 'tapes', 'repair', 'bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot', 'sorterPads', 'botArrivalTile', 'photo', 'bonks', 'H', 'hy', 'hf', 'dropH', 'status', 'time', 'started', 'clock'];
 
 // Plain-JSON snapshot of a level in progress; the static layout is regenerated from (level, seed, hard).
 export function serializeGame(g, seedText = '') {
@@ -85,8 +85,9 @@ function restoreInspections(g, data) {
 function checkState(s) {
   const okFl = s.fl && ['x', 'y', 'a', 'speed', 'steer'].every((k) => num(s.fl[k]));
   const opt = (a, n, ok) => a === undefined || arr(a, n, ok); // stacks' rots/offs/pen are rebuilt by ensure() when absent
-  const okStacks = Array.isArray(s.stacks) && s.stacks.every((st) => !!st && num(st.x) && num(st.y) && Array.isArray(st.layers) && st.layers.length > 0 && st.layers.length <= MAX_LAYERS && st.layers.every(Number.isInteger)
-    && opt(st.rots, st.layers.length, okRot) && opt(st.offs, st.layers.length, okOff) && opt(st.pen, st.layers.length, okPen));
+  const okStack = (st) => !!st && num(st.x) && num(st.y) && Array.isArray(st.layers) && st.layers.length > 0 && st.layers.length <= MAX_LAYERS && st.layers.every(Number.isInteger)
+    && opt(st.rots, st.layers.length, okRot) && opt(st.offs, st.layers.length, okOff) && opt(st.pen, st.layers.length, okPen);
+  const okStacks = Array.isArray(s.stacks) && s.stacks.every(okStack);
   const okCarried = s.carried === null || (Array.isArray(s.carried) && s.carried.length > 0 && s.carried.length <= MAX_LAYERS && s.carried.every(Number.isInteger)
     && arr(s.carriedRots, s.carried.length, okRot) && arr(s.carriedOffs, s.carried.length, okOff) && arr(s.carriedPen, s.carried.length, okPen));
   const okOil = s.oil === undefined || (Array.isArray(s.oil) && s.oil.every((o) => o && typeof o.id === 'string' && num(o.x) && num(o.y) && num(o.r) && o.r > 0 &&
@@ -105,7 +106,33 @@ function checkState(s) {
     && (t.wallSides === undefined || arr(t.wallSides, 4, (v) => v === null || num(v)))
     && (t.postPoints === undefined || arr(t.postPoints, 4, (p) => p === null || p && num(p.x) && num(p.y)))));
   const okBotArrivalTile = s.botArrivalTile === undefined || okOff(s.botArrivalTile);
-  if (!okFl || !okStacks || !okCarried || !okOil || !okSkids || !okCones || !okTapes || !okBotArrivalTile || !Number.isInteger(s.H) || s.H < 0 || s.H > MAX_H ||
+  const okSorterSlot = (slot) => !!slot && okOff(slot) && Number.isInteger(slot.color) && Number.isInteger(slot.height) && slot.height >= 0
+    && (slot.token === null || typeof slot.token === 'string');
+  const phases = ['plan', 'pickup', 'transport-pickup', 'relocate', 'relocate-drop', 'go', 'face', 'lift', 'pivot', 'pivot-anchor', 'lower', 'open-face', 'restack-select', 'align',
+    'restack-lift', 'restack-pivot', 'restack-lower', 'pickup-return', 'return-carry', 'return-drop', 'recover-return'];
+  const okSorterJob = (job) => !!job && typeof job.id === 'string' && typeof job.source === 'string'
+    && okOff(job.sourceAt) && okOff(job.origin) && typeof job.expected === 'string' && phases.includes(job.phase)
+    && Array.isArray(job.order) && job.order.length > 0 && job.order.length <= 5 && job.order.every(Number.isInteger)
+    && Number.isInteger(job.orderIndex) && job.orderIndex >= 0 && job.orderIndex <= job.order.length
+    && (job.keepBottom === undefined || Number.isInteger(job.keepBottom) && job.keepBottom >= 0 && job.keepBottom <= 5)
+    && (job.alignOnly === undefined || typeof job.alignOnly === 'boolean')
+    && (job.dropProgress === undefined || num(job.dropProgress) && job.dropProgress >= 0 && job.dropProgress <= 1)
+    && (job.alignNext === undefined || ['face', 'restack-select', 'complete'].includes(job.alignNext))
+    && (job.alignGrip == null || Number.isInteger(job.alignGrip) && job.alignGrip >= 0 && job.alignGrip < 5)
+    && (job.alignTargetIndex === undefined || Number.isInteger(job.alignTargetIndex) && job.alignTargetIndex >= 0 && job.alignTargetIndex < 5)
+    && (job.phase !== 'align' || Number.isInteger(job.alignIndex) && job.alignIndex >= 0 && job.alignIndex <= 5 && num(job.alignAngle))
+    && (job.assembled === null || typeof job.assembled === 'string' && okOff(job.assembledAt) && typeof job.assembledExpected === 'string')
+    && Array.isArray(job.slots) && job.slots.length <= 6 && job.slots.every(okSorterSlot)
+    && (job.plan === null || !!job.plan && okOff(job.plan.center) && okOff(job.plan.anchor) && Array.isArray(job.plan.slots));
+  const sorter = s.sorterBot;
+  const okSorter = sorter == null || typeof sorter === 'object'
+    && (sorter.carry == null || okStack(sorter.carry))
+    && (sorter.armPose == null || ['x', 'y', 'z', 'vx', 'vy', 'vz'].every((k) => num(sorter.armPose[k]))
+      && ['grip', 'load', 'wrist'].every((k) => sorter.armPose[k] === undefined || num(sorter.armPose[k])))
+    && (sorter.jobs === undefined || Array.isArray(sorter.jobs) && sorter.jobs.every(okSorterJob));
+  const okSorterPads = s.sorterPads === undefined || Array.isArray(s.sorterPads)
+    && s.sorterPads.length <= 3 && s.sorterPads.every((p) => okOff(p) && typeof p.id === 'string');
+  if (!okFl || !okStacks || !okCarried || !okOil || !okSkids || !okCones || !okTapes || !okBotArrivalTile || !okSorter || !okSorterPads || !Number.isInteger(s.H) || s.H < 0 || s.H > MAX_H ||
       !(s.dropH == null || num(s.dropH) && s.dropH >= 0 && s.dropH <= MAX_H + FORK_CLEARANCE)) throw new Error('Corrupt state');
   if (s.status !== 'play' && s.status !== 'won') throw new Error('Corrupt state');
 }
@@ -128,8 +155,8 @@ export function deserializeGame(data) {
   }
   const g = newGame(level, seed, !!hard);
   checkState(s);
-  const boxes = (stacks, carried, extra) => stacks.reduce((n, st) => n + st.layers.length, 0) + (carried ? carried.length : 0) + (extra?.length || 0);
-  if (boxes(s.stacks, s.carried, s.fixBot?.carry?.layers) !== boxes(g.stacks, null)) throw new Error('State does not match level');
+  const boxes = (stacks, carried, ...extra) => stacks.reduce((n, st) => n + st.layers.length, 0) + (carried ? carried.length : 0) + extra.reduce((n, a) => n + (a?.length || 0), 0);
+  if (boxes(s.stacks, s.carried, s.fixBot?.carry?.layers, s.sorterBot?.carry?.layers) !== boxes(g.stacks, null)) throw new Error('State does not match level');
   Object.assign(g, clone(s));
   if (!g.bot) g.bot = makeBot(g);
   migrateBots(g);

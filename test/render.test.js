@@ -29,7 +29,7 @@ import { newGame, bindTrucks, update, addTruck, removeTruck, truckView, isGhost,
 import { capturePhotoScene } from '../js/photo-scene.js';
 import { addParticles, setParticlesEnabled, shouldSpawnSetdownDust } from '../js/gl/particles.js';
 import { Mesh, parseColor } from '../js/gl/mesh.js';
-import { areaMarkKey, BEACON_COLORS, BOT_KEYS, IDLE_SECS, beaconState, cleanBotShape, inspectorBotShape, coneBotShape, tapeBotShape, fixBotShape, tapeCorners, makePhoto } from '../js/bot.js';
+import { areaMarkKey, BEACON_COLORS, BOT_KEYS, IDLE_SECS, beaconState, cleanBotShape, inspectorBotShape, coneBotShape, tapeBotShape, fixBotShape, sorterBotShape, tapeCorners, makePhoto } from '../js/bot.js';
 import { addBotMeshes } from '../js/bot/render.js';
 import { addBotShape } from '../js/bot/mesh.js';
 import { addBotHatch } from '../js/bot/common.js';
@@ -69,6 +69,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     ['cone bot', coneBotShape(bot)],
     ['tape bot', tapeBotShape(bot)],
     ['fix bot', fixBotShape(0)],
+    ['sorter bot', sorterBotShape(bot, g)],
   ]) {
     const mesh = new Mesh();
     addBotShape(mesh, bot, g.hatch, shape);
