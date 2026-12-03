@@ -100,7 +100,7 @@ export function stepBot(g, dt, dropArea) {
   if (bot.repath <= 0 && routeReady(g, bot)) {
     bot.path = goalPlan(g, bot, key, (x, y) => Math.max(0, Math.hypot(x - goal.x, y - goal.y) - goal.r) * 10,
       (e) => { const d = Math.hypot(e.x - goal.x, e.y - goal.y); return task.covered ? d <= REACH - 0.05 : d < goal.r + 0.5; });
-    if (!bot.task || bot.routeFailed) return;
+    if (!bot.task || bot.routeFailed || bot.routeLoiter) return;
     bot.repath = bot.waiting || !bot.path.length ? REPLAN : KEEP_ROUTE; // a route is kept until something disturbs it
   }
 
@@ -109,12 +109,12 @@ export function stepBot(g, dt, dropArea) {
   const workDistance = Math.hypot(goal.x - bot.x, goal.y - bot.y);
   if (!bot.path.length && (workDistance <= goal.r + 0.12 || (task.covered && workDistance <= REACH))) {
     bot.stuckTime = 0; bot.stuckAnchor = null;
-  } else watchStuck(g, bot, dt, start, speed * dt);
+  } else if (!bot.waiting) watchStuck(g, bot, dt, start, speed * dt);
   if (!bot.task) return;
   // The grid is coarse: finish the last few centimetres in a straight line.
   if (!bot.path.length && move > 0) {
     const d = Math.hypot(goal.x - bot.x, goal.y - bot.y);
-    if (d > 1e-6 && d < 0.5 && truckGap(g, goal) > 0 && !underStack(g, goal)) {
+    if (d > 1e-6 && d < 0.5 && truckGap(g, goal, false, bot) > 0 && !underStack(g, goal)) {
       const step = Math.min(move, Math.max(0, d - goal.r * 0.5));
       if (Math.abs(turnAfterPath(bot, Math.atan2(goal.y - bot.y, goal.x - bot.x), dt)) < TURN_FIRST) moveBot(g, bot, bot.x + (goal.x - bot.x) / d * step, bot.y + (goal.y - bot.y) / d * step);
     }

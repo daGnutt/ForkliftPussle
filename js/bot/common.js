@@ -1,5 +1,6 @@
 import { BARREL_COLOR } from '../level.js';
 import { FL, toWorld, topSpeed } from '../forklift.js';
+import { BOX_HALF_X, halfY, LEVEL_H, FORK_CLEARANCE } from '../geom.js';
 
 export const BOT_R = 0.3; // about a quarter of a forklift's footprint
 // every bot's speed is a fraction of the forklift's top speed
@@ -150,17 +151,42 @@ export function rectDist(x, y, w) {
 // Circles approximating each forklift (and its carried stack): { x, y, r }.
 // A forklift rolling faster than MOVING_SPEED (tiles/s) counts as moving; only moving ones scare a bot.
 export const MOVING_SPEED = 0.15;
-export const circlesOf = (t) => {
+export function botHeight(g, bot) {
+  if (bot === g.tapeBot) return 1.55;
+  if (bot === g.coneBot) return 0.70;
+  if (bot === g.inspector) return 0.51;
+  if (bot === g.fixBot) return 0.52 + 1.72 * Math.max(0, Math.min(1, bot.unfold || 0));
+  return 0.46;
+}
+
+export function carriedBottom(t) {
+  const physical = t.hy ?? t.H ?? 0;
+  const drawn = Math.max((t.hf ?? physical) - FORK_CLEARANCE, t.carriedRest || 0);
+  return Math.max(0, Math.min(physical, drawn)) * LEVEL_H;
+}
+
+export const circlesOf = (t, height = Infinity) => {
   const out = [];
-  for (const [x, r] of [[-1.7, 0.6], [-1.1, 0.6], [-0.5, 0.6], [0.1, 0.6], [0.9, 0.35], [1.4, 0.35]]) out.push({ ...toWorld(t.fl, x, 0), r });
-  if (t.carried) out.push({ ...toWorld(t.fl, FL.carryX, 0), r: 0.75 });
+  const forkHeight = Math.min(t.hy ?? t.H ?? 0, t.hf ?? t.hy ?? t.H ?? 0) * LEVEL_H;
+  const circles = [[-1.7, 0.6], [-1.1, 0.6], [-0.5, 0.6], [0.1, 0.6]];
+  if (forkHeight <= height) circles.push([0.9, 0.35], [1.4, 0.35]);
+  for (const [x, r] of circles) out.push({ ...toWorld(t.fl, x, 0), r });
+  if (t.carried) {
+    if (height === Infinity) out.push({ ...toWorld(t.fl, FL.carryX, 0), r: 0.75 });
+    else for (let i = 0; i < t.carried.length; i++) {
+      if (carriedBottom(t) + i * LEVEL_H > height) continue;
+      const off = t.carriedOffs?.[i] || { x: 0, y: 0 };
+      out.push({ ...toWorld(t.fl, FL.carryX + off.x, off.y),
+        r: Math.max(0.75, Math.hypot(BOX_HALF_X, halfY(t.carriedPen?.[i]))) });
+    }
+  }
   return out;
 };
-export function truckCircles(g, movingOnly = false) {
+export function truckCircles(g, movingOnly = false, bot = null) {
   const out = [];
   for (const t of g.trucks) {
     if (t.gone || (movingOnly && Math.abs(t.fl.speed) <= MOVING_SPEED)) continue;
-    out.push(...circlesOf(t));
+    out.push(...circlesOf(t, bot ? botHeight(g, bot) : Infinity));
   }
   return out;
 }
@@ -176,15 +202,15 @@ export function approachGap(g, p) {
     if (t.gone || Math.abs(t.fl.speed) <= MOVING_SPEED) continue;
     const vx = Math.cos(t.fl.a) * t.fl.speed, vy = Math.sin(t.fl.a) * t.fl.speed;
     if (vx * (p.x - t.fl.x) + vy * (p.y - t.fl.y) <= 0) continue;
-    for (const c of circlesOf(t)) best = Math.min(best, Math.hypot(p.x - c.x, p.y - c.y) - c.r - BOT_R);
+    for (const c of circlesOf(t, botHeight(g, p))) best = Math.min(best, Math.hypot(p.x - c.x, p.y - c.y) - c.r - BOT_R);
   }
   return best;
 }
 
 // Smallest gap between the bot and any forklift.
-export function truckGap(g, p, movingOnly = false) {
+export function truckGap(g, p, movingOnly = false, bot = null) {
   let best = Infinity;
-  for (const c of truckCircles(g, movingOnly)) best = Math.min(best, Math.hypot(p.x - c.x, p.y - c.y) - c.r - BOT_R);
+  for (const c of truckCircles(g, movingOnly, bot)) best = Math.min(best, Math.hypot(p.x - c.x, p.y - c.y) - c.r - BOT_R);
   return best;
 }
 

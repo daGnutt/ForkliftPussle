@@ -418,7 +418,7 @@ function stepConeWork(g, bot, doneZones, stackAt, task) {
     abortConeJob(g, bot, 0, task);
     return;
   }
-  if (bot.show !== 1 || bot.path.length) return;
+  if (bot.show !== 1 || bot.path.length || bot.routeLoiter) return;
 
   const distance = Math.hypot(bot.x - task.goal.x, bot.y - task.goal.y);
   if (distance >= (task.type === 'retrieve' ? 0.7 : 0.2)) {
