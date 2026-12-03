@@ -152,20 +152,26 @@ async function pipe(bytes, stream) {
 }
 
 // Snapshot -> deflate-compressed, base64 text for sharing.
-export async function encodeState(data) {
-  const bytes = await pipe(new TextEncoder().encode(JSON.stringify(data)), new CompressionStream('deflate-raw'));
+export async function encodeState(data, format = 'deflate-raw') {
+  const bytes = await pipe(new TextEncoder().encode(JSON.stringify(data)), new CompressionStream(format));
   let bin = '';
   for (const b of bytes) bin += String.fromCharCode(b);
   return btoa(bin);
 }
 
-// Inverse of encodeState; plain JSON text is accepted too.
+// Inverse of encodeState; plain JSON and gzip crash-report envelopes are accepted too.
 export async function decodeState(text) {
-  const t = text.trim();
-  if (t.startsWith('{')) return JSON.parse(t);
+  let t = text.trim(), format = 'deflate-raw';
+  if (t.startsWith('{')) {
+    const data = JSON.parse(t);
+    if (data.encoding !== 'gzip') return data;
+    if (typeof data.data !== 'string') throw new Error('Invalid compressed state');
+    t = data.data;
+    format = 'gzip';
+  }
   const bin = atob(t.replace(/\s+/g, ''));
   const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
-  return JSON.parse(new TextDecoder().decode(await pipe(bytes, new DecompressionStream('deflate-raw'))));
+  return JSON.parse(new TextDecoder().decode(await pipe(bytes, new DecompressionStream(format))));
 }
 
 const ENDLESS_VERSION = 1;

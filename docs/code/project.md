@@ -29,6 +29,8 @@ The service worker is registered by `index.html` on the production host. Testing
 
 `savestate.js` regenerates the static level from `(level, seed, hard)` and stores validated dynamic state. Version guards cover the save envelope, generated layout, inspections, hatch state, and hard physics. Import strings may be JSON while debugging or encoded for normal use.
 
+Crash-report downloads may contain a JSON `{ encoding: 'gzip', data: '<base64>' }` envelope for large snapshots. `decodeState` accepts these alongside ordinary JSON saves and the existing deflate-raw exports, so downloaded crash states can be imported directly.
+
 Do not persist derived camera or transient frame state into gameplay saves. Visual state should be reconstructed from the saved root state.
 
 ## Settings
