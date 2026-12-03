@@ -247,7 +247,7 @@ export function stepFixBot(g, dt) {
   const task = bot.task;
   if (task) goal = task.goal;
   stepWorker(g, bot, dt, hasWork, job?.phase === 'face' ? null : goal, job ? `${job.phase}:${job.key}` : null, SPEED, !!job && job.phase !== 'go');
-  if (bot.replacement) return;
+  if (bot.replacement || bot.routeLoiter) return;
   if (job && bot.task !== task) { fixAbort(g, bot, job); return; }
   // It drives collapsed, and only unfolds to pick something up and to move with it.
   const working = !!job && job.phase !== 'go' && job.phase !== 'face' && bot.show === 1 && bot.state !== 'loiter';

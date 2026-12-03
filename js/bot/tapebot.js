@@ -337,12 +337,14 @@ function abortTapeJob(bot) {
 
 function stepTapeWork(g, bot, dt, doneZones, stackAt, shapes, grid) {
   const task = bot.task, goal = task.goal;
+  if (bot.routeLoiter) { stepWorker(g, bot, dt, true, goal, task.key); return; }
   const distance = Math.hypot(bot.x - goal.x, bot.y - goal.y);
   if (!task.exists && distance > 0.2 && distance < (task.bestDist ?? Infinity) - 0.02) {
     task.bestDist = distance; task.blocked = 0;
   } else if (!task.exists && distance > 0.2) task.blocked = (task.blocked || 0) + dt;
   else task.blocked = 0;
   stepWorker(g, bot, dt, true, goal, task.key);
+  if (bot.routeLoiter) return;
   if (bot.task !== task || bot.state === 'flee') {
     if (!bot.task || bot.state === 'flee') abortTapeJob(bot);
     return;

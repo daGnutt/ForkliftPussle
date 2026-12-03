@@ -1,5 +1,5 @@
 import { SPEED, WORK_SPEED, TURN_FIRST, turnAfterPath, botKey } from './common.js';
-import { buildGrid, plan, REPLAN, KEEP_ROUTE, blockedAhead, moveBot, followPath, pushOut, watchStuck } from './nav.js';
+import { buildGrid, plan, REPLAN, KEEP_ROUTE, blockedAhead, moveBot, followPath, pushOut, watchStuck, reachableWithoutTrucks, startRouteLoiter } from './nav.js';
 import { stepHead, settle } from './state.js';
 import { tapeDeploying } from './tapebot.js';
 import { routeReady, routeResult } from './recovery.js';
@@ -19,11 +19,22 @@ export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, at
   if (newGoal && !ready) { bot.path = []; bot.repath = REPLAN + 1; return; }
   if (bot.repath <= 0 && ready) {
     bot.planKey = goalKey;
-    bot.path = plan(buildGrid(g, 0.45, bot === g.tapeBot, bot), bot, 80, (x, y, c) => Math.hypot(x - goal.x, y - goal.y) * 10 + c * 0.02);
+    const grid = buildGrid(g, 0.45, bot === g.tapeBot, bot);
+    const score = (x, y, c) => Math.hypot(x - goal.x, y - goal.y) * 10 + c * 0.02;
+    bot.path = plan(grid, bot, 80, score);
     const end = bot.path.at(-1) || bot;
-    routeResult(g, bot, Math.hypot(end.x - goal.x, end.y - goal.y) < 0.5);
+    const reached = Math.hypot(end.x - goal.x, end.y - goal.y) < 0.5;
+    const truckBlocked = !reached && reachableWithoutTrucks(g, bot, score,
+      (p) => Math.hypot(p.x - goal.x, p.y - goal.y) < 0.5, bot === g.tapeBot);
+    routeResult(g, bot, reached);
     if (bot.routeFailed) return;
-    bot.repath = bot.path.length ? KEEP_ROUTE : REPLAN;
+    if (truckBlocked) {
+      startRouteLoiter(g, bot, grid);
+      return;
+    } else {
+      bot.waiting = false;
+      bot.repath = bot.path.length ? KEEP_ROUTE : REPLAN;
+    }
     if (g.debugBots && newGoal) console.debug('[worker bot] route planned', {
       bot: botKey(g, bot), goalKey, goal: { x: goal.x, y: goal.y }, waypoints: bot.path.length,
     });
@@ -31,7 +42,7 @@ export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, at
   const start = { x: bot.x, y: bot.y };
   const left = followPath(g, bot, speed * dt, dt);
   const recoveryUntil = g.debugBots ? bot.recoveryUntil : null;
-  watchStuck(g, bot, dt, start, speed * dt);
+  if (!bot.waiting) watchStuck(g, bot, dt, start, speed * dt);
   if (g.debugBots && bot.recoveryUntil !== recoveryUntil) console.debug('[worker bot] stuck recovery', {
     bot: botKey(g, bot), goalKey, position: { x: bot.x, y: bot.y },
     action: bot.stuckCount === 0 ? 'temporarily skipped job' : 'escape route',

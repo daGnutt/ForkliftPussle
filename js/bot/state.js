@@ -1,5 +1,5 @@
 import { BOT_SPACE, BOT_WORK_SPACE, FLEE_SPEED, FLEE_BOT_SPEED, SCARE, CALM, truckCircles, approachGap, bots, botKey, outranks, emerge, retract } from './common.js';
-import { followPath, pushOut, fleePlan, pathDistance, botAhead } from './nav.js';
+import { followPath, pushOut, fleePlan, pathDistance, botAhead, stepRouteLoiter } from './nav.js';
 import { SPOOK_SECS } from './cleanbot.js';
 import { stepLoiter } from './loiter.js';
 import { speak } from './speech.js';
@@ -27,6 +27,7 @@ export function setState(bot, next) {
 function enterFlee(g, bot) {
   setState(bot, 'flee');
   bot.path = []; bot.repath = 0; bot.fleePath = false; bot.target = null; bot.shooting = 0; bot.passing = null;
+  bot.routeLoiter = null; bot.waiting = false;
   bot.seq = null; bot.ghost = null;
   if (bot === g.tapeBot) bot.tapeJob = null;
 }
@@ -93,6 +94,13 @@ export function stepHead(g, bot, dt, hasWork) {
   if (bot.state === 'flee') {
     setState(bot, 'loiter'); bot.fleePath = false; bot.fleeKind = null; bot.target = null;
     return 'flee';
+  }
+  if (bot.routeLoiter) {
+    if (hasWork || bot.planKey === 'home') {
+      stepRouteLoiter(g, bot, dt);
+      return 'loiter';
+    }
+    bot.routeLoiter = null; bot.waiting = false; bot.path = []; bot.passing = null;
   }
   if (!hasWork) {
     setState(bot, 'loiter');

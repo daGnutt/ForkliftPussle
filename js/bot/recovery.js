@@ -40,19 +40,19 @@ export function routeResult(g, bot, reached) {
 
 export const routeReady = (g, bot) => !bot.routeFailed && !(bot.routeRetryAt > g.clock);
 
-function clearArrival(g, bot, p, radius, bounds = true, checkBots = true) {
+function clearArrival(g, bot, p, radius, bounds = true, checkBots = true, ignoreTrucks = false) {
   return (!bounds || p.x >= radius && p.y >= radius && p.x <= g.w - radius && p.y <= g.h - radius)
     && !g.walls.some((w) => rectDist(p.x, p.y, w) < radius)
     && !g.stacks.some((s) => nearBox(s, p.x, p.y, radius))
-    && !truckCircles(g).some((c) => Math.hypot(p.x - c.x, p.y - c.y) < c.r + radius)
+    && (ignoreTrucks || !truckCircles(g, false, bot).some((c) => Math.hypot(p.x - c.x, p.y - c.y) < c.r + radius))
     && (!checkBots || !bots(g).some((b) => b !== bot && (b.show > 0 || b.floorTile)
       && Math.hypot(p.x - b.x, p.y - b.y) < radius + BOT_SPACE));
 }
 
-export function hatchBlocked(g, bot) {
+export function hatchBlocked(g, bot, ignoreTrucks = false) {
   // The wall itself is intentional; check from the first exposed body position to the lane.
   for (let show = 0; show <= 1.001; show += 0.2) {
-    if (!clearArrival(g, bot, laneAt(g.hatch, show), BOT_R, false, false)) return true;
+    if (!clearArrival(g, bot, laneAt(g.hatch, show), BOT_R, false, false, ignoreTrucks)) return true;
   }
   return false;
 }
