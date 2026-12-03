@@ -24,7 +24,7 @@ The warehouse includes:
 - stacks with limited stability and boxes that can be displaced or toppled;
 - oil barrels that leak finite puddles;
 - damage, cosmetic dents, repairable placement penalties, and hard-mode inspections;
-- bots that clean, inspect, place cones and tape, and handle repairs;
+- bots that clean, inspect, place cones and tape, handle repairs, and sort mixed stacks;
 - bots can pass under raised forks and loads when they fit; lowering a load onto one destroys it;
 - a hatch tall enough for every bot; if its exit is blocked, bots share one reusable floor hatch and wait their turn while it is occupied;
 - delivery trucks, gates, docks, and cargo handling in endless mode.
@@ -37,6 +37,8 @@ The warehouse includes:
 - **Local multiplayer** — the keyboard player keeps truck 0; up to three gamepads join by pressing A. It cannot be combined with an online party.
 - **Online party** — a host runs the authoritative simulation for up to four trucks. Friends join with a five-character code or QR link.
 - **Observer party** — host or join without occupying a driving slot; voting and overview controls remain available where permitted.
+
+The sorter bot hunts mixed stacks away from forklifts in easy solo levels, moving them to open floor if needed. In hard mode and endless, place a mixed or crooked stack on a sorter drop-off pad instead; blocked stations wait until cleared, while other available stations can still be serviced. The bot lifts consecutive same-color boxes from the source together, stages colors in a fan and rebuilds one stack with the level's most common colors at the bottom, open-top colors and barrels on top. It leaves an already-correct bottom group in place or starts rebuilding on the staged bottom color before the source is empty, straightening each box to its nearest 180° heading. Source groups that can go next on the new stack are placed there directly instead of visiting their color's staging slot. It returns the finished load to its pickup point, resumes after being scared, and abandons a job if its source or staged cargo is taken.
 
 ## Seeds
 

@@ -7,7 +7,14 @@ export const canYield = (g, me, other) => other.show === 1 && outranks(g, me, ot
 // Workers yell at any passing bot, including one with right of way. Only a higher-priority worker can displace them.
 const workingClearance = (g, me, other) => other.state === 'working'
   && !(me.state === 'working' && outranks(g, me, other)) ? BOT_WORK_SPACE + 0.04 : 0;
-export const clearWorkingSpot = (g, bot, p) => bots(g).every((b) => {
+const sorterReservations = (g, bot) => bot && bot !== g.sorterBot
+  ? (g.sorterBot?.jobs || []).filter((job) => job.plan).map((job) => ({
+    ...job.plan.center,
+    r: Math.max(...[job.plan.anchor, ...job.plan.slots].map((p) => Math.hypot(p.x - job.plan.center.x, p.y - job.plan.center.y)))
+      + Math.max(STACK_R, job.plan.cargoRadius || 0) + BOT_R,
+  })) : [];
+const outsideSorterZones = (g, bot, p) => sorterReservations(g, bot).every((z) => Math.hypot(p.x - z.x, p.y - z.y) >= z.r);
+export const clearWorkingSpot = (g, bot, p) => outsideSorterZones(g, bot, p) && bots(g).every((b) => {
   const space = workingClearance(g, bot, b);
   return b === bot || !(b.show > 0) || !space || Math.hypot(p.x - b.x, p.y - b.y) >= space;
 });
@@ -22,6 +29,7 @@ export function nearBox(s, x, y, margin) {
 }
 
 export function buildGrid(g, margin, slim = false, avoidBots = null, ignoreTrucks = false) {
+  const radius = avoidBots?.navRadius ?? BOT_R;
   const nx = Math.ceil(g.w / CELL), ny = Math.ceil(g.h / CELL), blocked = new Uint8Array(nx * ny);
   const stamp = (x0, y0, x1, y1, hit) => {
     for (let j = Math.max(0, Math.floor(y0 / CELL)); j <= Math.min(ny - 1, Math.floor(y1 / CELL)); j++) {
@@ -32,23 +40,24 @@ export function buildGrid(g, margin, slim = false, avoidBots = null, ignoreTruck
   };
   const circle = (c, r) => stamp(c.x - r, c.y - r, c.x + r, c.y + r, (x, y) => Math.hypot(x - c.x, y - c.y) < r);
   for (const w of g.walls) {
-    const m = slim ? 0.25 : BOT_R + 0.05;
+    const m = slim ? 0.25 : radius + 0.05;
     stamp(w.x - m, w.y - m, w.x + w.w + m, w.y + w.h + m, (x, y) => rectDist(x, y, w) < m);
   }
   for (const s of g.stacks) {
-    if (!slim) circle(s, STACK_R + BOT_R);
+    if (!slim) circle(s, STACK_R + radius);
     else {
       const r = 2 + Math.max(0, ...(s.offs || []).map((o) => Math.hypot(o.x, o.y)));
       stamp(s.x - r, s.y - r, s.x + r, s.y + r, (x, y) => nearBox(s, x, y, 0.2));
     }
   }
+  for (const zone of sorterReservations(g, avoidBots)) circle(zone, zone.r);
   const fixed = blocked.slice(); // cells blocked by walls and boxes only (forklifts move away on their own)
-  if (!ignoreTrucks) for (const c of truckCircles(g, false, avoidBots)) circle(c, c.r + BOT_R + margin);
+  if (!ignoreTrucks) for (const c of truckCircles(g, false, avoidBots)) circle(c, c.r + radius + margin);
   if (avoidBots) for (const b of bots(g)) {
     if (b === avoidBots || b.show <= 0) continue;
     const workSpace = workingClearance(g, avoidBots, b);
     if (workSpace) circle(b, workSpace + 0.1);
-    else if (botsCollide(avoidBots, b) && !canYield(g, avoidBots, b)) circle(b, BOT_SPACE + 0.1);
+    else if (botsCollide(avoidBots, b) && !canYield(g, avoidBots, b)) circle(b, BOT_SPACE + 0.1 + radius - BOT_R);
   }
   return { nx, ny, blocked, fixed };
 }
@@ -236,6 +245,7 @@ export function preferLive(g, bot, items, keyOf) {
 // Check only the next half tile of the route, so distant obstacles are dealt with when reached.
 export function blockedAhead(g, bot) {
   if (!bot.path.length) return false;
+  const radius = bot.navRadius ?? BOT_R;
   const pts = [], limit = 0.5;
   let from = bot, left = limit;
   for (const w of bot.path) {
@@ -248,11 +258,13 @@ export function blockedAhead(g, bot) {
     from = w;
   }
   const trucks = truckCircles(g, false, bot);
-  return pts.some((p) => g.walls.some((w) => rectDist(p.x, p.y, w) < (bot === g.tapeBot ? 0.25 : BOT_R))
-    || trucks.some((c) => Math.hypot(p.x - c.x, p.y - c.y) < c.r + BOT_R * 0.9)
+  return pts.some((p) => g.walls.some((w) => rectDist(p.x, p.y, w) < (bot === g.tapeBot ? 0.25 : radius))
+    || sorterReservations(g, bot).some((z) => Math.hypot(p.x - z.x, p.y - z.y)
+      < Math.min(z.r, Math.hypot(bot.x - z.x, bot.y - z.y)) - 1e-8)
+    || trucks.some((c) => Math.hypot(p.x - c.x, p.y - c.y) < c.r + radius * 0.9)
     || bots(g).some((b) => b !== bot && b.show > 0 && Math.hypot(p.x - b.x, p.y - b.y)
       < (workingClearance(g, bot, b) || (!bot.passing && botsCollide(bot, b) && !canYield(g, bot, b) ? BOT_SPACE : 0)))
-    || g.stacks.some((s) => bot === g.tapeBot ? nearBox(s, p.x, p.y, 0.2) : Math.hypot(p.x - s.x, p.y - s.y) < STACK_R + BOT_R * 0.9));
+    || g.stacks.some((s) => bot === g.tapeBot ? nearBox(s, p.x, p.y, 0.2) : Math.hypot(p.x - s.x, p.y - s.y) < STACK_R + radius * 0.9));
 }
 
 // Where to wait while the way is blocked: a nearby free cell with room around it (away from forklifts, walls and boxes), so the bot
@@ -338,6 +350,11 @@ export function clearBotSpot(g, bot, p) {
 
 export function moveBot(g, bot, x, y) {
   const dx = x - bot.x, dy = y - bot.y, len2 = dx * dx + dy * dy;
+  for (const z of sorterReservations(g, bot)) {
+    const t = len2 ? Math.max(0, Math.min(1, ((z.x - bot.x) * dx + (z.y - bot.y) * dy) / len2)) : 0;
+    if (Math.hypot(bot.x + dx * t - z.x, bot.y + dy * t - z.y)
+      < Math.min(z.r, Math.hypot(bot.x - z.x, bot.y - z.y)) - 1e-8) return false;
+  }
   for (const o of bots(g)) {
     if (o === bot || o.show <= 0) continue;
     const min = workingClearance(g, bot, o) || (botsCollide(bot, o) ? BOT_SPACE : 0);

@@ -32,7 +32,7 @@ export function capturePhotoScene(g, stack, view, dist) {
   const state = {
     ...root, photo: undefined, forkPhoto: undefined,
     bot: cleanBot(root.bot), inspector: cleanBot(root.inspector),
-    coneBot: cleanBot(root.coneBot), tapeBot: cleanBot(root.tapeBot), fixBot: cleanBot(root.fixBot),
+    coneBot: cleanBot(root.coneBot), tapeBot: cleanBot(root.tapeBot), fixBot: cleanBot(root.fixBot), sorterBot: cleanBot(root.sorterBot),
     stacks: root.stacks.filter((s) => s === stack || !hiddenStack(root, s, eye)),
     hits: [], photoScene: true,
     photoDone: root.zones.map((z) => zoneDone(g, z)),

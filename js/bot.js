@@ -14,3 +14,5 @@ export * from './bot/worker.js';
 export * from './bot/spawn.js';
 export * from './bot/speech.js';
 export * from './bot/fixbot.js';
+export * from './bot/sorterbot.js';
+export * from './bot/sorter-pad.js';

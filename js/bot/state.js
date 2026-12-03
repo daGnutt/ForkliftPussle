@@ -36,7 +36,7 @@ function enterFlee(g, bot) {
 export function threatOf(g, bot) {
   const was = bot.state === 'flee';
   const out = { speed: 0, kind: null, keys: [] };
-  if (approachGap(g, bot) < (was && bot.fleeKind === 'truck' ? CALM : SCARE)) {
+  if (approachGap(g, bot) < (was && bot.fleeKind === 'truck' ? bot.calmDistance ?? CALM : bot.scareDistance ?? SCARE)) {
     out.speed = FLEE_SPEED; out.kind = 'truck'; bot.spookedUntil = g.clock + SPOOK_SECS;
   }
   for (const o of bots(g)) {
