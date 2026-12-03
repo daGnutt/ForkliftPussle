@@ -37,6 +37,8 @@ Do not persist derived camera or transient frame state into gameplay saves. Visu
 
 Preferences are stored directly by `main.js` and focused modules in `localStorage`. Examples include theme, sound buses, music choice, control scheme, camera mode, hard mode, tutorial completion, player name, crash-report consent (`forklift-crash-reports`), and battery-saver options. `?firstplay` swaps in isolated storage for QA.
 
+Daily challenge saves are stored as a date-tagged array under `forklift-daily`. Only the current UTC day and previous UTC day are retained; old per-date keys are discarded rather than migrated.
+
 ## Branch and review conventions
 
 - Create a separate local branch for each fix or feature.

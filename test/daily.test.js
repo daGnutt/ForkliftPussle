@@ -3,11 +3,15 @@ import { DAILY_BOARD, DAILY_LEVEL, dailyDate, dailySeed, dailyAttempt, startDail
 import { generateLevel } from '../js/level.js';
 import { fetchDailyPositions } from '../js/globalscores.js';
 
-const store = {
+const makeStore = () => ({
   data: new Map(),
   getItem(key) { return this.data.get(key) ?? null; },
   setItem(key, value) { this.data.set(key, value); },
-};
+  removeItem(key) { this.data.delete(key); },
+  key(index) { return [...this.data.keys()][index] ?? null; },
+  get length() { return this.data.size; },
+});
+const store = makeStore();
 const date = dailyDate(new Date('2026-11-30T23:59:59Z'));
 assert.equal(date, '2026-11-30');
 assert.equal(dailyDate(new Date('2026-12-01T00:00:00Z')), '2026-12-01');
@@ -21,6 +25,8 @@ assert.equal(game.level, DAILY_LEVEL);
 assert.equal(game.seed, dailySeed(date));
 assert.equal(game.hard, true);
 assert.equal(game.daily, date);
+assert.deepEqual([...JSON.parse(store.getItem('forklift-daily'))].map(({ date: savedDate }) => savedDate), [date]);
+assert.equal(store.data.has(`forklift-daily-${date}`), false);
 const layout = generateLevel(DAILY_LEVEL, dailySeed(date));
 assert.equal(layout.w, 44);
 assert.equal(layout.h, 31);
@@ -34,9 +40,21 @@ assert.equal(resumed.time, 123);
 assert.equal(resumed.fl.x, game.fl.x);
 resumed.status = 'won';
 saveDaily(store, resumed);
+const legacyWonSave = JSON.parse(store.getItem('forklift-daily')).find((entry) => entry.date === date).save;
 assert.equal(startDaily(store, date).status, 'won', 'a completed attempt cannot be restarted');
 assert.equal(dailyAttempt(store, '2026-12-01'), null, 'a new UTC date has a separate attempt');
-store.setItem('forklift-daily-2026-12-01', '{');
+startDaily(store, '2026-12-01');
+assert.deepEqual(JSON.parse(store.getItem('forklift-daily')).map(({ date: savedDate }) => savedDate), [date, '2026-12-01']);
+startDaily(store, '2026-12-02');
+assert.deepEqual(JSON.parse(store.getItem('forklift-daily')).map(({ date: savedDate }) => savedDate), ['2026-12-01', '2026-12-02']);
+
+const obsolete = makeStore();
+obsolete.data.set(`forklift-daily-${date}`, JSON.stringify(legacyWonSave));
+obsolete.data.set('forklift-daily-2026-11-20', '{}');
+assert.notEqual(startDaily(obsolete, date).status, 'won', 'old per-date saves are discarded rather than migrated');
+assert.deepEqual(JSON.parse(obsolete.getItem('forklift-daily')).map(({ date: savedDate }) => savedDate), [date]);
+assert.equal(obsolete.length, 1, 'old per-date keys are removed');
+store.setItem('forklift-daily', '{');
 assert.throws(() => startDaily(store, '2026-12-01'), SyntaxError, 'a corrupt attempt must not restart');
 assert.throws(() => startDaily({ getItem: () => null, setItem: () => { throw new Error('storage unavailable'); } }, date), /storage unavailable/);
 
