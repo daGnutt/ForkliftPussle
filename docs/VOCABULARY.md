@@ -27,7 +27,7 @@ Use these terms consistently in code, UI, tests, and documentation. Prefer the f
 | drop zone / zone | Marked destination with colour and required count. |
 | parking space | Marked finish area for the forklift. |
 | bay | Endless-mode loading or unloading area. |
-| hatch | Bot entry/exit structure and home route. |
+| hatch | Bot entry/exit structure and home route; arrivals and returns queue while keeping its approach clear. |
 
 ## Physics and scoring
 

@@ -1,6 +1,6 @@
 import { repairable } from '../repair.js';
 import { SPEED, turnTo, botHome, truckCircles, clearOfTrucks, beaconState, beaconPartStyle } from './common.js';
-import { buildGrid, plan, pathLength, REPLAN, KEEP_ROUTE, blockedAhead, followPath, pushOut, watchStuck, skipped, reachableWithoutTrucks, startRouteLoiter } from './nav.js';
+import { buildGrid, plan, pathLength, REPLAN, KEEP_ROUTE, blockedAhead, followPath, pushOut, watchStuck, skipped, reachableWithoutTrucks, startRouteLoiter, reachableWithoutBots, yieldToBots } from './nav.js';
 import { stepHead, settle, beaconPulse } from './state.js';
 import { capturePhotoScene } from '../photo-scene.js';
 import { BOX_H, PAL } from '../geom.js';
@@ -168,7 +168,7 @@ function findInspectorJobs(g, bot, done, stackAt) {
 function pickInspectorJob(g, bot, jobs) {
   if (!jobs.length) return { best: null, truckBlocked: false };
   const grid = buildGrid(g, 0.45, false, bot);
-  let best = null, truckBlocked = false;
+  let best = null, truckBlocked = false, botBlocked = null;
   for (const { zone } of jobs) {
     const stack = g.stacks.find((s) => Math.hypot(s.x - zone.x, s.y - zone.y) < 0.5);
     const turn = (stack?.rots?.[0] ?? stack?.a ?? 0) + Math.PI / 4;
@@ -183,12 +183,13 @@ function pickInspectorJob(g, bot, jobs) {
     const end = path.at(-1) || bot;
     if (!reached(end)) {
       truckBlocked ||= reachableWithoutTrucks(g, bot, score, reached);
+      if (!botBlocked && reachableWithoutBots(g, bot, score, reached)) botBlocked = { score, reached };
       continue;
     }
     const length = pathLength(bot, path);
     if (!best || length < best.length) best = { key: zoneKey(zone), zone, path, length };
   }
-  return { best, truckBlocked, grid };
+  return { best, truckBlocked, botBlocked, grid };
 }
 
 function clearInspectorJob(bot) {
@@ -314,7 +315,8 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
     return;
   }
   if (!bot.task && bot.repath <= 0) {
-    const { best, truckBlocked, grid } = pickInspectorJob(g, bot, jobs);
+    const { best, truckBlocked, botBlocked, grid } = pickInspectorJob(g, bot, jobs);
+    if (!best && botBlocked && yieldToBots(g, bot, botBlocked.score, botBlocked.reached, grid)) return;
     if (jobs.length) routeResult(g, bot, !!best);
     if (bot.routeFailed) return;
     if (best) {
@@ -342,6 +344,8 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
     bot.path = plan(grid, bot, 80, score);
     const end = bot.path.at(-1) || bot;
     const reached = Math.hypot(end.x - task.goal.x, end.y - task.goal.y) < AT_JOB;
+    if (!reached && yieldToBots(g, bot, score,
+      (p) => Math.hypot(p.x - task.goal.x, p.y - task.goal.y) < AT_JOB, grid)) return;
     const truckBlocked = !reached && reachableWithoutTrucks(g, bot, score,
       (p) => Math.hypot(p.x - task.goal.x, p.y - task.goal.y) < AT_JOB);
     routeResult(g, bot, reached);

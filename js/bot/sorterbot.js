@@ -45,11 +45,14 @@ function clearPickup(g, target, from, reach) {
   return true;
 }
 const mixed = (s) => s.layers.length > 1 && new Set(s.layers).size > 1;
-const trueAngle = (angle) => (Math.round(angle / Math.PI) || 0) * Math.PI;
+const baseAngle = (angle) => (Math.round(angle / (Math.PI / 2)) || 0) * (Math.PI / 2);
+const alignedAngle = (angle, base, index) => index === 0 ? base
+  : base + (Math.round((angle - base) / Math.PI) || 0) * Math.PI;
 function needsAlignment(s) {
+  const base = baseAngle(s.rots?.[0] ?? s.a ?? 0);
   return s.layers.some((_, i) => {
     const angle = s.rots?.[i] ?? s.a ?? 0;
-    return Math.abs(angDiff(angle, trueAngle(angle))) > ALIGN_EPS
+    return Math.abs(angDiff(angle, alignedAngle(angle, base, i))) > ALIGN_EPS
       || Math.hypot(s.offs?.[i]?.x || 0, s.offs?.[i]?.y || 0) > ALIGN_EPS;
   });
 }
@@ -107,6 +110,7 @@ function createJob(g, bot, stack, pad = null) {
     origin: { x: stack.x, y: stack.y }, expected: signature(stack), plan: null,
     phase: 'plan', slots: [], sourceGone: false,
     order, orderIndex: 0, keepBottom, alignOnly: !needsSorting(g, stack),
+    baseAngle: baseAngle(stack.rots?.[0] ?? stack.a ?? 0),
     assembled: null, assembledAt: null, assembledExpected: null,
   };
   bot.jobs.push(job);
@@ -398,7 +402,8 @@ function beginAlignment(g, job, next = 'complete', start = 0, contact = false) {
   const stack = tagged(g, job.assembled);
   stack.rots ||= stack.layers.map(() => stack.a || 0);
   stack.offs ||= stack.layers.map(() => ({ x: 0, y: 0 }));
-  job.alignAngle = trueAngle(stack.rots[start]); job.alignTargetIndex = start; job.alignIndex = start; job.alignNext = next;
+  job.alignAngle = alignedAngle(stack.rots[start], job.baseAngle, start);
+  job.alignTargetIndex = start; job.alignIndex = start; job.alignNext = next;
   job.alignGrip = contact ? start : null; job.phase = 'align';
 }
 
@@ -407,6 +412,13 @@ function sorterStep(g, dt) {
   if (!bot) return;
   bot.jobs ||= [];
   for (const job of [...bot.jobs]) if (!validJob(g, bot, job)) abortSorterJob(g, bot, job);
+  for (const job of bot.jobs) if (job.baseAngle === undefined) {
+    const stack = tagged(g, job.source) || tagged(g, job.assembled) || bot.carry;
+    job.baseAngle = baseAngle(stack?.rots?.[0] ?? stack?.a ?? 0);
+    if (job.phase === 'align') {
+      job.alignIndex = 0; job.alignTargetIndex = undefined; job.alignGrip = null;
+    }
+  }
   if (g.clock >= (bot.nextScan || 0) && bot.state !== 'flee') {
     bot.nextScan = g.clock + SORTER_SCAN_SECS;
     scanJobs(g, bot);
@@ -668,7 +680,7 @@ function sorterStep(g, dt) {
     const stack = tagged(g, job.assembled);
     while (job.alignIndex < stack.layers.length) {
       const i = job.alignIndex, off = stack.offs[i];
-      const target = job.alignTargetIndex === i ? job.alignAngle : trueAngle(stack.rots[i]);
+      const target = job.alignTargetIndex === i ? job.alignAngle : alignedAngle(stack.rots[i], job.baseAngle, i);
       if (Math.abs(angDiff(stack.rots[i], target)) > ALIGN_EPS || Math.hypot(off.x, off.y) > ALIGN_EPS) break;
       stack.rots[i] = target; off.x = 0; off.y = 0;
       if (i === 0) stack.a = target;
@@ -682,7 +694,7 @@ function sorterStep(g, dt) {
     }
     const i = job.alignIndex, off = stack.offs[i];
     if (job.alignTargetIndex !== i) {
-      job.alignTargetIndex = i; job.alignAngle = trueAngle(stack.rots[i]);
+      job.alignTargetIndex = i; job.alignAngle = alignedAngle(stack.rots[i], job.baseAngle, i);
     }
     const angle = job.alignAngle;
     bot.armReach = sorterDistance(bot, stack); bot.armZ = i * LEVEL_H;

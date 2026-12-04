@@ -1,5 +1,5 @@
 import { SPEED, WORK_SPEED, TURN_FIRST, turnAfterPath, botKey } from './common.js';
-import { buildGrid, plan, REPLAN, KEEP_ROUTE, blockedAhead, moveBot, followPath, pushOut, watchStuck, reachableWithoutTrucks, startRouteLoiter } from './nav.js';
+import { buildGrid, plan, REPLAN, KEEP_ROUTE, blockedAhead, moveBot, followPath, pushOut, watchStuck, reachableWithoutTrucks, startRouteLoiter, yieldToBots } from './nav.js';
 import { stepHead, settle } from './state.js';
 import { tapeDeploying } from './tapebot.js';
 import { routeReady, routeResult } from './recovery.js';
@@ -14,7 +14,7 @@ export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, at
   bot.goal = { x: goal.x, y: goal.y };
   const newGoal = bot.planKey !== goalKey;
   if (newGoal) bot.repath = 0;
-  const ready = routeReady(g, bot) || (newGoal && !bot.routeFailures && !bot.routeFailed);
+  const ready = routeReady(g, bot) || (newGoal && !bot.routeFailures && !bot.routeFailed && bot.botWaitSince == null);
   if (ready && blockedAhead(g, bot)) bot.repath = 0;
   if (newGoal && !ready) { bot.path = []; bot.repath = REPLAN + 1; return; }
   if (bot.repath <= 0 && ready) {
@@ -27,6 +27,7 @@ export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, at
     bot.path = plan(grid, bot, 80, score);
     const end = bot.path.at(-1) || bot;
     const reached = reachedGoal(end);
+    if (!reached && yieldToBots(g, bot, score, reachedGoal, grid)) return;
     const truckBlocked = !reached && reachableWithoutTrucks(g, bot, score, reachedGoal, bot === g.tapeBot);
     routeResult(g, bot, reached);
     if (bot.routeFailed) return;
