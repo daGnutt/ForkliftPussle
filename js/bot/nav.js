@@ -5,7 +5,7 @@ import { routeResult, MAX_ROUTE_FAILURES } from './recovery.js';
 export const canYield = (g, me, other) => other.show === 1 && outranks(g, me, other);
 
 // Workers yell at any passing bot, including one with right of way. Only a higher-priority worker can displace them.
-const workingClearance = (g, me, other) => other.state === 'working'
+const workingClearance = (g, me, other) => g.hard && other.state === 'working'
   && !(me.state === 'working' && outranks(g, me, other)) ? BOT_WORK_SPACE + 0.04 : 0;
 const sorterReservations = (g, bot) => bot && bot !== g.sorterBot
   ? (g.sorterBot?.jobs || []).filter((job) => job.plan).map((job) => ({
@@ -57,7 +57,7 @@ export function buildGrid(g, margin, slim = false, avoidBots = null, ignoreTruck
     if (b === avoidBots || b.show <= 0) continue;
     const workSpace = workingClearance(g, avoidBots, b);
     if (workSpace) circle(b, workSpace + 0.1);
-    else if (botsCollide(avoidBots, b) && !canYield(g, avoidBots, b)) circle(b, BOT_SPACE + 0.1 + radius - BOT_R);
+    else if (botsCollide(g, avoidBots, b) && !canYield(g, avoidBots, b)) circle(b, BOT_SPACE + 0.1 + radius - BOT_R);
   }
   return { nx, ny, blocked, fixed };
 }
@@ -263,7 +263,7 @@ export function blockedAhead(g, bot) {
       < Math.min(z.r, Math.hypot(bot.x - z.x, bot.y - z.y)) - 1e-8)
     || trucks.some((c) => Math.hypot(p.x - c.x, p.y - c.y) < c.r + radius * 0.9)
     || bots(g).some((b) => b !== bot && b.show > 0 && Math.hypot(p.x - b.x, p.y - b.y)
-      < (workingClearance(g, bot, b) || (!bot.passing && botsCollide(bot, b) && !canYield(g, bot, b) ? BOT_SPACE : 0)))
+      < (workingClearance(g, bot, b) || (!bot.passing && botsCollide(g, bot, b) && !canYield(g, bot, b) ? BOT_SPACE : 0)))
     || g.stacks.some((s) => bot === g.tapeBot ? nearBox(s, p.x, p.y, 0.2) : Math.hypot(p.x - s.x, p.y - s.y) < STACK_R + radius * 0.9));
 }
 
@@ -357,7 +357,7 @@ export function moveBot(g, bot, x, y) {
   }
   for (const o of bots(g)) {
     if (o === bot || o.show <= 0) continue;
-    const min = workingClearance(g, bot, o) || (botsCollide(bot, o) ? BOT_SPACE : 0);
+    const min = workingClearance(g, bot, o) || (botsCollide(g, bot, o) ? BOT_SPACE : 0);
     if (!min) continue;
     const t = len2 ? Math.max(0, Math.min(1, ((o.x - bot.x) * dx + (o.y - bot.y) * dy) / len2)) : 0;
     const d = Math.hypot(bot.x + dx * t - o.x, bot.y + dy * t - o.y);
@@ -369,10 +369,10 @@ export function moveBot(g, bot, x, y) {
 
 // The nearest other bot ahead on the route to waypoint `w` (within 1.4 tiles and in our lane), or null.
 export function botAhead(g, bot, w, collidableOnly = false) {
-  if (!w) return null;
+  if (!g.hard || !w) return null;
   const dx = w.x - bot.x, dy = w.y - bot.y, d = Math.hypot(dx, dy) || 1, ux = dx / d, uy = dy / d;
   return bots(g).filter((o) => {
-    if (o === bot || o.show <= 0 || (collidableOnly && !botsCollide(bot, o))) return false;
+    if (o === bot || o.show <= 0 || (collidableOnly && !botsCollide(g, bot, o))) return false;
     const ox = o.x - bot.x, oy = o.y - bot.y;
     return ox * ux + oy * uy > 0 && Math.hypot(ox, oy) < 1.4 && Math.abs(ox * uy - oy * ux) < BOT_SPACE;
   }).sort((a, b) => Math.hypot(a.x - bot.x, a.y - bot.y) - Math.hypot(b.x - bot.x, b.y - bot.y))[0] || null;
@@ -381,7 +381,7 @@ export function botAhead(g, bot, w, collidableOnly = false) {
 // Keep the route, but steer around a collidable bot in the way on our right (positive world-y when heading east).
 export const ROW_PATIENCE = 2;
 export function passingPoint(g, bot, w) {
-  if (bot.state === 'right-of-way') { bot.passing = null; bot.blockWait = 0; return w || bot; }
+  if (!g.hard || bot.state === 'right-of-way') { bot.passing = null; bot.blockWait = 0; return w || bot; }
   if (bot.passing && clearBotSpot(g, bot, bot.passing)) return bot.passing;
   bot.passing = null;
   if (!w) return bot;
@@ -501,13 +501,13 @@ export function pushOut(g, bot) {
     }
   }
   for (const o of bots(g)) {
-    if (!o || o === bot || o.show <= 0 || !botsCollide(bot, o)) continue;
+    if (!o || o === bot || o.show <= 0 || !botsCollide(g, bot, o)) continue;
     const d = Math.hypot(bot.x - o.x, bot.y - o.y);
     if (d >= BOT_SPACE) continue;
     const a = d > 1e-6 ? Math.atan2(bot.y - o.y, bot.x - o.x) : bot.a + Math.PI / 2;
     for (let i = 0; i < 16; i++) {
       const p = { x: o.x + Math.cos(a + i * Math.PI / 8) * BOT_SPACE, y: o.y + Math.sin(a + i * Math.PI / 8) * BOT_SPACE };
-      if (clearBotSpot(g, bot, p) && bots(g).every((b) => b === bot || b === o || b.show <= 0 || !botsCollide(bot, b) || Math.hypot(p.x - b.x, p.y - b.y) >= BOT_SPACE)) {
+      if (clearBotSpot(g, bot, p) && bots(g).every((b) => b === bot || b === o || b.show <= 0 || !botsCollide(g, bot, b) || Math.hypot(p.x - b.x, p.y - b.y) >= BOT_SPACE)) {
         bot.x = p.x; bot.y = p.y; break;
       }
     }

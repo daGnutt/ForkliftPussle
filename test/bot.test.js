@@ -1074,6 +1074,7 @@ for (const interruption of ['moved', 'flee']) {
 // Right of way is entered only from going-to-work when a bot is in the way, at 0.75x; lower-priority bots flee from it at 1.25x.
 {
   const g = solo('coneBot', 'bot', 'inspector');
+  g.hard = true;
   const asker = out(g.bot, { x: 6, y: 6, state: 'going-to-work', path: [{ x: 14, y: 6 }] });
   const lower = out(g.coneBot, { x: 7.1, y: 6, state: 'loiter' });
   const higher = out(g.inspector, { x: 7.1, y: 7.6, state: 'loiter' });
@@ -1099,6 +1100,7 @@ for (const interruption of ['moved', 'flee']) {
 // A first-time loiterer does not enter right of way (only going-to-work does).
 {
   const g = solo('coneBot', 'inspector');
+  g.hard = true;
   const b = out(g.coneBot, { x: 6, y: 6, state: 'loiter', path: [{ x: 14, y: 6 }] });
   out(g.inspector, { x: 7.1, y: 6, state: 'loiter' });
   work(g, 'coneBot', 0.05);
@@ -1109,6 +1111,7 @@ for (const interruption of ['moved', 'flee']) {
 {
   for (const otherKind of ['bot', 'coneBot', 'tapeBot', 'fixBot']) {
     const g = solo('inspector', otherKind);
+    g.hard = true;
     const b = out(g.inspector, { x: 5, y: 6, state: 'right-of-way', path: [{ x: 8, y: 6 }] });
     const other = out(g[otherKind], { x: 5.5, y: 6, state: 'flee' });
     const gridWithBot = buildGrid(g, 0.45, false, b);
@@ -1132,9 +1135,38 @@ for (const interruption of ['moved', 'flee']) {
   }
 }
 
+// In easy mode even working bots do not block routes or push each other, and do not request right of way.
+for (const otherState of ['loiter', 'working', 'right-of-way']) {
+  const g = solo('inspector', 'coneBot');
+  const b = out(g.inspector, { x: 5, y: 6, state: 'going-to-work', path: [{ x: 8, y: 6 }] });
+  const other = out(g.coneBot, { x: 5.5, y: 6, state: otherState });
+  const grid = buildGrid(g, 0.45, false, b);
+  other.show = 0;
+  assert.deepEqual(grid.blocked, buildGrid(g, 0.45, false, b).blocked, `${otherState} does not block easy-mode planning`);
+  other.show = 1;
+  assert.equal(blockedAhead(g, b), false);
+  work(g, 'inspector', 0.05, { x: 8, y: 6 });
+  assert.equal(b.state, 'going-to-work', 'no right-of-way request');
+  assert.ok(moveBot(g, b, other.x, other.y), 'bots can overlap');
+  pushOut(g, b); pushOut(g, other);
+  assert.equal(b.x, other.x, 'overlapping bots are not separated');
+  loiterStep(g, 'coneBot', 0.05);
+  assert.notEqual(other.state, 'flee', 'bots do not flee from each other');
+}
+{
+  const g = solo('tapeBot', 'coneBot');
+  const worker = out(g.tapeBot, { x: 8, y: 6, state: 'working' });
+  const other = out(g.coneBot, { x: 8.3, y: 6, state: 'loiter' });
+  work(g, 'tapeBot', 0.05, { x: 8, y: 6 });
+  assert.notEqual(worker.say?.reason, 'yell');
+  loiterStep(g, 'coneBot', 0.05);
+  assert.notEqual(other.state, 'flee', 'working bots do not make nearby bots flee');
+}
+
 // A right-of-way inspector can cross a blocked route and reach its job instead of taking a stuck escape detour.
 {
   const g = solo('inspector', 'tapeBot', 'coneBot');
+  g.hard = true;
   const b = out(g.inspector, { x: 5, y: 6, state: 'right-of-way', planKey: 'job', path: [{ x: 9, y: 6 }] });
   out(g.tapeBot, { x: 5.5, y: 6, state: 'flee' });
   out(g.coneBot, { x: 6.2, y: 6, state: 'loiter' });
@@ -1153,6 +1185,7 @@ for (const interruption of ['moved', 'flee']) {
 // A working bot that is blocked yells in botspeak (speech bubble) and forces the blocker to flee, at 1.25x.
 {
   const g = solo('tapeBot', 'coneBot');
+  g.hard = true;
   const worker = out(g.tapeBot, { x: 8, y: 6, state: 'working' });
   const blocker = out(g.coneBot, { x: 8.35, y: 6, state: 'loiter' });
   work(g, 'tapeBot', 0.05, { x: 8, y: 6 });
@@ -1167,6 +1200,7 @@ for (const interruption of ['moved', 'flee']) {
 // The saved cleaner/cone loop: a 0.75-tile cone goal is outside body clearance but inside yelling range.
 {
   const g = solo('bot', 'coneBot');
+  g.hard = true;
   const cleaner = out(g.bot, { x: 1.875, y: 8.125, state: 'working', cleaning: true });
   const cone = out(g.coneBot, { x: 5.625, y: 10.875, state: 'going-to-work', repath: 0 });
   g.oil = [{ id: 'loop-spill', x: cleaner.x, y: cleaner.y, r: 0.5 }];
@@ -1192,6 +1226,7 @@ for (const interruption of ['moved', 'flee']) {
 {
   for (const kind of ['coneBot', 'inspector']) for (const state of ['going-to-work', 'right-of-way']) {
     const g = solo('bot', kind);
+    g.hard = true;
     const cleaner = out(g.bot, { x: 6, y: 6, state: 'working' });
     const b = out(g[kind], { x: 4, y: 6, state, repath: 0 });
     b.path = [{ x: 8, y: 6 }];
@@ -1219,6 +1254,7 @@ for (const interruption of ['moved', 'flee']) {
 // Retrieval cannot relocate its goal, so a cone under a working bot waits while other jobs proceed.
 {
   const g = solo('bot', 'coneBot');
+  g.hard = true;
   out(g.bot, { x: 6, y: 6, state: 'working' });
   const b = out(g.coneBot, { x: 3, y: 6, state: 'going-to-work', repath: 0 });
   g.cones = [
@@ -1450,6 +1486,7 @@ for (const interruption of ['moved', 'flee']) {
 {
   for (let i = 0; i < botKinds.length; i++) for (let j = i + 1; j < botKinds.length; j++) {
     const g = solo(...[botKinds[i], botKinds[j]]);
+    g.hard = true;
     const kinds = [botKinds[i], botKinds[j]];
     const [east, west] = kinds.map((kind) => g[kind]);
     out(east, { x: 7, y: 6, state: 'going-to-work' });
@@ -1469,6 +1506,7 @@ for (const interruption of ['moved', 'flee']) {
 // The shared hatch serialises departures instead of spawning bots in the same space.
 {
   const g = botGame();
+  g.hard = true;
   g.stacks = []; flatWorld(g);
   clearOf(g, g.hatch);
   g.oil = [{ id: 'queue', x: 10, y: 6, r: 0.3, drops: 20 }];

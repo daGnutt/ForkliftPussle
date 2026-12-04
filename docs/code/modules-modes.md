@@ -39,6 +39,8 @@ When an incoming dock lorry leaves, `clearDock` removes skid marks, cones and oi
 
 Bot job selection excludes targets that are within two tiles of a live forklift's collision circle.
 
+In easy mode bots pass through each other without bot-to-bot collision avoidance or right-of-way requests. Sorter work areas and hatch arrival coordination remain protected; hard mode retains bot collision and yielding behavior.
+
 Bot state is dynamic, saved, and synchronized. Treat identifiers, job keys, and snapshot fields as compatibility-sensitive.
 
 `BotViewer.html` is independent developer tooling for editing and inspecting bot shape code. It has its own generated in-page template and is not a runtime source module.

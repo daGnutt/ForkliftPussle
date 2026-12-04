@@ -39,17 +39,17 @@ export function threatOf(g, bot) {
   if (approachGap(g, bot) < (was && bot.fleeKind === 'truck' ? bot.calmDistance ?? CALM : bot.scareDistance ?? SCARE)) {
     out.speed = FLEE_SPEED; out.kind = 'truck'; bot.spookedUntil = g.clock + SPOOK_SECS;
   }
-  for (const o of bots(g)) {
+  if (g.hard) for (const o of bots(g)) {
     if (o === bot || o.show !== 1 || o.state !== 'right-of-way') continue;
     if (outranks(g, bot, o) && !(bot.state === 'loiter' && (o.blockWait || 0) > 4)) continue; // a higher-priority bot stays, unless it is idle and the requester is stuck
     if (bot.state === 'right-of-way' && !((bot.blockWait || 0) > 4 && outranks(g, o, bot))) continue; // a stuck lower-priority bot makes way
     if (Math.hypot(o.x - bot.x, o.y - bot.y) < ROW_NEAR || pathDistance(bot, o, o.path || []) < BOT_SPACE + 0.4) out.keys.push(botKey(g, o));
   }
-  if (bot.yelledUntil > g.clock && g[bot.yelledBy]?.show > 0) out.keys.push(bot.yelledBy);
+  if (g.hard && bot.yelledUntil > g.clock && g[bot.yelledBy]?.show > 0) out.keys.push(bot.yelledBy);
   if (out.keys.length) {
     out.speed = FLEE_BOT_SPEED; out.kind = out.kind || 'bot';
     bot.fleeUntil = g.clock + FLEE_BOT_HOLD; bot.fleeKeys = out.keys;
-  } else if (!out.kind && was && bot.fleeKind === 'bot' && g.clock < bot.fleeUntil) {
+  } else if (g.hard && !out.kind && was && bot.fleeKind === 'bot' && g.clock < bot.fleeUntil) {
     out.speed = FLEE_BOT_SPEED; out.kind = 'bot'; out.keys = bot.fleeKeys || [];
   }
   return out;
@@ -118,7 +118,7 @@ export function settle(g, bot, hasWork, atJob) {
   let next = 'going-to-work';
   if (!hasWork) next = 'loiter';
   else if (atJob) next = 'working';
-  else if (bot.state === 'right-of-way') next = 'right-of-way';
+  else if (g.hard && bot.state === 'right-of-way') next = 'right-of-way';
   else if (bot.state === 'going-to-work' && bot.path.length && botAhead(g, bot, bot.path[0])) next = 'right-of-way';
   if (next === 'right-of-way' && bot.state !== 'right-of-way') speak(g, bot, 'right-of-way');
   setState(bot, next);
@@ -130,6 +130,7 @@ export function settle(g, bot, hasWork, atJob) {
 
 // A working bot with another bot in its way yells at it; the blocker then flees. Of two working bots only the higher-priority one yells.
 export function yellIfBlocked(g, bot) {
+  if (!g.hard) return;
   for (const o of bots(g)) {
     if (o === bot || o.show !== 1 || o.state === 'flee' || Math.hypot(o.x - bot.x, o.y - bot.y) >= BOT_WORK_SPACE) continue;
     if (o.state === 'working' && outranks(g, o, bot)) continue;
