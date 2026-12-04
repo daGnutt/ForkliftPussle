@@ -71,8 +71,12 @@ function sortOrder(g, stack) {
   return [...new Set(stack.layers)].sort((a, b) =>
     priority(a) - priority(b) || (counts.get(b) || 0) - (counts.get(a) || 0) || a - b);
 }
-function needsSorting(g, s) {
+function needsSorting(g, s, padOnly = false) {
   if (!mixed(s) || s.sorterSorted === signature(s) || s.pen?.some((p) => p?.wide)) return false;
+  if (padOnly) {
+    const groups = s.layers.filter((color, i) => i === 0 || color !== s.layers[i - 1]);
+    return new Set(groups).size !== groups.length;
+  }
   const order = sortOrder(g, s);
   return s.layers.some((color, i) => i > 0 && order.indexOf(color) < order.indexOf(s.layers[i - 1]));
 }
@@ -85,7 +89,7 @@ function eligible(g, s, padOnly) {
     if (!(parts.length === 2 && s.pen[n - 2]?.barrelPart === 'base' && s.pen[n - 1]?.barrelPart === 'top'
       && s.pen[n - 2].barrelId === s.pen[n - 1].barrelId && s.layers[n - 2] === s.layers[n - 1])) return false;
   }
-  return needsSorting(g, s) || padOnly && needsAlignment(s);
+  return needsSorting(g, s, padOnly) || padOnly && needsAlignment(s);
 }
 const sourceKey = (s) => `sorter-stack:${s.x.toFixed(2)},${s.y.toFixed(2)}`;
 
@@ -109,7 +113,7 @@ function createJob(g, bot, stack, pad = null) {
     id, pad: pad?.id ?? null, source: stack.sorterToken, sourceAt: { x: stack.x, y: stack.y },
     origin: { x: stack.x, y: stack.y }, expected: signature(stack), plan: null,
     phase: 'plan', slots: [], sourceGone: false,
-    order, orderIndex: 0, keepBottom, alignOnly: !needsSorting(g, stack),
+    order, orderIndex: 0, keepBottom, alignOnly: !needsSorting(g, stack, !!pad),
     baseAngle: baseAngle(stack.rots?.[0] ?? stack.a ?? 0),
     assembled: null, assembledAt: null, assembledExpected: null,
   };
@@ -280,14 +284,32 @@ function scanJobs(g, bot) {
     if (job.phase !== 'plan') continue;
     const source = tagged(g, job.source);
     if (!source) continue;
+    if (job.pad) {
+      job.alignOnly = !needsSorting(g, source, true);
+      if (job.alignOnly && !needsAlignment(source)) {
+        abortSorterJob(g, bot, job, 'no-work');
+        const pad = (g.sorterPads || []).find((p) => p.id === job.pad);
+        if (pad) pad.blocked = false;
+        continue;
+      }
+    }
     job.plan = job.alignOnly ? planSorterAlignment(g, source) : planSorterFan(g, source);
     if (!job.plan && !padOnly) job.plan = relocationPlan(g, source);
+    const pad = job.pad && (g.sorterPads || []).find((p) => p.id === job.pad);
     if (!job.plan) {
+      if (pad) {
+        const withoutTrucks = { ...g, trucks: [] };
+        pad.blocked = !(job.alignOnly ? planSorterAlignment(withoutTrucks, source) : planSorterFan(withoutTrucks, source));
+      }
       if (!padOnly) {
         (bot.skip ||= {})[sourceKey(source)] = g.clock + 10;
         abortSorterJob(g, bot, job, 'no-space');
       }
       continue;
+    }
+    if (pad) {
+      pad.blocked = false;
+      pad.call = { id: job.id, time: g.clock };
     }
     job.slots = job.plan.slots.map((slot) => ({ ...slot, token: null, height: 0 }));
     job.phase = sorterDistance(job.plan.anchor, source) > 0.2 ? 'pickup' : 'go';
@@ -412,6 +434,9 @@ function sorterStep(g, dt) {
   if (!bot) return;
   bot.jobs ||= [];
   for (const job of [...bot.jobs]) if (!validJob(g, bot, job)) abortSorterJob(g, bot, job);
+  for (const pad of g.sorterPads || []) {
+    if (pad.blocked && !bot.jobs.some((job) => job.pad === pad.id && job.phase === 'plan')) pad.blocked = false;
+  }
   for (const job of bot.jobs) if (job.baseAngle === undefined) {
     const stack = tagged(g, job.source) || tagged(g, job.assembled) || bot.carry;
     job.baseAngle = baseAngle(stack?.rots?.[0] ?? stack?.a ?? 0);
@@ -865,6 +890,14 @@ export function addSorterBotMeshes(om, tm, g, addStack) {
     om.cuboid(p.x, p.y, 0, 0.58, 0.58, 0.014, 0.019, '#282d30');
     om.cuboid(p.x, p.y, 0, 0.42, 0.04, 0.019, 0.022, '#ffb52e');
     om.cuboid(p.x, p.y, 0, 0.04, 0.42, 0.019, 0.022, '#ffb52e');
+    const age = g.clock - (p.call?.time ?? -Infinity);
+    const green = age >= 0 && age < 1.2;
+    if (green || p.blocked) {
+      const strength = green ? 1 - age / 1.2 : 0.45 + 0.3 * Math.sin(g.clock * 3);
+      const color = green ? [0.1, 1, 0.25] : [1, 0.06, 0.04];
+      tm.disc(p.x, p.y, 0.024, 1.4, [...color, strength * 0.12], 32);
+      tm.disc(p.x, p.y, 0.025, 1.1, [...color, strength * 0.28], 32);
+    }
   }
   const bot = g.sorterBot;
   addBotShape(om, bot, g.hatch, sorterBotShape(bot, g));

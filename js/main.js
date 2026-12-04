@@ -36,7 +36,7 @@ import { standardPads } from './gamepad.js';
 import { createRumble, vibrateSupported, sendRumble, rumbleSupport, RUMBLE_FEATURES, RUMBLE_EFFECTS, RUMBLE_STRENGTH } from './rumble.js';
 import { pickScheme, KEYBOARD, TOUCH } from './schemepicker.js';
 import { batterySaverOption, canvasDpr, shouldDraw, createScreenWakeLock } from './power.js';
-import { startAudio, playDroid as droid, playFork, playBlocked, playBreak, playPop, playBonk, setScrape, setSqueal, playSuccess, playWonky, setEngine, setCrashAlert, setHorns, playTruckHonk, playImpatientHonk, setSilenced, setPageHidden, getVolume, setVolume, isMusicMuted, setMusicMuted, isMusicRandom, setMusicRandom, setTrackListener, MUSIC_TRACKS, getMusicTrack, setMusicTrack, isAllMuted, setAllMuted } from './audio.js';
+import { startAudio, playDroid as droid, playFork, playBlocked, playBreak, playPop, playBonk, setScrape, setSqueal, playSuccess, playSorterCall, playWonky, setEngine, setCrashAlert, setHorns, playTruckHonk, playImpatientHonk, setSilenced, setPageHidden, getVolume, setVolume, isMusicMuted, setMusicMuted, isMusicRandom, setMusicRandom, setTrackListener, MUSIC_TRACKS, getMusicTrack, setMusicTrack, isAllMuted, setAllMuted } from './audio.js';
 
 const canvas = document.getElementById('game');
 const resultsCanvas = document.getElementById('results'); // end-of-level panel, stacked above the gallery photos
@@ -210,10 +210,18 @@ const hearVol = (x, y) => 1 / (1 + Math.hypot(x - game.fl.x, y - game.fl.y) / 8)
 // alarm when a forklift scares them, mumble while mopping, a scanning trill, and the inspector's verdict (perfect / warn).
 let galleryGame = null;
 let botGame = null, botPrev = new Map(), botSaid = new WeakSet();
+let sorterCalls = new Map();
 function watchBots() {
   const playDroid = (...a) => { if (game.status !== 'won') droid(...a); }; // silent on the end-of-level screen
   const loaded = botGame !== game; // first look at this game (new level, or restored from a save): its existing photo is not news
-  if (loaded) { botGame = game; botPrev = new Map(); botSaid = new WeakSet(); }
+  if (loaded) { botGame = game; botPrev = new Map(); botSaid = new WeakSet(); sorterCalls = new Map(); }
+  for (const pad of game.sorterPads || []) {
+    const time = pad.call?.time;
+    if (!loaded && time !== undefined && time > (sorterCalls.get(pad.id) ?? -Infinity) && game.clock - time < 1.2 && game.status !== 'won') {
+      playSorterCall(hearVol(pad.x, pad.y));
+    }
+    if (time !== undefined) sorterCalls.set(pad.id, Math.max(time, sorterCalls.get(pad.id) ?? -Infinity));
+  }
   for (const [key, b] of [['cleaner', game.bot], ['inspector', game.inspector], ['cone', game.coneBot], ['tape', game.tapeBot], ['fix', game.fixBot], ['sorter', game.sorterBot]]) {
     if (!b) continue;
     const p = botPrev.get(key), vol = hearVol(b.x, b.y);

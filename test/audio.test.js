@@ -60,7 +60,7 @@ const intervals = [], cleared = [];
 globalThis.setInterval = (fn) => { intervals.push(fn); return intervals.length; };
 globalThis.clearInterval = (id) => cleared.push(id);
 
-const { startAudio, setSilenced, setPageHidden, isMusicMuted, playDroid, getVolume, setVolume, setAllMuted } = await import('../js/audio.js');
+const { startAudio, setSilenced, setPageHidden, isMusicMuted, playDroid, playSorterCall, getVolume, setVolume, setAllMuted } = await import('../js/audio.js');
 
 // Existing effects settings are migrated once, without overriding an explicit Botspeak setting.
 {
@@ -125,6 +125,17 @@ const { startAudio, setSilenced, setPageHidden, isMusicMuted, playDroid, getVolu
   startAudio();
   await Promise.resolve();
   assert.equal(intervals.length, 3, 'repeated hide/show cycles restart one scheduler each time');
+}
+
+// The sorter call is a short, distance-scaled sound on the effects bus.
+{
+  const ctx = contexts[0], sfx = ctx.gains[3], before = ctx.gains.length, start = oscillators.length;
+  playSorterCall(0.5);
+  const notes = oscillators.slice(start), gains = ctx.gains.slice(before).filter((node) => node.connections.includes(sfx));
+  assert.equal(notes.length, 2);
+  assert.equal(gains.length, 2);
+  assert.ok(notes[1].frequency.events[0][1] > notes[0].frequency.events[0][1], 'call rises in pitch');
+  assert.ok(gains.every((node) => node.gain.events.some(([type, value]) => type === 'linear' && value === 0.05)));
 }
 
 // Bot voices have their own persisted bus, independent of other effects and under the usual mute controls.
