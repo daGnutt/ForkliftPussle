@@ -180,7 +180,8 @@ export function routeDistances(grid, bot, points, radius = 1.5, maxCost = 80) {
   return distances;
 }
 
-export function plan(grid, from, maxCost, score) {
+// A goal enables A* and early completion; unreachable goals retain the best-scored fallback.
+export function plan(grid, from, maxCost, score, goal = null) {
   const { nx, ny, blocked } = grid, n = nx * ny;
   const s = cellOf(grid, from);
   let start = s.j * nx + s.i;
@@ -189,10 +190,25 @@ export function plan(grid, from, maxCost, score) {
   if (first) start = escape;
   const cost = new Float64Array(n).fill(Infinity), prev = new Int32Array(n).fill(-1);
   cost[start] = 0;
-  const open = [[0, start]]; // binary min-heap on cost
+  const targets = [];
+  if (goal) for (let j = Math.max(0, Math.floor((goal.y - goal.radius) / CELL)); j <= Math.min(ny - 1, Math.floor((goal.y + goal.radius) / CELL)); j++) {
+    for (let i = Math.max(0, Math.floor((goal.x - goal.radius) / CELL)); i <= Math.min(nx - 1, Math.floor((goal.x + goal.radius) / CELL)); i++) {
+      if (!blocked[j * nx + i] && Math.hypot((i + 0.5) * CELL - goal.x, (j + 0.5) * CELL - goal.y) < goal.radius) targets.push({ i, j });
+    }
+  }
+  const heuristic = (i, j) => {
+    let best = Infinity;
+    for (const target of targets) {
+      const dx = Math.abs(i - target.i), dy = Math.abs(j - target.j);
+      best = Math.min(best, (Math.max(dx, dy) + (Math.SQRT2 - 1) * Math.min(dx, dy)) * CELL);
+    }
+    return best === Infinity ? 0 : best;
+  };
+  const before = (a, b) => a[0] < b[0] || goal && a[0] === b[0] && a[2] > b[2];
+  const open = [[heuristic(start % nx, Math.floor(start / nx)), start, 0]]; // binary min-heap on estimated total cost
   const push = (item) => {
     let k = open.push(item) - 1;
-    while (k > 0 && open[(k - 1) >> 1][0] > item[0]) { open[k] = open[(k - 1) >> 1]; k = (k - 1) >> 1; }
+    while (k > 0 && before(item, open[(k - 1) >> 1])) { open[k] = open[(k - 1) >> 1]; k = (k - 1) >> 1; }
     open[k] = item;
   };
   const pop = () => {
@@ -202,8 +218,8 @@ export function plan(grid, from, maxCost, score) {
       for (;;) {
         let c = 2 * k + 1;
         if (c >= open.length) break;
-        if (c + 1 < open.length && open[c + 1][0] < open[c][0]) c++;
-        if (open[c][0] >= last[0]) break;
+        if (c + 1 < open.length && before(open[c + 1], open[c])) c++;
+        if (!before(open[c], last)) break;
         open[k] = open[c]; k = c;
       }
       open[k] = last;
@@ -212,11 +228,15 @@ export function plan(grid, from, maxCost, score) {
   };
   let best = start, bestScore = Infinity;
   while (open.length) {
-    const [c, id] = pop();
+    const [, id, c] = pop();
     if (c > cost[id]) continue;
     const i = id % nx, j = (id - i) / nx;
     const sc = score((i + 0.5) * CELL, (j + 0.5) * CELL, c, bestScore);
     if (sc < bestScore) { bestScore = sc; best = id; }
+    if (goal && !blocked[id] && Math.hypot((i + 0.5) * CELL - goal.x, (j + 0.5) * CELL - goal.y) < goal.radius) {
+      best = id;
+      break;
+    }
     for (const [di, dj, w] of NB) {
       const ni = i + di, nj = j + dj;
       if (ni < 0 || nj < 0 || ni >= nx || nj >= ny || blocked[nj * nx + ni]) continue;
@@ -224,7 +244,7 @@ export function plan(grid, from, maxCost, score) {
       const nc = c + w * CELL;
       if (nc > maxCost || nc >= cost[nj * nx + ni]) continue;
       cost[nj * nx + ni] = nc; prev[nj * nx + ni] = id;
-      push([nc, nj * nx + ni]);
+      push([nc + heuristic(ni, nj), nj * nx + ni, nc]);
     }
   }
   const path = [];
@@ -280,22 +300,26 @@ export function waitingPenalty(g, bot, p) {
 // Spacing is a preference, not a hard obstacle: cramped rooms must still offer a waiting spot.
 export function waitPlan(g, bot, grid, minTravel = 0) {
   const trucks = truckCircles(g, false, bot);
-  const score = (minimum) => (x, y, c) => {
-    if (c < minimum) return Infinity;
-    let clear = 3;
+  const maxClear = 3, maxRoom = 1.2;
+  const score = (minimum) => (x, y, c, best) => {
+    // Clearance and room have capped rewards; all spacing penalties are nonnegative.
+    if (c < minimum || c * 0.6 - maxClear * 3 - maxRoom * 2 >= best) return Infinity;
+    let clear = maxClear;
     for (const t of trucks) clear = Math.min(clear, Math.hypot(x - t.x, y - t.y) - t.r);
-    let room = 1.2;
+    if (-Math.max(0, clear) * 3 - maxRoom * 2 + c * 0.6 >= best) return Infinity;
+    let room = maxRoom;
     for (const w of g.walls) room = Math.min(room, rectDist(x, y, w));
     for (const s of g.stacks) room = Math.min(room, Math.hypot(x - s.x, y - s.y) - STACK_R);
-    return -Math.max(0, clear) * 3 - Math.max(0, room) * 2 + c * 0.6 + waitingPenalty(g, bot, { x, y });
+    const base = -Math.max(0, clear) * 3 - Math.max(0, room) * 2 + c * 0.6;
+    return base >= best ? Infinity : base + waitingPenalty(g, bot, { x, y });
   };
   const path = plan(grid, bot, 6, score(minTravel));
   return path.length || !minTravel ? path : plan(grid, bot, 6, score(0));
 }
 
-export function reachableWithoutTrucks(g, bot, score, reached, slim = false) {
+export function reachableWithoutTrucks(g, bot, score, reached, slim = false, goal = null) {
   const grid = buildGrid(g, 0.45, slim, bot, true);
-  const path = plan(grid, bot, 80, score);
+  const path = plan(grid, bot, 80, score, goal);
   return reached(path.at(-1) || bot);
 }
 
@@ -305,9 +329,9 @@ export function reachableWithoutBots(g, bot, score, reached, slim = false) {
   return reached(path.at(-1) || bot);
 }
 
-export function yieldToBots(g, bot, score, reached, grid, slim = bot === g.tapeBot) {
+export function yieldToBots(g, bot, score, reached, grid, slim = bot === g.tapeBot, goal = null) {
   if (!bots(g).some((b) => b !== bot && b.show > 0)) { bot.botWaitSince = null; return false; }
-  const path = plan(buildGrid(g, 0.45, slim, bot, false, true), bot, 80, score);
+  const path = plan(buildGrid(g, 0.45, slim, bot, false, true), bot, 80, score, goal);
   if (!reached(path.at(-1) || bot)) { bot.botWaitSince = null; return false; }
   bot.botWaitSince ??= g.clock;
   bot.routeRetryAt = g.clock + REPLAN;
