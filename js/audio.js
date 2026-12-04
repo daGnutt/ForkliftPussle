@@ -582,6 +582,14 @@ export function playSuccess() {
   });
 }
 
+export function playSorterCall(vol = 1) {
+  if (!ctx || ctx.state !== 'running') return;
+  const t = ctx.currentTime;
+  [76, 83].forEach((m, i) => {
+    tone(sfxBus, mtof(m), t + i * 0.09, 0.2, { type: 'sine', gain: 0.1 * vol, attack: 0.008, release: 0.14 });
+  });
+}
+
 // The success arpeggio, but off: flat, out-of-tune notes that sag in pitch and drag a little.
 export function playWonky() {
   if (!ctx || ctx.state !== 'running') return;

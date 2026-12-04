@@ -41,6 +41,9 @@ The warehouse includes:
 
 The sorter bot hunts mixed stacks away from forklifts in easy solo levels, moving them to open floor if needed. In hard mode and endless, place a mixed or crooked stack on a sorter drop-off pad instead; blocked stations wait until cleared, while other available stations can still be serviced. The bot lifts consecutive same-color boxes from the source together, stages colors in a fan and rebuilds one stack with the level's most common colors at the bottom, open-top colors and barrels on top. It leaves an already-correct bottom group in place or starts rebuilding on the staged bottom color before the source is empty. The original bottom box's heading, rounded to the nearest 90°, sets the rebuilt bottom's heading; upper boxes face the nearest of that heading or its opposite. Source groups that can go next on the new stack are placed there directly instead of visiting their color's staging slot. It returns the finished load to its pickup point, resumes after being scared, and abandons a job if its source or staged cargo is taken.
 
+An occupied sorter pad breathes red when its work area is blocked, except when forklifts alone prevent a plan. A brief green glow and chime mean the sorter has been called; it may still be busy with another job.
+Tidy stacks whose colors are already grouped do not call the sorter, regardless of the order of those groups.
+
 ## Seeds
 
 For normal and endless play the seed is only set through the URL parameter `?seed=` (a number or any text), intended for tournaments; there is no seed field on the splash screen. The same seed and level number always give the same layout; no seed = the default levels.
