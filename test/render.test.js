@@ -631,7 +631,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.equal(observerObstacles(g, project)[0].length, 0, 'departed forklifts stop influencing the card');
 }
 
-// Observer score bar stays visible in fullscreen without changing the driving HUD.
+// Observer and desktop driving score bars stay visible in fullscreen.
 {
   const g = newGame(1);
   g.started = true;
@@ -656,7 +656,65 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     assert.ok(texts.some(({ text, y }) => text.startsWith('Endless ') && text.includes('Score ') && y === 23), 'endless score stays visible too');
     texts.length = 0;
     draw(ctx, g, { width: 1200, height: 800, dpr: 1, fullscreen: true });
-    assert.ok(!texts.some(({ text }) => text.includes('Zones ') && text.includes('Score ')), 'driving HUD still hides in fullscreen');
+    assert.ok(texts.some(({ text, y }) => text.includes('Zones ') && text.includes('Score ') && y === 25), 'desktop driving HUD stays full-size in fullscreen');
+    assert.ok(texts.some(({ text }) => text.startsWith('Damage: ')), 'the full damage breakdown stays visible too');
+  } finally {
+    if (previous === undefined) delete globalThis.OffscreenCanvas;
+    else globalThis.OffscreenCanvas = previous;
+  }
+}
+
+// Portrait scores stay compact above the minimap, including fullscreen and endless runs.
+{
+  const g = newGame(1);
+  g.started = true;
+  g.stacks[0].pen[0].crash = 2;
+  const texts = [], rects = [];
+  const ctx = new Proxy({ canvas: { width: 390, height: 844 } }, {
+    get: (t, k) => k in t ? t[k] : k === 'fillText' ? (text, x, y, maxWidth) => texts.push({ text, x, y, maxWidth })
+      : k === 'rect' ? (...args) => rects.push(args)
+        : k === 'measureText' ? (text) => ({ width: text.length * 7 })
+          : k === 'createLinearGradient' || k === 'createRadialGradient' ? () => ({ addColorStop() {} }) : () => {},
+  });
+  const previous = globalThis.OffscreenCanvas;
+  globalThis.OffscreenCanvas = class { getContext() { return ctx; } };
+  try {
+    for (const [width, height] of [[320, 568], [390, 844], [768, 1024], [600, 600]]) {
+      for (const fullscreen of [false, true]) {
+        texts.length = 0; rects.length = 0;
+        const view = { width, height, dpr: 1, touch: true, fullscreen, zoom: 0.5 };
+        draw(ctx, g, view);
+        const status = texts.filter(({ x, maxWidth }) => x === 13 && maxWidth === width - 124);
+        assert.equal(status.length, 4);
+        assert.ok(status.some(({ text }) => text.includes('Zones ') && text.includes('Score ')));
+        assert.ok(status.some(({ text }) => text === 'Repairable −2   Permanent −0'));
+        assert.ok(status.some(({ text }) => text.startsWith('Placement −')));
+        assert.ok(status.every(({ x, maxWidth }) => x + maxWidth < width - 98), 'scores clear the fork gauge');
+        assert.ok(status.every(({ y }) => y < view.miniHit.y - 8), 'scores fit above the unchanged minimap');
+        assert.equal(view.miniHit.y, 103);
+        const field = rects.find(([x, , w]) => x === 20 && w === width - 40);
+        assert.ok(field[1] > status.at(-1).y + 8, 'scores do not cover the overview');
+      }
+      texts.length = 0;
+      const cabin = { width, height, dpr: 1, touch: true, mode: 'cabin', fullscreen: true };
+      draw(ctx, g, cabin);
+      const mirrors = texts.filter(({ text }) => text === 'REAR' || text === 'FRONT');
+      assert.equal(mirrors.length, 2);
+      for (const { x, y } of mirrors) {
+        assert.ok(y > 100, 'portrait cabin mirrors stay below the score header');
+        assert.ok(x - 6 > cabin.miniHit.x + cabin.miniHit.w, 'mirrors sit beside the minimap');
+        assert.ok(x - 6 + width * 0.14 < width - 98, 'mirrors clear the fork gauge');
+      }
+      assert.ok(texts.some(({ text, y }) => text.includes('Score ') && y === 36), 'portrait cabin score stays visible');
+    }
+    texts.length = 0;
+    const endless = newEndless(0, false);
+    draw(ctx, endless, { width: 390, height: 844, dpr: 1, touch: true, fullscreen: true });
+    assert.ok(texts.some(({ text, x }) => x === 13 && text.startsWith('Trucks ') && text.includes('Score ')));
+    texts.length = 0;
+    g.zones = [];
+    draw(ctx, g, { width: 390, height: 844, dpr: 1, touch: true, fullscreen: true });
+    assert.ok(texts.some(({ text, y }) => text.includes('return to parking') && y === 84), 'parking hint fits above the minimap too');
   } finally {
     if (previous === undefined) delete globalThis.OffscreenCanvas;
     else globalThis.OffscreenCanvas = previous;

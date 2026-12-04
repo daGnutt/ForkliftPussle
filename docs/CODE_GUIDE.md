@@ -50,6 +50,7 @@ index.html
 - `demo.js` controls the splash forklift's random roaming and pallet jobs through the normal fixed-step hard-mode simulation and supplies its dedicated warehouse layout.
 - `splash-mode.js` tracks played modes and highest level for splash recommendations; `main.js` connects these to daily saves and controls.
 - `render.js` owns HUD, result, overlay, minimap, and 2D photo drawing.
+- Scores stay visible in fullscreen: desktop retains its full-size bar, portrait touch uses a compact header above the minimap, and touch landscape keeps its existing layout.
 - `js/gl/` owns the gameplay world renderer, cameras, meshes, models, overlays, and photo rendering.
 - `net/` owns relay, signaling, host/guest simulation, snapshots, prediction, voting, and round transitions.
 
