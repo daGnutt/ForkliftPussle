@@ -1,5 +1,5 @@
 import { BOX_HALF_X, halfY } from '../geom.js';
-import { BOT_R, CELL, SPEED, TURN_RATE, TURN_FIRST, FLEE_TURN_RATE, angDiff, turnTo, BOT_SPACE, BOT_WORK_SPACE, rectDist, truckCircles, truckGap, STACK_R, bots, botsCollide, outranks } from './common.js';
+import { BOT_R, CELL, SPEED, TURN_RATE, TURN_FIRST, FLEE_TURN_RATE, angDiff, turnTo, BOT_SPACE, BOT_WORK_SPACE, HATCH_CLEARANCE, hatchGap, rectDist, truckCircles, truckGap, STACK_R, bots, botKey, botsCollide, outranks } from './common.js';
 import { routeResult, MAX_ROUTE_FAILURES } from './recovery.js';
 // A lower-priority bot flees from a bot in right-of-way, so the planner may route through it; higher-priority bots stay put.
 export const canYield = (g, me, other) => other.show === 1 && outranks(g, me, other);
@@ -13,7 +13,7 @@ const sorterReservations = (g, bot) => bot && bot !== g.sorterBot
     r: Math.max(...[job.plan.anchor, ...job.plan.slots].map((p) => Math.hypot(p.x - job.plan.center.x, p.y - job.plan.center.y)))
       + Math.max(STACK_R, job.plan.cargoRadius || 0) + BOT_R,
   })) : [];
-const outsideSorterZones = (g, bot, p) => sorterReservations(g, bot).every((z) => Math.hypot(p.x - z.x, p.y - z.y) >= z.r);
+export const outsideSorterZones = (g, bot, p) => sorterReservations(g, bot).every((z) => Math.hypot(p.x - z.x, p.y - z.y) >= z.r);
 export const clearWorkingSpot = (g, bot, p) => outsideSorterZones(g, bot, p) && bots(g).every((b) => {
   const space = workingClearance(g, bot, b);
   return b === bot || !(b.show > 0) || !space || Math.hypot(p.x - b.x, p.y - b.y) >= space;
@@ -28,7 +28,7 @@ export function nearBox(s, x, y, margin) {
   });
 }
 
-export function buildGrid(g, margin, slim = false, avoidBots = null, ignoreTrucks = false) {
+export function buildGrid(g, margin, slim = false, avoidBots = null, ignoreTrucks = false, ignoreBots = false) {
   const radius = avoidBots?.navRadius ?? BOT_R;
   const nx = Math.ceil(g.w / CELL), ny = Math.ceil(g.h / CELL), blocked = new Uint8Array(nx * ny);
   const stamp = (x0, y0, x1, y1, hit) => {
@@ -53,7 +53,7 @@ export function buildGrid(g, margin, slim = false, avoidBots = null, ignoreTruck
   for (const zone of sorterReservations(g, avoidBots)) circle(zone, zone.r);
   const fixed = blocked.slice(); // cells blocked by walls and boxes only (forklifts move away on their own)
   if (!ignoreTrucks) for (const c of truckCircles(g, false, avoidBots)) circle(c, c.r + radius + margin);
-  if (avoidBots) for (const b of bots(g)) {
+  if (avoidBots && !ignoreBots) for (const b of bots(g)) {
     if (b === avoidBots || b.show <= 0) continue;
     const workSpace = workingClearance(g, avoidBots, b);
     if (workSpace) circle(b, workSpace + 0.1);
@@ -267,8 +267,17 @@ export function blockedAhead(g, bot) {
     || g.stacks.some((s) => bot === g.tapeBot ? nearBox(s, p.x, p.y, 0.2) : Math.hypot(p.x - s.x, p.y - s.y) < STACK_R + radius * 0.9));
 }
 
-// Where to wait while the way is blocked: a nearby free cell with room around it (away from forklifts, walls and boxes), so the bot
-// is not in anybody's way. Staying put is free, so it only moves when its spot is bad.
+export function waitingPenalty(g, bot, p) {
+  let penalty = Math.max(0, HATCH_CLEARANCE - hatchGap(g, p)) * 20;
+  for (const b of bots(g)) {
+    if (b === bot || b.show <= 0) continue;
+    penalty += Math.max(0, BOT_SPACE + 0.6 - Math.hypot(p.x - b.x, p.y - b.y)) * 12;
+    penalty += Math.max(0, BOT_SPACE + 0.3 - pathDistance(p, b, b.path || [])) * 8;
+  }
+  return penalty;
+}
+
+// Spacing is a preference, not a hard obstacle: cramped rooms must still offer a waiting spot.
 export function waitPlan(g, bot, grid, minTravel = 0) {
   const trucks = truckCircles(g, false, bot);
   const score = (minimum) => (x, y, c) => {
@@ -278,7 +287,7 @@ export function waitPlan(g, bot, grid, minTravel = 0) {
     let room = 1.2;
     for (const w of g.walls) room = Math.min(room, rectDist(x, y, w));
     for (const s of g.stacks) room = Math.min(room, Math.hypot(x - s.x, y - s.y) - STACK_R);
-    return -Math.max(0, clear) * 3 - Math.max(0, room) * 2 + c * 0.6;
+    return -Math.max(0, clear) * 3 - Math.max(0, room) * 2 + c * 0.6 + waitingPenalty(g, bot, { x, y });
   };
   const path = plan(grid, bot, 6, score(minTravel));
   return path.length || !minTravel ? path : plan(grid, bot, 6, score(0));
@@ -288,6 +297,33 @@ export function reachableWithoutTrucks(g, bot, score, reached, slim = false) {
   const grid = buildGrid(g, 0.45, slim, bot, true);
   const path = plan(grid, bot, 80, score);
   return reached(path.at(-1) || bot);
+}
+
+export const BOT_TRAFFIC_SECS = 10;
+export function reachableWithoutBots(g, bot, score, reached, slim = false) {
+  const path = plan(buildGrid(g, 0.45, slim, bot, false, true), bot, 80, score);
+  return reached(path.at(-1) || bot);
+}
+
+export function yieldToBots(g, bot, score, reached, grid, slim = bot === g.tapeBot) {
+  if (!bots(g).some((b) => b !== bot && b.show > 0)) { bot.botWaitSince = null; return false; }
+  const path = plan(buildGrid(g, 0.45, slim, bot, false, true), bot, 80, score);
+  if (!reached(path.at(-1) || bot)) { bot.botWaitSince = null; return false; }
+  bot.botWaitSince ??= g.clock;
+  bot.routeRetryAt = g.clock + REPLAN;
+  // A persistent blockage still consumes the normal failure budget, but not on every retry.
+  if (g.clock - bot.botWaitSince >= BOT_TRAFFIC_SECS) {
+    routeResult(g, bot, false);
+    bot.botWaitSince = g.clock;
+  }
+  for (const b of bots(g)) {
+    if (b === bot || b.show !== 1 || b.state !== 'loiter' || b.planKey === 'home') continue;
+    if (pathDistance(b, bot, path) < BOT_SPACE + 0.2) {
+      b.yelledBy = botKey(g, bot); b.yelledUntil = g.clock + REPLAN * 2;
+    }
+  }
+  if (!bot.routeFailed) startRouteLoiter(g, bot, grid);
+  return true;
 }
 
 export function startRouteLoiter(g, bot, grid) {
@@ -314,14 +350,16 @@ export function stepRouteLoiter(g, bot, dt) {
   return true;
 }
 
-// Forklift-blocked routes trigger a counted loiter recovery; other unreachable goals retain the normal waiting/skip behavior.
+// Forklift-blocked routes count toward replacement; inaccessible cleaning targets cool down instead.
 export function goalPlan(g, bot, key, score, reached) {
   const grid = buildGrid(g, 0.45, bot === g.tapeBot, bot);
   const path = plan(grid, bot, 80, score);
   const end = path.length ? path[path.length - 1] : bot;
   const reachable = reached(end);
+  if (!reachable && yieldToBots(g, bot, score, reached, grid)) return bot.path;
   const truckBlocked = !reachable && reachableWithoutTrucks(g, bot, score, reached, bot === g.tapeBot);
-  routeResult(g, bot, reachable);
+  if (reachable || truckBlocked) routeResult(g, bot, reachable);
+  else bot.routeRetryAt = g.clock + REPLAN;
   if (reachable) { bot.waiting = false; bot.waitT = 0; return path; }
   if (bot.routeFailed) return [];
   bot.waiting = true;

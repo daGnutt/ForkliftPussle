@@ -112,6 +112,7 @@ export const laneAt = (h, show) => { const d = (LANE - (BOT_R + 0.1)) * show + B
 export const botLane = (h) => laneAt(h, 1);
 export const BOT_SPACE = BOT_R * 2 + 0.04;
 export const BOT_WORK_SPACE = BOT_SPACE + 0.12;
+export const HATCH_CLEARANCE = BOT_SPACE + 0.6;
 export const botsCollide = (g, a, b) => g.hard && a.state !== 'right-of-way' && b.state !== 'right-of-way';
 export const BOT_KEYS = ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot'];
 export const bots = (g) => BOT_KEYS.map((k) => g[k]).filter(Boolean);
@@ -119,7 +120,47 @@ export const botKey = (g, bot) => BOT_KEYS.find((key) => g[key] === bot);
 // Priority, highest first: box resetter, inspector, tape bot, cleaner, cone bot.
 export const PRIORITY = ['fixBot', 'inspector', 'sorterBot', 'tapeBot', 'bot', 'coneBot'];
 export const outranks = (g, a, b) => PRIORITY.indexOf(botKey(g, a)) < PRIORITY.indexOf(botKey(g, b));
+const hatchTraffic = new WeakMap();
+export function hatchGap(g, p) {
+  if (!g.hatch) return Infinity;
+  const start = laneAt(g.hatch, 0), lane = botLane(g.hatch);
+  const dx = lane.x + g.hatch.nx * 0.8 - start.x, dy = lane.y + g.hatch.ny * 0.8 - start.y;
+  const t = Math.max(0, Math.min(1, ((p.x - start.x) * dx + (p.y - start.y) * dy) / (dx * dx + dy * dy)));
+  return Math.hypot(p.x - start.x - t * dx, p.y - start.y - t * dy);
+}
+
+export function requestHatch(g, bot) {
+  let traffic = hatchTraffic.get(g.hatch);
+  if (!traffic) { traffic = { owner: null, queue: [], exiting: false }; hatchTraffic.set(g.hatch, traffic); }
+  const live = bots(g).filter((b) => !b.floorTile && b.mode !== 'hidden' && !b.routeFailed && !(b.respawnAt > g.clock));
+  const requesting = (b) => live.includes(b) && (b.show < 1 || b.planKey === 'home');
+  traffic.queue = traffic.queue.filter(requesting);
+  if (requesting(bot) && !traffic.queue.includes(bot)) traffic.queue.push(bot);
+  const active = live.find((b) => b.show > 0 && b.show < 1);
+  // Recover a saved mid-slide before granting any new entry or exit.
+  if (active) { traffic.owner = active; traffic.exiting = !active.leaving; }
+  else if (!live.includes(traffic.owner)
+    || traffic.exiting && traffic.owner.show === 1 && hatchGap(g, traffic.owner) >= HATCH_CLEARANCE
+    || !requesting(traffic.owner) && (!traffic.exiting || hatchGap(g, traffic.owner) >= HATCH_CLEARANCE)) traffic.owner = null;
+  if (!traffic.owner) {
+    traffic.owner = traffic.queue[0] || null;
+    traffic.exiting = traffic.owner?.show < 1 && !traffic.owner.leaving;
+  }
+  traffic.queue = traffic.queue.filter((b) => b !== traffic.owner);
+  return traffic.owner === bot;
+}
+
+export const hatchExitPending = (g, bot) => {
+  const traffic = hatchTraffic.get(g.hatch);
+  if (traffic?.owner !== bot || !traffic.exiting || bot.show !== 1) return false;
+  if (hatchGap(g, bot) < HATCH_CLEARANCE) return true;
+  traffic.owner = null;
+  traffic.exiting = false;
+  return false;
+};
+
 export function hatchBusy(g, bot) {
+  if (!requestHatch(g, bot)) return true;
   const lane = botLane(g.hatch);
   return bots(g).some((o) => o !== bot && !o.floorTile && o.show > 0
     && (o.show < 1 || Math.hypot(o.x - lane.x, o.y - lane.y) < BOT_SPACE));

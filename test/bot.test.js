@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { newGame, update, addTruck, truckView, forkUp, forkDown, zoneDone, zoneWonky, flaggedStacks, flagSymbol, endPhotos, score } from '../js/game.js';
 import { issues } from '../js/photo.js';
-import { buildGrid, plan, blockedAhead, routeDistance, routeDistances, moveBot, pushOut, watchStuck, STUCK_SECS } from '../js/bot/nav.js';
+import { buildGrid, plan, blockedAhead, routeDistance, routeDistances, moveBot, pushOut, watchStuck, STUCK_SECS, waitPlan, pathDistance, BOT_TRAFFIC_SECS } from '../js/bot/nav.js';
 import { BOT_R, CLEAN_SECS, JOB_TRUCK_CLEARANCE, clearOfTrucks, truckGap, botDrawPos, TURN_RATE, stepBot, stepInspector, stepConeBot, stepFixBot, coneTargets, areaComplete, areaMarkKey, stackSig, stepConeCollisions, stepTapeBot, stepTapeCollisions, tapeCorners, trailingTape, stepSeq, startSpawn } from '../js/bot.js';
 import { serializeGame, deserializeGame } from '../js/savestate.js';
 import { BOX_HALF_X, halfY, zoneExt, rectPoly } from '../js/geom.js';
 import { run, NONE, flatWorld, driveUntil } from './common.js';
 import { floorDecals } from '../js/decals.js';
-import { BOT_WORK_SPACE, FLEE_TURN_RATE, makeHatch, rectDist, truckCircles } from '../js/bot/common.js';
+import { BOT_WORK_SPACE, FLEE_TURN_RATE, makeHatch, rectDist, truckCircles, hatchGap, HATCH_CLEARANCE, requestHatch } from '../js/bot/common.js';
 import { clearConeSpot, conePlacement, coneDoorsOpen } from '../js/bot/conebot.js';
 import { FIX_LEAVE_DIST } from '../js/bot/fixbot.js';
 import { MAX_ROUTE_FAILURES, BOT_OIL_RADIUS, TILE_SECS, hatchBlocked, floorArrivalSpot, routeResult, explodeBot, startBotExplosions, stepBotExplosions, setBotCrashHook } from '../js/bot/recovery.js';
@@ -502,6 +502,46 @@ const loiterStep = (g, kind, dt) => stepWorker(g, g[kind], dt, false, null, null
   assert.equal(g.oil.length, 1);
 }
 
+// Bot-only congestion yields first, has a bounded grace period, and resumes when the worker moves.
+{
+  const g = solo('coneBot', 'inspector'), mx = g.w / 2, cy = g.h / 2;
+  g.hard = true;
+  const b = out(g.coneBot, { x: mx - 4.5, y: cy, state: 'going-to-work', repath: 0 });
+  const blocker = out(g.inspector, { x: mx, y: cy, state: 'working' });
+  g.walls.push({ x: mx - 0.1, y: 0, w: 0.2, h: cy - 0.8 });
+  g.walls.push({ x: mx - 0.1, y: cy + 0.8, w: 0.2, h: g.h - cy - 0.8 });
+  const goal = { x: mx + 5, y: cy };
+  const tick = () => { g.clock += 0.05; work(g, 'coneBot', 0.05, goal); };
+  for (let i = 0; i < 100; i++) tick();
+  assert.equal(b.routeFailures || 0, 0, 'temporary bot traffic is not a failed route');
+  assert.equal(b.stuckFailures || 0, 0, 'yielding does not consume the stuck budget');
+  assert.ok(b.x < mx, 'does not pass through the working bot');
+  for (let i = 0; i < (BOT_TRAFFIC_SECS + 4) * 20 - 100; i++) tick();
+  assert.equal(b.routeFailures, 1, 'a persistent blockage eventually counts, rather than waiting forever');
+  assert.equal(b.routeFailed, undefined);
+  Object.assign(blocker, { x: 2, y: 2 });
+  for (let i = 0; i < 600 && b.x < mx + 4; i++) tick();
+  assert.ok(b.x > mx + 4, 'resumes the original job once the route opens');
+  assert.equal(b.routeFailures, 0);
+  assert.equal(b.botWaitSince, null);
+}
+
+// Waiting locations leave room for the hatch, other bots, and their immediate travel paths.
+{
+  const g = solo('coneBot', 'inspector');
+  g.hard = true;
+  g.hatch = { x: 0, y: 6, nx: 1, ny: 0, a: 0 };
+  const b = out(g.coneBot, { x: 1.1, y: 6, state: 'loiter' });
+  const other = out(g.inspector, { x: 3.125, y: 5.125, state: 'going-to-work',
+    path: [{ x: 3.125, y: 9.125 }] });
+  const path = waitPlan(g, b, buildGrid(g, 0.45, false, b));
+  assert.ok(path.length, 'moves out of the hatch approach');
+  const end = path.at(-1);
+  assert.ok(hatchGap(g, end) >= HATCH_CLEARANCE);
+  assert.ok(Math.hypot(end.x - other.x, end.y - other.y) >= 1.24);
+  assert.ok(pathDistance(end, other, other.path) >= 0.94);
+}
+
 // Inspector job selection also preserves failures while moving to a new loiter position.
 {
   const g = solo('inspector'), mx = g.w / 2, cy = g.h / 2;
@@ -728,7 +768,7 @@ const loiterStep = (g, kind, dt) => stepWorker(g, g[kind], dt, false, null, null
   g.botArrivalTile = { x: 5.5, y: 6.5 };
   g.bot.floorTile = { x: 5.5, y: 6.5, t: 0.7 };
   Object.assign(g.bot, { x: 5.5, y: 6.5, mode: 'out', show: 0.375, routeFailures: 3, generation: 2,
-    routeLoiter: { x: 5, y: 6, time: 0.5, elapsed: 1.5 } });
+    botWaitSince: 0, routeLoiter: { x: 5, y: 6, time: 0.5, elapsed: 1.5 } });
   const loaded = deserializeGame(serializeGame(g));
   assert.deepEqual(loaded.bot, g.bot);
   assert.deepEqual(loaded.botArrivalTile, g.botArrivalTile);
@@ -1463,6 +1503,27 @@ for (const otherState of ['loiter', 'working', 'right-of-way']) {
   }
 }
 
+// An idle observer relocates when another bot's route crosses its previously safe watching spot.
+{
+  const g = solo('coneBot', 'inspector');
+  g.hard = true;
+  g.hatch = { x: 0, y: 6, nx: 1, ny: 0, a: 0 };
+  Object.assign(g.fl, { x: 12, y: 6, a: 0, speed: 0 });
+  const b = out(g.coneBot, { x: 6, y: 6, state: 'loiter', repath: 0 });
+  const other = out(g.inspector, { x: 6, y: 8, state: 'going-to-work' });
+  assert.ok(viewingSpot(g, b, b, g.trucks[0]));
+  loiterStep(g, 'coneBot', 0.025);
+  assert.equal(b.x, 6);
+  assert.equal(b.y, 6);
+  other.path = [{ x: 6, y: 4 }];
+  for (let i = 0; i < 240; i++) {
+    g.clock += 0.025;
+    loiterStep(g, 'coneBot', 0.025);
+  }
+  assert.ok(Math.hypot(b.x - 6, b.y - 6) > 0.5, 'moves aside before the worker reaches it');
+  assert.ok(viewingSpot(g, b, b, g.trucks[0]), 'settles at another clear viewing spot');
+}
+
 // After 60 seconds without a job a loitering bot returns to its hatch and hides; it emerges again when a job appears.
 {
   for (const kind of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot']) {
@@ -1521,6 +1582,51 @@ for (const otherState of ['loiter', 'working', 'right-of-way']) {
     }
   }
   assert.ok(cleanerOut && coneOut, 'both queued bots eventually emerge');
+}
+
+// Level-22 crash pattern: two returning bots must clear the approach for a half-emerged fix bot.
+{
+  for (const order of [['sorterBot', 'tapeBot', 'fixBot'], ['fixBot', 'tapeBot', 'sorterBot']]) {
+    const g = solo(...order);
+    g.hard = true;
+    g.hatch = { x: 0, y: 6, nx: 1, ny: 0, a: 0 };
+    out(g.sorterBot, { x: 1.269, y: 5.336, state: 'loiter', idle: 61, planKey: 'home', repath: 0 });
+    out(g.tapeBot, { x: 1.375, y: 5.98, state: 'loiter', idle: 61, planKey: 'home', repath: 0 });
+    out(g.fixBot, { x: 0.731, y: 6, show: 17 / 36, state: 'going-to-work' });
+    let emerged = false;
+    for (let i = 0; i < 1200 && (g.sorterBot.mode !== 'hidden' || g.tapeBot.mode !== 'hidden'); i++) {
+      g.clock += 0.025;
+      for (const kind of order) {
+        if (kind === 'fixBot') work(g, kind, 0.025, { x: 8, y: 6 });
+        else loiterStep(g, kind, 0.025);
+      }
+      emerged ||= g.fixBot.show === 1;
+      for (const kind of order) {
+        assert.equal(g[kind].generation || 0, 0, `${kind} does not explode in hatch traffic`);
+        assert.equal(g[kind].routeFailures || 0, 0, `${kind} does not count queuing as a broken route`);
+      }
+    }
+    assert.ok(emerged, 'the bot already emerging finishes first');
+    assert.equal(g.tapeBot.mode, 'hidden', 'the tape bot eventually returns home');
+    assert.equal(g.sorterBot.mode, 'hidden', 'the sorter eventually returns home');
+    assert.equal(g.oil.length, 0);
+  }
+}
+
+// Hatch reservations serve queued requests in order and release cancelled requests even near the entry.
+{
+  const g = solo('coneBot', 'tapeBot', 'fixBot');
+  g.hatch = { x: 0, y: 6, nx: 1, ny: 0, a: 0 };
+  const first = out(g.coneBot, { x: 4, y: 6, state: 'loiter', planKey: 'home' });
+  const second = out(g.tapeBot, { x: 5, y: 6, state: 'loiter', planKey: 'home' });
+  const third = out(g.fixBot, { x: 6, y: 6, state: 'loiter', planKey: 'home' });
+  assert.ok(requestHatch(g, first));
+  assert.equal(requestHatch(g, second), false);
+  assert.equal(requestHatch(g, third), false);
+  Object.assign(first, { mode: 'hidden', show: 0 });
+  assert.ok(requestHatch(g, second), 'arrival order wins over bot priority');
+  Object.assign(second, { x: 1.1, state: 'going-to-work', planKey: 'job' });
+  assert.ok(requestHatch(g, third), 'a cancelled return releases its reservation');
 }
 
 // Both bots turn sharply when fleeing and persist their idle timer in a save.

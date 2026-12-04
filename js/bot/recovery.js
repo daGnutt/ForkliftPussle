@@ -36,6 +36,7 @@ export function stepBotExplosions(g) {
 export function routeResult(g, bot, reached) {
   bot.routeRetryAt = g.clock + REPLAN;
   bot.routeFailures = reached ? 0 : (bot.routeFailures || 0) + 1;
+  if (reached) bot.botWaitSince = null;
   if (bot.routeFailures >= MAX_ROUTE_FAILURES) bot.routeFailed = true;
 }
 

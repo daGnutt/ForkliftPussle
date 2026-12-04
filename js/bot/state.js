@@ -1,9 +1,9 @@
-import { BOT_SPACE, BOT_WORK_SPACE, FLEE_SPEED, FLEE_BOT_SPEED, SCARE, CALM, truckCircles, approachGap, bots, botKey, outranks, emerge, retract } from './common.js';
-import { followPath, pushOut, fleePlan, pathDistance, botAhead, stepRouteLoiter } from './nav.js';
+import { BOT_SPACE, BOT_WORK_SPACE, FLEE_SPEED, FLEE_BOT_SPEED, SPEED, SCARE, CALM, HATCH_CLEARANCE, hatchGap, hatchExitPending, truckCircles, approachGap, bots, botKey, outranks, emerge, retract } from './common.js';
+import { followPath, pushOut, fleePlan, pathDistance, botAhead, stepRouteLoiter, buildGrid, waitPlan, blockedAhead, watchStuck } from './nav.js';
 import { SPOOK_SECS } from './cleanbot.js';
 import { stepLoiter } from './loiter.js';
 import { speak } from './speech.js';
-import { stepRecovery, hatchBlocked, startFloorArrival } from './recovery.js';
+import { stepRecovery, hatchBlocked, startFloorArrival, routeReady, routeResult } from './recovery.js';
 
 export { bots, botKey, outranks };
 
@@ -94,6 +94,20 @@ export function stepHead(g, bot, dt, hasWork) {
   if (bot.state === 'flee') {
     setState(bot, 'loiter'); bot.fleePath = false; bot.fleeKind = null; bot.target = null;
     return 'flee';
+  }
+  if (hatchExitPending(g, bot)) {
+    if (!bot.path.length || blockedAhead(g, bot)) {
+      bot.path = waitPlan(g, bot, buildGrid(g, 0.45, bot === g.tapeBot, bot));
+      bot.passing = null;
+      if (hatchGap(g, bot.path.at(-1) || bot) < HATCH_CLEARANCE && routeReady(g, bot)) routeResult(g, bot, false);
+    }
+    if (bot.routeFailed) return 'hatch';
+    const start = { x: bot.x, y: bot.y };
+    bot.goal = bot.path.at(-1) || null;
+    followPath(g, bot, SPEED * dt, dt);
+    pushOut(g, bot);
+    watchStuck(g, bot, dt, start, SPEED * dt);
+    return 'hatch';
   }
   if (bot.routeLoiter) {
     if (hasWork || bot.planKey === 'home') {

@@ -27,7 +27,7 @@ The warehouse includes:
 - bots that clean, inspect, place cones and tape, handle repairs, and sort mixed stacks;
 - bots can pass under raised forks and loads when they fit; lowering a load onto one destroys it;
 - in easy mode, bots pass through each other; in hard mode they avoid and yield to one another;
-- a hatch tall enough for every bot; if its exit is blocked, bots share one reusable floor hatch and wait their turn while it is occupied;
+- a hatch tall enough for every bot; arrivals and returns take turns, and waiting bots keep the approach clear. If its exit is blocked, bots share one reusable floor hatch;
 - delivery trucks, gates, docks, and cargo handling in endless mode.
 
 ## Game modes
