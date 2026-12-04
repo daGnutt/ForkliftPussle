@@ -418,7 +418,7 @@ for (const mode of ['easy', 'hard', 'endless']) {
   assert.deepEqual(heights, [1, 2, 3, 4, 5]);
 }
 
-// Sorted boxes choose their own nearest 180-degree heading.
+// Sorted boxes choose their own nearest 180-degree heading relative to the source bottom.
 {
   const game = world(), stack = box(12, 12, [1, 0, 1]);
   stack.rots = [0.1, 3, -0.2];
@@ -426,6 +426,42 @@ for (const mode of ['easy', 'hard', 'endless']) {
   assert.ok(advance(game, () => game.sorterBot.event?.type === 'sort-complete'));
   assert.deepEqual(stack.layers, [1, 1, 0]);
   assert.deepEqual(stack.rots, [0, 0, Math.PI]);
+}
+
+// The original bottom sets the axis even when it moves above the rebuilt base.
+{
+  const game = newGame(27, 0, false), bot = game.sorterBot;
+  const source = game.stacks.find((s) => s.layers.join() === '4,4,3');
+  source.rots = [70, 260, 100].map((degrees) => degrees * Math.PI / 180);
+  assert.ok(advance(game, () => bot.jobs[0]?.sourceGone && bot.carry && bot.jobs[0].carryKind === 'piece'));
+  const job = bot.jobs[0], saved = deserializeGame(serializeGame(game)), guest = newGame(27, 0, false);
+  const legacySave = serializeGame(game);
+  delete legacySave.state.sorterBot.jobs[0].baseAngle;
+  const legacy = deserializeGame(legacySave);
+  const corrupt = serializeGame(game);
+  corrupt.state.sorterBot.jobs[0].baseAngle = 'invalid';
+  assert.throws(() => deserializeGame(corrupt), /Corrupt state/);
+  applySnapshot(guest, JSON.parse(JSON.stringify(snapshot(game))));
+  for (const resumed of [game, saved, guest, legacy]) {
+    if (resumed === legacy) {
+      resumed.clock += 0.1; stepSorterBot(resumed, 0.1);
+    }
+    assert.equal(resumed.sorterBot.jobs[0].baseAngle, Math.PI / 2);
+    assert.ok(advance(resumed, () => resumed.sorterBot.event?.type === 'sort-complete'));
+    const finished = resumed.stacks.find((s) => s.x === job.origin.x && s.y === job.origin.y);
+    assert.deepEqual(finished.layers, [3, 4, 4]);
+    assert.deepEqual(finished.rots, [Math.PI / 2, Math.PI / 2, 3 * Math.PI / 2]);
+  }
+}
+
+// A retained bottom group sets the same axis without being moved.
+{
+  const game = world(), stack = box(12, 12, [0, 1, 0, 2]);
+  stack.rots = [1.2, 4.5, 1.6, -1.6];
+  game.stacks = [stack];
+  assert.ok(advance(game, () => game.sorterBot.event?.type === 'sort-complete'));
+  assert.equal(game.stacks[0], stack);
+  assert.deepEqual(stack.rots, [Math.PI / 2, Math.PI / 2, 3 * Math.PI / 2, -Math.PI / 2]);
 }
 
 // Straightening begins on the first step after a box is set down.
@@ -626,8 +662,17 @@ for (const mode of ['easy', 'hard', 'endless']) {
   assert.ok(advance(game, () => game.sorterBot.event?.type === 'sort-complete'));
   assert.equal(game.stacks[0], stack);
   assert.deepEqual(stack.layers, [0, 0, 1]);
-  assert.deepEqual(stack.rots, [Math.PI, 0, Math.PI], 'each box takes its nearest 180-degree heading');
+  assert.deepEqual(stack.rots, [Math.PI / 2, Math.PI / 2, Math.PI / 2]);
   assert.ok(stack.offs.every((o) => o.x === 0 && o.y === 0));
+  assert.ok(!advance(game, () => game.sorterBot.jobs.length > 0, 30), '90-degree alignment is not requeued');
+}
+{
+  const game = world(true), stack = box(12, 12, [0, 0, 0]);
+  game.sorterPads = [{ id: 'pad:0', x: 12, y: 12 }];
+  stack.rots = [Math.PI / 2, -Math.PI / 2, 3 * Math.PI / 2];
+  stack.offs = stack.layers.map(() => ({ x: 0, y: 0 }));
+  game.stacks = [stack];
+  assert.ok(!advance(game, () => game.sorterBot.jobs.length > 0, 30), 'opposite headings on the same axis are already aligned');
 }
 {
   const game = world(true), stack = box(12, 12, [0, 0, 0]);
@@ -656,13 +701,14 @@ for (const mode of ['easy', 'hard', 'endless']) {
 {
   const game = world(true), stack = wonkyStack({ x: 12, y: 12, layers: [0, 0, 6, 6], barrelAt: 2 });
   game.sorterPads = [{ id: 'pad:0', x: 12, y: 12 }];
+  stack.rots = [1.2, 1.4, 4.4, 4.4];
   game.stacks = [stack];
   assert.ok(advance(game, () => {
     assert.equal(stack.rots[2], stack.rots[3], 'barrel halves turn together');
     assert.deepEqual(stack.offs[2], stack.offs[3], 'barrel halves move together');
     return game.sorterBot.event?.type === 'sort-complete';
   }));
-  assert.ok(stack.rots.every((r) => r === 0));
+  assert.deepEqual(stack.rots, [Math.PI / 2, Math.PI / 2, 3 * Math.PI / 2, 3 * Math.PI / 2]);
   assert.ok(stack.offs.every((o) => o.x === 0 && o.y === 0));
 }
 {
