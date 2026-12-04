@@ -1,7 +1,7 @@
 import { toWorld } from '../forklift.js';
 import { BOX_HALF_X, halfY, rectPoly } from '../geom.js';
 import { BOT_R, SPEED, TURN_FIRST, turnTo, turnAfterPath, botHeight, circlesOf, truckGap, botLane, retract, requestHatch } from './common.js';
-import { buildGrid, plan, REPLAN, KEEP_ROUTE, blockedAhead, followPath, pushOut, moveBot, watchStuck, reachableWithoutTrucks, startRouteLoiter, waitPlan, waitingPenalty, yieldToBots } from './nav.js';
+import { buildGrid, plan, REPLAN, KEEP_ROUTE, blockedAhead, clearBotSpot, followPath, pushOut, moveBot, watchStuck, reachableWithoutTrucks, startRouteLoiter, waitPlan, waitingPenalty, yieldToBots } from './nav.js';
 import { IDLE_SECS } from './state.js';
 import { routeReady, routeResult, hatchBlocked } from './recovery.js';
 
@@ -103,9 +103,13 @@ export function goHome(g, bot, dt) {
   if (bot.planKey !== 'home') { bot.planKey = 'home'; bot.repath = 0; }
   if (!requestHatch(g, bot)) {
     bot.goal = null;
-    if (!bot.waiting || bot.repath <= 0 || blockedAhead(g, bot)) {
-      bot.path = waitPlan(g, bot, buildGrid(g, 0.45, bot === g.tapeBot, bot));
-      bot.passing = null;
+    const blocked = blockedAhead(g, bot);
+    if (!bot.waiting || bot.repath <= 0 || blocked) {
+      const end = bot.path.at(-1) || bot;
+      if (!bot.waiting || blocked || !clearBotSpot(g, bot, end) || waitingPenalty(g, bot, end) > 0) {
+        bot.path = waitPlan(g, bot, buildGrid(g, 0.45, bot === g.tapeBot, bot));
+        bot.passing = null;
+      }
       bot.repath = LOITER_RETRY;
     }
     bot.waiting = true;
@@ -119,12 +123,13 @@ export function goHome(g, bot, dt) {
   if (bot.repath <= 0 && routeReady(g, bot) && Math.hypot(lane.x - bot.x, lane.y - bot.y) > 0.15) {
     const grid = buildGrid(g, 0.45, bot === g.tapeBot, bot);
     const score = (x, y, c) => Math.hypot(x - lane.x, y - lane.y) * 10 + c * 0.02;
-    bot.path = plan(grid, bot, 80, score);
+    const goal = { ...lane, radius: 0.2 };
+    bot.path = plan(grid, bot, 80, score, goal);
     const end = bot.path.at(-1) || bot;
     const reached = Math.hypot(end.x - lane.x, end.y - lane.y) < 0.2;
-    if (!reached && yieldToBots(g, bot, score, (p) => Math.hypot(p.x - lane.x, p.y - lane.y) < 0.2, grid)) return;
+    if (!reached && yieldToBots(g, bot, score, (p) => Math.hypot(p.x - lane.x, p.y - lane.y) < 0.2, grid, bot === g.tapeBot, goal)) return;
     const truckBlocked = !reached && reachableWithoutTrucks(g, bot, score,
-      (p) => Math.hypot(p.x - lane.x, p.y - lane.y) < 0.2, bot === g.tapeBot);
+      (p) => Math.hypot(p.x - lane.x, p.y - lane.y) < 0.2, bot === g.tapeBot, goal);
     routeResult(g, bot, reached);
     if (bot.routeFailed) return;
     if (truckBlocked) { startRouteLoiter(g, bot, grid); return; }
