@@ -66,16 +66,50 @@ export async function buildBotCrash(info, { level, seed, mode, snapshot }) {
   };
 }
 
+export async function buildUserReport({ category, message, level, seed, mode, snapshot }) {
+  const report = {
+    category: category === 'slowdown' ? 'slowdown' : 'feedback',
+    message: String(message).trim().slice(0, MAX_DETAIL),
+  };
+  if (snapshot) {
+    const state = await fitState(snapshot);
+    if (!state) throw new Error('The game state is too large to attach.');
+    Object.assign(report, {
+      ...(Number.isInteger(level) && { level }),
+      ...(Number.isInteger(seed) && { seed }),
+      ...(mode && { mode: String(mode).slice(0, 32) }),
+      state,
+    });
+  }
+  return report;
+}
+
 const sent = [];
-// Fire-and-forget POST; returns false when skipped by the client-side rate limit.
-export function reportCrash(report, { fetchFn = globalThis.fetch, now = Date.now() } = {}) {
+function reserveReport(now) {
   while (sent.length && now - sent[0] > 60_000) sent.shift();
   if (sent.length >= PER_MINUTE) return false;
   sent.push(now);
+  return true;
+}
+
+// Fire-and-forget POST; returns false when skipped by the client-side rate limit.
+export function reportCrash(report, { fetchFn = globalThis.fetch, now = Date.now() } = {}) {
+  if (!reserveReport(now)) return false;
   try {
     // Plain-text body: no CORS preflight. Browsers reject keepalive bodies over 64 KiB, so only small ones get it.
     const body = JSON.stringify(report);
     fetchFn(`${API}/${GAME}/crashes`, { method: 'POST', body, keepalive: body.length < 60_000 })?.catch?.(() => {});
   } catch { /* offline or blocked: drop it */ }
   return true;
+}
+
+export async function submitUserReport(report, { fetchFn = globalThis.fetch, now = Date.now() } = {}) {
+  if (!reserveReport(now)) return false;
+  const body = JSON.stringify(report);
+  const response = await fetchFn(`${API}/${GAME}/crashes`, {
+    method: 'POST',
+    body,
+    keepalive: body.length < 60_000,
+  });
+  return !!response?.ok;
 }

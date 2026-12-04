@@ -20,7 +20,7 @@ import { draw, drawResults } from './render.js';
 import { showPhoto, dodgePhoto, startGallery, stopGallery, clearPhotos } from './photo.js';
 import { debugEnabled, createDebug } from './debug.js';
 import { startBotExplosions, setBotCrashHook } from './bot/recovery.js';
-import { getConsent, setConsent, resolveAnswer, buildBotCrash, reportCrash } from './crashreport.js';
+import { getConsent, setConsent, resolveAnswer, buildBotCrash, buildUserReport, reportCrash, submitUserReport } from './crashreport.js';
 import { setBareForks, bareForksEnabled } from './gl/models.js';
 import { setParticlesEnabled } from './gl/particles.js';
 import { setDecalsEnabled } from './decals.js';
@@ -1767,6 +1767,7 @@ window.addEventListener('keydown', (e) => {
   const typing = e.target === menuLevel || e.target === pullName || e.target.id === 'mpVoteLevelNumber';
   if (e.target === stateText) { if (e.code === 'Escape') { e.preventDefault(); showPage('main'); } return; }
   if (e.code === 'Escape' && menuEl.dataset.page !== 'main') { e.preventDefault(); showPage(parentPage()); return; }
+  if (e.target.closest?.('#reportForm')) return;
   if (e.code === 'Escape' || (e.code === 'KeyP' && !typing)) { e.preventDefault(); toggleMenu(false); return; }
   if (e.code === 'Enter' && e.target.closest?.('#mpVote, #mpList, #mpVotingSetting')) return;
   if (e.code === 'Enter' && e.target !== menuLevel && e.target !== pullName && e.target !== menuLeave) { e.preventDefault(); toggleMenu(false); return; }
@@ -1783,6 +1784,38 @@ window.addEventListener('keydown', (e) => {
 const stateText = document.getElementById('stateText');
 const stateMsg = document.getElementById('stateMsg');
 const stateSnapshot = () => game.endless ? { ...serializeEndless(game), seedText } : serializeGame(game, seedText);
+const reportForm = document.getElementById('reportForm');
+const reportCategory = document.getElementById('reportCategory');
+const reportMessage = document.getElementById('reportMessage');
+const reportIncludeState = document.getElementById('reportIncludeState');
+const reportMsg = document.getElementById('reportMsg');
+reportForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const message = reportMessage.value.trim();
+  if (!message) { reportMessage.focus(); return; }
+  const submit = reportForm.querySelector('[type="submit"]');
+  submit.disabled = true;
+  reportMsg.textContent = 'Sending report…';
+  try {
+    const includeState = reportIncludeState.checked;
+    const report = await buildUserReport({
+      category: reportCategory.value,
+      message,
+      ...(includeState && { level: game.level, seed: game.seed, mode: crashMode(), snapshot: stateSnapshot() }),
+    });
+    const sent = await submitUserReport(report);
+    reportMsg.textContent = sent ? 'Report sent. Thank you.' : 'The report was not accepted. Please try again later.';
+    if (sent) {
+      reportMessage.value = '';
+      reportCategory.value = 'feedback';
+      reportIncludeState.checked = false;
+    }
+  } catch (err) {
+    reportMsg.textContent = `Could not send report: ${err.message}`;
+  } finally {
+    submit.disabled = false;
+  }
+});
 async function exportSnapshot(snap) {
   stateText.value = debug ? JSON.stringify(snap) : await encodeState(snap);
   stateText.select();

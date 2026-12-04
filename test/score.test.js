@@ -421,7 +421,7 @@ console.log('score tests passed');
 
 // Crash reports: consent answers, payload shape, 64 KB state limit and the client-side rate limit.
 {
-  const { getConsent, setConsent, resolveAnswer, buildBotCrash, fitState, reportCrash, CONSENT_KEY, MAX_STATE } = await import('../js/crashreport.js');
+  const { getConsent, setConsent, resolveAnswer, buildBotCrash, buildUserReport, fitState, reportCrash, submitUserReport, CONSENT_KEY, MAX_STATE } = await import('../js/crashreport.js');
   const store = new Map(), storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
   assert.equal(getConsent(storage), 'ask', '? is the default');
   setConsent(storage, 'yes'); assert.equal(getConsent(storage), 'yes');
@@ -441,6 +441,14 @@ console.log('score tests passed');
   assert.equal(r.detail.clock, 83.212);
   assert.ok(deserializeGame(r.state), 'the state reloads as a level save');
   assert.equal((await buildBotCrash({ ...info, reason: 'stuck' }, {})).category, 'bot_stuck');
+  const feedback = await buildUserReport({ category: 'feedback', message: '  Hello  ' });
+  assert.deepEqual(feedback, { category: 'feedback', message: 'Hello' });
+  const slowdown = await buildUserReport({ category: 'slowdown', message: 'Slow frame rate', level: 3, seed: 7, mode: 'solo-hard', snapshot: serializeGame(g) });
+  assert.equal(slowdown.category, 'slowdown');
+  assert.ok(deserializeGame(slowdown.state));
+  assert.equal(slowdown.level, 3);
+  assert.equal(slowdown.seed, 7);
+  assert.equal(slowdown.mode, 'solo-hard');
 
   const big = serializeGame(g);
   big.state.skidMarks = Array.from({ length: 2000 }, (_, i) => ({ id: `s${i}`, x: 1.123456, y: 2.123456, a: 0.5, left: 1 }));
@@ -496,4 +504,12 @@ console.log('score tests passed');
   assert.equal(typeof posts[0].opts.body, 'string', 'plain-text body avoids a CORS preflight');
   assert.equal(reportCrash(r, { fetchFn, now: 70_000 }), true, 'the window slides');
   assert.equal(reportCrash(r, { fetchFn: () => { throw new Error('x'); }, now: 200_000 }), true, 'never throws');
+  let userPost;
+  assert.equal(await submitUserReport(feedback, {
+    fetchFn: async (url, opts) => { userPost = { url, opts }; return { ok: true }; },
+    now: 300_000,
+  }), true);
+  assert.equal(userPost.url, 'https://gameapi.gnutt.se/api/games/forklift/crashes');
+  assert.deepEqual(JSON.parse(userPost.opts.body), feedback);
+  assert.equal(await submitUserReport(feedback, { fetchFn: async () => ({ ok: false }), now: 300_001 }), false);
 }

@@ -82,7 +82,20 @@
         <button type="button" class="nav" data-go="scores"><span>Scores &amp; saves</span><i>&#9656;</i></button>
         <button type="button" class="nav" data-go="info"><span>Info &amp; scoring</span><i>&#9656;</i></button>
         <button type="button" id="menuDebug" class="nav" data-go="debug" data-observer hidden><span>Debug</span><i>&#9656;</i></button>
-        <a class="nav" href="https://github.com/daGnutt/ForkliftPussle/issues" target="_blank" rel="noopener"><span>Report a bug / request a feature</span><i>&#8599;</i></a>
+        <button type="button" class="nav" data-go="report" data-observer><span>Send a crash report</span><i>&#9656;</i></button>
+      </div>
+      <div class="page" data-page="report" hidden>
+        <h3>Send a crash report</h3>
+        <form id="reportForm" autocomplete="off" data-observer>
+          <label class="row"><span>Report type</span><select id="reportCategory"><option value="feedback">Feedback</option><option value="slowdown">Report a slowdown</option></select></label>
+          <label for="reportMessage">What would you like to report?</label>
+          <textarea id="reportMessage" rows="4" maxlength="4000" required></textarea>
+          <label><input type="checkbox" id="reportIncludeState"> Include game state</label>
+          <small>The game state is optional and may help reproduce an issue.</small>
+          <button type="submit" class="primary">Send report</button>
+          <small id="reportMsg" aria-live="polite"></small>
+        </form>
+        <button type="button" class="back" data-go="main">&#9666; Back</button>
       </div>
       <div class="page" data-page="debug" hidden>
         <h3>Debug</h3>
