@@ -94,6 +94,8 @@ Controller rumble and supported phone vibration can be configured under **Menu â
 
 Solo and endless checkpoints are stored in browser storage when a level starts or is loaded and when the pause menu opens. Import and export tools are available under **Scores & saves**. Scores can be stored locally and synchronized with the configured score service where available.
 
+The score display stays visible in full screen. Desktop keeps the full-size bar; portrait touch shows a compact score and damage breakdown above the minimap. Landscape touch keeps its existing layout.
+
 The pause menu also contains audio, music, camera, graphics, battery-saver, theme, controls, multiplayer, hard-mode, and level settings.
 
 ### Crash reports

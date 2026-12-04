@@ -310,6 +310,25 @@ function drawStatusStrip(ctx, g, mm, scoreLine, lost, bestText, globalText, hint
   ctx.fillStyle = '#eee';
 }
 
+function drawPortraitStatus(ctx, g, scoreLine, lost, hint, width) {
+  const w = width - 124;
+  ctx.fillStyle = 'rgba(0,0,0,0.45)';
+  ctx.fillRect(8, 8, w + 10, hint ? 88 : 72);
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  const line = (text, row, color, bold = false) => {
+    ctx.font = `${bold ? 'bold ' : ''}13px sans-serif`;
+    ctx.fillStyle = color;
+    ctx.fillText(text, 13, 20 + row * 16, w);
+  };
+  const label = g.daily ? `Daily ${g.daily}` : g.endless ? 'Endless' : `Level ${g.level}`;
+  line(`${label}   ${formatTime(g.time)}`, 0, '#eee');
+  line(scoreLine, 1, '#eee', true);
+  line(`Repairable −${lost.repairableCrash}   Permanent −${lost.permanentCrash}`, 2, '#ef9a9a');
+  line(`Placement −${lost.square} (${g.hard ? 'reported' : 'fixable'})`, 3, '#ffe082');
+  if (hint) line('All zones filled – return to parking (P)', 4, '#ffe082', true);
+}
+
 // Pulsing banner in the middle of the screen when the parking space unlocks.
 function drawReadyFlash(ctx, width, height, t) {
   const DUR = 3;
@@ -659,6 +678,7 @@ function cabTiles(width, height, n) {
 
 export function draw(ctx, g, view) {
   const { width, height } = view;
+  const portrait = height >= width;
   clearTruckSpot();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   beginGlFrame(ctx, theme().bg);
@@ -671,31 +691,37 @@ export function draw(ctx, g, view) {
   const tiles = cabs.length ? cabTiles(width, height, cabs.length) : null;
   if (view.mode === 'cabin' && !view.shared) {
     drawPov3d(ctx, g, 0, 0, width, height, view.dpr, view.look, !view.gamepadCab && !view.touchManualCab);
+    const mw = Math.min(150, width * 0.14), mh = mw * 0.75;
+    let mirrorX = 0;
     if (view.touch) { // the minimap stays tappable to return to the previous overview mode
-      const portrait = height > width;
-      const mm = miniSize(g, portrait ? Math.min(220, width - 40) : 120, portrait ? 110 : 70);
+      // Portrait leaves a mirror column between the minimap and fork gauge.
+      const mm = miniSize(g, portrait ? Math.min(220, width - 131 - mw) : 120, portrait ? 110 : 70);
       const mx = portrait ? 13 : (width - mm.w) / 2, my = portrait ? 106 : height - 8 - mm.h;
       drawMiniMap(ctx, g, { x: 0, y: 0, w: g.w, h: g.h }, mx, my, mm.s);
       view.miniHit = { x: mx - 3, y: my - 3, w: mm.w + 6, h: mm.h + 6 };
+      mirrorX = mx + mm.w + 12;
     } else if (!view.touch) { // non-touch cab view: whole-map minimap bottom left, with the truck's heading
       const mm = miniSize(g, 320, 200);
       drawMiniMap(ctx, g, { x: 0, y: 0, w: g.w, h: g.h }, 16, height - 16 - mm.h, mm.s);
     }
-    const mw = Math.min(150, width * 0.14), mh = mw * 0.75;
     // Touch landscape: leave a wide gap between the windows so the view straight ahead stays visible.
     const half = view.touch && width > height ? Math.max(4, width * 0.2) : 4;
-    drawLookWindow(ctx, g, width / 2 - mw - half, 8, mw, mh, true, view.dpr);
-    drawLookWindow(ctx, g, width / 2 + half, 8, mw, mh, false, view.dpr);
+    if (view.touch && portrait) {
+      drawLookWindow(ctx, g, mirrorX, 106, mw, mh, true, view.dpr);
+      drawLookWindow(ctx, g, mirrorX, 106 + mh + 8, mw, mh, false, view.dpr);
+    } else {
+      drawLookWindow(ctx, g, width / 2 - mw - half, 8, mw, mh, true, view.dpr);
+      drawLookWindow(ctx, g, width / 2 + half, 8, mw, mh, false, view.dpr);
+    }
     ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
   } else {
     // On touch the control buttons take the bottom 208px (two 84px fork buttons + gap + margin), so the field ends above them.
     // In landscape the buttons are smaller (see style.css): steering bottom left, drive/forks bottom right, a small minimap
     // between them; the field extends down between the pads and the (translucent) pads overlay its bottom corners.
-    const portrait = height > width;
     const mm = miniSize(g, portrait ? Math.min(220, width - 40) : 180, portrait ? 110 : 140);
     if (strip) Object.assign(mm, miniSize(g, 120, 70));
     const bottom = strip ? mm.h + 16 : view.touch ? 208 : 20;
-    let rx = 20, ry = strip ? 8 : 50, rw = width - 40, rh = height - ry - bottom;
+    let rx = 20, ry = strip ? 8 : view.touch && portrait && !view.fullMap ? 106 : 50, rw = width - 40, rh = height - ry - bottom;
     let joinCard = null;
     if (tiles?.ov) { const t = tiles.ov; rx = t.x + 8; ry = t.y + 50; rw = t.w - 16; rh = t.h - 58; }
     // When the map doesn't fit, reserve room for the minimap (above the field in portrait, left of it in landscape)
@@ -764,39 +790,10 @@ export function draw(ctx, g, view) {
   const lostNow = lostBreakdown(g, true);
   const ready = g.status === 'play' && isSolved(g);
   const now = performance.now();
-  const sig = `${g.level}|${g.seed}|${done}|${liveScore}|${lostNow.repairableCrash}|${lostNow.permanentCrash}|${lostNow.square}|${hint}`;
-  // A change only (re)triggers the HUD while it is hidden or on its way up; otherwise it is locked.
-  const hudTrigger = view.hudSig !== undefined && view.hudSig !== sig;
-  view.hudSig = sig;
   if (ready && !view.hudReady) view.flashAt = now;
   view.hudReady = ready;
-  // Full screen: the HUD floats down from the top when something changes, waits, then floats back up.
-  let hudOff = 0;
-  if (view.fullscreen && !view.fullMap && !(view.touch && width > height)) { // observer and touch landscape HUDs stay visible
-    const IN = 0.45, HOLD = 2, OUT = 0.5;
-    const dt = Math.min(0.1, Math.max(0, (now - (view.hudLast ?? now)) / 1000));
-    let a = view.hudAnim;
-    if (!a) a = view.hudAnim = { phase: 'idle', p: 0, hold: 0 };
-    if (hudTrigger && (a.phase === 'idle' || a.phase === 'out')) a.phase = 'in';
-    if (a.phase === 'in') {
-      a.p = Math.min(1, a.p + dt / IN);
-      if (a.p >= 1) { a.phase = 'hold'; a.hold = 0; }
-    } else if (a.phase === 'hold') {
-      a.hold += dt;
-      if (a.hold >= HOLD) a.phase = 'out';
-    } else if (a.phase === 'out') {
-      a.p = Math.max(0, a.p - dt / OUT);
-      if (a.p <= 0) a.phase = 'idle';
-    }
-    const p = a.p;
-    view.hudLast = now;
-    hudOff = (1 - p * p * (3 - 2 * p)) * (strip ? -130 : 130);
-  }
-  const hudHidden = Math.abs(hudOff) >= 130;
   ctx.save();
-  ctx.translate(0, -hudOff);
-  if (hudHidden) { /* hidden in full screen */ }
-  else if (view.fullMap) {
+  if (view.fullMap) {
     ctx.fillStyle = 'rgba(0,0,0,0.6)';
     ctx.fillRect(8, 8, Math.max(1, width - 100), 30);
     ctx.fillStyle = '#eee';
@@ -806,6 +803,7 @@ export function draw(ctx, g, view) {
   }
   else if (view.mode === 'cabin' && view.touch && width > height) { /* cab view on touch landscape: no scoring HUD */ }
   else if (mmBox) drawStatusStrip(ctx, g, mmBox, scoreLine, lostNow, bestText, globalText, hint, width, height);
+  else if (view.touch && portrait) drawPortraitStatus(ctx, g, scoreLine, lostNow, hint, width);
   else {
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
