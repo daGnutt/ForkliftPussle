@@ -66,6 +66,8 @@ index.html
 - Tines do not collide with ordinary box sides in easy mode; pallet and box contact rules differ in hard mode.
 - Carried layers are everything from the fork level upward. Lowering releases and merges the carried stack at its resting height.
 - The sorter retains an already-correct bottom group or rebuilds incrementally on the staged bottom color while unloading the source. It lifts consecutive same-color source layers together, gripping below the group and preserving barrel pairs and open-top placement. When a source group is the next required color, it goes directly onto the staged rebuild rather than through a color slot. The original bottom box's orientation, rounded to the nearest 90 degrees, sets the rebuilt bottom's heading; each upper box aligns to the nearest of that heading or its opposite. The result returns to its pickup point; hard and endless pads also accept crooked stacks without sorting them.
+- Sorter pads pulse red for blocked eligible jobs unless a plan succeeds without forklifts; accepting a plan triggers a brief green glow and chime. Pad feedback is saved and synchronized.
+- Pads leave already-grouped, tidy color stacks alone regardless of group order; crooked grouped stacks receive alignment only.
 - Sorter arm rendering uses padded animated grippers, wrist tilt, articulated joints and load-sensitive flex/sway; these visual poses never move cargo or change sorting rules.
 - Whole-stack transport uses an eased pickup from the floor into the travel grip before moving; blocked set-downs hold their current cargo pose rather than resetting it.
 - A zone is complete only for an exact height of one colour, subject to special cargo rules.

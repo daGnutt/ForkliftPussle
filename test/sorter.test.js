@@ -3,7 +3,7 @@ import { newGame, update, wonkyStack, forkUp } from '../js/game.js';
 import { FL } from '../js/forklift.js';
 import { makeSorterPads, sorterPadCount } from '../js/bot/sorter-pad.js';
 import { planSorterFan, SORTER_FAN_RADIUS, SORTER_SLOT_RADIUS } from '../js/bot/sorter-plan.js';
-import { stepSorterBot, sorterBotShape, SORTER_TRANSPORT_REACH } from '../js/bot/sorterbot.js';
+import { stepSorterBot, sorterBotShape, addSorterBotMeshes, SORTER_TRANSPORT_REACH } from '../js/bot/sorterbot.js';
 import { coneTargets, makeConeBot, stepConeCollisions } from '../js/bot/conebot.js';
 import { buildGrid, cellOf, moveBot, blockedAhead } from '../js/bot/nav.js';
 import { drawBotDebug } from '../js/debug.js';
@@ -97,6 +97,101 @@ function advance(game, until, limit = 1000) {
 const box = (x, y, layers) => wonkyStack({ x, y, layers });
 const total = (game) => game.stacks.reduce((n, s) => n + s.layers.length, 0)
   + (game.sorterBot.carry?.layers.length || 0);
+
+// Pad feedback follows actual planning, not job creation or forklift-only obstructions.
+for (const alignOnly of [false, true]) {
+  const game = world(true), pad = { id: 'pad:0', x: 12, y: 12 };
+  const stack = box(12, 12, alignOnly ? [0, 0] : [1, 0, 1]);
+  if (alignOnly) stack.rots[1] = 0.3;
+  game.sorterPads = [pad];
+  game.stacks = [stack];
+  Object.assign(game.fl, { x: 12, y: 12 });
+  assert.ok(advance(game, () => game.sorterBot.jobs.length > 0));
+  assert.equal(game.sorterBot.jobs[0].phase, 'plan');
+  assert.equal(pad.blocked, false, 'a forklift-only obstruction stays neutral');
+  assert.equal(pad.call, undefined, 'a waiting job has not called the sorter');
+  game.walls.push({ x: 0, y: 0, w: 32, h: 24 });
+  assert.ok(advance(game, () => pad.blocked));
+  assert.equal(pad.call, undefined);
+  const red = [];
+  addSorterBotMeshes(new Mesh(), { disc: (...args) => red.push(args) }, { ...game, sorterBot: null }, () => {});
+  assert.equal(red.length, 2);
+  assert.ok(red[0][4][0] > red[0][4][1], 'blocked pad draws a red glow');
+  const guest = world(true);
+  applySnapshot(guest, JSON.parse(JSON.stringify(snapshot(game))));
+  assert.equal(guest.sorterPads[0].blocked, true, 'blocked feedback reaches party guests');
+  game.walls = [];
+  assert.ok(advance(game, () => !pad.blocked));
+  assert.equal(pad.call, undefined, 'the forklift still prevents a call');
+  Object.assign(game.fl, { x: 1, y: 1 });
+  assert.ok(advance(game, () => !!pad.call));
+  assert.equal(pad.call.id, game.sorterBot.jobs[0].id);
+  const call = { ...pad.call }, green = [];
+  addSorterBotMeshes(new Mesh(), { disc: (...args) => green.push(args) }, { ...game, sorterBot: null }, () => {});
+  assert.ok(green[0][4][1] > green[0][4][0], 'accepted plan draws a green glow');
+  applySnapshot(guest, JSON.parse(JSON.stringify(snapshot(game))));
+  assert.deepEqual(guest.sorterPads[0].call, call, 'call feedback reaches party guests');
+  game.clock += 0.2; stepSorterBot(game, 0.1);
+  assert.deepEqual(pad.call, call, 'an accepted job does not repeat the call');
+  const faded = [];
+  addSorterBotMeshes(new Mesh(), { disc: (...args) => faded.push(args) },
+    { ...game, clock: call.time + 1.3, sorterBot: null }, () => {});
+  assert.equal(faded.length, 0, 'green glow fades out');
+}
+{
+  const game = world(true), pad = { id: 'pad:0', x: 12, y: 12 };
+  game.sorterPads = [pad]; game.stacks = [box(12, 12, [0, 0])];
+  game.stacks[0].rots = [0, 0];
+  game.stacks[0].offs = [{ x: 0, y: 0 }, { x: 0, y: 0 }];
+  game.walls.push({ x: 0, y: 0, w: 32, h: 24 });
+  game.clock += 1; stepSorterBot(game, 0.1);
+  assert.ok(!pad.blocked && !pad.call, 'a stack needing no work stays neutral');
+  game.stacks = [box(12, 12, [1, 0, 1])];
+  assert.ok(advance(game, () => pad.blocked));
+  game.stacks = [];
+  game.clock += 0.1; stepSorterBot(game, 0.1);
+  assert.equal(pad.blocked, false, 'removing a blocked stack clears the warning');
+}
+{
+  const game = newGame(1, 0, true), pad = game.sorterPads[0];
+  pad.blocked = true;
+  pad.call = { id: 'sorter:1', time: 12 };
+  const restored = deserializeGame(serializeGame(game));
+  assert.equal(restored.sorterPads[0].blocked, true);
+  assert.deepEqual(restored.sorterPads[0].call, pad.call, 'pad feedback survives saves');
+}
+
+// Grouped, tidy cargo on a pad is already unscrambled, regardless of color priority.
+for (const mode of ['hard', 'endless']) {
+  const game = world(true), pad = { id: 'pad:0', x: 12, y: 12 };
+  if (mode === 'endless') game.endless = {};
+  game.sorterPads = [pad];
+  game.zones = [{ x: 28, y: 20, color: 0, count: 5 }, { x: 29, y: 20, color: 1, count: 2 }];
+  const stack = box(12, 12, [1, 1, 0]);
+  stack.rots = [0, Math.PI, 0];
+  stack.offs = stack.layers.map(() => ({ x: 0, y: 0 }));
+  game.stacks = [stack];
+  assert.ok(!advance(game, () => game.sorterBot.jobs.length > 0, 30));
+  assert.ok(!pad.call && !pad.blocked, 'no call or glow for grouped, tidy cargo');
+  stack.offs[1].x = 0.1;
+  assert.ok(advance(game, () => !!pad.call));
+  assert.equal(game.sorterBot.jobs[0].alignOnly, true, 'crooked grouped cargo is only straightened');
+  assert.ok(advance(game, () => game.sorterBot.event?.type === 'sort-complete'));
+  assert.deepEqual(stack.layers, [1, 1, 0], 'straightening preserves the grouped color order');
+}
+{
+  const game = world(true), pad = { id: 'pad:0', x: 12, y: 12 };
+  const stack = box(12, 12, [0, 0]);
+  stack.rots = [0, 0.2];
+  stack.offs = stack.layers.map(() => ({ x: 0, y: 0 }));
+  game.sorterPads = [pad]; game.stacks = [stack];
+  game.walls.push({ x: 0, y: 0, w: 32, h: 24 });
+  assert.ok(advance(game, () => pad.blocked));
+  stack.rots[1] = 0;
+  game.walls = [];
+  assert.ok(advance(game, () => game.sorterBot.jobs.length === 0));
+  assert.ok(!pad.call && !pad.blocked, 'a stack straightened while waiting never calls the bot');
+}
 
 // Pick up the full top run of matching boxes, gripping its bottom and preserving each layer's data.
 for (const count of [2, 3]) {
