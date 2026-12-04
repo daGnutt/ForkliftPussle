@@ -22,7 +22,7 @@ When an incoming dock lorry leaves, `clearDock` removes skid marks, cones and oi
 - `spawn.js` — hatch spawn/despawn sequences and commit registration.
 - `recovery.js` — route or floor-arrival repair, replacement bots, and debug explosions. `setBotCrashHook(fn)` registers a callback that runs just before a bot explodes on its own (`routeFailed` from route or stuck failures), with `{ bot, reason: 'route'|'stuck', … }`; debug explosions never call it and hook errors are swallowed. Bots in the hatch lane delay emergence but do not force floor-tile arrivals; loitering bots avoid the hatch lane.
 - Floor arrivals open only one lid at a time. The first safe tile is retained as `g.botArrivalTile` for subsequent arrivals (including across saves and party snapshots); an occupied tile delays the next bot rather than selecting another tile.
-- `cleanbot.js` — oil and fresh skid-mark jobs.
+- `cleanbot.js` — oil and fresh skid-mark jobs. Targets inside reserved sorter areas are deferred, including committed jobs and neighboring marks within brush range. Coverage is refreshed as cargo moves, replanning to brush reach when covered and normal cleaning distance when uncovered. Inaccessible cleaning jobs are skipped for 10 seconds after 3 seconds of rate-limited retries, without consuming route failures; forklift-blocked routes and genuinely stuck movement retain replacement behavior.
 - `inspector.js` — hard-mode placement inspection and photos.
 - `conebot.js` — cone selection and placement around dangerous or work areas.
 - `tapebot.js` — tape and post perimeter creation.

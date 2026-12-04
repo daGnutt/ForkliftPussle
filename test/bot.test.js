@@ -925,6 +925,92 @@ const loiterStep = (g, kind, dt) => stepWorker(g, g[kind], dt, false, null, null
   assert.equal(b.task?.id, 'blocked');
 }
 
+// Sorting reservations defer both new and committed cleaning jobs, including neighboring brush marks.
+{
+  for (const type of ['spill', 'skid']) {
+    const g = solo('bot', 'sorterBot'), b = out(g.bot, { x: 10, y: 6, state: 'going-to-work', repath: 0 });
+    const field = type === 'spill' ? 'oil' : 'skidMarks';
+    const item = (id, x) => ({ id, x, y: 6, r: 0.163, drops: 1, a: 0, left: 1 });
+    const busy = item('sorting', 8.6), open = item('open', 8.9);
+    g[field] = [busy];
+    const tick = () => { g.clock += 0.025; stepBot(g, 0.025, 1.15 ** 2 / 50); };
+    tick();
+    assert.equal(b.task?.id, busy.id, `${type}: commits before sorting begins`);
+    g.sorterBot.jobs = [{ plan: {
+      center: { x: 6, y: 6 }, anchor: { x: 7.7, y: 6 },
+      slots: [{ x: 6.85, y: 7.472 }, { x: 6.85, y: 4.528 }],
+    } }];
+    g[field].push(open);
+    tick();
+    assert.equal(b.task?.id, open.id, `${type}: releases the reserved target and takes an available job`);
+    for (let i = 0; i < 1600 && g[field].includes(open); i++) tick();
+    assert.ok(!g[field].includes(open), `${type}: cleans outside the sorting area`);
+    assert.ok(g[field].includes(busy), `${type}: leaves the reserved target untouched`);
+    assert.equal(type === 'spill' ? busy.drops : busy.left, 1, `${type}: nearby brushes do not clean inside the reservation`);
+    for (let i = 0; i < 200; i++) tick();
+    assert.equal(b.task, null, `${type}: does not repeatedly select the reserved job`);
+    assert.equal(b.routeFailures || 0, 0);
+    assert.equal(b.generation || 0, 0);
+    g.sorterBot.jobs = [];
+    for (let i = 0; i < 2400 && g[field].includes(busy); i++) tick();
+    assert.ok(!g[field].includes(busy), `${type}: resumes after the sorting area is released`);
+    assert.equal(b.generation || 0, 0);
+  }
+}
+
+// Cargo covering or uncovering a committed mark changes brush reach without breaking the route.
+{
+  for (const initiallyCovered of [false, true]) {
+    const g = solo('bot'), b = out(g.bot, { x: 9, y: 6, state: 'going-to-work', repath: 0 });
+    const box = { x: 6, y: 6, layers: [0] };
+    const mark = { id: 'moving-cargo', x: 6, y: 6, a: 0, left: 1 };
+    g.skidMarks = [mark];
+    g.stacks = initiallyCovered ? [box] : [];
+    const tick = () => { g.clock += 0.025; stepBot(g, 0.025, 1.15 ** 2 / 50); };
+    tick();
+    assert.equal(b.task?.covered, initiallyCovered);
+    g.stacks = initiallyCovered ? [] : [box];
+    tick();
+    assert.equal(b.task?.covered, !initiallyCovered, 'refreshes coverage before retrying the route');
+    let closest = Infinity;
+    for (let i = 0; i < 1200 && g.skidMarks.length; i++) {
+      tick();
+      closest = Math.min(closest, Math.hypot(b.x - box.x, b.y - box.y));
+    }
+    assert.equal(g.skidMarks.length, 0, 'cleans at the distance appropriate to the new coverage');
+    if (!initiallyCovered) assert.ok(closest >= 1, 'reaches under the new box without driving into it');
+    assert.equal(b.routeFailures || 0, 0);
+    assert.equal(b.generation || 0, 0);
+  }
+}
+
+// Inaccessible cleaning jobs cool down before consuming the explosion budget, then retry later.
+{
+  for (const type of ['spill', 'skid']) {
+    const g = solo('bot'), b = out(g.bot, { x: 3, y: 6, state: 'going-to-work', repath: 0 });
+    const field = type === 'spill' ? 'oil' : 'skidMarks';
+    const blocked = { id: 'inaccessible', x: 12, y: 6, r: 0.163, drops: 1, a: 0, left: 1 };
+    g[field] = [blocked];
+    g.walls.push({ x: 6, y: 0, w: 1, h: g.h });
+    const tick = () => { g.clock += 0.025; stepBot(g, 0.025, 1.15 ** 2 / 50); };
+    for (let i = 0; i < 1000 && !b.skip?.[blocked.id]; i++) tick();
+    assert.ok(b.skip?.[blocked.id] > g.clock, `${type}: temporarily skips an inaccessible target`);
+    assert.equal(b.task, null);
+    assert.equal(b.routeFailures || 0, 0, 'an unavailable cleaning target is not a broken bot');
+    assert.equal(b.generation || 0, 0);
+    const open = { ...blocked, id: 'available', x: b.x, y: b.y };
+    g[field].push(open);
+    for (let i = 0; i < 600 && g[field].includes(open); i++) tick();
+    assert.ok(!g[field].includes(open), `${type}: services another job during the cooldown`);
+    assert.ok(g[field].includes(blocked));
+    g.walls.pop();
+    g.clock = b.skip[blocked.id];
+    for (let i = 0; i < 1600 && g[field].includes(blocked); i++) tick();
+    assert.ok(!g[field].includes(blocked), `${type}: retries and cleans after the route opens`);
+    assert.equal(b.generation || 0, 0);
+  }
+}
+
 // Fleeing does not discover work until the following tick, then chooses afresh.
 {
   const g = solo('coneBot'), b = out(g.coneBot, { x: 3, y: 6, state: 'going-to-work', repath: 0 });

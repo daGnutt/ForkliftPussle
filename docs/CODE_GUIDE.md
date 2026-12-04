@@ -48,6 +48,8 @@ index.html
 - Bot navigation ignores tines and carried cargo above the bot's height. Lowering a carried box onto an exposed bot explodes it; forklift bodies remain obstacles.
 - In easy mode bots pass through each other; hard mode retains bot collision and yielding.
 - The wall hatch clears every bot's travel pose. Blocked-hatch arrivals share one reusable floor tile (`botArrivalTile`), opening it for one bot at a time and waiting while it is occupied.
+- Wall-hatch traffic queues arrivals and returns, finishing active slides and clearing departures before admitting the next bot. Waiting spots prefer distance from the hatch approach, bots, and their routes; bot-only route blockages yield with a bounded grace period before counting failures.
+- The cleaner defers targets inside active sorter work areas, refreshes whether cargo covers its current target, and temporarily skips inaccessible cleaning jobs without counting them as navigation failures.
 - `demo.js` controls the splash forklift's random roaming and pallet jobs through the normal fixed-step hard-mode simulation and supplies its dedicated warehouse layout.
 - `splash-mode.js` tracks played modes and highest level for splash recommendations; `main.js` connects these to daily saves and controls.
 - `render.js` owns HUD, result, overlay, minimap, and 2D photo drawing.

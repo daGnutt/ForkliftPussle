@@ -1,5 +1,5 @@
 import { SPEED, TURN_FIRST, turnAfterPath, botHome, truckCircles, truckGap, clearOfTrucks, REACH, underStack, beaconState, beaconPartStyle } from './common.js';
-import { REPLAN, KEEP_ROUTE, preferLive, blockedAhead, goalPlan, moveBot, followPath, pushOut, buildGrid, routeDistances, watchStuck } from './nav.js';
+import { REPLAN, KEEP_ROUTE, preferLive, blockedAhead, goalPlan, moveBot, followPath, pushOut, buildGrid, routeDistances, watchStuck, outsideSorterZones } from './nav.js';
 import { stepHead, settle, beaconPulse } from './state.js';
 import { addBotShape } from './mesh.js';
 import { routeReady } from './recovery.js';
@@ -51,7 +51,7 @@ export function farFromTrucks(g, p) {
 export const spillDrops = (sp, dropArea) => sp.drops ?? sp.r * sp.r / dropArea;
 
 export function pickSpill(g, bot, dropArea) {
-  const spills = preferLive(g, bot, g.oil || [], (o) => o.id);
+  const spills = preferLive(g, bot, g.oil || [], (o) => o.id).filter((sp) => outsideSorterZones(g, bot, sp));
   if (!spills.length) return null;
   const distances = routeDistances(buildGrid(g, 0.45, false, bot), bot, spills);
   let best = null, bs = Infinity;
@@ -70,7 +70,11 @@ export function pickSpill(g, bot, dropArea) {
 export function stepBot(g, dt, dropArea) {
   const bot = g.bot;
   if (!bot || !g.hatch) return;
-  const safeMark = (m) => clearOfTrucks(m, truckCircles(g));
+  const safeMark = (m) => clearOfTrucks(m, truckCircles(g)) && outsideSorterZones(g, bot, m);
+  if (bot.task && !outsideSorterZones(g, bot, bot.task.goal)) {
+    bot.task = null; bot.path = []; bot.passing = null; bot.repath = 0;
+    bot.routeLoiter = null; bot.waiting = false; bot.waitT = 0; bot.botWaitSince = null;
+  }
   if (!bot.task && bot.state !== 'flee') {
     const spill = pickSpill(g, bot, dropArea);
     const marks = spill ? [] : preferLive(g, bot, (g.skidMarks || []).filter(safeMark), (m) => m.id);
@@ -86,6 +90,13 @@ export function stepBot(g, dt, dropArea) {
       covered: underStack(g, target) };
   }
   const task = bot.task;
+  if (task) {
+    const covered = underStack(g, task.goal);
+    if (task.covered !== covered) {
+      task.covered = covered;
+      bot.path = []; bot.passing = null; bot.repath = 0; bot.routeLoiter = null;
+    }
+  }
   bot.debugTask = task ? `${task.type} ${task.id} at ${task.goal.x.toFixed(1)},${task.goal.y.toFixed(1)}` : null;
   bot.cleaning = false;
   bot.goal = null;
