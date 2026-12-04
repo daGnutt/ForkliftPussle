@@ -112,7 +112,7 @@ export const laneAt = (h, show) => { const d = (LANE - (BOT_R + 0.1)) * show + B
 export const botLane = (h) => laneAt(h, 1);
 export const BOT_SPACE = BOT_R * 2 + 0.04;
 export const BOT_WORK_SPACE = BOT_SPACE + 0.12;
-export const botsCollide = (a, b) => a.state !== 'right-of-way' && b.state !== 'right-of-way';
+export const botsCollide = (g, a, b) => g.hard && a.state !== 'right-of-way' && b.state !== 'right-of-way';
 export const BOT_KEYS = ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot'];
 export const bots = (g) => BOT_KEYS.map((k) => g[k]).filter(Boolean);
 export const botKey = (g, bot) => BOT_KEYS.find((key) => g[key] === bot);

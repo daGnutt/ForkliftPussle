@@ -46,6 +46,7 @@ index.html
 - `bot.js` is the public bot barrel; concrete behavior lives under `js/bot/`.
 - `bot/sorterbot.js`, `bot/sorter-plan.js`, and `bot/sorter-pad.js` own the sorting bot, reserved fan jobs, and drop-off pads; see [modes and bots](code/modules-modes.md).
 - Bot navigation ignores tines and carried cargo above the bot's height. Lowering a carried box onto an exposed bot explodes it; forklift bodies remain obstacles.
+- In easy mode bots pass through each other; hard mode retains bot collision and yielding.
 - The wall hatch clears every bot's travel pose. Blocked-hatch arrivals share one reusable floor tile (`botArrivalTile`), opening it for one bot at a time and waiting while it is occupied.
 - `demo.js` controls the splash forklift's random roaming and pallet jobs through the normal fixed-step hard-mode simulation and supplies its dedicated warehouse layout.
 - `splash-mode.js` tracks played modes and highest level for splash recommendations; `main.js` connects these to daily saves and controls.
