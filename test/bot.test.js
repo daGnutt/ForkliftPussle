@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { newGame, update, addTruck, truckView, forkUp, forkDown, zoneDone, zoneWonky, flaggedStacks, flagSymbol, endPhotos, score } from '../js/game.js';
 import { issues } from '../js/photo.js';
-import { buildGrid, plan, blockedAhead, routeDistance, routeDistances, moveBot, pushOut, watchStuck, STUCK_SECS, waitPlan, pathDistance, BOT_TRAFFIC_SECS } from '../js/bot/nav.js';
+import { buildGrid, plan, pathLength, blockedAhead, routeDistance, routeDistances, moveBot, pushOut, watchStuck, STUCK_SECS, waitPlan, pathDistance, BOT_TRAFFIC_SECS } from '../js/bot/nav.js';
 import { BOT_R, CLEAN_SECS, JOB_TRUCK_CLEARANCE, clearOfTrucks, truckGap, botDrawPos, TURN_RATE, stepBot, stepInspector, stepConeBot, stepFixBot, coneTargets, areaComplete, areaMarkKey, stackSig, stepConeCollisions, stepTapeBot, stepTapeCollisions, tapeCorners, trailingTape, stepSeq, startSpawn } from '../js/bot.js';
 import { serializeGame, deserializeGame } from '../js/savestate.js';
 import { BOX_HALF_X, halfY, zoneExt, rectPoly } from '../js/geom.js';
@@ -12,7 +12,7 @@ import { clearConeSpot, conePlacement, coneDoorsOpen } from '../js/bot/conebot.j
 import { FIX_LEAVE_DIST } from '../js/bot/fixbot.js';
 import { MAX_ROUTE_FAILURES, BOT_OIL_RADIUS, TILE_SECS, hatchBlocked, floorArrivalSpot, routeResult, explodeBot, startBotExplosions, stepBotExplosions, setBotCrashHook } from '../js/bot/recovery.js';
 import { stepHead } from '../js/bot/state.js';
-import { viewingSpot } from '../js/bot/loiter.js';
+import { goHome, viewingSpot } from '../js/bot/loiter.js';
 import { snapshot, applySnapshot } from '../js/net/protocol.js';
 
 const hasBarrel = (g) => g.stacks.some((s) => s.layers.includes(6));
@@ -150,6 +150,23 @@ assert.deepEqual(newGame(4, 0).hatch, newGame(4, 0).hatch, 'the hatch is determi
   }
   assert.deepEqual(routeDistances(grid, { x: 0, y: 0 }, []), []);
   assert.equal(routeDistances(grid, { x: 0.375, y: 1.125 }, points, 0)[2], Infinity);
+}
+
+// Goal-directed home routes stop early, take shortest detours, and retain unreachable fallbacks.
+{
+  const nx = 176, ny = 124, blocked = new Uint8Array(nx * ny);
+  const grid = { nx, ny, blocked, fixed: blocked.slice() };
+  const from = { x: 2.125, y: 3.125 }, goal = { x: 8.125, y: 3.125, radius: 0.2 };
+  const score = (x, y, cost) => Math.hypot(x - goal.x, y - goal.y) * 10 + cost * 0.02;
+  let visits = 0;
+  const path = plan(grid, from, 80, (...args) => { visits++; return score(...args); }, goal);
+  assert.ok(Math.hypot(path.at(-1).x - goal.x, path.at(-1).y - goal.y) < goal.radius);
+  assert.ok(visits < nx * ny / 10, 'a nearby home route does not scan the warehouse');
+  for (let j = 0; j < 20; j++) blocked[j * nx + 20] = 1;
+  const detour = plan(grid, from, 80, score, goal);
+  assert.ok(Math.abs(pathLength(from, detour) - routeDistance(grid, from, goal, goal.radius)) < 1e-8, 'detour is shortest and never cuts blocked corners');
+  for (let j = 20; j < ny; j++) blocked[j * nx + 20] = 1;
+  assert.deepEqual(plan(grid, from, 80, score, goal).at(-1), plan(grid, from, 80, score).at(-1), 'unreachable home retains the closest scored fallback');
 }
 
 // Skid selection still prefers a navigable route over a closer mark across a wall.
@@ -540,6 +557,44 @@ const loiterStep = (g, kind, dt) => stepWorker(g, g[kind], dt, false, null, null
   assert.ok(hatchGap(g, end) >= HATCH_CLEARANCE);
   assert.ok(Math.hypot(end.x - other.x, end.y - other.y) >= 1.24);
   assert.ok(pathDistance(end, other, other.path) >= 0.94);
+}
+
+// Queued returners retain a clear route or parking spot, but react to new obstructions and hatch access.
+{
+  const g = solo('coneBot', 'inspector');
+  g.hard = true;
+  g.hatch = { x: 0, y: 6, nx: 1, ny: 0, a: 0 };
+  const owner = out(g.inspector, { x: 3, y: 6, state: 'loiter', planKey: 'home' });
+  const b = out(g.coneBot, { x: 5.125, y: 9.125, state: 'loiter', planKey: 'home', waiting: true });
+  assert.equal(requestHatch(g, owner), true);
+  const path = b.path = [{ x: 7.125, y: 9.125 }];
+  for (let i = 0; i < 3; i++) {
+    b.repath = 0;
+    goHome(g, b, 0);
+    assert.equal(b.path, path, 'timer expiry keeps a valid queued route');
+  }
+  Object.assign(b, path[0], { path: [], repath: 0 });
+  const parked = b.path;
+  goHome(g, b, 0);
+  assert.equal(b.path, parked, 'a suitable parking spot does not trigger a new search');
+  owner.path = [{ x: b.x, y: b.y }];
+  b.repath = 0;
+  goHome(g, b, 0);
+  assert.notEqual(b.path, parked, 'new traffic through the parking spot triggers a replan');
+  owner.path = [];
+  b.path = parked;
+  g.stacks = [{ x: b.x, y: b.y, layers: [0] }];
+  b.repath = 0;
+  goHome(g, b, 0);
+  assert.notEqual(b.path, parked, 'new cargo at the waiting spot triggers a replan');
+  assert.ok(b.path.length);
+  assert.equal(b.routeFailures || 0, 0, 'queuing never counts as a route failure');
+  g.stacks = [];
+  owner.mode = 'hidden';
+  b.repath = 0;
+  goHome(g, b, 0);
+  assert.equal(b.waiting, false);
+  assert.ok(Math.hypot(b.path.at(-1).x - 1.1, b.path.at(-1).y - 6) < 0.2, 'released hatch ownership resumes the trip home');
 }
 
 // Inspector job selection also preserves failures while moving to a new loiter position.
