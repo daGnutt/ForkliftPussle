@@ -84,10 +84,14 @@ export function stepLoiter(g, bot, dt) {
     let best = null;
     for (const truck of trucks) {
       const circles = circlesOf(truck, botHeight(g, bot)), centre = toWorld(truck.fl, -0.7, 0);
-      const path = plan(grid, bot, 80, (x, y, cost) => {
+      const path = plan(grid, bot, 80, (x, y, cost, bestScore) => {
         const gap = Math.min(...circles.map((c) => Math.hypot(x - c.x, y - c.y) - c.r - BOT_R));
-        if (gap < 2.5 || !viewingSpot(g, bot, { x, y }, truck)) return Infinity;
-        return cost * 0.5 - Math.min(gap, 8) * 1.2 - (peeking({ x, y }, centre, cover) ? 5 : 0);
+        if (gap < 2.5) return Infinity;
+        const base = cost * 0.5 - Math.min(gap, 8) * 1.2;
+        if (base - 5 >= bestScore) return Infinity;
+        const p = { x, y }, value = base - (peeking(p, centre, cover) ? 5 : 0);
+        if (value >= bestScore || !viewingSpot(g, bot, p, truck)) return Infinity;
+        return value;
       });
       if (path.length && (!best || path.length < best.length)) best = path;
     }
