@@ -44,6 +44,7 @@ index.html
 - Oversized crash-report snapshots use a gzip/base64 JSON envelope; `savestate.js` imports these alongside normal saves.
 - `endless.js` is a mode layered on the same game state.
 - `bot.js` is the public bot barrel; concrete behavior lives under `js/bot/`.
+- `bot/companion.js` tracks doorway crossings and player attribution for completed bot jobs.
 - `bot/sorterbot.js`, `bot/sorter-plan.js`, and `bot/sorter-pad.js` own the sorting bot, reserved fan jobs, and drop-off pads; see [modes and bots](code/modules-modes.md).
 - Bot navigation ignores tines and carried cargo above the bot's height. Lowering a carried box onto an exposed bot explodes it; forklift bodies remain obstacles.
 - In easy mode bots pass through each other; hard mode retains bot collision and yielding.
@@ -51,6 +52,7 @@ index.html
 - Wall-hatch traffic queues arrivals and returns, finishing active slides and clearing departures before admitting the next bot. Waiting spots prefer distance from the hatch approach, bots, and their routes; bot-only route blockages yield with a bounded grace period before counting failures.
 - Return-home routes use goal-directed A* with best-effort fallback for unreachable hatches. Queued bots retain valid waiting routes and parking spots instead of searching on every retry timer.
 - Idle bots search locally for parking near walls or cargo, clear of forklifts, bot routes, sorter work areas and the hatch; they keep suitable spots without requiring a sightline.
+- Idle bots stay out indefinitely. After an attributable job, a doorway crossing can send its bot to a safe spot in the room that player left; relocation is debounced, bounded and subordinate to real work.
 - The cleaner defers targets inside active sorter work areas, refreshes whether cargo covers its current target, and temporarily skips inaccessible cleaning jobs without counting them as navigation failures.
 - `demo.js` controls the splash forklift's random roaming and pallet jobs through the normal fixed-step hard-mode simulation and supplies its dedicated warehouse layout.
 - `splash-mode.js` tracks played modes and highest level for splash recommendations; `main.js` connects these to daily saves and controls.

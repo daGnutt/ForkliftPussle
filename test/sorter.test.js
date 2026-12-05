@@ -168,6 +168,8 @@ for (const mode of ['hard', 'endless']) {
   game.sorterPads = [pad];
   game.zones = [{ x: 28, y: 20, color: 0, count: 5 }, { x: 29, y: 20, color: 1, count: 2 }];
   const stack = box(12, 12, [1, 1, 0]);
+  stack.pen[0].sourceTruck = 1;
+  stack.pen[0].sourceAt = game.clock;
   stack.rots = [0, Math.PI, 0];
   stack.offs = stack.layers.map(() => ({ x: 0, y: 0 }));
   game.stacks = [stack];
@@ -177,6 +179,7 @@ for (const mode of ['hard', 'endless']) {
   assert.ok(advance(game, () => !!pad.call));
   assert.equal(game.sorterBot.jobs[0].alignOnly, true, 'crooked grouped cargo is only straightened');
   assert.ok(advance(game, () => game.sorterBot.event?.type === 'sort-complete'));
+  assert.equal(game.sorterBot.lastJobTruck, 1, 'sorting belongs to the player who placed the cargo');
   assert.deepEqual(stack.layers, [1, 1, 0], 'straightening preserves the grouped color order');
 }
 {

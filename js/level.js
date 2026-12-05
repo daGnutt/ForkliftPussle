@@ -113,7 +113,7 @@ function buildRooms(rnd, w, h, count, start) {
     }
     if (!done) break;
   }
-  return { walls, doors: gaps };
+  return { walls, doors: gaps, rooms: regions };
 }
 
 // Flood fill from the start over a grid where cells within CLEAR of a wall, the charger or the map edge are blocked.
@@ -457,7 +457,7 @@ function tryGenerate(n, attempt, seed = 0) {
     i += k;
   }
 
-  const { walls, doors } = buildRooms(rnd, w, h, dividers, start);
+  const { walls, doors, rooms } = buildRooms(rnd, w, h, dividers, start);
   walls.push(charger);
 
   const areas = [];
@@ -520,7 +520,7 @@ function tryGenerate(n, attempt, seed = 0) {
 
   markOpenTops(n, attempt, seed, stacks, zones);
 
-  const base = { n, w, h, walls, doors, zones, areas, bays, stacks, start, charger };
+  const base = { n, w, h, walls, doors, rooms, zones, areas, bays, stacks, start, charger };
   if (!validateReachability(base, true)) return null;
   return tidyAreas(markOilBarrel(n, seed, markWide(n, attempt, seed, base)));
 }

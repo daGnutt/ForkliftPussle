@@ -8,8 +8,9 @@ World units are warehouse tiles. An ordinary box is 1 × 1. Fork levels are inte
 
 `newGame(level, seed, hard)` generates a layout and returns a root game object. Important root fields include:
 
-- static layout: `w`, `h`, `walls`, `pillars`, `zones`, `areas`, `bays`, `doors`, `parking`, `charger`, `start`, `hatch`;
+- static layout: `w`, `h`, `walls`, `pillars`, `zones`, `areas`, `bays`, `doors`, `rooms`, `parking`, `charger`, `start`, `hatch`;
 - dynamic warehouse state: `stacks`, `oil`, `skidMarks`, `cones`, `tapes`, `repair`, bot objects, optional shared floor-arrival location `botArrivalTile` (`{ x, y }`), photos;
+- companion attribution: box `pen` entries record `sourceTruck` and `sourceAt`; relevant jobs, spills, marks and bot state retain their known source, pending room request and attempt cooldown. Unknown sources remain unassigned.
 - timing/progress: `clock`, `time`, `started`, `status`, `hits`, `hitCount`;
 - multiplayer: `trucks`, `self`, `ghostPairs`.
 
@@ -20,6 +21,7 @@ World units are warehouse tiles. An ordinary box is 1 × 1. Fork levels are inte
 - `isReachable(lvl)` (flood fill on a 0.25 grid from the start, cells within 0.8 of walls/charger/edge blocked) rejects a level (`tryGenerate` returns null → next attempt) unless every stack and zone has a reachable cell within 2.0. Every starting stack needs a reachable straight corridor along its pallet entry axis, clear of walls and other starting stacks and long enough for the truck to withdraw its tines. Generation chooses a horizontal or vertical axis for each ordinary stack; wide stacks retain their chosen axis. Wide zones also need such a corridor even with the other drop points filled. `tryWide` checks these corridors during placement and may fall back to fewer or no wide zones. Guarantees valid placement, matching box/zone counts and position reachability, **not** full solvability (ignores turning radius/tail swing). Difficulty scales in `levelParams` (map width caps at 44 tiles, height 0.7× that; up to 40 boxes and 10 dividers; larger maps rely on the follow camera).
 - Generated layouts can change with stack-access validation: `savestate.js` records `layoutVersion` 5 and rejects older saves at every level instead of mixing their boxes with a different layout. Rejected autosaves restart the level.
 - After layout selection, colour areas are fitted to the enlarged drop-point bounds without moving any drop point or changing the seeded layout.
+- The final split rectangles are retained as `rooms`, alongside the existing doorway gaps; they are deterministic and reconstructed on load.
 
 ## Multiplayer truck views
 

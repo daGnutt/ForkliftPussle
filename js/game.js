@@ -9,6 +9,7 @@ import { BOT_R, botDrawPos, botHeight, bots, makeHatch, makeBot, makeInspector, 
 import { closingSpeed, contactCorrection, palletSupported, solveContacts, tinesInPallet, supported } from './hard-physics.js';
 import { capturePhotoScene } from './photo-scene.js';
 import { explodeBot, stepBotExplosions } from './bot/recovery.js';
+import { stepCompanions, markPlayerPens, playerOf, forgetTruck } from './bot/companion.js';
 
 const FORKLIFT_MASS = 6;
 const MIN_SUPPORT = 0.5; // fraction of a box that must rest on the box below, else it falls off the stack
@@ -259,6 +260,7 @@ export function addTruck(g, name = '', slot = -1) {
     i = g.trucks.findIndex((t) => t.gone);
     if (i < 0) { if (g.trucks.length >= MAX_PLAYERS) return -1; i = g.trucks.length; }
   } else if (i >= MAX_PLAYERS || (g.trucks[i] && !g.trucks[i].gone)) return -1;
+  forgetTruck(g, i);
   while (g.trucks.length < i) g.trucks.push({ ...makeTruck(g.start, g.trucks.length), gone: true });
   const t = makeTruck(g.start, i, name);
   g.trucks[i] = t;
@@ -288,6 +290,7 @@ export function removeTruck(g, i) {
   if (t.lifting >= 0) releaseLifted(g, t);
   if (t.liftedBy >= 0) { const c = g.trucks[t.liftedBy]; if (c) c.lifting = -1; t.liftedBy = -1; }
   t.gone = true;
+  forgetTruck(g, i);
   g.ghostPairs = g.ghostPairs.filter((pr) => !pr.includes(i));
   for (const s of g.stacks) if (s.dropFrom != null && (s.dropTruck ?? 0) === i) delete s.dropFrom;
 }
@@ -351,6 +354,12 @@ function ensure(S) {
 
 const forgetInspection = (pens) => { for (const p of pens || []) delete p.inspected; };
 const touchStack = (s) => { s.touched = true; forgetInspection(s.pen); };
+const markTapeNear = (g, p, truck) => {
+  for (const tape of g.tapes || []) {
+    if (p.x >= tape.x - 0.5 && p.x <= tape.x + tape.w + 0.5
+      && p.y >= tape.y - 0.5 && p.y <= tape.y + tape.h + 0.5) tape.sourceTruck = truck;
+  }
+};
 const touchBarrel = (pens, index) => {
   const i = pens?.[index]?.barrelPart === 'top' ? index - 1 : index;
   if (pens?.[i]?.barrelPart === 'base') pens[i].playerTouched = true;
@@ -773,6 +782,7 @@ export function gameFromLayout(lvl, levelNumber, seed = 0, hard = false) {
     areas: lvl.areas,
     bays: lvl.bays,
     doors: lvl.doors,
+    rooms: lvl.rooms,
     stacks: lvl.stacks.map((s) => wonkyStack(s)),
     parking: { ...toWorld(lvl.start, (FL.back + FL.front) / 2, 0), a: lvl.start.a },
     start: { x: lvl.start.x, y: lvl.start.y, a: lvl.start.a },
@@ -881,6 +891,8 @@ function catchFallingBoxes(g, S, from) {
 }
 
 function liftBoxes(g, S, from) {
+  markPlayerPens(S.pen, g.truck.id, g.clock);
+  markTapeNear(g, S, g.truck.id);
   for (let i = from; i < S.pen.length; i++) touchBarrel(S.pen, i);
   g.carriedOffs = S.offs.splice(from).map((o) => {
     const l = toLocal(g.fl, S.x + o.x, S.y + o.y);
@@ -1218,6 +1230,7 @@ function resolveHardTines(g, s, shapes, moveF, wf, motion, events, moving, unsta
   if (!contacts.length) return false;
   ensure(s);
   touchStack(s);
+  if (Math.abs(g.fl.speed) > 0.05) { markPlayerPens(s.pen, g.truck.id, g.clock); markTapeNear(g, s, g.truck.id); }
   touchBarrel(s.pen, g.H);
   const from = g.H, ws = 1 / ((s.layers.length - from) * boxMass(s));
   for (const { m, point } of contacts) {
@@ -1399,6 +1412,7 @@ function resolveHard(g, motion) {
       if (!m) return;
       const from = c.layer, ws = 1 / ((s.layers.length - from) * boxMass(s));
       touchStack(s);
+      if (Math.abs(g.fl.speed) > 0.05) { markPlayerPens(s.pen, g.truck.id, g.clock); markTapeNear(g, s, g.truck.id); }
       touchBarrel(s.pen, from);
       if (sh.carried) forgetInspection(g.carriedPen);
       const p = boxPos(s, from), start = starts.get(s)?.[from] || p;
@@ -1550,6 +1564,7 @@ function resolve(g, motion) {
         if (!m) continue;
         ensure(s);
         touchStack(s);
+        if (Math.abs(g.fl.speed) > 0.05) { markPlayerPens(s.pen, g.truck.id, g.clock); markTapeNear(g, s, g.truck.id); }
         touchBarrel(s.pen, from);
         if (sh.carried) forgetInspection(g.carriedPen);
         const ws = 1 / ((s.layers.length - from) * boxMass(s));
@@ -1759,6 +1774,7 @@ function updateStep(g, input, dt) {
   if (root.trucks.length > 1) root.trucks.forEach((t, i) => {
     if (!t.gone && t.liftedBy < 0) clearWallOverlaps(truckView(root, i));
   });
+  stepCompanions(root);
   stepSkidMarks(root);
   stepConeCollisions(root);
   stepOil(root, dt);
@@ -1771,20 +1787,22 @@ function updateStep(g, input, dt) {
     refreshPlacement(root, s, z);
     return s.pen.some((p) => placementLoss(root, p) > 0);
   };
-  const tapeShapes = [];
+  const tapeShapes = [], tapeSources = [];
   if (root.tapes?.length) {
     for (const [i, t] of root.trucks.entries()) {
       if (t.gone) continue;
       const v = truckView(root, i);
-      tapeShapes.push(...forkShapes(v).map((s) => s.poly));
-      for (let j = 0; j < (t.carried?.length || 0); j++) tapeShapes.push(carriedPoly(t, j));
+      const shapes = forkShapes(v).map((s) => s.poly);
+      tapeShapes.push(...shapes); tapeSources.push(...shapes.map(() => t.id));
+      for (let j = 0; j < (t.carried?.length || 0); j++) { tapeShapes.push(carriedPoly(t, j)); tapeSources.push(t.id); }
     }
     for (const s of root.stacks) for (let i = 0; i < s.layers.length; i++) {
       const p = boxPos(s, i);
       tapeShapes.push(boxPoly(p.x, p.y, s.rots[i], s.pen[i]));
+      tapeSources.push(playerOf(s.pen)?.id ?? null);
     }
   }
-  stepTapeCollisions(root, tapeShapes);
+  stepTapeCollisions(root, tapeShapes, tapeSources);
   stepInspector(root, dt, doneZones, stackAt, wonky);
   stepConeBot(root, dt, doneZones, stackAt);
   stepTapeBot(root, dt, doneZones, stackAt, wonky, tapeShapes);
@@ -1804,7 +1822,7 @@ export function stepSkidMarks(g) {
     wheelPoints(t.fl).forEach((p, i) => {
       if (p.x < 0 || p.y < 0 || p.x > g.w || p.y > g.h) return;
       if (g.skidMarks.some((m) => Math.hypot(m.x - p.x, m.y - p.y) < 0.2)) return;
-      g.skidMarks.push({ id: `skid:${t.id}:${i}:${g.clock}`, x: p.x, y: p.y, a: t.fl.a, left: 1 });
+      g.skidMarks.push({ id: `skid:${t.id}:${i}:${g.clock}`, x: p.x, y: p.y, a: t.fl.a, left: 1, sourceTruck: t.id });
     });
   }
 }
@@ -1850,6 +1868,8 @@ function hornWave(root, t) {
     s.jolt = root.clock;
     ensure(s);
     touchStack(s);
+    markPlayerPens(s.pen, t.id, root.clock);
+    markTapeNear(root, s, t.id);
     s.x += WIGGLE_BOTTOM * noise(n, seed + 4); s.y += WIGGLE_BOTTOM * noise(n, seed + 5);
     const da = WIGGLE_BOTTOM * noise(n, seed + 6);
     s.rots[0] += da; s.a = (s.a || 0) + da;
@@ -1900,7 +1920,7 @@ function oilTouchesDrain(root, oil) {
 }
 
 function dropOil(root, barrel) {
-  const spill = { id: `${barrel.id}:${barrel.base.oilDropped}`, x: barrel.x, y: barrel.y, r: Math.sqrt(OIL_DROP_AREA), drops: 1 };
+  const spill = { id: `${barrel.id}:${barrel.base.oilDropped}`, x: barrel.x, y: barrel.y, r: Math.sqrt(OIL_DROP_AREA), drops: 1, sourceTruck: barrel.base.sourceTruck ?? null };
   if (oilTouchesDrain(root, spill)) return;
   // Radius squared measures area, so merging conserves oil volume.
   for (let i = 0; i < root.oil.length;) {
@@ -1911,6 +1931,7 @@ function dropOil(root, barrel) {
     spill.y = (spill.y * a + other.y * b) / (a + b);
     spill.r = Math.sqrt(a + b);
     spill.drops += other.drops ?? b / OIL_DROP_AREA;
+    if (spill.sourceTruck !== (other.sourceTruck ?? null)) spill.sourceTruck = null;
     root.oil.splice(i, 1);
     i = 0;
   }
@@ -2571,6 +2592,8 @@ function putDown(g, S, n) {
   const p = toWorld(g.fl, FL.carryX, 0);
   while (g.carriedOffs.length < g.carried.length) g.carriedOffs.push({ x: 0, y: 0 });
   const world = carriedWorldOffs(g);
+  markPlayerPens(g.carriedPen, g.truck.id, g.clock);
+  markTapeNear(g, cp, g.truck.id);
   if (S) {
     S.layers.push(...g.carried);
     S.rots.push(...worldRots);

@@ -190,10 +190,11 @@ export function plan(grid, from, maxCost, score, goal = null) {
   if (first) start = escape;
   const cost = new Float64Array(n).fill(Infinity), prev = new Int32Array(n).fill(-1);
   cost[start] = 0;
+  const goals = goal?.points || (goal ? [goal] : []);
   const targets = [];
-  if (goal) for (let j = Math.max(0, Math.floor((goal.y - goal.radius) / CELL)); j <= Math.min(ny - 1, Math.floor((goal.y + goal.radius) / CELL)); j++) {
-    for (let i = Math.max(0, Math.floor((goal.x - goal.radius) / CELL)); i <= Math.min(nx - 1, Math.floor((goal.x + goal.radius) / CELL)); i++) {
-      if (!blocked[j * nx + i] && Math.hypot((i + 0.5) * CELL - goal.x, (j + 0.5) * CELL - goal.y) < goal.radius) targets.push({ i, j });
+  for (const point of goals) for (let j = Math.max(0, Math.floor((point.y - goal.radius) / CELL)); j <= Math.min(ny - 1, Math.floor((point.y + goal.radius) / CELL)); j++) {
+    for (let i = Math.max(0, Math.floor((point.x - goal.radius) / CELL)); i <= Math.min(nx - 1, Math.floor((point.x + goal.radius) / CELL)); i++) {
+      if (!blocked[j * nx + i] && Math.hypot((i + 0.5) * CELL - point.x, (j + 0.5) * CELL - point.y) < goal.radius) targets.push({ i, j });
     }
   }
   const heuristic = (i, j) => {
@@ -226,14 +227,15 @@ export function plan(grid, from, maxCost, score, goal = null) {
     }
     return top;
   };
-  let best = start, bestScore = Infinity;
+  let best = start, bestScore = Infinity, visited = 0;
   while (open.length) {
     const [, id, c] = pop();
     if (c > cost[id]) continue;
+    if (goal?.maxNodes && ++visited > goal.maxNodes) break;
     const i = id % nx, j = (id - i) / nx;
     const sc = score((i + 0.5) * CELL, (j + 0.5) * CELL, c, bestScore);
     if (sc < bestScore) { bestScore = sc; best = id; }
-    if (goal && !blocked[id] && Math.hypot((i + 0.5) * CELL - goal.x, (j + 0.5) * CELL - goal.y) < goal.radius) {
+    if (goal && !blocked[id] && goals.some((p) => Math.hypot((i + 0.5) * CELL - p.x, (j + 0.5) * CELL - p.y) < goal.radius)) {
       best = id;
       break;
     }

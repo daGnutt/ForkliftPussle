@@ -6,6 +6,7 @@ import { capturePhotoScene } from '../photo-scene.js';
 import { BOX_H, PAL } from '../geom.js';
 import { addBotShape } from './mesh.js';
 import { routeReady, routeResult } from './recovery.js';
+import { playerOf } from './companion.js';
 
 // ============================================================================
 // 1. CONSTANTS & FACTORY
@@ -265,6 +266,7 @@ function stepInspectorWork(g, bot, dt, task, done, stackAt, wonky) {
     zone,
   );
   if (photo) {
+    bot.lastJobTruck = playerOf(stack.pen)?.id ?? null;
     photo.scene = capturePhotoScene(g, stack, photo.view, photo.dist);
     g.photo = photo;
     (bot.sigs ||= {})[key] = stackSig(stack);

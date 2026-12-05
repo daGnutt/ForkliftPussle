@@ -1,6 +1,7 @@
 import { BOT_R, SPEED, angDiff, turnTo, turnAfterPath, rectDist, truckCircles, clearOfTrucks, beaconPartStyle, beaconState, botDrawPos, botHome } from './common.js';
 import { buildGrid, plan, routeDistance, nearBox, moveBot, SKIP_SECS, skipped } from './nav.js';
 import { stepWorker } from './worker.js';
+import { playerOf } from './companion.js';
 import { BOX_H, BOX_HALF_X, halfY, PAL } from '../geom.js';
 import { addBotShape } from './mesh.js';
 import { beaconPulse } from './state.js';
@@ -131,7 +132,8 @@ export function pickFixJob(g, bot) {
   }
   best.sort((a, b) => a.tier - b.tier || a.d - b.d);
   const t = best[0];
-  return { kind: t.kind, key: t.key, sx: t.sx, sy: t.sy, x: t.x, y: t.y, ax: t.ax, ay: t.ay, tier: t.tier, phase: 'go', t: 0, age: 0, stuck: 0 };
+  return { kind: t.kind, key: t.key, sx: t.sx, sy: t.sy, x: t.x, y: t.y, ax: t.ax, ay: t.ay, tier: t.tier, phase: 'go', t: 0, age: 0, stuck: 0,
+    sourceTruck: playerOf(fixStack(g, t)?.pen)?.id ?? null };
 }
 
 export function spotFree(g, x, y, self) {
@@ -322,6 +324,7 @@ export function stepFixBot(g, dt) {
       if (bot.carry) { placeBox(g, bot.carry, sp); bot.carry = null; }
       else if (s) { setLoose(s, { x: sp.x, y: sp.y, a: sp.a, set: true }); for (const q of s.pen) delete q.loose.lift; }
       bot.fixLeave = { x: sp.x, y: sp.y, a: bot.a, kind: job.kind, halfWidth };
+      bot.lastJobTruck = job.sourceTruck ?? null;
       bot.carryZ = 0; bot.fix = null; bot.task = null; bot.beam = null;
     }
   }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { newGame, update, addTruck, truckView, forkUp, forkDown, zoneDone, zoneWonky, flaggedStacks, flagSymbol, endPhotos, score } from '../js/game.js';
+import { newGame, update, addTruck, removeTruck, truckView, forkUp, forkDown, zoneDone, zoneWonky, flaggedStacks, flagSymbol, endPhotos, score } from '../js/game.js';
 import { issues } from '../js/photo.js';
 import { buildGrid, plan, pathLength, blockedAhead, routeDistance, routeDistances, moveBot, pushOut, watchStuck, STUCK_SECS, waitPlan, pathDistance, BOT_TRAFFIC_SECS } from '../js/bot/nav.js';
 import { BOT_R, CLEAN_SECS, JOB_TRUCK_CLEARANCE, clearOfTrucks, truckGap, botDrawPos, TURN_RATE, stepBot, stepInspector, stepConeBot, stepFixBot, coneTargets, areaComplete, areaMarkKey, stackSig, stepConeCollisions, stepTapeBot, stepTapeCollisions, tapeCorners, trailingTape, stepSeq, startSpawn } from '../js/bot.js';
@@ -13,6 +13,7 @@ import { FIX_LEAVE_DIST } from '../js/bot/fixbot.js';
 import { MAX_ROUTE_FAILURES, BOT_OIL_RADIUS, TILE_SECS, hatchBlocked, floorArrivalSpot, routeResult, explodeBot, startBotExplosions, stepBotExplosions, setBotCrashHook } from '../js/bot/recovery.js';
 import { stepHead } from '../js/bot/state.js';
 import { goHome, viewingSpot } from '../js/bot/loiter.js';
+import { stepCompanions, roomAt, markPlayerPens, playerOf } from '../js/bot/companion.js';
 import { snapshot, applySnapshot } from '../js/net/protocol.js';
 
 const hasBarrel = (g) => g.stacks.some((s) => s.layers.includes(6));
@@ -284,6 +285,7 @@ assert.deepEqual(newGame(4, 0).hatch, newGame(4, 0).hatch, 'the hatch is determi
   other.slip = 1;
   update(g, NONE, 1 / 120);
   assert.equal(g.skidMarks.length, 4, 'the remote truck leaves marks at its wheels');
+  assert.ok(g.skidMarks.every((mark) => mark.sourceTruck === other.id), 'marks retain their player source');
   for (let i = 0; i < 120; i++) { other.slip = 1; update(g, NONE, 1 / 120); }
   assert.equal(g.skidMarks.length, 4, 'repeated wheelspin at the same spot does not pile up marks');
 }
@@ -311,7 +313,7 @@ assert.deepEqual(newGame(4, 0).hatch, newGame(4, 0).hatch, 'the hatch is determi
   assert.ok(!g.oil.length && elapsed >= CLEAN_SECS - 0.1, 'oil is then cleaned at its normal rate');
 }
 
-// It drives out, mops one drop in about CLEAN_SECS and eventually goes home.
+// It drives out, mops one drop in about CLEAN_SECS and stays nearby.
 {
   const g = botGame();
   const spot = mid(g);
@@ -329,8 +331,8 @@ assert.deepEqual(newGame(4, 0).hatch, newGame(4, 0).hatch, 'the hatch is determi
   assert.ok(seen > 0 && !g.oil.length, 'the bot emerged and removed the spill');
   assert.ok(Math.abs(t - cleanStart - CLEAN_SECS) < 0.3, `one drop takes ~${CLEAN_SECS}s of cleaning (${(t - cleanStart).toFixed(2)})`);
   g.bot.idle = 600;
-  run(g, NONE, 40);
-  assert.equal(g.bot.mode, 'hidden', 'it goes back into its hatch');
+  run(g, NONE, 2);
+  assert.equal(g.bot.mode, 'out', 'it remains out while idle');
 }
 
 // Large spills shrink while being cleaned.
@@ -513,7 +515,9 @@ const loiterStep = (g, kind, dt) => stepWorker(g, g[kind], dt, false, null, null
   g.walls.push({ x: 6, y: 0, w: 1, h: g.h });
   for (let i = 0; i < 2400 && !b.generation; i++) {
     g.clock += 1 / 120;
-    loiterStep(g, 'coneBot', 1 / 120);
+    b.repath -= 1 / 120;
+    goHome(g, b, 1 / 120);
+    if (b.routeFailed) stepHead(g, b, 1 / 120, false);
   }
   assert.equal(b.generation, 1);
   assert.equal(g.oil.length, 1);
@@ -1707,7 +1711,7 @@ for (const otherState of ['loiter', 'working', 'right-of-way']) {
   assert.ok(pathLength(b, b.path) <= 3.1, 'long lookout route is discarded');
 }
 
-// After 60 seconds without a job a loitering bot returns to its hatch and hides; it emerges again when a job appears.
+// Idle bots remain out beyond the old timeout and resume work when a job appears.
 {
   for (const kind of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot']) {
     const g = solo(kind);
@@ -1716,14 +1720,170 @@ for (const otherState of ['loiter', 'working', 'right-of-way']) {
     loiterStep(g, kind, 0.05);
     assert.equal(b.mode, 'out', `${kind} stays out before one minute`);
     loiterStep(g, kind, 0.1);
-    for (let i = 0; i < 1600 && b.mode !== 'hidden'; i++) loiterStep(g, kind, 0.05);
-    assert.equal(b.mode, 'hidden', `${kind} returns into its hatch after one minute`);
+    for (let i = 0; i < 200; i++) loiterStep(g, kind, 0.05);
+    assert.equal(b.mode, 'out', `${kind} remains out after one minute`);
     stepWorker(g, b, 0.05, true, { x: 10, y: 6 }, 'job');
-    assert.equal(b.mode, 'out', `${kind} re-emerges for a new job`);
-    for (let i = 0; i < 200 && b.show < 1; i++) stepWorker(g, b, 0.05, true, { x: 10, y: 6 }, 'job');
+    assert.equal(b.mode, 'out', `${kind} remains out for a new job`);
     assert.equal(b.show, 1);
     assert.equal(b.idle, 0, 'work resets the idle timer');
   }
+}
+
+// Doorway crossings invite only the player responsible for a bot's last job, and are coalesced.
+{
+  const g = solo('coneBot', 'inspector');
+  g.rooms = [{ x: 0, y: 0, w: 9, h: 12 }, { x: 10, y: 0, w: g.w - 10, h: 12 }];
+  g.doors = [{ x: 9, y: 4.2, w: 1, h: 3.6 }];
+  g.walls.push({ x: 9, y: 0, w: 1, h: 4.2 }, { x: 9, y: 7.8, w: 1, h: g.h - 7.8 });
+  g.hatch = { x: 0, y: 2, nx: 1, ny: 0, a: 0 };
+  Object.assign(g.fl, { x: 8, y: 6, a: 0, speed: 0 });
+  const friend = out(g.coneBot, { x: 15, y: 3, state: 'loiter', lastJobTruck: 0 });
+  const other = out(g.inspector, { x: 16, y: 9, state: 'loiter', lastJobTruck: 1 });
+  stepCompanions(g);
+  g.fl.x = 9.5; stepCompanions(g);
+  assert.equal(friend.companion, undefined, 'entering the doorway is not a crossing');
+  g.fl.x = 8; stepCompanions(g);
+  assert.equal(friend.companion, undefined, 'backing out on the same side is not a crossing');
+  g.fl.x = 9.5; stepCompanions(g);
+  g.fl.x = 10.1; stepCompanions(g);
+  assert.equal(friend.companion.room, 0);
+  assert.equal(other.companion, undefined, 'another player’s bot does not follow');
+  assert.equal(friend.companion.at, 1, 'crossings settle before triggering a search');
+  g.fl.x = 9.5; stepCompanions(g);
+  g.fl.x = 8; stepCompanions(g);
+  assert.equal(friend.companion.room, 1, 'a newer crossing replaces the pending destination');
+  g.fl.x = 9.5; stepCompanions(g);
+  g.fl.x = 10.1; stepCompanions(g);
+  assert.equal(friend.companion.room, 0, 'rapid crossings are coalesced to the latest room');
+  Object.assign(g.fl, { x: 15, y: 10 });
+  for (let i = 0; i < 1200 && roomAt(g, friend) !== 0; i++) {
+    g.clock += 0.025;
+    loiterStep(g, 'coneBot', 0.025);
+  }
+  assert.equal(roomAt(g, friend), 0, 'friend travels to the room the player left');
+  for (let i = 0; i < 200; i++) { g.clock += 0.025; loiterStep(g, 'coneBot', 0.025); }
+  assert.ok(Math.hypot(friend.x - 9.5, friend.y - 6) > 2, 'parks clear of the doorway');
+  const parked = { x: friend.x, y: friend.y };
+  for (let i = 0; i < 200; i++) { g.clock += 0.025; loiterStep(g, 'coneBot', 0.025); }
+  assert.ok(Math.hypot(friend.x - parked.x, friend.y - parked.y) < 0.01, 'stays at a suitable spot');
+}
+
+// Cleaner ownership is assigned only when an attributable job is completed.
+{
+  const g = solo('bot'), b = out(g.bot, { x: 7, y: 6, state: 'working', repath: 0 });
+  Object.assign(g.fl, { x: 17, y: 12, a: 0, speed: 0 });
+  g.skidMarks = [{ id: 'mark', x: 7, y: 6, a: 0, left: 0.01, sourceTruck: 0 }];
+  for (let i = 0; i < 120 && g.skidMarks.length; i++) { g.clock += 1 / 120; stepBot(g, 1 / 120, 1.15 ** 2 / 50); }
+  assert.equal(b.lastJobTruck, 0, 'completed player-created work identifies its player');
+  g.oil = [{ id: 'unowned', x: b.x, y: b.y, r: 0.163, drops: 0.01 }];
+  for (let i = 0; i < 120 && g.oil.length; i++) { g.clock += 1 / 120; stepBot(g, 1 / 120, 1.15 ** 2 / 50); }
+  assert.equal(b.lastJobTruck, null, 'unowned work clears the previous player association');
+}
+
+// Doorway observations use the actual fixed-step vehicle movement.
+{
+  const g = solo('coneBot'), b = out(g.coneBot, { x: 15, y: 3, state: 'loiter', lastJobTruck: 0 });
+  g.rooms = [{ x: 0, y: 0, w: 9, h: 12 }, { x: 10, y: 0, w: g.w - 10, h: 12 }];
+  g.doors = [{ x: 9, y: 4.2, w: 1, h: 3.6 }];
+  for (const w of [{ x: 9, y: 0, w: 1, h: 4.2 }, { x: 9, y: 7.8, w: 1, h: g.h - 7.8 }]) {
+    g.walls.push({ ...w, poly: rectPoly(w.x + w.w / 2, w.y + w.h / 2, w.w / 2, w.h / 2) });
+  }
+  Object.assign(g.fl, { x: 6, y: 6, a: 0, speed: 0 });
+  for (let i = 0; i < 120 * 10 && !b.companion; i++) update(g, { up: true }, 1 / 120);
+  assert.equal(b.companion?.room, 0, 'driving through a door targets the room left');
+}
+
+// Goal-directed parking planning stops at a hard search budget even when unreachable.
+{
+  const g = solo('coneBot'), b = out(g.coneBot, { x: 3, y: 3 });
+  g.walls.push({ x: 9, y: 0, w: 1, h: g.h });
+  const grid = buildGrid(g, 0.45, false, b), goal = { x: 12, y: 3 };
+  let visits = 0;
+  const path = plan(grid, b, 30, (x, y) => { visits++; return Math.hypot(x - goal.x, y - goal.y); },
+    { ...goal, radius: 0.35, maxNodes: 200 });
+  assert.ok(visits <= 200, 'unreachable relocation does not exhaust the whole grid');
+  assert.ok(Math.hypot((path.at(-1) || b).x - goal.x, (path.at(-1) || b).y - goal.y) > 0.35);
+}
+
+// A pending request is discarded by a new job, and an unavailable room is not retried.
+{
+  const g = solo('coneBot'), b = out(g.coneBot, { x: 15, y: 3, state: 'loiter', lastJobTruck: 0 });
+  g.rooms = [{ x: 0, y: 0, w: 9, h: 12 }, { x: 10, y: 0, w: g.w - 10, h: 12 }];
+  g.doors = [{ x: 9, y: 4.2, w: 1, h: 3.6 }];
+  g.walls.push({ x: 9, y: 0, w: 1, h: g.h });
+  Object.assign(g.fl, { x: 17, y: 12, speed: 0 });
+  b.companion = { room: 0, door: 0, at: 0 };
+  loiterStep(g, 'coneBot', 0.025);
+  assert.equal(b.companion, null, 'the unreachable invitation is consumed');
+  assert.ok(b.companionNext >= 4, 'failed invitations are rate limited');
+  b.companion = { room: 0, door: 0, at: g.clock + 1 };
+  work(g, 'coneBot', 0.025, { x: 14, y: 3 });
+  assert.equal(b.companion, null, 'a real job takes precedence');
+}
+
+// Several eligible bots do not all launch their searches on the same simulation tick.
+{
+  const g = solo('coneBot', 'inspector');
+  g.rooms = [{ x: 0, y: 0, w: 9, h: 12 }, { x: 10, y: 0, w: g.w - 10, h: 12 }];
+  g.doors = [{ x: 9, y: 4.2, w: 1, h: 3.6 }];
+  const request = { room: 0, door: 0, at: 0 };
+  const a = out(g.coneBot, { x: 14, y: 3, state: 'loiter', companion: { ...request } });
+  const b = out(g.inspector, { x: 15, y: 9, state: 'loiter', companion: { ...request } });
+  loiterStep(g, 'coneBot', 0.025);
+  loiterStep(g, 'inspector', 0.025);
+  assert.equal(a.companion, null);
+  assert.equal(b.companion.at, 0.25, 'the second search waits for the shared budget');
+  g.clock = 0.25;
+  loiterStep(g, 'inspector', 0.025);
+  assert.equal(b.companion, null, 'the deferred request is eventually handled');
+}
+
+// Inspection retains the source player of the actual stack, not the closest truck.
+{
+  const g = solo('inspector'), b = out(g.inspector, { x: 5, y: 6, state: 'going-to-work', repath: 0 });
+  const zone = { x: 9, y: 6, color: 0, count: 1 };
+  const stack = { x: 9, y: 6, layers: [0], rots: [0], offs: [{ x: 0, y: 0 }], pen: [{ crash: 0, sq: 0 }] };
+  markPlayerPens(stack.pen, 1, g.clock);
+  g.zones = [zone]; g.stacks = [stack];
+  for (let i = 0; i < 120 * 20 && !b.seen.length; i++) {
+    g.clock += 1 / 120;
+    stepInspector(g, 1 / 120, [zone], () => stack, () => false);
+  }
+  assert.equal(b.seen.length, 1);
+  assert.equal(b.lastJobTruck, 1, 'the player who last handled the stack gets the companion');
+  assert.equal(playerOf([{ sourceTruck: 0, sourceAt: 1 }, { sourceTruck: 1, sourceAt: 1 }]), null,
+    'simultaneous conflicting sources do not guess an owner');
+}
+
+// Companion requests and source metadata survive saves and party snapshots.
+{
+  const g = newGame(4, 0), b = g.bot;
+  b.lastJobTruck = 0;
+  b.companion = { room: 0, door: 0, at: g.clock + 1 };
+  markPlayerPens(g.stacks[0].pen, 0, g.clock);
+  const saved = deserializeGame(JSON.parse(JSON.stringify(serializeGame(g))));
+  assert.deepEqual(saved.rooms, g.rooms);
+  assert.deepEqual(saved.bot.companion, b.companion);
+  assert.equal(saved.stacks[0].pen[0].sourceTruck, 0);
+  const guest = newGame(4, 0);
+  applySnapshot(guest, JSON.parse(JSON.stringify(snapshot(g))));
+  assert.deepEqual(guest.bot.companion, b.companion);
+  assert.equal(guest.stacks[0].pen[0].sourceTruck, 0);
+}
+
+// A new player in a reused multiplayer slot cannot inherit another player's bot.
+{
+  const g = newGame(4, 0), slot = addTruck(g, 'first');
+  g.bot.lastJobTruck = slot;
+  g.bot.companion = { room: 0, door: 0, at: 1 };
+  markPlayerPens(g.stacks[0].pen, slot, g.clock);
+  g.skidMarks = [{ id: 'old', x: 2, y: 2, a: 0, left: 1, sourceTruck: slot }];
+  removeTruck(g, slot);
+  assert.equal(addTruck(g, 'second'), slot);
+  assert.equal(g.bot.lastJobTruck, null);
+  assert.equal(g.bot.companion, null);
+  assert.equal(g.stacks[0].pen[0].sourceTruck, null);
+  assert.equal(g.skidMarks[0].sourceTruck, null);
 }
 
 // Bots finish passing: lower-priority bots give way (right of way / flee) rather than deadlock.
@@ -1767,7 +1927,7 @@ for (const otherState of ['loiter', 'working', 'right-of-way']) {
   assert.ok(cleanerOut && coneOut, 'both queued bots eventually emerge');
 }
 
-// Level-22 crash pattern: two returning bots must clear the approach for a half-emerged fix bot.
+// Idle bots clear the approach for a half-emerged fix bot instead of returning home.
 {
   for (const order of [['sorterBot', 'tapeBot', 'fixBot'], ['fixBot', 'tapeBot', 'sorterBot']]) {
     const g = solo(...order);
@@ -1777,7 +1937,7 @@ for (const otherState of ['loiter', 'working', 'right-of-way']) {
     out(g.tapeBot, { x: 1.375, y: 5.98, state: 'loiter', idle: 61, planKey: 'home', repath: 0 });
     out(g.fixBot, { x: 0.731, y: 6, show: 17 / 36, state: 'going-to-work' });
     let emerged = false;
-    for (let i = 0; i < 1200 && (g.sorterBot.mode !== 'hidden' || g.tapeBot.mode !== 'hidden'); i++) {
+    for (let i = 0; i < 1200 && !emerged; i++) {
       g.clock += 0.025;
       for (const kind of order) {
         if (kind === 'fixBot') work(g, kind, 0.025, { x: 8, y: 6 });
@@ -1790,8 +1950,8 @@ for (const otherState of ['loiter', 'working', 'right-of-way']) {
       }
     }
     assert.ok(emerged, 'the bot already emerging finishes first');
-    assert.equal(g.tapeBot.mode, 'hidden', 'the tape bot eventually returns home');
-    assert.equal(g.sorterBot.mode, 'hidden', 'the sorter eventually returns home');
+    assert.equal(g.tapeBot.mode, 'out');
+    assert.equal(g.sorterBot.mode, 'out');
     assert.equal(g.oil.length, 0);
   }
 }
@@ -1832,7 +1992,7 @@ for (const otherState of ['loiter', 'working', 'right-of-way']) {
   }
 }
 
-// The inspector photographs each completed drop point once, in turn, then eventually returns to the hatch.
+// The inspector photographs each completed drop point once, then stays nearby.
 {
   const g = newGame(1, 0);
   g.stacks = [];
@@ -1866,6 +2026,7 @@ for (const otherState of ['loiter', 'working', 'right-of-way']) {
     const st = g.stacks[0];
     Object.assign(g.fl, { x: st.x, y: st.y - 2, a: Math.PI / 2, speed: 0 });
     update(g, { horn: true }, 1 / 120);
+    assert.ok(st.pen.every((p) => p.sourceTruck === g.truck.id), 'the player who disturbed the stack is recorded');
     Object.assign(g.fl, spots[0]);
     assert.ok(g.inspector.seen.length < done.length, 'a nudged stack is inspected again');
     assert.ok(!flaggedStacks(g).some((f) => f.x === st.x && f.y === st.y), 'its warning sign is gone');
@@ -1875,8 +2036,8 @@ for (const otherState of ['loiter', 'working', 'right-of-way']) {
   run(g, NONE, 60);
   assert.ok(g.stacks.every((s) => s.pen.every((p) => p.inspected === true)), 'reinspection reveals the box badges again');
   g.inspector.idle = 600;
-  run(g, NONE, 60);
-  assert.equal(g.inspector.mode, 'hidden', 'it goes back into the hatch');
+  run(g, NONE, 2);
+  assert.equal(g.inspector.mode, 'out', 'it remains out while idle');
   const g3 = newGame(1, 0);
   g3.inspector.seen = ['1,2,0'];
   assert.deepEqual(deserializeGame(JSON.parse(JSON.stringify(serializeGame(g3)))).inspector.seen, ['1,2,0'], 'the inspector is saved');
@@ -2116,15 +2277,14 @@ for (const otherState of ['loiter', 'working', 'right-of-way']) {
   assert.equal(endPhotos(g)[0], list[0], 'one stable object per picture');
 }
 
-// Going in and out of the hatch is a straight line square to the wall: facing out, on the hatch's axis, while sliding.
+// Emergence is a straight line square to the hatch wall.
 {
   const g = botGame(), h = g.hatch;
   g.stacks = []; clearOf(g, h);
   g.oil = [{ id: 't', x: h.x + h.nx * 4, y: h.y + h.ny * 4, r: 0.163, drops: 1 }];
   let sliding = 0, t = 0, prev = null;
-  while (g.bot.mode !== 'hidden' || !sliding) {
+  while (g.bot.show < 1 || !sliding) {
     if (g.bot.show === 0 || g.bot.show === 1) prev = null;
-    if (!g.oil.length) g.bot.idle = 600;
     update(g, NONE, 1 / 120); t += 1 / 120;
     if (g.bot.show > 0 && g.bot.show < 1) {
       sliding++;
@@ -2133,7 +2293,7 @@ for (const otherState of ['loiter', 'working', 'right-of-way']) {
       prev = { x: g.bot.x, y: g.bot.y };
       assert.ok(Math.abs((g.bot.x - h.x) * h.ny - (g.bot.y - h.y) * h.nx) < 1e-6, 'stays on the straight line out of the hatch while sliding');
     }
-    assert.ok(t < 90, 'bot finishes and goes home');
+    assert.ok(t < 90, 'bot emerges');
   }
 }
 
@@ -2375,10 +2535,11 @@ for (const otherState of ['loiter', 'working', 'right-of-way']) {
 {
   const g = newGame(1, 0);
   g.stacks = []; g.zones = []; g.areas = []; g.bot = null; g.inspector = null;
-  g.oil = [{ id: 'temporary', x: g.w / 2, y: g.h / 2, r: 0.3, drops: 1 }];
+  g.oil = [{ id: 'temporary', x: g.w / 2, y: g.h / 2, r: 0.3, drops: 1, sourceTruck: 1 }];
   g.coneBot.show = 1; g.coneBot.mode = 'out';
   for (let i = 0; i < 120 * 90 && g.cones.length < 4; i++) { g.clock += 1 / 120; update(g, NONE, 1 / 120); }
   assert.equal(g.cones.length, 4, 'cones are placed around a live slick');
+  assert.equal(g.coneBot.lastJobTruck, 1, 'cone placement belongs to the spill creator');
   g.oil = [];
   for (let i = 0; i < 120 * 90 && g.cones.length; i++) { g.clock += 1 / 120; update(g, NONE, 1 / 120); }
   assert.equal(g.cones.length, 0, 'the bot stores obsolete cones');
@@ -2733,6 +2894,7 @@ for (const corner of [false, true]) {
   const z = { x: 8, y: 8, color: 0, count: 1 }, area = { x: 7, y: 7, w: 2, h: 2, color: 0 };
   g.zones = [z]; g.areas = [area];
   g.stacks = [{ x: 8, y: 8, layers: [0], rots: [0], offs: [{ x: 0, y: 0 }], pen: [{ crash: 0, sq: 0 }] }];
+  markPlayerPens(g.stacks[0].pen, 0, g.clock);
   Object.assign(g.fl, { x: 1, y: 1, a: 0, speed: 0 });
   let sawPost = false, sawTrailing = false, sawPartial = false;
   for (let i = 0; i < 120 * 60; i++) {
@@ -2746,12 +2908,14 @@ for (const corner of [false, true]) {
   }
   const t = g.tapes[0];
   assert.ok(sawPost && sawTrailing && sawPartial && t && !t.broken, 'bot drops posts and pulls each edge before closing the loop');
+  assert.equal(g.tapeBot.lastJobTruck, 0, 'tape installation belongs to the player who placed the cargo');
   const corners = tapeCorners(t), midpoint = { x: (corners[0].x + corners[1].x) / 2, y: corners[0].y };
-  stepTapeCollisions(g, [rectPoly(midpoint.x, midpoint.y, 0.1, 0.1)]);
+  stepTapeCollisions(g, [rectPoly(midpoint.x, midpoint.y, 0.1, 0.1)], [1]);
   assert.deepEqual(t.edges, [false, true, true, true], 'a tape impact breaks only the contacted edge');
   assert.ok(t.posts.every(Boolean), 'tape impact leaves the posts intact');
   for (let i = 0; i < 120 * 45 && t.broken; i++) update(g, NONE, 1 / 120);
   assert.ok(!t.broken, 'bot returns to replace the broken edge');
+  assert.equal(g.tapeBot.lastJobTruck, 1, 'tape repair belongs to the player who broke it');
   stepTapeCollisions(g, [rectPoly(corners[1].x, corners[1].y, 0.1, 0.1)]);
   assert.deepEqual(t.posts, [true, false, true, true], 'post impact removes the post');
   assert.deepEqual(t.edges, [false, false, true, true], 'post impact removes both attached edges');
@@ -3120,6 +3284,7 @@ for (const corner of [false, true]) {
   Object.assign(g.fl, { x: 2, y: 2, speed: 0 });
   assert.ok(g.fixBot && g.fixBot.show === 0, 'a righting bot waits behind the hatch');
   const box = mk(g.w / 2, g.h / 2, g.w / 2 + 2, g.h / 2 + 1);
+  markPlayerPens(box.pen, 1, g.clock);
   g.stacks.push(box);
   const start = { x: box.x, y: box.y };
   let palletFirst = false, lifted = false, carried = null, lastBot = null, palletAngle = null, aligned = false, palletAligned = false, palletLeft = false;
@@ -3145,6 +3310,7 @@ for (const corner of [false, true]) {
   assert.ok(carried?.carry?.layers.length === 1 && carried.unfold > 0, 'a box in the beam is plain JSON (saved with the bot) and the bot is unfolded');
   const fixed = g.stacks[0];
   assert.ok(g.stacks.length === 1 && !fixed.pen[0].tip && !fixed.pen[0].loose && !g.fixBot.carry, 'the box ends upright on a pallet');
+  assert.equal(g.fixBot.lastJobTruck, 1, 'the righting job belongs to the player who moved the box');
   assert.ok(aligned && Math.abs(Math.atan2(Math.sin(fixed.a - palletAngle), Math.cos(fixed.a - palletAngle))) < 1e-9, 'the box is placed at the pallet angle after alignment');
   assert.ok(Math.hypot(fixed.x - start.x, fixed.y - start.y) > 0.5, 'the box was moved to the pallet');
   assert.ok(Math.hypot(fixed.x - lastBot.x, fixed.y - lastBot.y) < 0.05, 'the box is set down right beneath the bot');
@@ -3154,8 +3320,9 @@ for (const corner of [false, true]) {
     if (g.fixBot.fixLeave) assert.equal(g.fixBot.unfold, 1, 'the bot stays extended while leaving');
   }
   assert.equal(g.fixBot.fixLeave, null, 'the bot drives clear of the repaired box');
-  for (let i = 0; i < 120 * 660 && g.fixBot.mode !== 'hidden'; i++) update(g, NONE, 1 / 120);
-  assert.equal(g.fixBot.mode, 'hidden', 'the bot goes home after the idle timeout');
+  g.fixBot.idle = 660;
+  for (let i = 0; i < 120; i++) update(g, NONE, 1 / 120);
+  assert.equal(g.fixBot.mode, 'out', 'the bot stays out after the old idle timeout');
 }
 {
   const g = newGame(1, 0);

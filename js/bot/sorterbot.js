@@ -1,5 +1,6 @@
 import { BOT_R, SPEED, SCARE, CALM, botHome, botHeight, circlesOf, turnTo, angDiff, clearOfTrucks, truckCircles, beaconState, beaconPartStyle, rectDist } from './common.js';
 import { stepWorker } from './worker.js';
+import { playerOf } from './companion.js';
 import { nearBox } from './nav.js';
 import { beaconPulse } from './state.js';
 import { addBotShape } from './mesh.js';
@@ -111,6 +112,7 @@ function createJob(g, bot, stack, pad = null) {
   while (stack.layers[keepBottom] === order[0]) keepBottom++;
   const job = {
     id, pad: pad?.id ?? null, source: stack.sorterToken, sourceAt: { x: stack.x, y: stack.y },
+    sourceTruck: playerOf(stack.pen)?.id ?? null,
     origin: { x: stack.x, y: stack.y }, expected: signature(stack), plan: null,
     phase: 'plan', slots: [], sourceGone: false,
     order, orderIndex: 0, keepBottom, alignOnly: !needsSorting(g, stack, !!pad),
@@ -412,6 +414,7 @@ function pickUpTransport(g, bot, job, target, kind) {
 }
 
 function finishJob(g, bot, job) {
+  bot.lastJobTruck = job.sourceTruck ?? null;
   const assembled = tagged(g, job.assembled);
   if (assembled) assembled.sorterSorted = signature(assembled);
   releaseTokens(g, job);

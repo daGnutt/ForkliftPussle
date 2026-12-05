@@ -3,6 +3,7 @@ import { BOX_HALF_X, halfY, zoneExt } from '../geom.js';
 import { BOT_R, hash, botHome, place, rectDist, circlesOf, truckCircles, clearOfTrucks, JOB_TRUCK_CLEARANCE, STACK_R, zoneMarkKey, areaMarkKey, zonesInArea, bots, beaconState, beaconPartStyle } from './common.js';
 import { nearBox, buildGrid, plan, routeDistances, SKIP_SECS, REPLAN, skipped, preferLive, clearWorkingSpot } from './nav.js';
 import { sightHits } from './loiter.js';
+import { playerOf } from './companion.js';
 import { tapeCorners } from './tapebot.js';
 import { stepWorker } from './worker.js';
 import { startSpawn, startDespawn, stepSeq, registerCommit } from './spawn.js';
@@ -114,6 +115,7 @@ export function stepConeCollisions(g) {
         cone.x = c.x + Math.cos(a) * min; cone.y = c.y + Math.sin(a) * min;
         if (Math.abs(t.fl.speed) > 2.6) cone.squished = true;
         else if (Math.abs(t.fl.speed) > 0.25) cone.tipped = true;
+        if (Math.abs(t.fl.speed) > 0.25) cone.damageBy = t.id;
       }
     }
     for (const bot of bots(g)) {
@@ -164,7 +166,7 @@ export function coneTargets(g, doneZones, stackAt = (z) => g.stacks.find((s) => 
     for (let i = 0; i < 4; i++) {
       const a = i * Math.PI / 2;
       const id = `spill:${spill.id}:${i}`;
-      addTarget(id, { id, x: spill.x + Math.cos(a) * (spill.r + 0.35), y: spill.y + Math.sin(a) * (spill.r + 0.35) });
+      addTarget(id, { id, x: spill.x + Math.cos(a) * (spill.r + 0.35), y: spill.y + Math.sin(a) * (spill.r + 0.35), sourceTruck: spill.sourceTruck ?? null });
     }
   }
   for (const z of markedZones) {
@@ -176,7 +178,7 @@ export function coneTargets(g, doneZones, stackAt = (z) => g.stacks.find((s) => 
     const neighbours = g.zones.filter((other) => other !== z);
     const add = (id, x, y) => {
       const d = Math.hypot(x - stack.x, y - stack.y) || 1, standR = STACK_R + BOT_R + 0.5;
-      addTarget(id, { id, x, y, stackCenter: { x: stack.x, y: stack.y }, approach: { x: stack.x + (x - stack.x) / d * standR, y: stack.y + (y - stack.y) / d * standR } });
+      addTarget(id, { id, x, y, sourceTruck: playerOf(stack.pen)?.id ?? null, stackCenter: { x: stack.x, y: stack.y }, approach: { x: stack.x + (x - stack.x) / d * standR, y: stack.y + (y - stack.y) / d * standR } });
     };
     for (let i = 0; i < 4; i++) {
       const sx = i & 1 ? 1 : -1, sy = i & 2 ? 1 : -1;
@@ -197,7 +199,7 @@ export function coneTargets(g, doneZones, stackAt = (z) => g.stacks.find((s) => 
       const sx = i & 1 ? 1 : -1, sy = i & 2 ? 1 : -1;
       const cx = x + sx * hx * Math.cos(angle) - sy * hy * Math.sin(angle), cy = y + sx * hx * Math.sin(angle) + sy * hy * Math.cos(angle);
       const d = Math.hypot(cx - x, cy - y) || 1, standR = STACK_R + BOT_R + 0.5;
-      addTarget(`${id}:${i}`, { id: `${id}:${i}`, x: cx, y: cy, stackCenter: { x, y }, approach: { x: x + (cx - x) / d * standR, y: y + (cy - y) / d * standR } });
+      addTarget(`${id}:${i}`, { id: `${id}:${i}`, x: cx, y: cy, sourceTruck: pen.sourceTruck ?? null, stackCenter: { x, y }, approach: { x: x + (cx - x) / d * standR, y: y + (cy - y) / d * standR } });
     }
   };
   for (const stack of g.stacks) {
@@ -257,10 +259,11 @@ registerCommit('cone', (g, bot, s, phase) => {
   const d = s.data;
   if (phase === 'despawn') {
     const i = g.cones.findIndex((c) => c.id === d.id && Math.hypot(c.x - s.at.x, c.y - s.at.y) < 0.22);
-    if (i >= 0) g.cones.splice(i, 1);
+    if (i >= 0) { bot.lastJobTruck = d.sourceTruck ?? null; g.cones.splice(i, 1); }
     return;
   }
   if (!clearConeSpot(g, s.at)) return;
+  bot.lastJobTruck = d.sourceTruck ?? null;
   const old = d.old && g.cones.find((c) => c.id === d.old);
   if (old) old.retire = true;
   g.cones.push({ id: d.id, goalId: d.goalId, x: s.at.x, y: s.at.y, a: 0, tipped: false, squished: false,
@@ -410,6 +413,7 @@ function startConeJob(g, bot, selected, areas) {
     goal: { x: goal.x, y: goal.y },
     old: selected.cone?.id || null,
     misplaced: placement?.misplaced,
+    sourceTruck: selected.type === 'retrieve' ? selected.item.damageBy ?? null : selected.item.sourceTruck ?? null,
   };
   return true;
 }
@@ -448,14 +452,14 @@ function stepConeWork(g, bot, doneZones, stackAt, task) {
 
   bot.task = null;
   if (task.type === 'retrieve') {
-    startDespawn(bot, { commit: 'cone', data: { id: task.id }, at: task.target });
+    startDespawn(bot, { commit: 'cone', data: { id: task.id, sourceTruck: task.sourceTruck }, at: task.target });
   } else if (clearConeSpot(g, task.goal)) {
     bot.coneSeq = (bot.coneSeq || 0) + 1;
     startSpawn(bot, {
       commit: 'cone',
       size: CONE_R * 2,
       at: task.goal,
-      data: { id: `cone:${task.id}:${bot.coneSeq}`, goalId: task.id, old: task.old, misplaced: task.misplaced, target: task.target },
+      data: { id: `cone:${task.id}:${bot.coneSeq}`, goalId: task.id, old: task.old, misplaced: task.misplaced, target: task.target, sourceTruck: task.sourceTruck },
     });
   } else {
     (bot.skip ||= {})[task.key] = g.clock + SKIP_SECS;

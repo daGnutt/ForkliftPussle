@@ -1,6 +1,6 @@
 // Cleaning bot (inspired by M-O): lives behind a hatch and drives out for oil or fresh skid marks,
 // paths on a coarse grid (avoiding walls, stacks and forklifts), mops oil (one drop per CLEAN_SECS) and
-// runs away whenever a forklift comes close. With nothing left to clean it watches forklifts before returning to its hatch.
+// runs away whenever a forklift comes close. With nothing left to clean it parks nearby.
 // Pure data + DOM-free; `g.hatch` is static (regenerated per level), `g.bot` is dynamic (saved and synced).
 export * from './bot/common.js';
 export * from './bot/nav.js';

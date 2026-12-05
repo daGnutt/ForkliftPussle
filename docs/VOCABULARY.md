@@ -73,6 +73,7 @@ Use these terms consistently in code, UI, tests, and documentation. Prefer the f
 | tape bot | Places perimeter tape and posts. |
 | fix bot | Handles repairable cargo jobs. |
 | sorter bot | Groups mixed cargo by color and reassembles it in level-frequency order. |
+| bot companion | An idle bot whose last completed job is attributable to a player; it may park in the room that player just left. |
 | sorter drop-off pad | Station where players leave mixed stacks for sorting in hard and endless modes. |
 | sorting fan | Reserved work area containing a source and temporary color-staging positions. |
 | bot state | Shared lifecycle such as hidden, loiter, right-of-way, working, or fleeing. |

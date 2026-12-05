@@ -2,7 +2,7 @@ import { toWorld } from '../forklift.js';
 import { BOX_HALF_X, halfY } from '../geom.js';
 import { SPEED, TURN_FIRST, turnTo, turnAfterPath, truckGap, rectDist, STACK_R, botLane, retract, requestHatch } from './common.js';
 import { buildGrid, plan, pathLength, REPLAN, KEEP_ROUTE, blockedAhead, clearBotSpot, followPath, pushOut, moveBot, watchStuck, reachableWithoutTrucks, startRouteLoiter, waitPlan, waitingPenalty, yieldToBots } from './nav.js';
-import { IDLE_SECS } from './state.js';
+import { roomAt, reserveCompanionAttempt } from './companion.js';
 import { routeReady, routeResult, hatchBlocked } from './recovery.js';
 
 export function sightHits(p, end, x, y, hx, hy, a = 0) {
@@ -41,13 +41,44 @@ export function viewingSpot(g, bot, p, truck) {
 const parkingSpot = (g, bot, p) => clearBotSpot(g, bot, p)
   && truckGap(g, p, false, bot) >= 2.5 && waitingPenalty(g, bot, p) === 0;
 
-// Idle bots park locally until traffic makes their spot unsuitable, then return home after IDLE_SECS.
+function companionPath(g, bot, request) {
+  const room = g.rooms?.[request.room], door = g.doors?.[request.door];
+  if (!room || !door || roomAt(g, bot) === request.room && parkingSpot(g, bot, bot)) return null;
+  const vertical = door.w < door.h, center = { x: door.x + door.w / 2, y: door.y + door.h / 2 };
+  const side = vertical ? Math.sign(room.x + room.w / 2 - center.x) : Math.sign(room.y + room.h / 2 - center.y);
+  const candidates = [];
+  for (const distance of [2.4, 3.2]) for (const offset of [0, -1.1, 1.1]) {
+    const p = vertical ? { x: center.x + side * distance, y: center.y + offset }
+      : { x: center.x + offset, y: center.y + side * distance };
+    if (roomAt(g, p) === request.room && parkingSpot(g, bot, p)) candidates.push(p);
+  }
+  if (!candidates.length) return null;
+  const grid = buildGrid(g, 0.45, bot === g.tapeBot, bot);
+  const path = plan(grid, bot, 30, (x, y, cost) => Math.min(...candidates.map((p) => Math.hypot(x - p.x, y - p.y))) * 10 + cost * 0.02,
+    { points: candidates, radius: 0.35, maxNodes: 2000 });
+  const end = path.at(-1) || bot;
+  return path.length && candidates.some((p) => Math.hypot(end.x - p.x, end.y - p.y) < 0.35)
+    && roomAt(g, end) === request.room && parkingSpot(g, bot, end) ? path : null;
+}
+
+// Idle bots keep a local parking spot until traffic or a companion request changes it.
 export const LOITER_RETRY = 1;
 export function stepLoiter(g, bot, dt) {
   bot.goal = null;
-  if ((bot.idle || 0) >= IDLE_SECS) { goHome(g, bot, dt); return; }
   const trucks = g.trucks.filter((t) => !t.gone);
   pushOut(g, bot);
+  if (bot.companion && g.clock >= bot.companion.at) {
+    const later = reserveCompanionAttempt(g);
+    if (later != null) bot.companion.at = later;
+    else {
+      const path = companionPath(g, bot, bot.companion);
+      bot.companion = null;
+      bot.companionNext = g.clock + 4;
+      if (path) {
+        bot.path = path; bot.passing = null; bot.loiter = true; bot.repath = LOITER_RETRY;
+      }
+    }
+  }
   if (bot.repath <= 0) {
     if (bot.path.length && ((!bot.loiter && pathLength(bot, bot.path) > 3.5)
       || blockedAhead(g, bot) || !parkingSpot(g, bot, bot.path.at(-1)))) {

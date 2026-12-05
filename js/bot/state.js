@@ -11,7 +11,7 @@ export const beaconPulse = (g) => Math.floor((g.clock || 0) * 4) % 2 === 0;
 export const beaconColor = (color, on) => on ? color === '#ef941f' ? '#ffc45a' : '#c7fbff' : color;
 export const proximityBeaconOn = (g, p) => beaconPulse(g)
   && truckCircles(g).some((c) => Math.hypot(p.x - c.x, p.y - c.y) < c.r + 3);
-export const IDLE_SECS = 60, ROW_NEAR = BOT_SPACE + 0.6, YELL_SECS = 0.8, FLEE_BOT_HOLD = 0.5;
+export const ROW_NEAR = BOT_SPACE + 0.6, YELL_SECS = 0.8, FLEE_BOT_HOLD = 0.5;
 
 // Changing state discards the old route when the bot starts or stops having a job (or stops fleeing).
 export function setState(bot, next) {
@@ -61,6 +61,10 @@ export function stepHead(g, bot, dt, hasWork) {
   if (stepRecovery(g, bot, dt)) return 'hatch';
   const pendingWork = hasWork;
   hasWork ||= !!bot.replacement;
+  if (hasWork || bot.state === 'flee') bot.companion = null;
+  if (!hasWork && bot.planKey === 'home' && bot.show === 1) {
+    bot.planKey = null; bot.path = []; bot.passing = null; bot.routeLoiter = null; bot.waiting = false; bot.repath = 0;
+  }
   if (bot.state === 'flee') { bot.task = null; bot.workKey = null; }
   bot.idle = hasWork ? 0 : (bot.idle || 0) + dt;
   if (bot.mode === 'hidden') {

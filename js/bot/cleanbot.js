@@ -147,12 +147,12 @@ export function stepBot(g, dt, dropArea) {
     if (reaching) turnAfterPath(bot, Math.atan2(goal.y - bot.y, goal.x - bot.x), dt);
     if (task.type === 'spill') {
       const drops = spillDrops(target, dropArea) - dt / CLEAN_SECS;
-      if (drops <= 1e-9) { g.oil.splice(g.oil.indexOf(target), 1); bot.task = null; }
+      if (drops <= 1e-9) { bot.lastJobTruck = target.sourceTruck ?? null; g.oil.splice(g.oil.indexOf(target), 1); bot.task = null; }
       else { target.drops = drops; target.r = Math.sqrt(drops * dropArea); }
     } else {
       for (const m of g.skidMarks) if (safeMark(m) && Math.hypot(m.x - goal.x, m.y - goal.y) < 0.5) m.left -= dt / SKID_CLEAN_SECS;
       g.skidMarks = g.skidMarks.filter((m) => m.left > 1e-9);
-      if (!g.skidMarks.includes(target)) bot.task = null;
+      if (!g.skidMarks.includes(target)) { bot.lastJobTruck = target.sourceTruck ?? null; bot.task = null; }
     }
   }
   settle(g, bot, true, atJob);
