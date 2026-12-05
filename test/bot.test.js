@@ -1617,7 +1617,7 @@ for (const otherState of ['loiter', 'working', 'right-of-way']) {
   }
 }
 
-// Loiter: a bot without a job finds a spot with a line of sight to a forklift, keeps a distance, faces it, and moves at 0.75x.
+// Idle bots leave the hatch lane, keep their distance and remain parked.
 {
   for (const kind of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot']) {
     const g = solo(kind);
@@ -1644,7 +1644,7 @@ for (const otherState of ['loiter', 'working', 'right-of-way']) {
   }
 }
 
-// An idle observer relocates when another bot's route crosses its previously safe watching spot.
+// An idle bot relocates when another bot's route crosses its previously safe parking spot.
 {
   const g = solo('coneBot', 'inspector');
   g.hard = true;
@@ -1662,7 +1662,49 @@ for (const otherState of ['loiter', 'working', 'right-of-way']) {
     loiterStep(g, 'coneBot', 0.025);
   }
   assert.ok(Math.hypot(b.x - 6, b.y - 6) > 0.5, 'moves aside before the worker reaches it');
-  assert.ok(viewingSpot(g, b, b, g.trucks[0]), 'settles at another clear viewing spot');
+  assert.ok(pathDistance(b, other, other.path) >= 1, 'settles clear of the worker route');
+}
+
+// Parking searches locally and does not require a view of the forklift.
+{
+  const g = solo('coneBot'), b = out(g.coneBot, { x: 7, y: 6, state: 'loiter', repath: 0 });
+  g.hatch = { x: 0, y: 6, nx: 1, ny: 0, a: 0 };
+  g.walls.push({ x: 9, y: 1, w: 0.5, h: 10 });
+  Object.assign(g.fl, { x: 14, y: 6, a: 0, speed: 0 });
+  assert.equal(viewingSpot(g, b, b, g.trucks[0]), false);
+  loiterStep(g, 'coneBot', 0.025);
+  assert.ok(pathLength({ x: 7, y: 6 }, b.path) <= 3.1, 'parking route is local');
+  const saved = serializeGame(g);
+  saved.state.stacks = newGame(g.level, g.seed, g.hard).stacks;
+  const restored = deserializeGame(JSON.parse(JSON.stringify(saved)));
+  assert.equal(restored.coneBot.loiter, true, 'the parking decision survives a save');
+  assert.deepEqual(restored.coneBot.path, b.path, 'the parking route survives a save');
+  for (let i = 0; i < 400; i++) loiterStep(g, 'coneBot', 0.025);
+  assert.ok(b.x < 9 && b.x > 7, 'parks beside the nearby wall without chasing a sightline');
+  const parked = { x: b.x, y: b.y };
+  Object.assign(g.fl, { x: 16, y: 8 });
+  for (let i = 0; i < 160; i++) loiterStep(g, 'coneBot', 0.025);
+  assert.ok(Math.hypot(b.x - parked.x, b.y - parked.y) < 0.01, 'forklift movement does not disturb a safe spot');
+}
+
+// If no safe local spot exists, an idle bot waits instead of making an unsafe trip.
+{
+  const g = solo('coneBot'), b = out(g.coneBot, { x: 7, y: 6, state: 'loiter', repath: 0 });
+  g.hatch = { x: 0, y: 6, nx: 1, ny: 0, a: 0 };
+  Object.assign(g.fl, { x: 7, y: 6, a: 0, speed: 0 });
+  loiterStep(g, 'coneBot', 0.025);
+  assert.equal(b.path.length, 0);
+  assert.ok(b.repath > 1, 'failed parking searches are rate limited');
+}
+
+// Old saved lookout routes are replaced with a local parking route.
+{
+  const g = solo('coneBot'), b = out(g.coneBot, { x: 7, y: 6, state: 'loiter', repath: 0,
+    path: [{ x: 14, y: 6 }] });
+  g.hatch = { x: 0, y: 6, nx: 1, ny: 0, a: 0 };
+  Object.assign(g.fl, { x: 17, y: 12, a: 0, speed: 0 });
+  loiterStep(g, 'coneBot', 0.025);
+  assert.ok(pathLength(b, b.path) <= 3.1, 'long lookout route is discarded');
 }
 
 // After 60 seconds without a job a loitering bot returns to its hatch and hides; it emerges again when a job appears.
