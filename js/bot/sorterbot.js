@@ -432,6 +432,18 @@ function beginAlignment(g, job, next = 'complete', start = 0, contact = false) {
   job.alignGrip = contact ? start : null; job.phase = 'align';
 }
 
+function alignLayers(stack, i, angle, x, y) {
+  const off = stack.offs[i], da = angle - stack.rots[i], c = Math.cos(da), s = Math.sin(da);
+  for (let j = i + 1; j < stack.layers.length; j++) {
+    const upper = stack.offs[j], dx = upper.x - off.x, dy = upper.y - off.y;
+    upper.x = x + c * dx - s * dy;
+    upper.y = y + s * dx + c * dy;
+    stack.rots[j] += da;
+  }
+  stack.rots[i] = angle; off.x = x; off.y = y;
+  if (i === 0) stack.a = angle;
+}
+
 function sorterStep(g, dt) {
   const bot = g.sorterBot;
   if (!bot) return;
@@ -710,8 +722,7 @@ function sorterStep(g, dt) {
       const i = job.alignIndex, off = stack.offs[i];
       const target = job.alignTargetIndex === i ? job.alignAngle : alignedAngle(stack.rots[i], job.baseAngle, i);
       if (Math.abs(angDiff(stack.rots[i], target)) > ALIGN_EPS || Math.hypot(off.x, off.y) > ALIGN_EPS) break;
-      stack.rots[i] = target; off.x = 0; off.y = 0;
-      if (i === 0) stack.a = target;
+      alignLayers(stack, i, target, 0, 0);
       job.alignIndex++;
     }
     if (job.alignIndex >= stack.layers.length) {
@@ -730,16 +741,13 @@ function sorterStep(g, dt) {
     if (Math.abs(turnTo(bot, desired, dt)) < 0.05 && (job.alignGrip === i || extendArm(bot, dt))) {
       job.alignGrip = i;
       const da = angDiff(stack.rots[i], angle), step = Math.min(Math.abs(da), dt * 1.5);
-      stack.rots[i] = Math.abs(da) <= step + 1e-8 ? angle : stack.rots[i] + Math.sign(da) * step;
+      let nextAngle = Math.abs(da) <= step + 1e-8 ? angle : stack.rots[i] + Math.sign(da) * step;
       const d = Math.hypot(off.x, off.y), scale = d > 0 ? Math.max(0, 1 - dt * 0.3 / d) : 0;
-      off.x *= scale; off.y *= scale;
-      if (i === 0) stack.a = stack.rots[i];
-      if (stack.pen?.[i]?.barrelPart === 'base' && stack.pen[i + 1]?.barrelPart === 'top') {
-        stack.rots[i + 1] = stack.rots[i]; stack.offs[i + 1] = { ...off };
-      }
-      if (Math.abs(angDiff(stack.rots[i], angle)) <= ALIGN_EPS && Math.hypot(off.x, off.y) <= ALIGN_EPS) {
-        stack.rots[i] = angle; off.x = 0; off.y = 0;
-        if (i === 0) stack.a = angle;
+      let x = off.x * scale, y = off.y * scale;
+      const done = Math.abs(angDiff(nextAngle, angle)) <= ALIGN_EPS && Math.hypot(x, y) <= ALIGN_EPS;
+      if (done) { nextAngle = angle; x = 0; y = 0; }
+      alignLayers(stack, i, nextAngle, x, y);
+      if (done) {
         job.alignIndex++; job.alignGrip = null;
       }
     }

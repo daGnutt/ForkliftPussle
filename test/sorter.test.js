@@ -731,6 +731,38 @@ for (const mode of ['easy', 'hard', 'endless']) {
   assert.ok(!advance(game, () => game.sorterBot.jobs.length > 0, 30), 'completed stacks are not immediately sorted again');
 }
 
+// Alignment moves higher boxes rigidly about the gripped box, including its final snap.
+{
+  const game = world(true), stack = box(12, 12, [0, 0, 0, 0]);
+  game.sorterPads = [{ id: 'pad:0', x: 12, y: 12 }];
+  stack.rots = [0.3, -0.5, 0.8, -0.2];
+  stack.offs = [{ x: 0.2, y: -0.1 }, { x: -0.15, y: 0.12 },
+    { x: 0.1, y: 0.2 }, { x: -0.2, y: -0.1 }];
+  game.stacks = [stack];
+  const checked = new Set(), finished = new Set();
+  for (let n = 0; n < 1000 && game.sorterBot.event?.type !== 'sort-complete'; n++) {
+    const job = game.sorterBot.jobs[0], i = job?.phase === 'align' ? job.alignGrip : null;
+    const before = i == null ? null : { rots: [...stack.rots], offs: stack.offs.map((o) => ({ ...o })) };
+    game.clock += 0.05; stepSorterBot(game, 0.05);
+    if (!before) continue;
+    const da = stack.rots[i] - before.rots[i], c = Math.cos(da), s = Math.sin(da);
+    for (let j = 0; j < i; j++) {
+      assert.equal(stack.rots[j], before.rots[j], 'lower rotations stay fixed');
+      assert.deepEqual(stack.offs[j], before.offs[j], 'lower offsets stay fixed');
+    }
+    for (let j = i + 1; j < stack.layers.length; j++) {
+      const dx = before.offs[j].x - before.offs[i].x, dy = before.offs[j].y - before.offs[i].y;
+      assert.ok(Math.abs(stack.rots[j] - before.rots[j] - da) < 1e-9);
+      assert.ok(Math.abs(stack.offs[j].x - stack.offs[i].x - (c * dx - s * dy)) < 1e-9);
+      assert.ok(Math.abs(stack.offs[j].y - stack.offs[i].y - (s * dx + c * dy)) < 1e-9);
+    }
+    checked.add(i);
+    if (job.alignIndex > i) finished.add(i);
+  }
+  assert.ok([0, 1, 2].every((i) => checked.has(i) && finished.has(i)), 'checks movement and final snap at multiple heights');
+  assert.equal(game.sorterBot.event?.type, 'sort-complete');
+}
+
 // Pad-only straightening handles unsorted geometry without moving or changing cargo.
 {
   const game = world(true), stack = box(12, 12, [0, 0, 0]);

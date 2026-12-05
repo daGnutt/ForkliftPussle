@@ -16,7 +16,7 @@ import { playerOf } from './companion.js';
 export const CORNER_WEIGHT = 12;
 // Preferred distance from a stack while choosing the inspection camera position.
 export const PHOTO_DIST = 1.4;
-// Time, in seconds, to scan one box height from bottom to top.
+// Time, in seconds, to scan a stack from bottom to top.
 export const BOX_SECS = 1.2;
 // Duration of the inspection flash after a photo is taken.
 export const FLASH_SECS = 0.35;
@@ -118,9 +118,9 @@ export function addInspectorMeshes(om, tm, g) {
 // `u` scan progress 0..1, `sx, sy` the beam's current target on the floor, `z` its height in boxes (0..h) and `sheet` the offset of the scan sheet.
 export function scanBeam(b) {
   if (!b || !b.aim || b.show <= 0 || b.shooting <= 0) return null;
-  const n = Math.max(1, b.aim.h), u = Math.min(1, b.shooting / (n * BOX_SECS)), dx = b.aim.x - b.x, dy = b.aim.y - b.y, d = Math.hypot(dx, dy) || 1;
+  const n = Math.max(1, b.aim.h), u = Math.min(1, b.shooting / BOX_SECS), dx = b.aim.x - b.x, dy = b.aim.y - b.y, d = Math.hypot(dx, dy) || 1;
   // the scan climbs one box at a time (w 0..1 within box i), bottom to top
-  const i = Math.min(n - 1, Math.floor(b.shooting / BOX_SECS)), w = Math.min(1, b.shooting / BOX_SECS - i);
+  const i = Math.min(n - 1, Math.floor(u * n)), w = Math.min(1, u * n - i);
   const fx = dx / d, fy = dy / d, sw = 0.5 * Math.sin(w * Math.PI * 2), depth = 0.45 * Math.sin(w * Math.PI);
   return {
     lens: { x: b.x + Math.cos(b.a) * 0.3, y: b.y + Math.sin(b.a) * 0.3 }, aim: b.aim, h: b.aim.h, u, fx, fy,
@@ -253,7 +253,7 @@ function stepInspectorWork(g, bot, dt, task, done, stackAt, wonky) {
   bot.aim = { x: task.target.x, y: task.target.y, h: stack ? stack.layers.length : 1 };
   if (Math.abs(turnTo(bot, Math.atan2(task.target.y - bot.y, task.target.x - bot.x), dt)) >= 0.15) return true;
   bot.shooting += dt;
-  if (bot.shooting < Math.max(1, bot.aim.h) * BOX_SECS) return true;
+  if (bot.shooting < BOX_SECS) return true;
 
   const lens = { x: bot.x + Math.cos(bot.a) * 0.3, y: bot.y + Math.sin(bot.a) * 0.3 };
   const photo = stack && complete && makePhoto(

@@ -14,6 +14,7 @@ import { MAX_ROUTE_FAILURES, BOT_OIL_RADIUS, TILE_SECS, hatchBlocked, floorArriv
 import { stepHead } from '../js/bot/state.js';
 import { goHome, viewingSpot } from '../js/bot/loiter.js';
 import { stepCompanions, roomAt, markPlayerPens, playerOf } from '../js/bot/companion.js';
+import { BOX_SECS, scanBeam } from '../js/bot/inspector.js';
 import { snapshot, applySnapshot } from '../js/net/protocol.js';
 
 const hasBarrel = (g) => g.stacks.some((s) => s.layers.includes(6));
@@ -1990,6 +1991,27 @@ for (const otherState of ['loiter', 'working', 'right-of-way']) {
     const saved = deserializeGame(JSON.parse(JSON.stringify(serializeGame(original))));
     assert.equal(saved[kind].idle, b.idle, `${kind} idle timer survives saving`);
   }
+}
+
+// Scanning takes the same time and traverses the whole stack at every height.
+for (const height of [1, 3, 5]) {
+  const g = solo('inspector'), zone = { x: 12, y: 6, color: 0, count: height };
+  const stack = { x: 12, y: 6, layers: Array(height).fill(0), rots: Array(height).fill(0),
+    pen: Array.from({ length: height }, () => ({ crash: 0, sq: 0 })) };
+  g.zones = [zone]; g.stacks = [stack];
+  const key = '12,6,0', b = out(g.inspector, { x: 10.6, y: 6, state: 'working' });
+  b.task = { type: 'inspect', key, id: key, target: { x: 12, y: 6 }, goal: { x: b.x, y: b.y } };
+  const step = (dt) => { g.clock += dt; stepInspector(g, dt, [zone], () => stack, () => false); };
+  step(BOX_SECS / 2);
+  assert.equal(b.shooting, BOX_SECS / 2);
+  const beam = scanBeam(b);
+  assert.equal(beam.u, 0.5);
+  assert.ok(Math.abs(beam.z - height / 2) <= 0.5, 'the beam reaches the middle of the stack halfway through');
+  step(BOX_SECS / 2 - 0.01);
+  assert.ok(!b.seen.includes(key), 'inspection does not finish early');
+  step(0.02);
+  assert.ok(b.seen.includes(key), 'inspection finishes after the same scan duration');
+  assert.ok(stack.pen.every((p) => p.inspected));
 }
 
 // The inspector photographs each completed drop point once, then stays nearby.

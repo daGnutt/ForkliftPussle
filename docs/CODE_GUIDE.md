@@ -75,6 +75,7 @@ index.html
 - Sorter arm rendering uses padded animated grippers, wrist tilt, articulated joints and load-sensitive flex/sway; these visual poses never move cargo or change sorting rules.
 - Whole-stack transport uses an eased pickup from the floor into the travel grip before moving; blocked set-downs hold their current cargo pose rather than resetting it.
 - A zone is complete only for an exact height of one colour, subject to special cargo rules.
+- Inspector scans take 1.2 seconds per stack regardless of height. During sorter alignment, all layers above the gripped box rotate and translate rigidly with it.
 - Hard-mode save/network compatibility is guarded by `HARD_PHYSICS_VERSION`.
 - Do not change serialization, stack indexing, truck-field lists, level generation, or snapshot field lists casually; saves and online parties depend on them.
 
