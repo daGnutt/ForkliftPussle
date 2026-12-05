@@ -85,7 +85,7 @@ export function blendCameras(a, b, k) {
 
 export const CHASE_TILES = 7, CHASE_DEFAULT = 0.5, CHASE_TILT = 1.1, CHASE_OUT = 0.8; // CHASE_DEFAULT: the default chase view shows this fraction of the overview's tiles
 
-const ROTATE_CHASE_RETURN_RATE = 0.2; // progress per second while the truck is moving
+const ROTATE_CHASE_RETURN_RATE = 0.2, ROTATE_CHASE_SPRING_RATE = 7;
 
 export function enterRotatedChase(view, yaw) {
   view.mode = 'chase';
@@ -96,12 +96,23 @@ export function enterRotatedChase(view, yaw) {
   view.chaseGoal = null;
   view.rotateReturn = true;
   view.rotateReturnProgress = 0;
+  view.rotateReturnSpring = false;
   view.snap = false;
+}
+
+export function springRotatedChase(view) {
+  if (view.rotateReturn) view.rotateReturnSpring = true;
 }
 
 export function advanceRotatedChase(view, dt, moving) {
   if (!view.rotateReturn) return false;
-  if (moving) view.rotateReturnProgress = Math.min(1, view.rotateReturnProgress + dt * ROTATE_CHASE_RETURN_RATE);
+  if (view.rotateReturnSpring) {
+    view.rotateReturnProgress *= Math.exp(-ROTATE_CHASE_SPRING_RATE * dt);
+    if (view.rotateReturnProgress < 0.003) {
+      view.rotateReturnProgress = 0;
+      view.rotateReturnSpring = false;
+    }
+  } else if (moving) view.rotateReturnProgress = Math.min(1, view.rotateReturnProgress + dt * ROTATE_CHASE_RETURN_RATE);
   return view.rotateReturnProgress >= 1;
 }
 

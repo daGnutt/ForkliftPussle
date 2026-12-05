@@ -28,7 +28,7 @@ import { glAvailable, attachGlCanvas, onGlLost } from './gl/renderer.js';
 import { themeMode, setThemeMode, theme } from './theme.js';
 import { shadowQuality, setShadowQuality } from './gl/shadow.js';
 import { setDiscoEnabled } from './disco.js';
-import { chaseDrift, chaseOrbit, lookYawDelta, toggleCabinView, enterRotatedChase, advanceRotatedChase, CHASE_TILES, CHASE_DEFAULT, CHASE_TILT, chaseZoom as chaseZoomOf } from './gl/camera.js';
+import { chaseDrift, chaseOrbit, lookYawDelta, toggleCabinView, enterRotatedChase, springRotatedChase, advanceRotatedChase, CHASE_TILES, CHASE_DEFAULT, CHASE_TILT, chaseZoom as chaseZoomOf } from './gl/camera.js';
 import { initTestingBanner, isTesting } from './testing.js';
 import { startSplash3d } from './splash3d.js';
 import { repairHintWanted, setRepairHint, REPAIRED_KEY } from './repairhint.js';
@@ -437,6 +437,7 @@ function clearCameraMotion() {
   view.orbit = null;
   view.rotateReturn = false;
   view.rotateReturnProgress = 0;
+  view.rotateReturnSpring = false;
   view.manualCab = false;
   view.touchManualCab = false;
   view.chaseGoal = null;
@@ -566,6 +567,7 @@ const ORBIT_HOME = 0.35, ORBIT_TILT_MAX = 1.3, LOOK_PITCH_MAX = 0.7, LOOK_SPEED 
 function quarterTurn(dir) {
   if (view.mode === 'overview') { enterRotatedChase(view, -dir * CHASE_TURN); return; }
   if (view.mode === 'chase') {
+    springRotatedChase(view);
     if (view.rotateReturn && !view.camP) { const o = lookState(); o.yaw = wrap(o.yaw - dir * CHASE_TURN); return; }
     view.chaseGoal = (view.chaseGoal || 0) - dir * CHASE_TURN; lookState(); return;
   }
@@ -599,6 +601,7 @@ function lookState() {
 function lookBy(dyaw, dpitch, manualCab = false) {
   const fromOverview = view.mode === 'overview' && dyaw !== 0;
   if (fromOverview) enterRotatedChase(view, lookYawDelta(dyaw, false));
+  else if (view.mode === 'chase' && dyaw !== 0) springRotatedChase(view);
   const o = lookState();
   o.goal = null;
   if (view.mode === 'chase') {

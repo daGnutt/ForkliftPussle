@@ -5,7 +5,7 @@ import { FL, toLocal, toWorld, maxSteerFor } from '../js/forklift.js';
 import { reverseLight, REV_RADIUS } from '../js/revlight.js';
 import { serializeGame, deserializeGame, encodeState, decodeState, serializeEndless, deserializeEndless } from '../js/savestate.js';
 import { chaseOrbit, lookYawDelta, toggleCabinView } from '../js/gl/camera.js';
-import { chaseDrift, povCamera, overviewCamera, chaseCamera, chaseRig, chaseTiles, chaseZoom, clearChaseTilt, groundFootprint, blendCameras, enterRotatedChase, advanceRotatedChase, CHASE_TILT } from '../js/gl/camera.js';
+import { chaseDrift, povCamera, overviewCamera, chaseCamera, chaseRig, chaseTiles, chaseZoom, clearChaseTilt, groundFootprint, blendCameras, enterRotatedChase, springRotatedChase, advanceRotatedChase, CHASE_TILT } from '../js/gl/camera.js';
 import { staticMeshes, dynamicMeshes, ceilingClip, renderMode, CEILING_HIDE_Z } from '../js/gl/scene.js';
 import { addStack as addGLStack, addForks as addGLForks, addForklift as addGLForklift, PAL, PALLET_COLOR } from '../js/gl/models.js';
 import { tapeShapes, TAPE_FILL } from '../js/repair.js';
@@ -54,6 +54,28 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.equal(view.rotateReturnProgress, 0.2, 'the camera return advances while the truck moves');
   assert.equal(advanceRotatedChase(view, 4, true), true);
   assert.equal(view.rotateReturnProgress, 1, 'the camera eventually reaches the overview');
+}
+
+// A new rotation reverses an in-progress return without jumping, then normal return resumes.
+{
+  const view = { mode: 'overview' };
+  enterRotatedChase(view, 0);
+  advanceRotatedChase(view, 3, true);
+  const before = view.rotateReturnProgress;
+  springRotatedChase(view);
+  assert.equal(view.rotateReturnProgress, before, 'rotation preserves the current blend');
+  advanceRotatedChase(view, 0.1, true);
+  assert.ok(view.rotateReturnProgress > 0 && view.rotateReturnProgress < before, 'camera springs inward even while driving');
+  advanceRotatedChase(view, 2, false);
+  assert.equal(view.rotateReturnProgress, 0, 'camera reaches chase even while stopped');
+  assert.equal(view.rotateReturnSpring, false);
+  advanceRotatedChase(view, 1, false);
+  assert.equal(view.rotateReturnProgress, 0, 'return still pauses while stopped');
+  advanceRotatedChase(view, 1, true);
+  assert.equal(view.rotateReturnProgress, 0.2, 'return resumes while driving');
+  const explicit = { mode: 'chase' };
+  springRotatedChase(explicit);
+  assert.equal(explicit.rotateReturnSpring, undefined, 'explicit chase mode is unaffected');
 }
 
 // Every bot's complete travel mesh fits below the hatch header and between its sides.
