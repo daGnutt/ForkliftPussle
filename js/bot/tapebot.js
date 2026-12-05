@@ -1,12 +1,12 @@
 import { toWorld } from '../forklift.js';
 import { rectPoly, sat } from '../geom.js';
-import { BOT_R, CELL, SPEED, WORK_SPEED, botHome, zoneMarkKey, areaMarkKey, zonesInArea, truckCircles, clearOfTrucks, beaconState } from './common.js';
+import { BOT_R, CELL, SPEED, WORK_SPEED, botHome, zoneMarkKey, areaMarkKey, zonesInArea, truckCircles, clearOfTrucks, beaconState, updateTracks } from './common.js';
 import { currentInspection } from './inspector.js';
 import { stepWorker } from './worker.js';
 import { startSpawn, startDespawn, stepSeq, registerCommit } from './spawn.js';
 import { buildGrid, routeDistance, plan, cellOf, skipped } from './nav.js';
 import { LEVEL_H } from '../geom.js';
-import { addBotShape, addLightbar } from './mesh.js';
+import { addBotShape, addLightbar, addTrackTreads } from './mesh.js';
 import { beaconColor, beaconPulse, proximityBeaconOn } from './state.js';
 import { playerOf } from './companion.js';
 
@@ -35,6 +35,7 @@ export function tapeBotShape(bot, beacon = null, lit = true) {
     [0, -0.16, 0.28, 0.04, 0.03, 0.18, '#303538'],
     [0, 0.16, 0.28, 0.04, 0.03, 0.18, '#303538'],
   );
+  for (const side of [-1, 1]) addTrackTreads(cuboids, bot, side, 0.16, 0.28, 0.04, 0.18);
 
   // Upright white housing, yellow side rails, and dark rear panel.
   cuboids.push(
@@ -409,6 +410,14 @@ function stepTapeWork(g, bot, dt, doneZones, stackAt, shapes, grid) {
 // ============================================================================
 
 export function stepTapeBot(g, dt, doneZones, stackAt, wonky, shapes = []) {
+  const bot = g.tapeBot;
+  if (!bot) return;
+  const start = { x: bot.x, y: bot.y, a: bot.a };
+  tapeBotStep(g, dt, doneZones, stackAt, wonky, shapes);
+  updateTracks(bot, start, 0.16);
+}
+
+function tapeBotStep(g, dt, doneZones, stackAt, wonky, shapes) {
   const bot = g.tapeBot;
   if (!bot) return;
   if (stepSeq(g, bot, dt)) {

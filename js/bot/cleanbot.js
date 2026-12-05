@@ -1,7 +1,7 @@
-import { SPEED, TURN_FIRST, turnAfterPath, botHome, truckCircles, truckGap, clearOfTrucks, REACH, underStack, beaconState } from './common.js';
+import { SPEED, TURN_FIRST, turnAfterPath, botHome, truckCircles, truckGap, clearOfTrucks, REACH, underStack, beaconState, updateTracks } from './common.js';
 import { REPLAN, KEEP_ROUTE, preferLive, blockedAhead, goalPlan, moveBot, followPath, pushOut, buildGrid, routeDistances, watchStuck, outsideSorterZones } from './nav.js';
 import { stepHead, settle, beaconPulse } from './state.js';
-import { addBotShape, addLightbar } from './mesh.js';
+import { addBotShape, addLightbar, addTrackTreads } from './mesh.js';
 import { routeReady } from './recovery.js';
 
 export const CLEAN_SECS = 5; // seconds per oil drop
@@ -25,6 +25,7 @@ export function cleanBotShape(bot, g, beacon = null, lit = true) {
     [0.28, -0.17, 0.08, 0.02, 0.1, 0.14, '#4a4d52'],
     [0.28, 0.17, 0.08, 0.02, 0.1, 0.14, '#4a4d52'],
   ];
+  for (const side of [-1, 1]) addTrackTreads(cuboids, bot, side, 0.25, 0.2, 0.05, 0.12);
   const lenses = addLightbar(cuboids, { u: -0.08, hl: 0.045, hw: 0.2, midHw: 0.03, z0: 0.4, z1: 0.46, body: '#f2f2ee' }, beacon, lit);
   const wheels = [
     [0.36, 0, 0.12, 0.05, 0.17, '#e8c52e', 4, bot.cleaning ? (g.clock || 0) * 18 : 0],
@@ -67,6 +68,14 @@ export function pickSpill(g, bot, dropArea) {
 
 // Oil under a stack can't be driven to: the bot stops at the edge and reaches in with its brush arms.
 export function stepBot(g, dt, dropArea) {
+  const bot = g.bot;
+  if (!bot) return;
+  const start = { x: bot.x, y: bot.y, a: bot.a };
+  cleanBotStep(g, dt, dropArea);
+  updateTracks(bot, start, 0.25);
+}
+
+function cleanBotStep(g, dt, dropArea) {
   const bot = g.bot;
   if (!bot || !g.hatch) return;
   const safeMark = (m) => clearOfTrucks(m, truckCircles(g)) && outsideSorterZones(g, bot, m);

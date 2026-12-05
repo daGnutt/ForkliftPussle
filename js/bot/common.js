@@ -10,6 +10,12 @@ export const CELL = 0.25, SCARE = 1.3, CALM = 2.0, SHOW_SECS = 0.6;
 export const TURN_RATE = 5, TURN_FIRST = 0.6; // max turning speed (rad/s; a tracked bot spins on the spot) and the heading error above which it turns before driving on
 export const FLEE_TURN_RATE = 16;
 export const angDiff = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
+export function updateTracks(bot, start, halfWidth) {
+  const travel = (bot.x - start.x) * Math.cos(bot.a) + (bot.y - start.y) * Math.sin(bot.a);
+  const turn = angDiff(start.a, bot.a) * halfWidth;
+  bot.trackLeft = ((bot.trackLeft || 0) + travel - turn) % 0.16;
+  bot.trackRight = ((bot.trackRight || 0) + travel + turn) % 0.16;
+}
 // Turns the bot towards heading `ang` at no more than TURN_RATE; returns the heading error left.
 export function turnTo(bot, ang, dt, rate = TURN_RATE) {
   const da = angDiff(bot.a, ang), step = Math.max(-rate * dt, Math.min(rate * dt, da));

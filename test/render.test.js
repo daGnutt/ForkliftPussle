@@ -236,6 +236,52 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   }
 }
 
+// Tracked bots render separate tread strips whose positions follow each track's phase.
+{
+  const bot = { x: 7, y: 5, a: 0, show: 1, trackLeft: 0, trackRight: 0 };
+  const g = { clock: 0 };
+  for (const shape of [
+    () => cleanBotShape(bot, g),
+    () => tapeBotShape(bot),
+    () => fixBotShape(0, null, true, bot),
+    () => fixBotShape(1, null, true, bot),
+  ]) {
+    const treads = () => {
+      const model = shape();
+      return (model.cuboids || model.parts).filter((part) => part[8] === 'track-tread');
+    };
+    bot.trackLeft = bot.trackRight = 0;
+    const before = treads();
+    assert.ok(before.some((p) => p[1] < 0) && before.some((p) => p[1] > 0), 'both tracks have visible treads');
+    bot.trackLeft = 0.04;
+    const after = treads();
+    assert.notDeepEqual(after.filter((p) => p[1] < 0), before.filter((p) => p[1] < 0), 'left treads move');
+    assert.deepEqual(after.filter((p) => p[1] > 0), before.filter((p) => p[1] > 0), 'right treads stay fixed');
+  }
+  const world = newGame(1, 0);
+  for (const key of BOT_KEYS) world[key] = null;
+  for (const [key, top] of [['bot', 0.12], ['tapeBot', 0.18], ['fixBot', 0.22]]) {
+    const b = world[key] = { x: 7, y: 5, a: 0, show: 1, unfold: 0, trackLeft: 0, trackRight: 0 };
+    const leftVertices = () => {
+      const mesh = new Mesh();
+      addBotMeshes(mesh, new Mesh(), world);
+      const rgb = parseColor('#555b5b'), xs = [];
+      for (let i = 0; i < mesh.n; i += 10) {
+        if (mesh.a[i + 1] >= b.y || Math.abs(mesh.a[i + 2] - (top + 0.01)) > 1e-6) continue;
+        if (Math.abs(mesh.a[i] - b.x) > 0.5 || Math.abs(mesh.a[i + 1] - b.y) > 0.5) continue;
+        if (rgb.slice(0, 3).every((c, j) => Math.abs(mesh.a[i + 6 + j] - c) < 1e-6)) xs.push(mesh.a[i]);
+      }
+      return xs;
+    };
+    const before = leftVertices();
+    b.trackLeft = 0.04;
+    const after = leftVertices();
+    assert.ok(before.length > 0, `${key} renders tread strips`);
+    assert.notDeepEqual(after, before, `${key} renders the moving track phase`);
+    world[key] = null;
+  }
+}
+
 // Repair bot lightbar is flush with the head and alternates its translucent lenses and emitters.
 {
   const close = (a, b) => Math.abs(a - b) < 1e-9;

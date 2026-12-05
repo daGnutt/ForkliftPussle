@@ -1,9 +1,9 @@
-import { BOT_R, SPEED, angDiff, turnTo, turnAfterPath, rectDist, truckCircles, clearOfTrucks, beaconState, botDrawPos, botHome } from './common.js';
+import { BOT_R, SPEED, angDiff, turnTo, turnAfterPath, rectDist, truckCircles, clearOfTrucks, beaconState, botDrawPos, botHome, updateTracks } from './common.js';
 import { buildGrid, plan, routeDistance, nearBox, moveBot, SKIP_SECS, skipped } from './nav.js';
 import { stepWorker } from './worker.js';
 import { playerOf } from './companion.js';
 import { BOX_H, BOX_HALF_X, halfY, PAL } from '../geom.js';
-import { addBotShape, addLightbar } from './mesh.js';
+import { addBotShape, addLightbar, addTrackTreads } from './mesh.js';
 import { beaconPulse } from './state.js';
 
 export const FIX_HOVER = 0.4, FIX_H_FOLDED = 0.5, FIX_H_OPEN = 2.2;
@@ -26,12 +26,13 @@ export function makeFixBot(g) {
 // Geometry of the arch for an unfold amount `f` (0 = folded, 1 = open):
 // returns leg spacing (`vl`), total height (`h`), tractor beam height (`beamZ`),
 // and cuboid parts [u, v, halfLen, halfWidth, z0, z1, color, emissive, tag].
-export function fixBotShape(f, beacon = null, lit = true) {
+export function fixBotShape(f, beacon = null, lit = true, bot = null) {
   const h = lerp(FIX_H_FOLDED, FIX_H_OPEN, f), vl = lerp(0.12, 0.7, f), parts = [];
 
   // Left and right telescoping gantry legs (tracks, lower white housing, upper green struts)
   for (const side of [-1, 1]) {
     parts.push([0, side * (vl + 0.03), 0.42, 0.1, 0, 0.22, '#2d3234']);                 // Crawler track base
+    addTrackTreads(parts, bot, side, vl + 0.03, 0.42, 0.1, 0.22);
     parts.push([0, side * vl, 0.1, 0.09, 0.22, lerp(0.42, 1.0, f), '#e4e7e3']);        // Lower leg casing
     parts.push([0, side * vl, 0.08, 0.07, lerp(0.42, 1.0, f), h - 0.25, '#4f9a62']);   // Telescoping upper leg
   }
@@ -75,7 +76,7 @@ export function fixBotBeam(bot, shape, g) {
 export function addFixBotMeshes(om, tm, g, { addPallet, addStack }) {
   const b = g.fixBot;
   if (!b || b.show <= 0) return;
-  const shape = fixBotShape(b.unfold ?? 0, beaconState(b), beaconPulse(g));
+  const shape = fixBotShape(b.unfold ?? 0, beaconState(b), beaconPulse(g), b);
   addBotShape(om, b, g.hatch, shape, tm);
   if (b.carry) {
     const k = b.carry, pens = k.pen.map((p) => ({ ...p, loose: p.loose && { ...p.loose, bare: true } }));
@@ -213,6 +214,14 @@ function stepFixLeave(g, bot, dt) {
 }
 
 export function stepFixBot(g, dt) {
+  const bot = g.fixBot;
+  if (!bot) return;
+  const start = { x: bot.x, y: bot.y, a: bot.a };
+  fixBotStep(g, dt);
+  updateTracks(bot, start, lerp(0.12, 0.7, bot.unfold || 0) + 0.03);
+}
+
+function fixBotStep(g, dt) {
   const bot = g.fixBot;
   if (!bot) return;
   bot.beam = null;

@@ -1,6 +1,16 @@
 import { beaconPartStyle, botDrawPos } from './common.js';
 import { parseColor } from '../gl/mesh.js';
 
+export function addTrackTreads(parts, bot, side, center, halfLength, halfWidth, top) {
+  const phase = ((side < 0 ? bot?.trackLeft : bot?.trackRight) || 0) % 0.16;
+  for (let x = -halfLength + 0.02; x <= halfLength - 0.02; x += 0.16) {
+    const u = x + phase;
+    if (u >= -halfLength + 0.015 && u <= halfLength - 0.015) {
+      parts.push([u, side * center, 0.015, halfWidth - 0.003, top, top + 0.01, '#555b5b', false, 'track-tread']);
+    }
+  }
+}
+
 export function addLightbar(parts, { u, hl, hw, midHw, z0, z1, body }, beacon, phase) {
   const sideHw = (hw - midHw) / 2, sideOff = midHw + sideHw;
   const lenses = [];

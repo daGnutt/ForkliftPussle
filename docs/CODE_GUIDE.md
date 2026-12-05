@@ -75,6 +75,7 @@ index.html
 - Sorter pads pulse red for blocked eligible jobs unless a plan succeeds without forklifts; accepting a plan triggers a brief green glow and chime. Pad feedback is saved and synchronized.
 - Pads leave already-grouped, tidy color stacks alone regardless of group order; crooked grouped stacks receive alignment only.
 - Sorter arm rendering uses padded animated grippers, wrist tilt, articulated joints and load-sensitive flex/sway; these visual poses never move cargo or change sorting rules.
+- Tracked bots store visual `trackLeft` and `trackRight` phases derived from travel and turning; these do not affect movement.
 - Whole-stack transport uses an eased pickup from the floor into the travel grip before moving; blocked set-downs hold their current cargo pose rather than resetting it.
 - A zone is complete only for an exact height of one colour, subject to special cargo rules.
 - Inspector scans take 1.2 seconds per stack regardless of height. During sorter alignment, all layers above the gripped box rotate and translate rigidly with it.

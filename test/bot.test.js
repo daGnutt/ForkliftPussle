@@ -430,6 +430,40 @@ const out = (b, p) => Object.assign(b, { mode: 'out', show: 1, a: 0, path: [], r
 const work = (g, kind, dt, goal = { x: 14, y: 6 }) => stepWorker(g, g[kind], dt, true, goal, 'job');
 const loiterStep = (g, kind, dt) => stepWorker(g, g[kind], dt, false, null, null);
 
+// Tread phases follow real travel and turn in opposite directions, then stay still when parked.
+{
+  for (const kind of ['bot', 'tapeBot', 'fixBot']) {
+    const g = solo(kind), b = out(g[kind], {
+      x: 8, y: 6, state: 'going-to-work', debugSpawn: true,
+      routeLoiter: { x: 8, y: 6, time: 0, elapsed: 0 }, path: [{ x: 12, y: 6 }],
+    });
+    const step = () => {
+      g.clock += 0.05;
+      if (kind === 'bot') stepBot(g, 0.05, 1.15 ** 2 / 50);
+      else if (kind === 'tapeBot') stepTapeBot(g, 0.05, [], () => null, () => false);
+      else stepFixBot(g, 0.05);
+    };
+    step();
+    assert.ok(b.x > 8, `${kind} drives forward`);
+    assert.ok(b.trackLeft > 0 && Math.abs(b.trackLeft - b.trackRight) < 1e-9, `${kind} advances both tracks`);
+    b.trackLeft = b.trackRight = 0;
+    b.path = [{ x: b.x, y: b.y + 4 }];
+    step();
+    assert.ok(b.a > 0, `${kind} turns`);
+    assert.ok(b.trackLeft < 0 && b.trackRight > 0, `${kind} turns the tracks in opposite directions`);
+    b.path = []; b.passing = null;
+    const phases = [b.trackLeft, b.trackRight];
+    step();
+    assert.deepEqual([b.trackLeft, b.trackRight], phases, `${kind} keeps the treads still at rest`);
+  }
+  const g = solo('fixBot'), b = out(g.fixBot, {
+    x: 8, y: 6, state: 'working',
+    fixLeave: { x: 8, y: 6, a: 0, dir: -1, halfWidth: 0.5, kind: 'box' },
+  });
+  stepFixBot(g, 0.05);
+  assert.ok(b.x < 8 && b.trackLeft < 0 && b.trackRight < 0, 'reversing moves both repair bot tracks backward');
+}
+
 // Failed routes are rate-limited across changing goals and replace every bot kind after five attempts.
 {
   for (const kind of [...botKinds, 'fixBot']) {
