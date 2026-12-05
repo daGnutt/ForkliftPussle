@@ -17,9 +17,10 @@ function botTask(b, name) {
 
 // Debug overlay of the maintenance bots' intentions: the planned route (line + waypoint dots, red while fleeing), the goal, the bot's mode and
 // the forklift circles it steers around. `proj(x, y)` maps floor coordinates to the current canvas units ([sx, sy], or null when not visible); `unit` scales sizes.
-export function drawBotDebug(ctx, g, proj, unit = 1) {
-  drawAlertProbes(ctx, g, proj, unit);
-  drawAlertMarks(ctx, g, proj, unit);
+export function drawBotDebug(ctx, g, proj, unit = 1, options = {}) {
+  if (options.probes !== false) drawAlertProbes(ctx, g, proj, unit);
+  if (options.marks !== false) drawAlertMarks(ctx, g, proj, unit);
+  if (options.bots === false) return;
   const bots = [[g.bot, '#ffb84a', 'cleaner'], [g.inspector, '#4ad8ff', 'inspector'],
     [g.coneBot, '#ff785a', 'cone'], [g.tapeBot, '#e8be26', 'tape'], [g.fixBot, '#6fe08a', 'fix'],
     [g.sorterBot, '#ff9d27', 'sorter']].filter(([b]) => b && b.mode === 'out');
@@ -80,6 +81,32 @@ export function drawBotDebug(ctx, g, proj, unit = 1) {
     }
   }
   ctx.restore();
+}
+
+// Door rectangles are the room-crossing regions used by companion bots.
+export function drawDoors(ctx, g, proj, unit = 1) {
+  ctx.save();
+  ctx.fillStyle = 'rgba(80,220,255,0.25)'; ctx.strokeStyle = '#50dcff'; ctx.lineWidth = 2 * unit;
+  ctx.font = `${11 * unit}px monospace`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (const [i, door] of (g.doors || []).entries()) {
+    const pts = [[door.x, door.y], [door.x + door.w, door.y],
+      [door.x + door.w, door.y + door.h], [door.x, door.y + door.h]].map(([x, y]) => proj(x, y));
+    if (pts.some((p) => !p)) continue;
+    ctx.beginPath(); pts.forEach((p, n) => n ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]));
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    const center = proj(door.x + door.w / 2, door.y + door.h / 2);
+    if (center) {
+      ctx.lineWidth = 3 * unit; ctx.strokeStyle = '#000'; ctx.strokeText(`door ${i + 1}`, center[0], center[1]);
+      ctx.fillStyle = '#50dcff'; ctx.fillText(`door ${i + 1}`, center[0], center[1]);
+      ctx.fillStyle = 'rgba(80,220,255,0.25)'; ctx.strokeStyle = '#50dcff'; ctx.lineWidth = 2 * unit;
+    }
+  }
+  ctx.restore();
+}
+
+export function drawWorldDebug(ctx, g, proj, options = {}) {
+  if (options.doors !== false) drawDoors(ctx, g, proj);
+  drawBotDebug(ctx, g, proj, 1, options);
 }
 
 // Outlines of the proximity alert's probe areas (see crashProbes); red while the alert is firing.

@@ -50,6 +50,7 @@ index.html
 - In easy mode bots pass through each other; hard mode retains bot collision and yielding.
 - The wall hatch clears every bot's travel pose. Blocked-hatch arrivals share one reusable floor tile (`botArrivalTile`), opening it for one bot at a time and waiting while it is occupied.
 - The debug menu can bring all existing hidden bots out using normal hatch and blocked-hatch arrival handling without disturbing active bots.
+- Debug overlay checkboxes default on and persist in browser storage; doorway outlines show the crossing regions used by bot companions.
 - Wall-hatch traffic queues arrivals and returns, finishing active slides and clearing departures before admitting the next bot. Waiting spots prefer distance from the hatch approach, bots, and their routes; bot-only route blockages yield with a bounded grace period before counting failures.
 - Return-home routes use goal-directed A* with best-effort fallback for unreachable hatches. Queued bots retain valid waiting routes and parking spots instead of searching on every retry timer.
 - Idle bots search locally for parking near walls or cargo, clear of forklifts, bot routes, sorter work areas and the hatch; they keep suitable spots without requiring a sightline.

@@ -989,6 +989,45 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.deepEqual(labels.map((l) => l.text.split(':')[0]), ['cleaner', 'inspector'], 'hidden and missing bots are omitted');
 }
 
+// Doorway geometry and the other world overlays can be switched independently.
+{
+  const { drawWorldDebug } = await import('../js/debug.js');
+  const g = newGame(4, 0), calls = [];
+  g.doors = [{ x: 2, y: 3, w: 1, h: 4 }];
+  Object.assign(g.bot, { mode: 'out', x: 8, y: 8, path: [], state: 'loiter' });
+  const ctx = new Proxy({}, {
+    get: (t, k) => k in t ? t[k] : (...args) => calls.push([k, ...args]),
+    set: (t, k, v) => { t[k] = v; return true; },
+  });
+  const proj = (x, y) => [x * 10, y * 10];
+  const options = { doors: true, bots: false, probes: false, marks: false };
+  drawWorldDebug(ctx, g, proj, options);
+  assert.deepEqual(calls.filter(([op]) => op === 'moveTo' || op === 'lineTo'), [
+    ['moveTo', 20, 30], ['lineTo', 30, 30], ['lineTo', 30, 70], ['lineTo', 20, 70],
+  ]);
+  assert.ok(calls.some(([op, text]) => op === 'fillText' && text === 'door 1'));
+  calls.length = 0;
+  drawWorldDebug(ctx, g, proj, { ...options, doors: false, bots: true });
+  assert.ok(calls.some(([op, text]) => op === 'fillText' && text.startsWith('cleaner:')));
+  assert.ok(!calls.some(([op, text]) => op === 'fillText' && text.startsWith('door ')));
+  calls.length = 0;
+  drawWorldDebug(ctx, g, () => null, options);
+  assert.ok(!calls.some(([op]) => op === 'fill' || op === 'stroke'), 'unprojectable doorways are skipped');
+  calls.length = 0;
+  drawWorldDebug(ctx, g, proj, { doors: false, bots: false, probes: false, marks: false });
+  assert.equal(calls.length, 0, 'disabling every world overlay draws nothing');
+
+  Object.assign(g.fl, { x: 6, y: 6, a: 0, speed: 0, steer: 0, gear: 'D' });
+  g.carried = [0]; g.carriedPen = [{}]; g.carriedOffs = [{ x: 0, y: 0 }]; g.carriedRel = 0;
+  g.stacks = [wonkyStack({ x: 6 + FL.carryX, y: 6, layers: [0] })];
+  drawWorldDebug(ctx, g, proj, { doors: false, bots: false, probes: true, marks: false });
+  assert.ok(calls.some(([op]) => op === 'stroke'), 'probes draw independently');
+  assert.ok(!calls.some(([op]) => op === 'fillText'), 'markers remain hidden');
+  calls.length = 0;
+  drawWorldDebug(ctx, g, proj, { doors: false, bots: false, probes: false, marks: true });
+  assert.ok(calls.some(([op, text]) => op === 'fillText' && text === '3.0'), 'markers draw independently');
+}
+
 // Reversing light: only when reversing, and never reaches past a wall.
 {
   const g = newGame(1);

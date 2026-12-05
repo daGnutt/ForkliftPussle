@@ -99,6 +99,12 @@
       </div>
       <div class="page" data-page="debug" hidden>
         <h3>Debug</h3>
+        <h4 data-observer>On-screen displays</h4>
+        <label data-observer><input type="checkbox" data-debug-overlay="stats" checked> Performance and game stats</label>
+        <label data-observer><input type="checkbox" data-debug-overlay="bots" checked> Bot routes and tasks</label>
+        <label data-observer><input type="checkbox" data-debug-overlay="probes" checked> Proximity alert probes</label>
+        <label data-observer><input type="checkbox" data-debug-overlay="marks" checked> Proximity alert markers</label>
+        <label data-observer><input type="checkbox" data-debug-overlay="doors" checked> Doorways</label>
         <button type="button" id="menuExplodeBots" class="primary" data-hostonly data-observer>Explode current bots</button>
         <small>Explodes one current bot per second, then stops. Replacement bots are not targeted.</small>
         <button type="button" id="menuSpawnBots" class="primary" data-hostonly data-observer>Spawn all bots</button>

@@ -1882,6 +1882,16 @@ pauseOnBlur();
 applyPause();
 
 const debug = debugEnabled(location.search) ? createDebug() : null;
+const debugOverlays = {};
+for (const input of document.querySelectorAll('[data-debug-overlay]')) {
+  const key = input.dataset.debugOverlay, storageKey = `forklift-debug-${key}`;
+  input.checked = localStorage.getItem(storageKey) !== '0';
+  debugOverlays[key] = input.checked;
+  input.addEventListener('change', () => {
+    debugOverlays[key] = input.checked;
+    localStorage.setItem(storageKey, input.checked ? '1' : '0');
+  });
+}
 document.getElementById('menuDebug').hidden = !debug;
 document.getElementById('menuExplodeBots').addEventListener('click', () => {
   if (!debug || mp?.role === 'guest') return;
@@ -1920,6 +1930,7 @@ function frame(now) {
   rafPending = false;
   if (view.paused) return;
   game.debugBots = !!debug;
+  game.debugOverlays = debugOverlays;
   const dtReal = Math.min(0.1, (now - last) / 1000);
   acc += dtReal;
   last = now;
@@ -2066,7 +2077,7 @@ function frame(now) {
     if (debug) {
       const t3 = performance.now();
       debug.frame(now, steps, t1 - t0, t3 - t2);
-      debug.draw(ctx, game, view);
+      if (debugOverlays.stats) debug.draw(ctx, game, view);
       debug.overhead(performance.now() - t3);
     }
   }

@@ -6,7 +6,7 @@ import { label, drawFlag, labelRows, hitRows, honkers, drawHonk, pinHonk, drawBo
 import { povCamera, overviewCamera, chaseCamera, groundFootprint, blendCameras } from './camera.js';
 import { drawGl, glAvailable } from './renderer.js';
 import { BOX_H, PAL } from './models.js';
-import { drawBotDebug } from '../debug.js';
+import { drawWorldDebug } from '../debug.js';
 import { clipPoint } from './mat.js';
 
 // Screen-space glue between the WebGL scene and the 2D game canvas: view entry points and the text overlays
@@ -52,7 +52,7 @@ export function drawPov3d(ctx, g, x, y, w, h, dpr, look = null, autoHead = true)
     if (!p || p[2] < 0.3 || p[2] > 60) continue;
     label(ctx, `×${z.count}`, p[0], p[1], Math.max(8, Math.min(48, (0.5 / p[2]) * (w / 2))), COLORS[z.color]);
   }
-  if (g.debugBots) drawBotDebug(ctx, g, floorProj(proj));
+  if (g.debugBots) drawWorldDebug(ctx, g, floorProj(proj), g.debugOverlays);
   for (const hh of g.hits || []) {
     const k = (g.clock - hh.t) / hitLife(hh);
     const p = proj(hh.x, hh.y, hh.z * (BOX_H + PAL) + 0.3 + k * 0.8);
@@ -132,7 +132,7 @@ export function drawOverview3d(ctx, g, rx, ry, rw, rh, cx, cy, s, dpr, orbit = n
   ctx.beginPath();
   ctx.rect(rx, ry, rw, rh);
   ctx.clip();
-  if (g.debugBots) drawBotDebug(ctx, g, floorProj(proj));
+  if (g.debugBots) drawWorldDebug(ctx, g, floorProj(proj), g.debugOverlays);
   for (const h of g.hits || []) {
     const k = (g.clock - h.t) / hitLife(h);
     const p = proj(h.x, h.y, h.z * (BOX_H + PAL) + 0.4 + k * 1.2);

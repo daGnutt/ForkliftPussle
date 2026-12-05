@@ -28,6 +28,7 @@ Use these terms consistently in code, UI, tests, and documentation. Prefer the f
 | parking space | Marked finish area for the forklift. |
 | bay | Endless-mode loading or unloading area. |
 | hatch | Bot entry/exit structure and home route; arrivals and returns queue while keeping its approach clear. |
+| doorway | A generated gap between rooms, also used to detect bot companion crossings. |
 
 ## Physics and scoring
 
@@ -57,6 +58,7 @@ Use these terms consistently in code, UI, tests, and documentation. Prefer the f
 | cabin | First-person driver camera. |
 | look window | Small auxiliary 3D view used by cabin or multiplayer layouts. |
 | minimap | Small overview inset, tap target in touch play. |
+| debug overlay | An optional on-screen diagnostic display controlled in the debug menu. |
 | input | One normalized frame object containing drive, steering, fork, camera, horn, and local-player intent. |
 | keyboard scheme | Arrows + A/Z or WASD + E/Q mapping. |
 | touch scheme | Classic buttons, rotated buttons, or joystick plus forks. |

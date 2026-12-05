@@ -4,6 +4,8 @@
 
 `js/render.js` draws the Canvas 2D HUD/results layer and coordinates the gameplay renderer handoff. It imports scene and camera helpers, photos, debug drawing, decals, QR, and repair hints. It does not provide a fallback warehouse renderer.
 
+Debug mode has independently selectable, browser-persisted statistics, bot routes, proximity probes, proximity markers and doorway overlays. Doorway rectangles come from the generated room-crossing regions; bot pathfinding itself uses the obstacle grid.
+
 The score HUD no longer auto-hides in fullscreen. Desktop keeps the full-size top bar; portrait touch uses a compact score, progress, time, and damage/placement breakdown above the minimap, clear of the menu and fork gauge. The portrait overview reserves this header space even when the whole map fits; portrait cabin mirrors sit beside the minimap rather than behind the score header. Touch landscape retains its bottom status strip (and its existing cabin-view omission).
 
 ## Audio
