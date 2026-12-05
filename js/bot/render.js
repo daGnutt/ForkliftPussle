@@ -28,11 +28,11 @@ export function addBotMeshes(om, tm, g) {
         0.07 * (1 - age), 0.04, z, z + 0.08, i % 2 ? '#ffc844' : '#f06b22', { emissive: true });
     }
   }
-  addTapeBotMeshes(om, g);
-  addConeBotMeshes(om, g);
+  addTapeBotMeshes(om, tm, g);
+  addConeBotMeshes(om, tm, g);
   addBotHatch(om, g);
   addInspectorMeshes(om, tm, g);
-  addCleanBotMeshes(om, g);
+  addCleanBotMeshes(om, tm, g);
   addFixBotMeshes(om, tm, g, { addPallet, addStack });
   addSorterBotMeshes(om, tm, g, addStack);
 }

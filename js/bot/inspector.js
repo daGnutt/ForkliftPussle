@@ -1,10 +1,10 @@
 import { repairable } from '../repair.js';
-import { SPEED, turnTo, botHome, truckCircles, clearOfTrucks, beaconState, beaconPartStyle } from './common.js';
+import { SPEED, turnTo, botHome, truckCircles, clearOfTrucks, beaconState } from './common.js';
 import { buildGrid, plan, pathLength, REPLAN, KEEP_ROUTE, blockedAhead, followPath, pushOut, watchStuck, skipped, reachableWithoutTrucks, startRouteLoiter, reachableWithoutBots, yieldToBots } from './nav.js';
 import { stepHead, settle, beaconPulse } from './state.js';
 import { capturePhotoScene } from '../photo-scene.js';
 import { BOX_H, PAL } from '../geom.js';
-import { addBotShape } from './mesh.js';
+import { addBotShape, addLightbar } from './mesh.js';
 import { routeReady, routeResult } from './recovery.js';
 import { playerOf } from './companion.js';
 
@@ -50,8 +50,7 @@ export function inspectorBotShape(bot, boxH, pal, beacon = null, lit = true) {
     [0, 0, 0.24, 0.2, 0.1, 0.45, '#f6f6f4'],
     [0.2, 0, 0.05, 0.18, 0.16, 0.4, '#111317'],
   ];
-  const [color, emissive] = beaconPartStyle(beacon, lit);
-  cuboids.push([-0.08, 0, 0.045, 0.06, 0.45, 0.51, color, emissive, 'beacon']);
+  const lenses = addLightbar(cuboids, { u: -0.08, hl: 0.045, hw: 0.15, z0: 0.45, z1: 0.51, body: '#f6f6f4' }, beacon, lit);
 
   for (const v of [-0.25, 0.25]) {
     wheels.push([0, v, 0.12, 0.12, 0.05, '#1d2024', 12, spin]);
@@ -87,7 +86,7 @@ export function inspectorBotShape(bot, boxH, pal, beacon = null, lit = true) {
     scan = { lens, to, cx, cy, top, edge };
   }
 
-  return { cuboids, wheels, scan };
+  return { cuboids, wheels, scan, lenses };
 }
 
 export function addInspectorMeshes(om, tm, g) {
@@ -95,7 +94,7 @@ export function addInspectorMeshes(om, tm, g) {
   if (!b || !g.hatch) return;
   const shape = inspectorBotShape(b, BOX_H, PAL, beaconState(b), beaconPulse(g));
   if (!shape) return;
-  addBotShape(om, b, g.hatch, shape);
+  addBotShape(om, b, g.hatch, shape, tm);
   const sc = shape.scan;
   if (!sc) return;
   const [lx, ly, lz] = sc.lens, [tx, ty, tz] = sc.to, w = 0.012;

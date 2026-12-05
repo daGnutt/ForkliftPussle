@@ -1,13 +1,13 @@
 import { repairable } from '../repair.js';
 import { BOX_HALF_X, halfY, zoneExt } from '../geom.js';
-import { BOT_R, hash, botHome, place, rectDist, circlesOf, truckCircles, clearOfTrucks, JOB_TRUCK_CLEARANCE, STACK_R, zoneMarkKey, areaMarkKey, zonesInArea, bots, beaconState, beaconPartStyle } from './common.js';
+import { BOT_R, hash, botHome, place, rectDist, circlesOf, truckCircles, clearOfTrucks, JOB_TRUCK_CLEARANCE, STACK_R, zoneMarkKey, areaMarkKey, zonesInArea, bots, beaconState } from './common.js';
 import { nearBox, buildGrid, plan, routeDistances, SKIP_SECS, REPLAN, skipped, preferLive, clearWorkingSpot } from './nav.js';
 import { sightHits } from './loiter.js';
 import { playerOf } from './companion.js';
 import { tapeCorners } from './tapebot.js';
 import { stepWorker } from './worker.js';
 import { startSpawn, startDespawn, stepSeq, registerCommit } from './spawn.js';
-import { addBotShape } from './mesh.js';
+import { addBotShape, addLightbar } from './mesh.js';
 import { beaconColor, beaconPulse, proximityBeaconOn } from './state.js';
 
 // ============================================================================
@@ -34,7 +34,6 @@ export const coneDoorsOpen = (bot) => bot?.state === 'working' && bot.seq?.commi
 // Cuboids use local centre, half sizes, height range, colour and optional emissive flag.
 export function coneBotShape(bot, beacon = null, lit = true) {
   if (!bot || bot.show <= 0) return null;
-  const [color, emissive] = beaconPartStyle(beacon, lit);
   const cuboids = [
     // Chassis and lower red trim
     [0, 0, 0.34, 0.21, 0.10, 0.20, '#aeb4b6'],
@@ -64,9 +63,8 @@ export function coneBotShape(bot, beacon = null, lit = true) {
     [0.354, -0.08, 0.002, 0.007, 0.402, 0.417, '#fff3d4', true],
     [0.354, 0.07, 0.002, 0.007, 0.402, 0.417, '#fff3d4', true],
 
-    // Roof status beacon
-    [0.13, 0, 0.06, 0.145, 0.60, 0.65, color, emissive, 'beacon'],
   ];
+  const lenses = addLightbar(cuboids, { u: 0.17, hl: 0.06, hw: 0.145, z0: 0.60, z1: 0.67, body: '#b53630' }, beacon, lit);
 
   // Rear doors swing out while placing or collecting a cone.
   const open = coneDoorsOpen(bot);
@@ -81,10 +79,10 @@ export function coneBotShape(bot, beacon = null, lit = true) {
     wheels.push([u, v, 0.1, 0.1, 0.045, '#24292c']);
     wheels.push([u, v, 0.1, 0.045, 0.047, '#a63b34']);
   }
-  return { cuboids, wheels };
+  return { cuboids, wheels, lenses };
 }
 
-export function addConeBotMeshes(om, g) {
+export function addConeBotMeshes(om, tm, g) {
   for (const c of g.cones || []) {
     if (c.squished) om.cuboid(c.x, c.y, c.a || 0, 0.15, 0.1, 0.01, 0.04, '#874a27');
     else if (c.tipped) om.cuboid(c.x, c.y, c.a || 0, 0.16, 0.06, 0.02, 0.12, '#f07822');
@@ -95,7 +93,7 @@ export function addConeBotMeshes(om, g) {
       om.cylinder(c.x, c.y, 0.27, 0.33, 0.035, beaconColor('#ef941f', on), 8, 0, { emissive: on });
     }
   }
-  addBotShape(om, g.coneBot, g.hatch, coneBotShape(g.coneBot, beaconState(g.coneBot), beaconPulse(g)));
+  addBotShape(om, g.coneBot, g.hatch, coneBotShape(g.coneBot, beaconState(g.coneBot), beaconPulse(g)), tm);
 }
 
 // ============================================================================

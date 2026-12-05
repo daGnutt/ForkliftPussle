@@ -1,9 +1,9 @@
-import { BOT_R, SPEED, SCARE, CALM, botHome, botHeight, circlesOf, turnTo, angDiff, clearOfTrucks, truckCircles, beaconState, beaconPartStyle, rectDist } from './common.js';
+import { BOT_R, SPEED, SCARE, CALM, botHome, botHeight, circlesOf, turnTo, angDiff, clearOfTrucks, truckCircles, beaconState, rectDist } from './common.js';
 import { stepWorker } from './worker.js';
 import { playerOf } from './companion.js';
 import { nearBox } from './nav.js';
 import { beaconPulse } from './state.js';
-import { addBotShape } from './mesh.js';
+import { addBotShape, addLightbar } from './mesh.js';
 import { LEVEL_H } from '../geom.js';
 import { clearSorterPoint, clearSorterSweep, planSorterFan, planSorterAlignment, sorterDistance, SORTER_FAN_RADIUS, SORTER_SLOT_RADIUS } from './sorter-plan.js';
 import { explodeBot, RESPAWN_SECS } from './recovery.js';
@@ -838,7 +838,6 @@ function armTarget(bot) {
 
 export function sorterBotShape(bot, g) {
   if (!bot || bot.show <= 0) return null;
-  const [color, emissive] = beaconPartStyle(beaconState(bot), beaconPulse(g));
   const eyes = bot.state === 'disabled' ? '#556166' : bot.state === 'flee' ? '#ff795e' : bot.confusedUntil > g.clock ? '#e5c4ff' : bot.state === 'working' ? '#ffe06a' : '#8cdeff';
   const height = bot.state === 'disabled' ? 0.02 : bot.state === 'flee' ? 0.12 : bot.confusedUntil > g.clock ? 0.04 : bot.state === 'working' ? 0.045 : 0.08;
   const pose = bot.armPose || armTarget(bot);
@@ -850,8 +849,8 @@ export function sorterBotShape(bot, g) {
     [0.225, 0, 0.006, 0.16, 0.52, 0.72, '#18232a'],
     [0.233, -0.075, 0.005, 0.035, 0.62 - height / 2, 0.62 + height / 2, eyes, bot.state !== 'disabled'],
     [0.233, 0.075, 0.005, 0.035, 0.62 - height / 2, 0.62 + height / 2, eyes, bot.state !== 'disabled'],
-    [0.02, 0, 0.06, 0.15, 0.78, 0.83, color, emissive, 'beacon'],
   ];
+  const lenses = addLightbar(parts, { u: 0.02, hl: 0.06, hw: 0.15, z0: 0.78, z1: 0.85, body: '#ef922b' }, beaconState(bot), beaconPulse(g));
   const links = [];
   const grip = pose.grip || 0, load = pose.load || 0;
   const wrist = pose.wrist || 0;
@@ -892,7 +891,7 @@ export function sorterBotShape(bot, g) {
       if (u >= -0.34 && u <= 0.34) parts.push([u, side * 0.24, 0.015, 0.082, 0.20, 0.21, '#555b5b']);
     }
   }
-  return { parts, links };
+  return { parts, links, lenses };
 }
 
 export function addSorterBotMeshes(om, tm, g, addStack) {
@@ -911,10 +910,10 @@ export function addSorterBotMeshes(om, tm, g, addStack) {
     }
   }
   const bot = g.sorterBot;
-  addBotShape(om, bot, g.hatch, sorterBotShape(bot, g));
+  addBotShape(om, bot, g.hatch, sorterBotShape(bot, g), tm);
   if (bot?.burst && g.clock - bot.burst.t < RESPAWN_SECS) {
     const disabled = { ...bot, x: bot.burst.x, y: bot.burst.y, show: 1, floorTile: null, state: 'disabled', arm: 0, armPose: null };
-    addBotShape(om, disabled, g.hatch, sorterBotShape(disabled, g));
+    addBotShape(om, disabled, g.hatch, sorterBotShape(disabled, g), tm);
   }
   if (bot?.carry) {
     const s = bot.carry;

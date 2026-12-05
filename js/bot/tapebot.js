@@ -1,12 +1,12 @@
 import { toWorld } from '../forklift.js';
 import { rectPoly, sat } from '../geom.js';
-import { BOT_R, CELL, SPEED, WORK_SPEED, botHome, zoneMarkKey, areaMarkKey, zonesInArea, truckCircles, clearOfTrucks, beaconState, beaconPartStyle } from './common.js';
+import { BOT_R, CELL, SPEED, WORK_SPEED, botHome, zoneMarkKey, areaMarkKey, zonesInArea, truckCircles, clearOfTrucks, beaconState } from './common.js';
 import { currentInspection } from './inspector.js';
 import { stepWorker } from './worker.js';
 import { startSpawn, startDespawn, stepSeq, registerCommit } from './spawn.js';
 import { buildGrid, routeDistance, plan, cellOf, skipped } from './nav.js';
 import { LEVEL_H } from '../geom.js';
-import { addBotShape } from './mesh.js';
+import { addBotShape, addLightbar } from './mesh.js';
 import { beaconColor, beaconPulse, proximityBeaconOn } from './state.js';
 import { playerOf } from './companion.js';
 
@@ -53,9 +53,7 @@ export function tapeBotShape(bot, beacon = null, lit = true) {
     [-0.08, 0.12, 0.012, 0.012, 1.32, 1.55, '#343b3e'],
   );
 
-  const [color, emissive] = beaconPartStyle(beacon, lit);
-  // The roof beacon changes with bot state.
-  cuboids.push([0, 0, 0.055, 0.08, 1.35, 1.43, color, emissive, 'beacon']);
+  const lenses = addLightbar(cuboids, { u: 0.02, hl: 0.055, hw: 0.11, z0: 1.35, z1: 1.43, body: '#e8eae6' }, beacon, lit);
   const open = tapeDeploying(bot);
   // The paired tape guides fold inward except while the bot is drawing tape.
   for (const side of [-1, 1]) {
@@ -71,10 +69,10 @@ export function tapeBotShape(bot, beacon = null, lit = true) {
       { angleOffset: open ? side * 0.6 : 0 },
     ]);
   }
-  return { cuboids, wheels: [] };
+  return { cuboids, wheels: [], lenses };
 }
 
-export function addTapeBotMeshes(om, g) {
+export function addTapeBotMeshes(om, tm, g) {
   for (const [a, b] of tapeLines(g)) {
     const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy), n = Math.ceil(len / 0.22);
     for (let i = 0; i < n; i++) {
@@ -91,7 +89,7 @@ export function addTapeBotMeshes(om, g) {
       om.cylinder(p.x, p.y, 1.5 * LEVEL_H - 0.08, 1.5 * LEVEL_H + 0.04, 0.065, beaconColor('#78e5f4', on), 8, 0, { emissive: on });
     }
   }
-  addBotShape(om, g.tapeBot, g.hatch, tapeBotShape(g.tapeBot, beaconState(g.tapeBot), beaconPulse(g)));
+  addBotShape(om, g.tapeBot, g.hatch, tapeBotShape(g.tapeBot, beaconState(g.tapeBot), beaconPulse(g)), tm);
 }
 
 // ============================================================================

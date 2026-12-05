@@ -163,7 +163,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   }
 }
 
-// Every bot's beacon uses the shared status colors and flashes in both views.
+// Every bot alternates its beacon using the shared status colors in both views.
 {
   const g = newGame(1, 0), keys = BOT_KEYS;
   g.stacks = []; g.tapes = []; g.cones = [];
@@ -177,7 +177,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
       ['flee', 0.25, BEACON_COLORS.off, false], ['loiter', 0, BEACON_COLORS.off, false],
     ]) {
       Object.assign(b, { state }); g.clock = clock;
-      const active = key === 'fixBot' && state !== 'loiter';
+      const active = state !== 'loiter';
       const expectedColor = active ? beaconState(b).color : color;
       const expectedOn = active || on;
       for (const mode of ['ov', 'pov']) {
@@ -197,32 +197,40 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   }
 }
 
-// Each bot owns its beacon geometry as a state-styled model part, rather than a separate mesh.
+// Every bot has a flush lightbar matching its head and alternating both lenses and emitters.
 {
-  const bot = { x: 7, y: 5, a: 0.7, show: 1, state: 'working' }, g = { clock: 1 };
-  let lit = true;
+  const bot = { x: 7, y: 5, a: 0.7, show: 1 }, g = { clock: 0 };
   const shapes = [
-    [() => cleanBotShape(bot, g, beaconState(bot), lit), [-0.08, 0, 0.045, 0.06, 0.4, 0.46]],
-    [() => inspectorBotShape(bot, LEVEL_H - PAL, PAL, beaconState(bot), lit), [-0.08, 0, 0.045, 0.06, 0.45, 0.51]],
-    [() => coneBotShape(bot, beaconState(bot), lit), [0.13, 0, 0.06, 0.145, 0.6, 0.65]],
-    [() => tapeBotShape(bot, beaconState(bot), lit), [0, 0, 0.055, 0.08, 1.35, 1.43]],
+    [(phase) => cleanBotShape(bot, g, beaconState(bot), phase), 0.4, '#f2f2ee'],
+    [(phase) => inspectorBotShape(bot, LEVEL_H - PAL, PAL, beaconState(bot), phase), 0.45, '#f6f6f4'],
+    [(phase) => coneBotShape(bot, beaconState(bot), phase), 0.6, '#b53630'],
+    [(phase) => tapeBotShape(bot, beaconState(bot), phase), 1.35, '#e8eae6'],
+    [(phase) => { g.clock = phase ? 0 : 0.25; return sorterBotShape(bot, g); }, 0.78, '#ef922b'],
   ];
-  for (const [shape, geometry] of shapes) {
-    let part = shape().cuboids.filter((p) => p[8] === 'beacon');
-    assert.equal(part.length, 1, 'one beacon is included in the bot shape');
-    assert.deepEqual(part[0].slice(0, 6), geometry, 'beacon retains its local geometry');
-    assert.deepEqual(part[0].slice(6, 8), [BEACON_COLORS.work, true], 'working beacon is emissive amber');
-    lit = false;
-    part = shape().cuboids.filter((p) => p[8] === 'beacon');
-    assert.deepEqual(part[0].slice(6, 8), [BEACON_COLORS.off, false], 'working beacon is dark between flashes');
-    lit = true;
-    bot.state = 'flee';
-    part = shape().cuboids.filter((p) => p[8] === 'beacon');
-    assert.deepEqual(part[0].slice(6, 8), [BEACON_COLORS.flee, true], 'fleeing beacon is emissive red');
-    bot.state = 'loiter';
-    part = shape().cuboids.filter((p) => p[8] === 'beacon');
-    assert.deepEqual(part[0].slice(6, 8), [BEACON_COLORS.off, false], 'idle beacon is dark');
-    bot.state = 'working';
+  for (const [shape, roof, body] of shapes) {
+    for (const state of ['working', 'right-of-way', 'flee', 'loiter']) {
+      bot.state = state;
+      for (const phase of [true, false]) {
+        const model = shape(phase), parts = model.cuboids || model.parts;
+        const housing = parts.find((p) => p[8] === 'beacon-housing');
+        const emitters = parts.filter((p) => p[8] === 'beacon-emitter');
+        assert.deepEqual([housing[4], housing[6], housing[7]], [roof, body, false]);
+        assert.equal(parts.filter((p) => p[8] === 'beacon-grille').length, 3);
+        assert.equal(model.lenses.length, 2);
+        assert.equal(emitters.length, 2);
+        for (let i = 0; i < 2; i++) {
+          const lens = model.lenses[i], emitter = emitters[i];
+          const on = state !== 'loiter' && i === (phase ? 0 : 1);
+          const color = on ? beaconState(bot).color : BEACON_COLORS.off;
+          assert.deepEqual(emitter.slice(6, 8), [color, on]);
+          assert.deepEqual(lens.slice(6, 8), [`${color}99`, on]);
+          assert.equal(lens[4], roof);
+          assert.ok(Math.abs(Math.abs(lens[1]) - lens[3] - housing[3]) < 1e-9);
+          assert.ok(emitter[2] < lens[2] && emitter[3] < lens[3]
+            && emitter[4] > lens[4] && emitter[5] < lens[5]);
+        }
+      }
+    }
   }
 }
 
@@ -263,22 +271,25 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   const g = newGame(1, 0);
   g.stacks = []; g.tapes = []; g.cones = [];
   for (const key of BOT_KEYS) g[key] = null;
-  g.fixBot = { x: 7, y: 5, a: 0, show: 1, state: 'working', unfold: 1 };
-  for (const [clock, side] of [[0, -1], [0.25, 1]]) {
-    g.clock = clock;
-    for (const mode of ['ov', 'pov']) {
-      const mesh = dynamicMeshes(g, mode, [10, 5]).trans;
-      const rgb = parseColor(BEACON_COLORS.work);
-      let vertices = 0;
-      for (let i = 0; i < mesh.n; i += 10) {
-        if (mesh.a[i + 3] !== 0 || mesh.a[i + 4] !== 0 || mesh.a[i + 5] !== 0) continue;
-        if (!rgb.slice(0, 3).every((c, j) => Math.abs(mesh.a[i + 6 + j] - c) < 1e-6)) continue;
-        assert.ok(side * (mesh.a[i + 1] - g.fixBot.y) > 0, 'only the active side emits');
-        assert.ok(Math.abs(mesh.a[i + 9] - 0.6) < 1e-6, 'lens is blended in the transparent pass');
-        vertices++;
+  for (const key of BOT_KEYS) {
+    const bot = g[key] = { x: 7, y: 5, a: 0, show: 1, state: 'working', unfold: 1 };
+    for (const [clock, side] of [[0, -1], [0.25, 1]]) {
+      g.clock = clock;
+      for (const mode of ['ov', 'pov']) {
+        const mesh = dynamicMeshes(g, mode, [10, 5]).trans;
+        const rgb = parseColor(BEACON_COLORS.work);
+        let vertices = 0;
+        for (let i = 0; i < mesh.n; i += 10) {
+          if (mesh.a[i + 3] !== 0 || mesh.a[i + 4] !== 0 || mesh.a[i + 5] !== 0) continue;
+          if (!rgb.slice(0, 3).every((c, j) => Math.abs(mesh.a[i + 6 + j] - c) < 1e-6)) continue;
+          assert.ok(side * (mesh.a[i + 1] - bot.y) > 0, 'only the active side emits');
+          assert.ok(Math.abs(mesh.a[i + 9] - 0.6) < 1e-6, 'lens is blended in the transparent pass');
+          vertices++;
+        }
+        assert.equal(vertices, 36, `${key} ${mode}: one active lens is rendered`);
       }
-      assert.equal(vertices, 36, `${mode}: one active lens is rendered`);
     }
+    g[key] = null;
   }
 }
 

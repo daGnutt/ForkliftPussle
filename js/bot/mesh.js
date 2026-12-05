@@ -1,7 +1,24 @@
-import { botDrawPos } from './common.js';
+import { beaconPartStyle, botDrawPos } from './common.js';
 import { parseColor } from '../gl/mesh.js';
 
-export function addBotShape(mesh, bot, hatch, shape) {
+export function addLightbar(parts, { u, hl, hw, z0, z1, body }, beacon, phase) {
+  const midHw = hw * 0.2, sideHw = (hw - midHw) / 2, sideOff = midHw + sideHw;
+  const lenses = [];
+  parts.push([u, 0, hl, midHw, z0, z1, body, false, 'beacon-housing']);
+  for (const t of [0.3, 0.5, 0.7]) {
+    const z = z0 + (z1 - z0) * t;
+    parts.push([u + hl + 0.001, 0, 0.001, midHw * 0.7, z - 0.002, z + 0.002, '#43494a', false, 'beacon-grille']);
+  }
+  for (const side of [-1, 1]) {
+    const [color, emissive] = beaconPartStyle(side === (phase ? -1 : 1) ? beacon : null);
+    parts.push([u, side * sideOff, hl * 0.45, sideHw * 0.45,
+      z0 + (z1 - z0) * 0.25, z0 + (z1 - z0) * 0.75, color, emissive, 'beacon-emitter']);
+    lenses.push([u, side * sideOff, hl, sideHw, z0, z1, `${color}99`, emissive, 'beacon-lens']);
+  }
+  return lenses;
+}
+
+export function addBotShape(mesh, bot, hatch, shape, trans = null) {
   if (!shape) return;
   const { x, y, z = 0 } = botDrawPos(bot, hatch), c = Math.cos(bot.a), s = Math.sin(bot.a);
   const at = (u, v) => [x + u * c - v * s, y + u * s + v * c];
@@ -28,4 +45,5 @@ export function addBotShape(mesh, bot, hatch, shape) {
       mesh.quad(point(a, n0), point(a, n1), point(b, n1), point(b, n0), emissive ? [0, 0, 0] : mid, col);
     }
   }
+  if (trans && shape.lenses) addBotShape(trans, bot, hatch, { parts: shape.lenses });
 }

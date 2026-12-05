@@ -1,7 +1,7 @@
-import { SPEED, TURN_FIRST, turnAfterPath, botHome, truckCircles, truckGap, clearOfTrucks, REACH, underStack, beaconState, beaconPartStyle } from './common.js';
+import { SPEED, TURN_FIRST, turnAfterPath, botHome, truckCircles, truckGap, clearOfTrucks, REACH, underStack, beaconState } from './common.js';
 import { REPLAN, KEEP_ROUTE, preferLive, blockedAhead, goalPlan, moveBot, followPath, pushOut, buildGrid, routeDistances, watchStuck, outsideSorterZones } from './nav.js';
 import { stepHead, settle, beaconPulse } from './state.js';
-import { addBotShape } from './mesh.js';
+import { addBotShape, addLightbar } from './mesh.js';
 import { routeReady } from './recovery.js';
 
 export const CLEAN_SECS = 5; // seconds per oil drop
@@ -16,7 +16,6 @@ export function makeBot(g) {
 
 export function cleanBotShape(bot, g, beacon = null, lit = true) {
   if (!bot || bot.show <= 0) return null;
-  const [color, emissive] = beaconPartStyle(beacon, lit);
   const cuboids = [
     [0, -0.25, 0.2, 0.05, 0, 0.12, '#4a4d52'],
     [0, 0.25, 0.2, 0.05, 0, 0.12, '#4a4d52'],
@@ -25,17 +24,17 @@ export function cleanBotShape(bot, g, beacon = null, lit = true) {
     [0.245, 0, 0.005, 0.06, 0.25, 0.31, bot.state === 'flee' ? '#ff6a4a' : '#4ec3ff', true],
     [0.28, -0.17, 0.08, 0.02, 0.1, 0.14, '#4a4d52'],
     [0.28, 0.17, 0.08, 0.02, 0.1, 0.14, '#4a4d52'],
-    [-0.08, 0, 0.045, 0.06, 0.40, 0.46, color, emissive, 'beacon'],
   ];
+  const lenses = addLightbar(cuboids, { u: -0.08, hl: 0.045, hw: 0.15, z0: 0.4, z1: 0.46, body: '#f2f2ee' }, beacon, lit);
   const wheels = [
     [0.36, 0, 0.12, 0.05, 0.17, '#e8c52e', 4, bot.cleaning ? (g.clock || 0) * 18 : 0],
   ];
-  return { cuboids, wheels };
+  return { cuboids, wheels, lenses };
 }
 
-export function addCleanBotMeshes(om, g) {
+export function addCleanBotMeshes(om, tm, g) {
   if (!g.hatch) return;
-  addBotShape(om, g.bot, g.hatch, cleanBotShape(g.bot, g, beaconState(g.bot), beaconPulse(g)));
+  addBotShape(om, g.bot, g.hatch, cleanBotShape(g.bot, g, beaconState(g.bot), beaconPulse(g)), tm);
 }
 
 export const FAR_CAP = 8, FAR_WEIGHT = 2, CLEAN_FAR_WEIGHT = 6; // the cleaner weighs distance from forklifts well above its own travel distance
