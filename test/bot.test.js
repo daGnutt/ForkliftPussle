@@ -766,21 +766,42 @@ const loiterStep = (g, kind, dt) => stepWorker(g, g[kind], dt, false, null, null
 // Debug spawning brings every hidden bot out without disturbing a bot already working.
 {
   const kinds = ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot'];
-  const activeGame = solo('bot'), active = out(activeGame.bot, { x: 8, y: 6, state: 'working', task: { key: 'existing' } });
+  const activeGame = solo('bot'), active = out(activeGame.bot, { x: 8, y: 6, state: 'working', lastJobTruck: 1, task: { key: 'existing' } });
   spawnAllBots(activeGame);
   assert.equal(active.debugSpawn, undefined);
+  assert.equal(active.lastJobTruck, 1, 'already active bots keep their ownership');
   assert.deepEqual(active.task, { key: 'existing' });
   const g = solo(...kinds);
+  g.inspector.lastJobTruck = 1;
   spawnAllBots(g);
   assert.ok(kinds.every((kind) => g[kind].debugSpawn));
+  assert.ok(kinds.every((kind) => g[kind].lastJobTruck === g.trucks[0].id), 'debug-spawned bots belong to the default truck');
   const data = serializeGame(g);
   data.state.stacks = newGame(g.level, g.seed, g.hard).stacks;
   const saved = deserializeGame(JSON.parse(JSON.stringify(data)));
   assert.ok(kinds.every((kind) => saved[kind].debugSpawn), 'pending requests survive saving');
+  assert.ok(kinds.every((kind) => saved[kind].lastJobTruck === 0), 'debug attribution survives saving');
   for (let i = 0; i < 120 * 90 && kinds.some((kind) => g[kind].show < 1 || g[kind].debugSpawn); i++) {
     update(g, NONE, 1 / 120);
   }
   assert.ok(kinds.every((kind) => g[kind].show === 1 && !g[kind].debugSpawn), 'all hidden bots emerge and clear their requests');
+}
+
+// Debug-spawned bots respond to the default truck, even when another truck is local.
+{
+  const g = solo('coneBot'), b = g.coneBot;
+  assert.equal(addTruck(g, 'other'), 1);
+  g.self = 1;
+  spawnAllBots(g);
+  assert.equal(b.lastJobTruck, 0);
+  g.self = 0;
+  out(b, { x: 15, y: 3, state: 'loiter' });
+  g.rooms = [{ x: 0, y: 0, w: 9, h: 12 }, { x: 10, y: 0, w: g.w - 10, h: 12 }];
+  g.doors = [{ x: 9, y: 4.2, w: 1, h: 3.6 }];
+  Object.assign(g.trucks[0].fl, { x: 8, y: 6 });
+  Object.assign(g.trucks[1].fl, { x: 15, y: 10 });
+  stepCompanions(g); g.trucks[0].fl.x = 9.5; stepCompanions(g); g.trucks[0].fl.x = 10.1; stepCompanions(g);
+  assert.equal(b.companion?.room, 0, 'the default player crossing invites the bot');
 }
 
 // Debug arrivals use a floor tile when the hatch is obstructed.

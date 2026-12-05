@@ -15,7 +15,10 @@ const explosionQueues = new WeakMap();
 
 export function spawnAllBots(g) {
   for (const bot of bots(g)) {
-    if (bot.show < 1) bot.debugSpawn = true;
+    if (bot.show < 1) {
+      bot.debugSpawn = true;
+      bot.lastJobTruck = g.trucks[0]?.id ?? null;
+    }
   }
 }
 
