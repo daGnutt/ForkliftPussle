@@ -1,4 +1,4 @@
-import { pointRectDist } from './geom.js';
+import { pointRectDist, rectPoly } from './geom.js';
 import { FL, toLocal, toWorld } from './forklift.js';
 
 // The repair station, a pallet turntable wrapping machine: a round turntable with a film mast (a solid post, `r.mast`) beside it. A turntable is next to the parking spot that holds one single box at a time. A box on it spins and is repaired at
@@ -9,9 +9,15 @@ const BOX_SWEEP_RADIUS = Math.SQRT1_2;
 const TINE_RECTS = [-1, 1].map((side) => ({ x: FL.tineX0, y: side * FL.tineOff - FL.tineHalf, w: FL.tineX1 - FL.tineX0, h: 2 * FL.tineHalf }));
 
 const WALL_GAP = 0.35; // a mast this close to a wall (edge to edge, beyond its own half-width) counts as standing against it
+const DOOR_GAP = 1;
+const rectGap = (a, b) => Math.hypot(
+  Math.max(a.x - b.x - b.w, b.x - a.x - a.w, 0),
+  Math.max(a.y - b.y - b.h, b.y - a.y - a.h, 0));
 
 // A pad at (x, y) with its mast in direction (dx, dy) away from it, or null when something is in the way. `wall`: the mast stands against a wall.
 function tryPad(g, x, y, dx, dy) {
+  const pad = { x: x - PAD_HALF, y: y - PAD_HALF, w: 2 * PAD_HALF, h: 2 * PAD_HALF };
+  if ((g.doors || []).some((door) => rectGap(pad, door) < DOOR_GAP)) return null;
   if (g.walls.some((w) => pointRectDist(x, y, w) < PAD_HALF + 0.5)) return null;
   if (g.stacks.some((s) => Math.hypot(s.x - x, s.y - y) < PAD_HALF + 1)) return null;
   if (g.zones.some((z) => Math.hypot(z.x - x, z.y - y) < PAD_HALF + 1.6)) return null;
@@ -19,7 +25,9 @@ function tryPad(g, x, y, dx, dy) {
   const gap = Math.min(...g.walls.map((w) => pointRectDist(mx, my, w))) - MAST_HALF;
   if (gap < 0.02 || (gap > WALL_GAP && gap < 0.6)) return null;
   if (g.zones.some((z) => Math.hypot(z.x - mx, z.y - my) < 1.3)) return null; // keeps the mast off the drop points' "×count" labels
-  return { x, y, on: false, acc: 0, ang: 0, dropA: null, wall: gap <= WALL_GAP, mast: { x: mx - MAST_HALF, y: my - MAST_HALF, w: 2 * MAST_HALF, h: 2 * MAST_HALF } };
+  const mast = { x: mx - MAST_HALF, y: my - MAST_HALF, w: 2 * MAST_HALF, h: 2 * MAST_HALF };
+  if ((g.doors || []).some((door) => rectGap(mast, door) < DOOR_GAP)) return null;
+  return { x, y, on: false, acc: 0, ang: 0, dropA: null, wall: gap <= WALL_GAP, mast };
 }
 
 // Places the pad, with its mast on the wall side, against a wall (outer or inner) at the free spot closest to the parking spot (at least SIDE away from it). Without any wall-backed spot, the closest free spot with the mast clear of walls; null only when nothing fits.
@@ -36,6 +44,22 @@ export function makeStation(g) {
   }
   if (best) delete best.wall;
   return best;
+}
+
+// Keep the solid mast in sync when a saved or networked station differs from the generated one.
+export function setStation(g, station) {
+  const previous = g.repair, old = previous?.mast, m = station?.mast;
+  const mastChanged = (!old) !== (!m) || !!(old && m && ['x', 'y', 'w', 'h'].some((key) => old[key] !== m[key]));
+  const changed = mastChanged || (!previous) !== (!station) ||
+    !!(previous && station && (previous.x !== station.x || previous.y !== station.y));
+  if (mastChanged) {
+    const index = g.walls.findIndex((wall) => wall.mast);
+    if (index >= 0) g.walls.splice(index, 1);
+    if (m) g.walls.push({ ...m, poly: rectPoly(m.x + m.w / 2, m.y + m.h / 2, m.w / 2, m.h / 2), mast: true });
+  }
+  if (changed) g.layoutVersion = (g.layoutVersion || 0) + 1;
+  g.repair = station;
+  return changed;
 }
 
 // The single box on the pad: a lone 1×1 box resting on its middle.

@@ -64,6 +64,30 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   }
 }
 
+// Restoring a legacy station retains its location and rebuilds the matching mast collision.
+{
+  const g = newGame(74, 0), data = serializeGame(g);
+  const old = { x: 26.25, y: 3.25, on: false, acc: 0, ang: 0, dropA: null,
+    mast: { x: 26.07, y: 2.02, w: 0.36, h: 0.36 } };
+  data.state.repair = old;
+  const restored = deserializeGame(data), walls = restored.walls.filter((wall) => wall.mast);
+  assert.deepEqual(restored.repair, old, 'existing stations are not moved underneath saved cargo');
+  assert.equal(walls.length, 1, 'there is exactly one repair mast collision');
+  for (const key of ['x', 'y', 'w', 'h']) assert.equal(walls[0][key], old.mast[key], `mast ${key} matches saved station`);
+  assert.deepEqual(deserializeGame(serializeGame(restored)).repair, old, 'the legacy position remains stable across saves');
+  const guest = newGame(74, 0), version = guest.layoutVersion || 0;
+  applySnapshot(guest, JSON.parse(JSON.stringify(snapshot(restored))));
+  assert.deepEqual(guest.repair, old, 'a guest sees the saved station');
+  assert.deepEqual(guest.hatch, restored.hatch, 'a guest sees the host hatch');
+  assert.ok(guest.layoutVersion > version, 'changed mast invalidates static meshes');
+  const guestMast = guest.walls.filter((wall) => wall.mast);
+  assert.equal(guestMast.length, 1);
+  for (const key of ['x', 'y', 'w', 'h']) assert.equal(guestMast[0][key], old.mast[key], `guest mast ${key} matches host`);
+  const updatedVersion = guest.layoutVersion;
+  applySnapshot(guest, JSON.parse(JSON.stringify(snapshot(restored))));
+  assert.equal(guest.layoutVersion, updatedVersion, 'unchanged snapshots retain static meshes');
+}
+
 // Rolling history is detached, bounded and based on active simulation time.
 {
   for (const endless of [false, true]) {
