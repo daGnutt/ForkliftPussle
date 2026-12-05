@@ -2,6 +2,7 @@ import { zoneDone, score, maxScore, crashProbes, crashAlert, alertTriggers } fro
 import { unloadRate, interval, DOCKS } from './endless.js';
 
 import { truckCircles, BOT_R } from './bot.js';
+import { crashSiteBounds } from './bot/conebot.js';
 import { COLORS } from './level.js';
 
 function botTask(b, name) {
@@ -104,8 +105,44 @@ export function drawDoors(ctx, g, proj, unit = 1) {
   ctx.restore();
 }
 
+export function drawCrashSites(ctx, g, proj, unit = 1) {
+  const sites = g.coneBot?.crashSites || [];
+  if (!sites.length) return;
+  ctx.save();
+  ctx.fillStyle = 'rgba(255,120,40,0.22)'; ctx.strokeStyle = '#ff7828'; ctx.lineWidth = 2 * unit;
+  for (const site of sites) {
+    const { x0, y0, x1, y1 } = crashSiteBounds(site);
+    const vertices = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+      .map(([x, y]) => ({ x, y, p: proj(x, y) }));
+    const outline = [], edges = [];
+    for (let i = 0; i < vertices.length; i++) {
+      const a = vertices[i], b = vertices[(i + 1) % vertices.length];
+      if (a.p) outline.push(a.p);
+      if (a.p && b.p) edges.push([a.p, b.p]);
+      else if (!!a.p !== !!b.p) {
+        let visible = a.p ? a : b, hidden = a.p ? b : a;
+        // Clip the edge against the camera's near plane without drawing a false boundary there.
+        for (let j = 0; j < 20; j++) {
+          const x = (visible.x + hidden.x) / 2, y = (visible.y + hidden.y) / 2, p = proj(x, y);
+          if (p) visible = { x, y, p }; else hidden = { x, y };
+        }
+        outline.push(visible.p);
+        edges.push(a.p ? [a.p, visible.p] : [visible.p, b.p]);
+      }
+    }
+    if (outline.length < 3) continue;
+    ctx.beginPath(); outline.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]));
+    ctx.closePath(); ctx.fill();
+    ctx.beginPath();
+    for (const [a, b] of edges) { ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); }
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 export function drawWorldDebug(ctx, g, proj, options = {}) {
   if (options.doors !== false) drawDoors(ctx, g, proj);
+  if (options.crashSites !== false) drawCrashSites(ctx, g, proj);
   drawBotDebug(ctx, g, proj, 1, options);
 }
 

@@ -39,6 +39,7 @@ Use these terms consistently in code, UI, tests, and documentation. Prefer the f
 | rotation | Per-box or stack heading in radians; stored in `rots` or `a`. |
 | offset | Per-box displacement from stack centre; stored in `offs`. |
 | crash damage | Permanent or repairable score damage from impacts. |
+| crash site | Nearby toppled boxes and loose pallets grouped within one cone-bot perimeter. |
 | placement loss / squareness loss | Score deduction for crooked or off-centre placement. |
 | inspection | The inspector bot’s report of hard-mode placement. |
 | wonky / crooked | Visually or mechanically misaligned boxes. |

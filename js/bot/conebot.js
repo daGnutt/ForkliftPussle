@@ -208,6 +208,11 @@ function crashSites(g) {
   return sites.map((site) => ({ ...site, sourceTruck: hazards.find((h) => site.members.includes(h.key) && h.sourceTruck != null)?.sourceTruck ?? null }));
 }
 
+export const crashSiteBounds = (site) => ({
+  x0: Math.floor(site.x0 - 2), y0: Math.floor(site.y0 - 2),
+  x1: Math.ceil(site.x1 + 2), y1: Math.ceil(site.y1 + 2),
+});
+
 // Targets are reconciled against stable IDs as hazards change.
 export function coneTargets(g, doneZones, stackAt = (z) => g.stacks.find((s) => Math.hypot(s.x - z.x, s.y - z.y) < 0.5), markedZones = doneZones, onlyId = null) {
   const targets = new Map();
@@ -248,8 +253,7 @@ export function coneTargets(g, doneZones, stackAt = (z) => g.stacks.find((s) => 
     }
   }
   for (const site of crashSites(g)) {
-    const x0 = Math.floor(site.x0 - 2), y0 = Math.floor(site.y0 - 2);
-    const x1 = Math.ceil(site.x1 + 2), y1 = Math.ceil(site.y1 + 2);
+    const { x0, y0, x1, y1 } = crashSiteBounds(site);
     const points = [];
     const add = (edge, coordinate, x, y) => {
       points.push({ id: `crash:${site.id}:${edge}${coordinate}`, x, y });
