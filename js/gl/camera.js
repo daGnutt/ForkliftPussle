@@ -8,6 +8,7 @@ import { WALL_H } from './models.js';
 
 const EYE_X = -0.5; // seat position, local x (origin at the front axle)
 const EYE_Z = 0.95; // eye height with the fork on the floor
+const LEAN_ARM = 0.75, LEAN_RATE = 1.2, LEAN_MAX = 0.85;
 const GL_HFOV = (100 * Math.PI) / 180; 
 const POV_NEAR = 0.06, POV_FAR = 90;
 const LOW_LIFT = 0.22; // radians the view is raised above the fork-tip line when the forks are low (fades out by level 2)
@@ -36,16 +37,17 @@ export function toggleCabinView(view) {
   return view.mode;
 }
 
-// Cabin view (always looks forward, also in reverse): eye fixed at seat height (no up/down translation); the camera
-// only pitches to look at the fork tips (smoothed level g.ef), so the view tilts up and down as the forks rise and fall. `look` ({ yaw, pitch } radians) turns the head.
+// Cabin view follows the fork tips (smoothed level g.ef); looking up leans the eye forward and down on a seat-mounted arm.
+// `look` ({ yaw, pitch } radians) turns the head; the lean remains aligned with the truck.
 export function povCamera(g, w, h, look = null, autoHead = true) {
-  const e = toWorld(g.fl, EYE_X, 0);
   const a = g.fl.a + (look ? look.yaw : 0) + (autoHead ? headTurn(g.fl) : 0);
   const tip = FL.tineX1 - EYE_X, pitch = Math.atan2(g.ef * (BOX_H + PAL) - EYE_Z, tip) + LOW_LIFT * Math.max(0, 1 - g.ef / 2) + (look ? look.pitch : 0);
+  const lean = Math.min(LEAN_MAX, Math.max(0, pitch) * LEAN_RATE);
+  const e = toWorld(g.fl, EYE_X + LEAN_ARM * Math.sin(lean), 0);
   const cp = Math.cos(pitch), sp = Math.sin(pitch), c = Math.cos(a), s = Math.sin(a);
   const f2w = 1 / Math.tan(GL_HFOV / 2);
   const proj = perspective(f2w, (f2w * w) / h, 0, POV_NEAR, POV_FAR);
-  const eye = [e.x, e.y, EYE_Z + (liftedHf(g) ?? 0) * (BOX_H + PAL)];
+  const eye = [e.x, e.y, EYE_Z - LEAN_ARM * (1 - Math.cos(lean)) + (liftedHf(g) ?? 0) * (BOX_H + PAL)];
   const r = [-s, c, 0], u = [-c * sp, -s * sp, cp], f = [c * cp, s * cp, sp];
   const view = viewBasis(eye, r, u, f);
   const f2h = (f2w * w) / h;
