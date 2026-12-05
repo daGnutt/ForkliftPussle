@@ -85,9 +85,14 @@ export function blendCameras(a, b, k) {
 
 export const CHASE_TILES = 7, CHASE_DEFAULT = 0.5, CHASE_TILT = 1.1, CHASE_OUT = 0.8; // CHASE_DEFAULT: the default chase view shows this fraction of the overview's tiles
 
-const ROTATE_CHASE_RETURN_RATE = 0.2, ROTATE_CHASE_SPRING_RATE = 7;
+const ROTATE_CHASE_RETURN_RATE = 0.2, ROTATE_CHASE_SPRING_RATE = 7, ROTATE_CHASE_HOLD = 3;
 
-export function enterRotatedChase(view, yaw) {
+const chaseTarget = (fl) => toWorld(fl, (FL.tineX0 + FL.tineX1) / 2, 0);
+const cameraTruckPosition = (fl) => ({ x: fl.x, y: fl.y, target: chaseTarget(fl) });
+export const holdingRotatedChase = (view) => view.rotateReturn &&
+  (view.rotateReturnSpring || view.rotateReturnDistance < ROTATE_CHASE_HOLD);
+
+export function enterRotatedChase(view, yaw, fl) {
   view.mode = 'chase';
   view.cabReturnMode = null;
   view.orbit = { yaw, tilt: CHASE_TILT };
@@ -97,22 +102,34 @@ export function enterRotatedChase(view, yaw) {
   view.rotateReturn = true;
   view.rotateReturnProgress = 0;
   view.rotateReturnSpring = false;
+  view.rotateReturnDistance = 0;
+  view.rotateReturnLast = cameraTruckPosition(fl);
   view.snap = false;
 }
 
 export function springRotatedChase(view) {
-  if (view.rotateReturn) view.rotateReturnSpring = true;
+  if (view.rotateReturn) { view.rotateReturnSpring = true; view.rotateReturnDistance = 0; }
 }
 
-export function advanceRotatedChase(view, dt, moving) {
+export function advanceRotatedChase(view, dt, fl) {
   if (!view.rotateReturn) return false;
+  const pos = cameraTruckPosition(fl), last = view.rotateReturnLast;
+  if (last) {
+    if (holdingRotatedChase(view) && view.camP) {
+      view.camP = [view.camP[0] + pos.target.x - last.target.x, view.camP[1] + pos.target.y - last.target.y];
+    }
+    view.rotateReturnDistance += Math.hypot(pos.x - last.x, pos.y - last.y);
+  }
+  view.rotateReturnLast = pos;
   if (view.rotateReturnSpring) {
     view.rotateReturnProgress *= Math.exp(-ROTATE_CHASE_SPRING_RATE * dt);
     if (view.rotateReturnProgress < 0.003) {
       view.rotateReturnProgress = 0;
       view.rotateReturnSpring = false;
     }
-  } else if (moving) view.rotateReturnProgress = Math.min(1, view.rotateReturnProgress + dt * ROTATE_CHASE_RETURN_RATE);
+  } else if (view.rotateReturnDistance >= ROTATE_CHASE_HOLD && Math.abs(fl.speed) > 0.08) {
+    view.rotateReturnProgress = Math.min(1, view.rotateReturnProgress + dt * ROTATE_CHASE_RETURN_RATE);
+  }
   return view.rotateReturnProgress >= 1;
 }
 

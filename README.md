@@ -77,7 +77,7 @@ The start screen highlights your last played mode; Enter starts the highlighted 
 | Esc / P | Open or close the menu |
 | Enter | Start, continue, or advance after a win |
 
-Rotating the overview camera enters a temporary, angled chase view. While the truck moves, the camera slowly springs back toward the map overview; it pauses whenever the truck stops. Rotating again brings it smoothly back into chase view.
+Rotating the overview camera enters a temporary, angled chase view. The camera holds that orbit until the truck travels three tiles, then slowly returns to the map overview while the truck moves. Rotating again brings it smoothly back into chase view and restarts the distance.
 
 Hard mode uses held fork keys for continuous movement. In normal mode the fork actions move one logical level at a time.
 

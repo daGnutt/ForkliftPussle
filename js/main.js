@@ -28,7 +28,7 @@ import { glAvailable, attachGlCanvas, onGlLost } from './gl/renderer.js';
 import { themeMode, setThemeMode, theme } from './theme.js';
 import { shadowQuality, setShadowQuality } from './gl/shadow.js';
 import { setDiscoEnabled } from './disco.js';
-import { chaseDrift, chaseOrbit, lookYawDelta, toggleCabinView, enterRotatedChase, springRotatedChase, advanceRotatedChase, CHASE_TILES, CHASE_DEFAULT, CHASE_TILT, chaseZoom as chaseZoomOf } from './gl/camera.js';
+import { chaseDrift, chaseOrbit, lookYawDelta, toggleCabinView, enterRotatedChase, springRotatedChase, holdingRotatedChase, advanceRotatedChase, CHASE_TILES, CHASE_DEFAULT, CHASE_TILT, chaseZoom as chaseZoomOf } from './gl/camera.js';
 import { initTestingBanner, isTesting } from './testing.js';
 import { startSplash3d } from './splash3d.js';
 import { repairHintWanted, setRepairHint, REPAIRED_KEY } from './repairhint.js';
@@ -451,6 +451,8 @@ function clearCameraMotion() {
   view.rotateReturn = false;
   view.rotateReturnProgress = 0;
   view.rotateReturnSpring = false;
+  view.rotateReturnDistance = 0;
+  view.rotateReturnLast = null;
   view.manualCab = false;
   view.touchManualCab = false;
   view.chaseGoal = null;
@@ -580,7 +582,7 @@ const CHASE_TURN = Math.PI / 4; // a ,/. press swings the chase camera this far 
 const ORBIT_HOME = 0.35, ORBIT_TILT_MAX = 1.3, LOOK_PITCH_MAX = 0.7, LOOK_SPEED = 2;
 // Flat overview: a ,/. press springs the camera a quarter turn (o.goal = target yaw) instead of turning continuously.
 function quarterTurn(dir) {
-  if (view.mode === 'overview') { enterRotatedChase(view, -dir * CHASE_TURN); return; }
+  if (view.mode === 'overview') { enterRotatedChase(view, -dir * CHASE_TURN, game.fl); return; }
   if (view.mode === 'chase') {
     springRotatedChase(view);
     if (view.rotateReturn && !view.camP) { const o = lookState(); o.yaw = wrap(o.yaw - dir * CHASE_TURN); return; }
@@ -615,7 +617,7 @@ function lookState() {
 }
 function lookBy(dyaw, dpitch, manualCab = false) {
   const fromOverview = view.mode === 'overview' && dyaw !== 0;
-  if (fromOverview) enterRotatedChase(view, lookYawDelta(dyaw, false));
+  if (fromOverview) enterRotatedChase(view, lookYawDelta(dyaw, false), game.fl);
   else if (view.mode === 'chase' && dyaw !== 0) springRotatedChase(view);
   const o = lookState();
   o.goal = null;
@@ -1982,9 +1984,8 @@ function frame(now) {
       view.lookHeld = { L: inp.lookL, R: inp.lookR };
     }
     if (view.snap) springBack(dt);
-    if (advanceRotatedChase(view, dt, Math.abs(game.fl.speed) > 0.08)) setCameraOverview();
     // the chase camera slowly eases back to its default height while it moves (driving, swinging or pitching)
-    if (view.mode === 'chase' && view.orbit && (inp.up || inp.down || inp.left || inp.right || inp.lookL || inp.lookR || view.chaseGoal || cameraDragging())) {
+    if (view.mode === 'chase' && view.orbit && !holdingRotatedChase(view) && (inp.up || inp.down || inp.left || inp.right || inp.lookL || inp.lookR || view.chaseGoal || cameraDragging())) {
       const o = view.orbit;
       o.tilt -= (o.tilt - CHASE_TILT) * (1 - Math.exp(-CHASE_TILT_EASE * dt));
       if (Math.abs(o.tilt - CHASE_TILT) < 0.003) o.tilt = CHASE_TILT;
@@ -1992,8 +1993,10 @@ function frame(now) {
   };
   const followStep = (dt) => {
     // the chase camera position is kept by render.js (chaseRig); a new game starts it behind the forklift
+    const holding = holdingRotatedChase(view);
+    if (advanceRotatedChase(view, dt, game.fl)) setCameraOverview();
     if (game !== view.camG || view.mode !== 'chase') view.camP = null;
-    else if (view.camP && view.chaseD) view.camP = chaseDrift(game, view.camP, view.chaseD, dt);
+    else if (view.camP && view.chaseD && !holding) view.camP = chaseDrift(game, view.camP, view.chaseD, dt);
     const tgt = view.mode === 'chase' ? view.chaseLiftTarget || 0 : 0, cur = view.chaseLift || 0;
     view.chaseLift = cur + (tgt - cur) * (1 - Math.exp(-(tgt > cur ? 8 : 3) * dt));
   };
