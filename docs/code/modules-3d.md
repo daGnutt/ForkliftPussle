@@ -32,5 +32,5 @@ Camera interaction state lives in `main.js`’s `view` object. Keep camera movem
 - Box drawing follows `layers` bottom-to-top and uses matching `rots`, `offs`, and `pen` entries.
 - Height, pallet state, carried loads, toppling, wide cargo, and barrels must agree with game state.
 - Dynamic meshes are rebuilt as needed; static level meshes should depend only on immutable layout/theme data.
-- Each bot has a flush roof lightbar with a body-colored grille housing and transparent lenses over inner emitters. Active status colors alternate between sides; idle leaves both dark.
+- Each bot has a flush, head-width roof lightbar with a body-colored grille housing and transparent lenses over inner emitters. Active status colors alternate between sides; idle leaves both dark.
 - Theme and reduced-effects preferences are inputs to rendering, not separate gameplay state.

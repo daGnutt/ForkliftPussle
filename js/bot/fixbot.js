@@ -48,7 +48,7 @@ export function fixBotShape(f, beacon = null, lit = true) {
   }
 
   const lenses = addLightbar(parts, {
-    u: 0, hl: lerp(0.055, 0.075, f), hw: lerp(0.14, 0.42, f),
+    u: 0, hl: lerp(0.055, 0.075, f), hw: vl + 0.1, midHw: lerp(0.14, 0.42, f) * 0.2,
     z0: h - 0.05, z1: h + lerp(0.02, 0.04, f), body: '#e4e7e3',
   }, beacon, lit);
 

@@ -1,8 +1,8 @@
 import { beaconPartStyle, botDrawPos } from './common.js';
 import { parseColor } from '../gl/mesh.js';
 
-export function addLightbar(parts, { u, hl, hw, z0, z1, body }, beacon, phase) {
-  const midHw = hw * 0.2, sideHw = (hw - midHw) / 2, sideOff = midHw + sideHw;
+export function addLightbar(parts, { u, hl, hw, midHw, z0, z1, body }, beacon, phase) {
+  const sideHw = (hw - midHw) / 2, sideOff = midHw + sideHw;
   const lenses = [];
   parts.push([u, 0, hl, midHw, z0, z1, body, false, 'beacon-housing']);
   for (const t of [0.3, 0.5, 0.7]) {

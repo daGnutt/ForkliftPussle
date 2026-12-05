@@ -201,18 +201,19 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
 {
   const bot = { x: 7, y: 5, a: 0.7, show: 1 }, g = { clock: 0 };
   const shapes = [
-    [(phase) => cleanBotShape(bot, g, beaconState(bot), phase), 0.4, '#f2f2ee'],
-    [(phase) => inspectorBotShape(bot, LEVEL_H - PAL, PAL, beaconState(bot), phase), 0.45, '#f6f6f4'],
-    [(phase) => coneBotShape(bot, beaconState(bot), phase), 0.6, '#b53630'],
-    [(phase) => tapeBotShape(bot, beaconState(bot), phase), 1.35, '#e8eae6'],
-    [(phase) => { g.clock = phase ? 0 : 0.25; return sorterBotShape(bot, g); }, 0.78, '#ef922b'],
+    [(phase) => cleanBotShape(bot, g, beaconState(bot), phase), 0.4, '#f2f2ee', '#f2f2ee'],
+    [(phase) => inspectorBotShape(bot, LEVEL_H - PAL, PAL, beaconState(bot), phase), 0.45, '#f6f6f4', '#f6f6f4'],
+    [(phase) => coneBotShape(bot, beaconState(bot), phase), 0.6, '#b53630', '#e4e6e2'],
+    [(phase) => tapeBotShape(bot, beaconState(bot), phase), 1.35, '#e8eae6', '#e8eae6'],
+    [(phase) => { g.clock = phase ? 0 : 0.25; return sorterBotShape(bot, g); }, 0.78, '#ef922b', '#ef922b'],
   ];
-  for (const [shape, roof, body] of shapes) {
+  for (const [shape, roof, body, roofColor] of shapes) {
     for (const state of ['working', 'right-of-way', 'flee', 'loiter']) {
       bot.state = state;
       for (const phase of [true, false]) {
         const model = shape(phase), parts = model.cuboids || model.parts;
         const housing = parts.find((p) => p[8] === 'beacon-housing');
+        const head = parts.find((p) => p[5] === roof && p[6] === roofColor);
         const emitters = parts.filter((p) => p[8] === 'beacon-emitter');
         assert.deepEqual([housing[4], housing[6], housing[7]], [roof, body, false]);
         assert.equal(parts.filter((p) => p[8] === 'beacon-grille').length, 3);
@@ -226,6 +227,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
           assert.deepEqual(lens.slice(6, 8), [`${color}99`, on]);
           assert.equal(lens[4], roof);
           assert.ok(Math.abs(Math.abs(lens[1]) - lens[3] - housing[3]) < 1e-9);
+          assert.ok(Math.abs(Math.abs(lens[1]) + lens[3] - head[3]) < 1e-9, 'lens reaches the head edge');
           assert.ok(emitter[2] < lens[2] && emitter[3] < lens[3]
             && emitter[4] > lens[4] && emitter[5] < lens[5]);
         }
@@ -241,7 +243,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     for (const state of ['working', 'right-of-way', 'flee', 'loiter']) {
       for (const phase of [true, false]) {
         const beacon = beaconState({ state });
-        const { h, parts, lenses } = fixBotShape(unfold, beacon, phase);
+        const { h, vl, parts, lenses } = fixBotShape(unfold, beacon, phase);
         const housing = parts.find((p) => p[8] === 'beacon-housing');
         const grille = parts.filter((p) => p[8] === 'beacon-grille');
         const emitters = parts.filter((p) => p[8] === 'beacon-emitter');
@@ -257,7 +259,8 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
           const lens = lenses[i], emitter = emitters[i], on = state !== 'loiter' && i === (phase ? 0 : 1);
           assert.ok(close(lens[2], housing[2]) && close(lens[4], housing[4]) && close(lens[5], housing[5]));
           assert.ok(close(Math.abs(lens[1]) - lens[3], housing[3]), 'segments meet without gaps');
-          assert.ok(close(housing[3], (housing[3] + 2 * lens[3]) * 0.2), 'center occupies one fifth of the width');
+          assert.ok(close(Math.abs(lens[1]) + lens[3], vl + 0.1), 'lens reaches the head edge at every unfold position');
+          assert.ok(close(housing[3], (0.14 + (0.42 - 0.14) * unfold) * 0.2), 'center housing keeps its width');
           assert.ok(close(emitter[1], lens[1]) && emitter[2] < lens[2] && emitter[3] < lens[3]
             && emitter[4] > lens[4] && emitter[5] < lens[5], 'emitter is inside the lens');
           const color = on ? beacon.color : BEACON_COLORS.off;

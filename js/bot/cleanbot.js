@@ -25,7 +25,7 @@ export function cleanBotShape(bot, g, beacon = null, lit = true) {
     [0.28, -0.17, 0.08, 0.02, 0.1, 0.14, '#4a4d52'],
     [0.28, 0.17, 0.08, 0.02, 0.1, 0.14, '#4a4d52'],
   ];
-  const lenses = addLightbar(cuboids, { u: -0.08, hl: 0.045, hw: 0.15, z0: 0.4, z1: 0.46, body: '#f2f2ee' }, beacon, lit);
+  const lenses = addLightbar(cuboids, { u: -0.08, hl: 0.045, hw: 0.2, midHw: 0.03, z0: 0.4, z1: 0.46, body: '#f2f2ee' }, beacon, lit);
   const wheels = [
     [0.36, 0, 0.12, 0.05, 0.17, '#e8c52e', 4, bot.cleaning ? (g.clock || 0) * 18 : 0],
   ];

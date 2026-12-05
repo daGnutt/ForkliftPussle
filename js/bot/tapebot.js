@@ -53,7 +53,7 @@ export function tapeBotShape(bot, beacon = null, lit = true) {
     [-0.08, 0.12, 0.012, 0.012, 1.32, 1.55, '#343b3e'],
   );
 
-  const lenses = addLightbar(cuboids, { u: 0.02, hl: 0.055, hw: 0.11, z0: 1.35, z1: 1.43, body: '#e8eae6' }, beacon, lit);
+  const lenses = addLightbar(cuboids, { u: 0.02, hl: 0.055, hw: 0.14, midHw: 0.022, z0: 1.35, z1: 1.43, body: '#e8eae6' }, beacon, lit);
   const open = tapeDeploying(bot);
   // The paired tape guides fold inward except while the bot is drawing tape.
   for (const side of [-1, 1]) {

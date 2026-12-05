@@ -64,7 +64,7 @@ export function coneBotShape(bot, beacon = null, lit = true) {
     [0.354, 0.07, 0.002, 0.007, 0.402, 0.417, '#fff3d4', true],
 
   ];
-  const lenses = addLightbar(cuboids, { u: 0.17, hl: 0.06, hw: 0.145, z0: 0.60, z1: 0.67, body: '#b53630' }, beacon, lit);
+  const lenses = addLightbar(cuboids, { u: 0.17, hl: 0.06, hw: 0.2, midHw: 0.029, z0: 0.60, z1: 0.67, body: '#b53630' }, beacon, lit);
 
   // Rear doors swing out while placing or collecting a cone.
   const open = coneDoorsOpen(bot);

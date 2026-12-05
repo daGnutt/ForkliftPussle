@@ -50,7 +50,7 @@ export function inspectorBotShape(bot, boxH, pal, beacon = null, lit = true) {
     [0, 0, 0.24, 0.2, 0.1, 0.45, '#f6f6f4'],
     [0.2, 0, 0.05, 0.18, 0.16, 0.4, '#111317'],
   ];
-  const lenses = addLightbar(cuboids, { u: -0.08, hl: 0.045, hw: 0.15, z0: 0.45, z1: 0.51, body: '#f6f6f4' }, beacon, lit);
+  const lenses = addLightbar(cuboids, { u: -0.08, hl: 0.045, hw: 0.2, midHw: 0.03, z0: 0.45, z1: 0.51, body: '#f6f6f4' }, beacon, lit);
 
   for (const v of [-0.25, 0.25]) {
     wheels.push([0, v, 0.12, 0.12, 0.05, '#1d2024', 12, spin]);
