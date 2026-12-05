@@ -6,7 +6,7 @@ globalThis.document = stub();
 globalThis.window = stub();
 let pad = null;
 Object.defineProperty(globalThis, 'navigator', { value: { getGamepads: () => [pad] }, configurable: true });
-const { createInput, createCameraPointerInput } = await import('../js/input.js');
+const { createInput, createCameraPointerInput, hasGameplayInput } = await import('../js/input.js');
 
 import { drive } from '../js/forklift.js';
 import { newGame, update, forkDown } from '../js/game.js';
@@ -15,6 +15,10 @@ const mkPad = ({ axes = [0, 0, 0, 0], pressed = [] } = {}) => ({
   connected: true, mapping: 'standard', axes,
   buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: pressed.includes(i) })),
 });
+
+assert.equal(hasGameplayInput({ lookL: true }), false, 'camera input does not resume a saved game');
+assert.equal(hasGameplayInput({ thr: 0.1 }), true, 'driving input resumes a saved game');
+assert.equal(hasGameplayInput({ forkUp: true }), true, 'fork input resumes a saved game');
 
 // Camera gestures distinguish a tap from a drag, cancellation, and the two-finger horn.
 {

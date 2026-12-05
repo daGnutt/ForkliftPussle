@@ -2,6 +2,10 @@ import { padAxes, standardPads } from './gamepad.js';
 
 const GAME_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyA', 'KeyZ', 'KeyQ', 'KeyW', 'KeyS', 'KeyD', 'KeyE', 'KeyX', 'KeyV', 'Comma', 'Period', 'KeyM', 'KeyF', 'KeyC', 'Tab', 'KeyP', 'KeyH', 'Escape']);
 
+export function hasGameplayInput(input) {
+  return !!(input.thr || input.str || input.forkUp || input.forkDown || input.horn);
+}
+
 // Keyboard schemes: physical keys are translated to the canonical (arrows + A/Z) codes the rest of this file uses.
 // Comma/Period rotate the camera in both schemes; Z/X do so in wasd, where the arrow keys are unmapped.
 const SCHEMES = {

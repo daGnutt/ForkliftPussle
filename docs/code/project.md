@@ -32,6 +32,7 @@ The service worker is registered by `index.html` on the production host. Testing
 Crash-report downloads may contain a JSON `{ encoding: 'gzip', data: '<base64>' }` envelope for large snapshots. `decodeState` accepts these alongside ordinary JSON saves and the existing deflate-raw exports, so downloaded crash states can be imported directly.
 
 Do not persist derived camera or transient frame state into gameplay saves. Visual state should be reconstructed from the saved root state.
+After restoring a saved map, `main.js` holds simulation time, bots, and the start-board timeout until the player drives, uses the forks, or honks.
 
 ## Settings
 

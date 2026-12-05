@@ -101,7 +101,7 @@ Controller rumble and supported phone vibration can be configured under **Menu â
 
 ## Saves, scores, and settings
 
-Solo and endless checkpoints are stored in browser storage when a level starts or is loaded and when the pause menu opens. Import and export tools are available under **Scores & saves**. Scores can be stored locally and synchronized with the configured score service where available.
+Solo and endless checkpoints are stored in browser storage when a level starts or is loaded and when the pause menu opens. After reloading a saved map, its timer and bots wait until you drive, use the forks, or honk. Import and export tools are available under **Scores & saves**. Scores can be stored locally and synchronized with the configured score service where available.
 
 The score display stays visible in full screen. Desktop keeps the full-size bar; portrait touch shows a compact score and damage breakdown above the minimap. Landscape touch keeps its existing layout.
 

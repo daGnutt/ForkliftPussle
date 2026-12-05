@@ -1,7 +1,7 @@
 import './firstplay.js';
 import { newGame, update, endPhotos, forkUp, forkDown, zoneDone, zoneWonky, score, liveTrucks, topOpen, truckPopChanges, crashAlert, removeTruck } from './game.js';
 import { newEndless, stepEndless, endEndless, endlessScore } from './endless.js';
-import { createInput, createCameraPointerInput, inTouchControlZone } from './input.js';
+import { createInput, createCameraPointerInput, inTouchControlZone, hasGameplayInput } from './input.js';
 import { createLocal } from './local.js';
 import { syncScores, fetchTopList, fetchDailyPositions, pullScores, submitPartyScore, partyBoard, observerPartyScore } from './globalscores.js';
 import { createRelay } from './net/relay.js';
@@ -84,10 +84,15 @@ let seedText = (new URLSearchParams(location.search).get('seed') || '').trim().s
 let seed = parseSeed(seedText);
 let hard = localStorage.getItem('forklift-hard') === '1';
 let game = newGame(level, seed, hard);
+let waitingForInput = false;
+let gameplayInputSeen = false;
 function loadSaved() {
   try {
     const data = JSON.parse(localStorage.getItem('forklift-state'));
-    if (data && data.level === level && data.seed === seed && data.hard === hard) game = deserializeGame(data);
+    if (data && data.level === level && data.seed === seed && data.hard === hard) {
+      game = deserializeGame(data);
+      waitingForInput = true;
+    }
   } catch (err) {
     if (err instanceof HardPhysicsVersionError) window.alert('This saved hard-mode level uses an incompatible physics version and will restart.');
     localStorage.removeItem('forklift-state');
@@ -331,6 +336,8 @@ function load(n) {
   level = Math.max(1, n);
   localStorage.setItem('forklift-level', String(level));
   game = newGame(level, seed, hard);
+  waitingForInput = false;
+  gameplayInputSeen = false;
   if (!splashOn) rememberGame(localStorage, game);
   doneZones = doneSet();
   hitCount = game.hitCount;
@@ -350,15 +357,21 @@ function loadEndless(fresh = false) {
   recorded = false;
   manualEnd = false;
   game = null;
+  waitingForInput = false;
+  gameplayInputSeen = false;
   if (!fresh && !mp) {
     try {
       const data = JSON.parse(localStorage.getItem(ENDLESS_KEY));
-      if (data && data.seed === seed && !!data.hard === hard) game = deserializeEndless(data);
+      if (data && data.seed === seed && !!data.hard === hard) {
+        game = deserializeEndless(data);
+        waitingForInput = true;
+      }
     } catch (err) {
       if (err instanceof HardPhysicsVersionError) window.alert('This saved hard-mode endless game uses an incompatible physics version and will restart.');
       localStorage.removeItem(ENDLESS_KEY);
     }
   }
+  if (!game) waitingForInput = false;
   game ||= newEndless(seed, hard);
   if (!splashOn) rememberGame(localStorage, game);
   partyGameChanged();
@@ -511,6 +524,7 @@ const input = createInput({
     if (mode === 'cabin') tutDone.cab = true;
   },
   up: () => {
+    if (waitingForInput) gameplayInputSeen = true;
     if (mp?.observer) return;
     if (game.hard) return; // hard mode reads the held fork keys in update()
     if (mp?.role === 'guest') { mp.guest.sendFork('up'); noteForkResult('up', mp.guest.predictor.fork('up', performance.now() / 1000)); return; }
@@ -520,6 +534,7 @@ const input = createInput({
     if (res !== 'blocked' && game.H !== h) playFork(true);
   },
   down: () => {
+    if (waitingForInput) gameplayInputSeen = true;
     if (mp?.observer) return;
     if (game.hard) return;
     if (mp?.role === 'guest') { mp.guest.sendFork('down'); noteForkResult('down', mp.guest.predictor.fork('down', performance.now() / 1000)); return; }
@@ -965,7 +980,13 @@ document.getElementById('seedForm').addEventListener('submit', (e) => {
   if (e.submitter?.id === 'dailyStart') {
     if (mp) { window.alert('Leave the party before starting the daily challenge.'); return; }
     let daily;
-    try { daily = startDaily(localStorage, dailyDate()); }
+    try {
+      const date = dailyDate();
+      const continuing = dailyAttempt(localStorage, date) !== null;
+      daily = startDaily(localStorage, date);
+      waitingForInput = continuing;
+      gameplayInputSeen = false;
+    }
     catch (err) { window.alert(`Could not start or resume the daily challenge: ${err.message}`); return; }
     stopLocal();
     dailySaveFailed = false;
@@ -1935,11 +1956,11 @@ function frame(now) {
   game.debugBots = !!debug;
   game.debugOverlays = debugOverlays;
   const dtReal = Math.min(0.1, (now - last) / 1000);
-  acc += dtReal;
+  if (!waitingForInput) acc += dtReal;
   last = now;
   // the start board hides on touch/click (below) or after START_BOARD_SECS of being visible
   if (view.startG !== game) { view.startG = game; view.startT = 0; view.startHidden = false; }
-  if (!splashOn && !view.paused && !view.menuOpen && !game.started && (view.startT += dtReal) > START_BOARD_SECS) view.startHidden = true;
+  if (!splashOn && !view.paused && !view.menuOpen && !waitingForInput && !game.started && (view.startT += dtReal) > START_BOARD_SECS) view.startHidden = true;
   if (view.paused) acc = 0;
   const t0 = performance.now();
   let steps = 0;
@@ -1993,7 +2014,7 @@ function frame(now) {
   }
   watchPops();
   if (mp?.role !== 'guest' && !mp?.observer) watchForkEvents(game.fk.ev);
-  if (!mp && !splashOn && !view.paused && !view.menuOpen && localOpt.checked) local.step(game, performance.now() / 1000);
+  if (!mp && !splashOn && !view.paused && !view.menuOpen && !waitingForInput && localOpt.checked) local.step(game, performance.now() / 1000);
   view.shared = !mp && localOpt.checked && local.players > 0;
   while (mp?.role !== 'guest' && !splashOn && !view.paused && acc >= STEP) {
     const inp = input.state();
@@ -2012,6 +2033,12 @@ function frame(now) {
   checkRecord();
   updateRoundDisplay();
   const st = input.state();
+  if (waitingForInput && (gameplayInputSeen || hasGameplayInput(st))) {
+    waitingForInput = false;
+    gameplayInputSeen = false;
+    acc = 0;
+    last = now;
+  }
   const won = game.status === 'won'; // end-of-level screen: continuous sfx are cut (jingle and music go on)
   setCrashAlert(!mp?.observer && crashAlert(game) && !splashOn && !view.paused && !won);
   if (won || mp?.observer) setEngine(0, false, false, game.self, 0);
