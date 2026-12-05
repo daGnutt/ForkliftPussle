@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { newGame, update, addTruck, removeTruck, truckView, forkUp, forkDown, zoneDone, zoneWonky, flaggedStacks, flagSymbol, endPhotos, score } from '../js/game.js';
 import { issues } from '../js/photo.js';
-import { buildGrid, plan, pathLength, blockedAhead, routeDistance, routeDistances, moveBot, pushOut, watchStuck, STUCK_SECS, waitPlan, pathDistance, BOT_TRAFFIC_SECS } from '../js/bot/nav.js';
+import { buildGrid, plan, fleePlan, pathLength, blockedAhead, routeDistance, routeDistances, moveBot, pushOut, watchStuck, STUCK_SECS, waitPlan, pathDistance, BOT_TRAFFIC_SECS } from '../js/bot/nav.js';
 import { BOT_R, CLEAN_SECS, JOB_TRUCK_CLEARANCE, clearOfTrucks, truckGap, botDrawPos, TURN_RATE, stepBot, stepInspector, stepConeBot, stepFixBot, coneTargets, areaComplete, areaMarkKey, stackSig, stepConeCollisions, stepTapeBot, stepTapeCollisions, tapeCorners, trailingTape, stepSeq, startSpawn } from '../js/bot.js';
 import { serializeGame, deserializeGame } from '../js/savestate.js';
 import { BOX_HALF_X, halfY, zoneExt, rectPoly } from '../js/geom.js';
@@ -1343,6 +1343,55 @@ for (const interruption of ['moved', 'flee']) {
   Object.assign(g.fl, { x: 6.4, y: 6, a: Math.PI, speed: 2 });
   work(g, 'coneBot', 0.05);
   assert.notEqual(b.state, 'flee', 'a forklift driving away is ignored');
+}
+
+// Fleeing bots leave approaching forklifts' lanes, taking openings or running ahead when confined.
+{
+  const scenario = (reverse = false) => {
+    const g = solo('bot');
+    const b = out(g.bot, { x: 8, y: 6, state: 'loiter' });
+    Object.assign(g.fl, { x: 6, y: 6, a: reverse ? Math.PI : 0, speed: reverse ? -2 : 2 });
+    return { g, b };
+  };
+  const advance = (g, b, steps, other = null) => {
+    for (let i = 0; i < steps; i++) {
+      g.clock += 0.05; g.fl.x += 0.1;
+      if (other) other.fl.y += 0.1;
+      stepHead(g, b, 0.05, false);
+    }
+  };
+  for (const reverse of [false, true]) {
+    const { g, b } = scenario(reverse);
+    advance(g, b, 20);
+    assert.ok(Math.abs(b.y - 6) > 1.5, `${reverse ? 'reversing' : 'forward'} forklift: bot leaves the driving lane`);
+  }
+  {
+    const { g, b } = scenario();
+    Object.assign(b, { state: 'flee', fleePath: true, path: [{ x: 11, y: 3 }] });
+    assert.ok(fleePlan(g, b).at(-1).y < 6, 'replanning favors the previously chosen side');
+    g.walls.push({ x: 0, y: 4.7, w: 16, h: 0.5 });
+    assert.ok(fleePlan(g, b).at(-1).y > 6, 'a blocked side can be abandoned');
+  }
+  {
+    const { g, b } = scenario();
+    g.walls.push({ x: 0, y: 4.7, w: 18, h: 0.5 },
+      { x: 0, y: 6.8, w: 9.5, h: 0.5 }, { x: 12, y: 6.8, w: 6, h: 0.5 });
+    advance(g, b, 20);
+    assert.ok(b.y > 7.3 && b.x > 9.5 && b.x < 12, 'bot takes a reachable corridor opening');
+  }
+  {
+    const { g, b } = scenario();
+    g.walls.push({ x: 0, y: 4.7, w: 16, h: 0.5 }, { x: 0, y: 6.8, w: 16, h: 0.5 });
+    advance(g, b, 20);
+    assert.ok(b.x > 10 && b.y > 5.2 && b.y < 6.8, 'bot runs ahead when no side exit is reachable');
+  }
+  {
+    const { g, b } = scenario();
+    const other = g.trucks[addTruck(g, 'Other')];
+    Object.assign(other.fl, { x: 8, y: 3.8, a: Math.PI / 2, speed: 2 });
+    advance(g, b, 20, other);
+    assert.ok(b.x > 9.3 && b.y > 7.3, 'bot escapes the lanes of both approaching forklifts');
+  }
 }
 
 // Right of way is entered only from going-to-work when a bot is in the way, at 0.75x; lower-priority bots flee from it at 1.25x.

@@ -1,5 +1,5 @@
 import { BOX_HALF_X, halfY } from '../geom.js';
-import { BOT_R, CELL, SPEED, TURN_RATE, TURN_FIRST, FLEE_TURN_RATE, angDiff, turnTo, BOT_SPACE, BOT_WORK_SPACE, HATCH_CLEARANCE, hatchGap, rectDist, truckCircles, truckGap, STACK_R, bots, botKey, botsCollide, outranks } from './common.js';
+import { BOT_R, CELL, SPEED, TURN_RATE, TURN_FIRST, FLEE_TURN_RATE, MOVING_SPEED, CALM, botHeight, circlesOf, angDiff, turnTo, BOT_SPACE, BOT_WORK_SPACE, HATCH_CLEARANCE, hatchGap, rectDist, truckCircles, truckGap, STACK_R, bots, botKey, botsCollide, outranks } from './common.js';
 import { routeResult, MAX_ROUTE_FAILURES } from './recovery.js';
 // A lower-priority bot flees from a bot in right-of-way, so the planner may route through it; higher-priority bots stay put.
 export const canYield = (g, me, other) => other.show === 1 && outranks(g, me, other);
@@ -578,16 +578,35 @@ export function pushOut(g, bot) {
   }
 }
 
-// Flee plan: the reachable cell furthest from every forklift and from each threatening bot (and the route it is about to drive).
+// Prefer escaping an approaching truck's projected lane over simply running ahead of it.
 export function fleePlan(g, bot, threats = []) {
   const trucks = truckCircles(g, false, bot);
+  const previous = bot.fleePath && bot.path.at(-1);
+  const lanes = [];
+  for (const t of g.trucks) {
+    if (t.gone || Math.abs(t.fl.speed) <= MOVING_SPEED) continue;
+    const sign = Math.sign(t.fl.speed), dx = Math.cos(t.fl.a) * sign, dy = Math.sin(t.fl.a) * sign;
+    if (dx * (bot.x - t.fl.x) + dy * (bot.y - t.fl.y) <= 0) continue;
+    const circles = circlesOf(t, botHeight(g, bot));
+    if (!circles.some((c) => Math.hypot(bot.x - c.x, bot.y - c.y) - c.r - BOT_R < (bot.calmDistance ?? CALM))) continue;
+    const width = Math.max(...circles.map((c) => Math.abs((c.x - t.fl.x) * dy - (c.y - t.fl.y) * dx) + c.r)) + BOT_R + 0.3;
+    const side = previous && (previous.x - t.fl.x) * dy - (previous.y - t.fl.y) * dx;
+    lanes.push({ x: t.fl.x, y: t.fl.y, dx, dy, width, side });
+  }
   return plan(buildGrid(g, 0, bot === g.tapeBot, bot), bot, 7, (x, y, c) => {
     let clear = Infinity;
     for (const t of trucks) clear = Math.min(clear, Math.hypot(x - t.x, y - t.y) - t.r);
     for (const o of threats) clear = Math.min(clear, Math.hypot(x - o.x, y - o.y) - BOT_SPACE, pathDistance({ x, y }, o, o.path || []) - BOT_SPACE);
     let room = 1.5; // wall-hugging spots and corners are traps: a forklift can pin the bot there
     for (const w of g.walls) room = Math.min(room, rectDist(x, y, w));
-    return -Math.min(clear, 4) * 3 + (1.5 - room) * 4 + c * 0.2;
+    let lanePenalty = 0;
+    for (const lane of lanes) {
+      const rx = x - lane.x, ry = y - lane.y, lateral = rx * lane.dy - ry * lane.dx;
+      if (rx * lane.dx + ry * lane.dy < -2) continue;
+      lanePenalty += 9 * Math.max(0, 1 - Math.abs(lateral) / lane.width);
+      if (Math.abs(lane.side) > 0.5 && lateral * lane.side < 0) lanePenalty += 1;
+    }
+    return -Math.min(clear, 4) * 3 + (1.5 - room) * 4 + c * 0.2 + lanePenalty;
   });
 }
 
