@@ -25,6 +25,7 @@ The warehouse includes:
 - oil barrels that leak finite puddles;
 - damage, cosmetic dents, repairable placement penalties, and hard-mode inspections;
 - bots that clean, inspect, place cones and tape, handle repairs, and sort mixed stacks; cleaning waits until sorting work areas are free;
+- idle bots park locally near walls or cargo, away from forklifts and bot traffic;
 - bots can pass under raised forks and loads when they fit; lowering a load onto one destroys it;
 - in easy mode, bots pass through each other; in hard mode they avoid and yield to one another;
 - a hatch tall enough for every bot; arrivals and returns take turns, and waiting bots keep the approach clear. If its exit is blocked, bots share one reusable floor hatch;
