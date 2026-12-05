@@ -34,7 +34,14 @@ export function forgetTruck(g, id) {
   for (const truck of g.trucks || []) for (const pen of truck.carriedPen || []) clear(pen);
   for (const group of [g.oil, g.skidMarks, g.cones, g.tapes]) for (const item of group || []) clear(item);
   for (const bot of bots(g)) {
+    if ((bot.lastJobTruck ?? bot.fallbackTruck) === id && bot.companionRoute) {
+      bot.path = []; bot.passing = null; bot.loiter = null; bot.repath = 0;
+    }
     if (bot.lastJobTruck === id) { bot.lastJobTruck = null; bot.companion = null; bot.companionRoute = null; }
+    if (bot.fallbackTruck === id) {
+      bot.fallbackTruck = null;
+      if (bot.lastJobTruck == null) { bot.companion = null; bot.companionRoute = null; }
+    }
     for (const item of [bot.task, bot.fix, bot.job, bot.seq?.data, ...(bot.jobs || [])]) clear(item);
     for (const pen of bot.carry?.pen || []) clear(pen);
   }
@@ -50,6 +57,11 @@ export function reserveCompanionAttempt(g) {
 // Door crossings are tracked independently for each truck; restoring a save starts a fresh observation.
 export function stepCompanions(g) {
   if (!g.rooms?.length || !g.doors?.length) return;
+  const live = g.trucks.filter((truck) => !truck.gone);
+  for (const bot of bots(g)) {
+    if (bot.show !== 1 || bot.lastJobTruck != null || bot.fallbackTruck != null || !live.length) continue;
+    bot.fallbackTruck = live[Math.floor(Math.random() * live.length)].id;
+  }
   let trucks = crossings.get(g);
   if (!trucks) crossings.set(g, trucks = new Map());
   for (const truck of g.trucks) {
@@ -63,7 +75,7 @@ export function stepCompanions(g) {
     if (seen.room >= 0 && room !== seen.room && seen.door >= 0) {
       for (const bot of bots(g)) {
         if (bot.show !== 1 || bot.state !== 'loiter' || bot.seq || bot.routeLoiter
-          || bot.lastJobTruck !== truck.id) continue;
+          || (bot.lastJobTruck ?? bot.fallbackTruck) !== truck.id) continue;
         bot.companion = { room: seen.room, door: seen.door, at: Math.max(g.clock + 1, bot.companionNext || 0) };
         bot.companionRoute = null;
       }

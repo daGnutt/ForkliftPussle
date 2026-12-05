@@ -1918,6 +1918,67 @@ for (const otherState of ['loiter', 'working', 'right-of-way']) {
   assert.equal(b.lastJobTruck, null, 'unowned work clears the previous player association');
 }
 
+// Unattributed bots pick and retain a random live forklift until it leaves.
+{
+  const g = solo('bot', 'sorterBot');
+  g.rooms = [{ x: 0, y: 0, w: 9, h: 12 }, { x: 10, y: 0, w: g.w - 10, h: 12 }];
+  g.doors = [{ x: 9, y: 4, w: 1, h: 4 }];
+  const second = g.trucks[addTruck(g, 'Other')];
+  const sorter = out(g.sorterBot, { x: 15, y: 3, state: 'loiter' });
+  const cleaner = out(g.bot, { x: 15, y: 8, state: 'loiter', lastJobTruck: 0 });
+  Object.assign(g.fl, { x: 8, y: 6, speed: 0 });
+  Object.assign(second.fl, { x: 8, y: 7, speed: 0 });
+  const random = Math.random;
+  try {
+    Math.random = () => 0.99;
+    stepCompanions(g);
+    assert.equal(sorter.fallbackTruck, second.id, 'random selection includes the second forklift');
+    assert.equal(sorter.lastJobTruck, undefined, 'fallback does not invent a job source');
+    Math.random = () => 0;
+    stepCompanions(g);
+    assert.equal(sorter.fallbackTruck, second.id, 'selection remains stable across updates');
+    g.fl.x = 9.5; stepCompanions(g);
+    g.fl.x = 10.1; stepCompanions(g);
+    assert.equal(sorter.companion, undefined, 'unselected forklift does not invite the sorter');
+    assert.equal(cleaner.companion.room, 0, 'attributed player still invites the cleaner');
+    second.fl.x = 9.5; stepCompanions(g);
+    second.fl.x = 10.1; stepCompanions(g);
+    assert.equal(sorter.companion.room, 0, 'selected forklift invites the sorter');
+    Object.assign(g.fl, { x: 17, y: 11 });
+    Object.assign(second.fl, { x: 17, y: 10 });
+    for (let i = 0; i < 1200 && roomAt(g, sorter) !== 0; i++) {
+      g.clock += 0.025;
+      loiterStep(g, 'sorterBot', 0.025);
+    }
+    assert.equal(roomAt(g, sorter), 0, 'sorter travels to the room its chosen forklift left');
+
+    cleaner.lastJobTruck = null;
+    cleaner.fallbackTruck = second.id;
+    cleaner.companionRoute = { room: 0, door: 0, until: 60 };
+    cleaner.path = [{ x: 8, y: 6 }];
+    sorter.lastJobTruck = 0;
+    sorter.companion = null;
+    g.fl.y = 6;
+    g.fl.x = 9.5; stepCompanions(g);
+    g.fl.x = 8; stepCompanions(g);
+    assert.equal(sorter.companion.room, 1, 'a later attributed job takes priority over the fallback');
+    removeTruck(g, second.id);
+    assert.equal(sorter.fallbackTruck, null, 'departed fallback is forgotten');
+    assert.equal(sorter.companion.room, 1, 'removing an unused fallback keeps the attributed route');
+    assert.equal(cleaner.companionRoute, null, 'departed fallback cancels its route');
+    assert.deepEqual(cleaner.path, [], 'bot stops travelling toward the departed player');
+    removeTruck(g, 0);
+    stepCompanions(g);
+    assert.equal(sorter.lastJobTruck, null);
+    assert.equal(sorter.fallbackTruck, null, 'no selection is made without live forklifts');
+    const replacement = addTruck(g, 'Replacement');
+    stepCompanions(g);
+    assert.equal(sorter.fallbackTruck, replacement, 'a live replacement can be selected');
+  } finally {
+    Math.random = random;
+  }
+}
+
 // Simultaneous companion routes reserve distinct distant destinations and survive traffic.
 {
   const g = solo('coneBot', 'inspector', 'tapeBot');
@@ -2047,6 +2108,7 @@ for (const otherState of ['loiter', 'working', 'right-of-way']) {
 {
   const g = newGame(4, 0), b = g.bot;
   b.lastJobTruck = 0;
+  b.fallbackTruck = 1;
   b.companion = { room: 0, door: 0, at: g.clock + 1 };
   b.companionRoute = { room: 0, door: 0, until: g.clock + 60 };
   markPlayerPens(g.stacks[0].pen, 0, g.clock);
@@ -2054,11 +2116,13 @@ for (const otherState of ['loiter', 'working', 'right-of-way']) {
   assert.deepEqual(saved.rooms, g.rooms);
   assert.deepEqual(saved.bot.companion, b.companion);
   assert.deepEqual(saved.bot.companionRoute, b.companionRoute);
+  assert.equal(saved.bot.fallbackTruck, 1);
   assert.equal(saved.stacks[0].pen[0].sourceTruck, 0);
   const guest = newGame(4, 0);
   applySnapshot(guest, JSON.parse(JSON.stringify(snapshot(g))));
   assert.deepEqual(guest.bot.companion, b.companion);
   assert.deepEqual(guest.bot.companionRoute, b.companionRoute);
+  assert.equal(guest.bot.fallbackTruck, 1);
   assert.equal(guest.stacks[0].pen[0].sourceTruck, 0);
 }
 
