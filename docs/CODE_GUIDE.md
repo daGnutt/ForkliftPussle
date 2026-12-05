@@ -54,7 +54,7 @@ index.html
 - Wall-hatch traffic queues arrivals and returns, finishing active slides and clearing departures before admitting the next bot. Waiting spots prefer distance from the hatch approach, bots, and their routes; bot-only route blockages yield with a bounded grace period before counting failures.
 - Return-home routes use goal-directed A* with best-effort fallback for unreachable hatches. Queued bots retain valid waiting routes and parking spots instead of searching on every retry timer.
 - Idle bots search locally for parking near walls or cargo, clear of forklifts, bot routes, sorter work areas and the hatch; they keep suitable spots without requiring a sightline.
-- Idle bots stay out indefinitely. After an attributable job, a doorway crossing can send its bot to a safe spot in the room that player left; relocation is debounced, bounded and subordinate to real work.
+- Idle bots stay out indefinitely. After an attributable job, a doorway crossing can send its bot to a safe spot in the room that player left; destinations are reserved, disrupted routes retry for a bounded time, and real work takes priority.
 - The cleaner defers targets inside active sorter work areas, refreshes whether cargo covers its current target, and temporarily skips inaccessible cleaning jobs without counting them as navigation failures.
 - `demo.js` controls the splash forklift's random roaming and pallet jobs through the normal fixed-step hard-mode simulation and supplies its dedicated warehouse layout.
 - `splash-mode.js` tracks played modes and highest level for splash recommendations; `main.js` connects these to daily saves and controls.

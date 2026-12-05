@@ -61,7 +61,7 @@ export function stepHead(g, bot, dt, hasWork) {
   if (stepRecovery(g, bot, dt)) return 'hatch';
   const pendingWork = hasWork || !!bot.debugSpawn;
   hasWork ||= !!bot.replacement || !!bot.debugSpawn;
-  if (hasWork || bot.state === 'flee') bot.companion = null;
+  if (hasWork || bot.state === 'flee') { bot.companion = null; bot.companionRoute = null; }
   if (!hasWork && bot.planKey === 'home' && bot.show === 1) {
     bot.planKey = null; bot.path = []; bot.passing = null; bot.routeLoiter = null; bot.waiting = false; bot.repath = 0;
   }

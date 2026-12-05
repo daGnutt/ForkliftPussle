@@ -1814,6 +1814,56 @@ for (const otherState of ['loiter', 'working', 'right-of-way']) {
   assert.equal(b.lastJobTruck, null, 'unowned work clears the previous player association');
 }
 
+// Simultaneous companion routes reserve distinct distant destinations and survive traffic.
+{
+  const g = solo('coneBot', 'inspector', 'tapeBot');
+  Object.assign(g, { w: 32, h: 24, rooms: [{ x: 0, y: 0, w: 14, h: 24 }, { x: 15, y: 0, w: 17, h: 24 }],
+    doors: [{ x: 14, y: 8.2, w: 1, h: 3.6 }],
+    walls: [{ x: 14, y: 0, w: 1, h: 8.2 }, { x: 14, y: 11.8, w: 1, h: 12.2 }] });
+  g.hatch = { x: 0, y: 1, nx: 1, ny: 0, a: 0 };
+  const friends = [g.coneBot, g.inspector, g.tapeBot];
+  friends.forEach((b, i) => out(b, { x: 24, y: 6 + i * 4, state: 'loiter', lastJobTruck: 0 }));
+  Object.assign(g.fl, { x: 13, y: 10, speed: 0 });
+  stepCompanions(g); g.fl.x = 14.5; stepCompanions(g); g.fl.x = 15.1; stepCompanions(g);
+  Object.assign(g.fl, { x: 29, y: 21 });
+  for (let i = 0; i < 240; i++) {
+    g.clock += 1 / 120;
+    for (const kind of ['coneBot', 'inspector', 'tapeBot']) loiterStep(g, kind, 1 / 120);
+  }
+  const goals = friends.map((b) => b.path.at(-1));
+  assert.ok(goals.every(Boolean), 'all three bots acquire a route');
+  for (let i = 0; i < goals.length; i++) for (let j = i + 1; j < goals.length; j++) {
+    assert.ok(Math.hypot(goals[i].x - goals[j].x, goals[i].y - goals[j].y) >= BOT_R * 2 + 0.64,
+      'distant destinations do not overlap');
+  }
+  for (let i = 0; i < 120 * 50 && friends.some((b) => roomAt(g, b) !== 0); i++) {
+    g.clock += 1 / 120;
+    for (const kind of ['coneBot', 'inspector', 'tapeBot']) loiterStep(g, kind, 1 / 120);
+  }
+  assert.ok(friends.every((b) => roomAt(g, b) === 0), 'all reach the room despite sharing a doorway');
+}
+
+// An established companion route retries after a temporary blockage.
+{
+  const g = solo('coneBot'), b = out(g.coneBot, { x: 15, y: 3, state: 'loiter', repath: 0 });
+  g.rooms = [{ x: 0, y: 0, w: 9, h: 12 }, { x: 10, y: 0, w: g.w - 10, h: 12 }];
+  g.doors = [{ x: 9, y: 4.2, w: 1, h: 3.6 }];
+  g.walls.push({ x: 9, y: 0, w: 1, h: 4.2 }, { x: 9, y: 7.8, w: 1, h: g.h - 7.8 });
+  Object.assign(g.fl, { x: 17, y: 12, speed: 0 });
+  b.companion = { room: 0, door: 0, at: 0 };
+  loiterStep(g, 'coneBot', 0.025);
+  assert.ok(b.companionRoute && b.path.length > 3);
+  const point = b.path[2], obstacle = { x: point.x - 0.1, y: point.y - 0.1, w: 0.2, h: 0.2 };
+  g.walls.push(obstacle); b.repath = 0;
+  g.clock += 0.025; loiterStep(g, 'coneBot', 0.025);
+  assert.equal(b.path.length, 0, 'the blocked route is dropped');
+  g.walls.pop();
+  for (let i = 0; i < 1200 && roomAt(g, b) !== 0; i++) { g.clock += 0.025; loiterStep(g, 'coneBot', 0.025); }
+  assert.equal(roomAt(g, b), 0, 'the bot replans and reaches the room');
+  work(g, 'coneBot', 0.025, { x: 14, y: 3 });
+  assert.equal(b.companionRoute, null, 'a real job cancels the relocation');
+}
+
 // Doorway observations use the actual fixed-step vehicle movement.
 {
   const g = solo('coneBot'), b = out(g.coneBot, { x: 15, y: 3, state: 'loiter', lastJobTruck: 0 });
@@ -1894,14 +1944,17 @@ for (const otherState of ['loiter', 'working', 'right-of-way']) {
   const g = newGame(4, 0), b = g.bot;
   b.lastJobTruck = 0;
   b.companion = { room: 0, door: 0, at: g.clock + 1 };
+  b.companionRoute = { room: 0, door: 0, until: g.clock + 60 };
   markPlayerPens(g.stacks[0].pen, 0, g.clock);
   const saved = deserializeGame(JSON.parse(JSON.stringify(serializeGame(g))));
   assert.deepEqual(saved.rooms, g.rooms);
   assert.deepEqual(saved.bot.companion, b.companion);
+  assert.deepEqual(saved.bot.companionRoute, b.companionRoute);
   assert.equal(saved.stacks[0].pen[0].sourceTruck, 0);
   const guest = newGame(4, 0);
   applySnapshot(guest, JSON.parse(JSON.stringify(snapshot(g))));
   assert.deepEqual(guest.bot.companion, b.companion);
+  assert.deepEqual(guest.bot.companionRoute, b.companionRoute);
   assert.equal(guest.stacks[0].pen[0].sourceTruck, 0);
 }
 

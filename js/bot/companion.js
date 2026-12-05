@@ -34,7 +34,7 @@ export function forgetTruck(g, id) {
   for (const truck of g.trucks || []) for (const pen of truck.carriedPen || []) clear(pen);
   for (const group of [g.oil, g.skidMarks, g.cones, g.tapes]) for (const item of group || []) clear(item);
   for (const bot of bots(g)) {
-    if (bot.lastJobTruck === id) { bot.lastJobTruck = null; bot.companion = null; }
+    if (bot.lastJobTruck === id) { bot.lastJobTruck = null; bot.companion = null; bot.companionRoute = null; }
     for (const item of [bot.task, bot.fix, bot.job, bot.seq?.data, ...(bot.jobs || [])]) clear(item);
     for (const pen of bot.carry?.pen || []) clear(pen);
   }
@@ -65,6 +65,7 @@ export function stepCompanions(g) {
         if (bot.show !== 1 || bot.state !== 'loiter' || bot.seq || bot.routeLoiter
           || bot.lastJobTruck !== truck.id) continue;
         bot.companion = { room: seen.room, door: seen.door, at: Math.max(g.clock + 1, bot.companionNext || 0) };
+        bot.companionRoute = null;
       }
     }
     if (room !== seen.room || door < 0) seen.door = -1;
