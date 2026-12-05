@@ -40,7 +40,8 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
 // Rotating the overview enters a temporary chase camera, with the selected orbit and automatic-return state.
 {
   const view = { mode: 'overview', camP: [1, 2], chaseGoal: 3, snap: true };
-  enterRotatedChase(view, Math.PI / 4);
+  const fl = { x: 0, y: 0, a: 0, speed: 0 };
+  enterRotatedChase(view, Math.PI / 4, fl);
   assert.equal(view.mode, 'chase');
   assert.equal(view.orbit.yaw, Math.PI / 4);
   assert.equal(view.orbit.tilt, CHASE_TILT);
@@ -48,31 +49,47 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.equal(view.chaseGoal, null);
   assert.equal(view.rotateReturn, true);
   assert.equal(view.rotateReturnProgress, 0);
-  assert.equal(advanceRotatedChase(view, 1, false), false);
+  view.camP = [-4, -4];
+  const target = () => toWorld(fl, (FL.tineX0 + FL.tineX1) / 2, 0);
+  const before = target(), offset = [view.camP[0] - before.x, view.camP[1] - before.y];
+  assert.equal(advanceRotatedChase(view, 1, fl), false);
   assert.equal(view.rotateReturnProgress, 0, 'the camera return pauses while the truck is stopped');
-  assert.equal(advanceRotatedChase(view, 1, true), false);
-  assert.equal(view.rotateReturnProgress, 0.2, 'the camera return advances while the truck moves');
-  assert.equal(advanceRotatedChase(view, 4, true), true);
+  fl.x = 1; fl.speed = 1; advanceRotatedChase(view, 1, fl);
+  fl.y = 1; fl.a = Math.PI / 2; advanceRotatedChase(view, 1, fl);
+  fl.y = 0.01; fl.speed = -1; advanceRotatedChase(view, 1, fl);
+  assert.equal(view.rotateReturnProgress, 0, 'curves and reverse accumulate travel without starting the return early');
+  const after = target();
+  assert.ok(Math.abs(view.camP[0] - after.x - offset[0]) < 1e-9 &&
+    Math.abs(view.camP[1] - after.y - offset[1]) < 1e-9, 'the camera stays at its chosen orbit around the tines');
+  fl.y = 0; advanceRotatedChase(view, 1, fl);
+  assert.equal(view.rotateReturnProgress, 0.2, 'the return begins after three tiles');
+  fl.speed = 0; advanceRotatedChase(view, 1, fl);
+  assert.equal(view.rotateReturnProgress, 0.2, 'the return pauses when stopped');
+  fl.x = 2; fl.speed = 1;
+  assert.equal(advanceRotatedChase(view, 4, fl), true);
   assert.equal(view.rotateReturnProgress, 1, 'the camera eventually reaches the overview');
 }
 
-// A new rotation reverses an in-progress return without jumping, then normal return resumes.
+// A new rotation reverses an in-progress return and restarts the travel allowance.
 {
   const view = { mode: 'overview' };
-  enterRotatedChase(view, 0);
-  advanceRotatedChase(view, 3, true);
+  const fl = { x: 0, y: 0, a: 0, speed: 1 };
+  enterRotatedChase(view, 0, fl);
+  fl.x = 3; advanceRotatedChase(view, 3, fl);
   const before = view.rotateReturnProgress;
   springRotatedChase(view);
   assert.equal(view.rotateReturnProgress, before, 'rotation preserves the current blend');
-  advanceRotatedChase(view, 0.1, true);
+  advanceRotatedChase(view, 0.1, fl);
   assert.ok(view.rotateReturnProgress > 0 && view.rotateReturnProgress < before, 'camera springs inward even while driving');
-  advanceRotatedChase(view, 2, false);
+  fl.speed = 0; advanceRotatedChase(view, 2, fl);
   assert.equal(view.rotateReturnProgress, 0, 'camera reaches chase even while stopped');
   assert.equal(view.rotateReturnSpring, false);
-  advanceRotatedChase(view, 1, false);
+  advanceRotatedChase(view, 1, fl);
   assert.equal(view.rotateReturnProgress, 0, 'return still pauses while stopped');
-  advanceRotatedChase(view, 1, true);
-  assert.equal(view.rotateReturnProgress, 0.2, 'return resumes while driving');
+  fl.x = 5; fl.speed = 1; advanceRotatedChase(view, 1, fl);
+  assert.equal(view.rotateReturnProgress, 0, 'a new rotation holds for three more tiles');
+  fl.x = 6; advanceRotatedChase(view, 1, fl);
+  assert.equal(view.rotateReturnProgress, 0.2, 'return resumes after the new travel allowance');
   const explicit = { mode: 'chase' };
   springRotatedChase(explicit);
   assert.equal(explicit.rotateReturnSpring, undefined, 'explicit chase mode is unaffected');
