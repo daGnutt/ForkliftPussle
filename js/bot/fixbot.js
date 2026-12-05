@@ -47,22 +47,27 @@ export function fixBotShape(f, beacon = null, lit = true) {
     parts.push([-0.13, side * lerp(0.14, 0.55, f), 0.045, 0.035, h - 0.05, h - 0.04, '#78e5f4', true]);             // Rear top status strips
   }
 
-// Roof status light-bar: non-lit center divider flanked by two fatter beacon pods that expand with the bar
-  const midHw = 0.03;
-  const barSpan = lerp(0.14, 0.42, f); // expands as the arch/top bar opens
-  const sideHw = Math.max(0.05, (barSpan - midHw) / 2);
+  const barSpan = lerp(0.14, 0.42, f);
+  const midHw = barSpan * 0.2;
+  const sideHw = (barSpan - midHw) / 2;
   const sideOff = midHw + sideHw;
-  const hl = lerp(0.055, 0.075, f); // fatter front-to-back depth
-  const z0 = h - 0.065;
-  const z1 = h + lerp(0.02, 0.04, f); // slightly taller above the roof
+  const hl = lerp(0.055, 0.075, f);
+  const z0 = h - 0.05, z1 = h + lerp(0.02, 0.04, f);
+  const lenses = [];
 
-  parts.push([0, 0, hl * 0.8, midHw, z0, z1, '#e4e7e3', false, 'beacon']); // Non-lit center divider
+  parts.push([0, 0, hl, midHw, z0, z1, '#e4e7e3', false, 'beacon-housing']);
+  for (const t of [0.3, 0.5, 0.7]) {
+    const z = lerp(z0, z1, t);
+    parts.push([hl + 0.001, 0, 0.001, midHw * 0.7, z - 0.002, z + 0.002, '#43494a', false, 'beacon-grille']);
+  }
   for (const side of [-1, 1]) {
-    const [bColor, bEmissive] = beaconPartStyle(beacon, lit);
-    parts.push([0, side * sideOff, hl, sideHw, z0, z1, bColor, bEmissive, 'beacon']); // Left & right beacon lights
+    const [color, emissive] = beaconPartStyle(side === (lit ? -1 : 1) ? beacon : null);
+    parts.push([0, side * sideOff, hl * 0.45, sideHw * 0.45,
+      lerp(z0, z1, 0.25), lerp(z0, z1, 0.75), color, emissive, 'beacon-emitter']);
+    lenses.push([0, side * sideOff, hl, sideHw, z0, z1, `${color}99`, emissive, 'beacon-lens']);
   }
 
-  return { h, vl, parts, beamZ: h - 0.3 };
+  return { h, vl, parts, lenses, beamZ: h - 0.3 };
 }
 
 export function fixBotBeam(bot, shape, g) {
@@ -87,6 +92,7 @@ export function addFixBotMeshes(om, tm, g, { addPallet, addStack }) {
   if (!b || b.show <= 0) return;
   const shape = fixBotShape(b.unfold ?? 0, beaconState(b), beaconPulse(g));
   addBotShape(om, b, g.hatch, { parts: shape.parts });
+  addBotShape(tm, b, g.hatch, { parts: shape.lenses });
   if (b.carry) {
     const k = b.carry, pens = k.pen.map((p) => ({ ...p, loose: p.loose && { ...p.loose, bare: true } }));
     const l = k.pen[0].loose;
