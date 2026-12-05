@@ -13,6 +13,12 @@ export const TILE_OPEN_SECS = 0.4, TILE_RISE_SECS = 0.8, TILE_SECS = TILE_OPEN_S
 const factories = { bot: makeBot, inspector: makeInspector, coneBot: makeConeBot, tapeBot: makeTapeBot, fixBot: makeFixBot, sorterBot: makeSorterBot };
 const explosionQueues = new WeakMap();
 
+export function spawnAllBots(g) {
+  for (const bot of bots(g)) {
+    if (bot.show < 1) bot.debugSpawn = true;
+  }
+}
+
 export function startBotExplosions(g) {
   explosionQueues.set(g, {
     pending: bots(g).map((bot) => ({ bot, generation: bot.generation || 0 })),
@@ -115,7 +121,7 @@ export function stepRecovery(g, bot, dt) {
     if (bot.show < 1 && !clearArrival(g, bot, tile, BOT_R)) return true;
     tile.t = Math.min(TILE_SECS, tile.t + dt);
     bot.show = Math.max(0, Math.min(1, (tile.t - TILE_OPEN_SECS) / TILE_RISE_SECS));
-    if (tile.t >= TILE_SECS) { delete bot.floorTile; delete bot.replacement; }
+    if (tile.t >= TILE_SECS) { delete bot.floorTile; delete bot.replacement; delete bot.debugSpawn; }
     return true;
   }
   return false;

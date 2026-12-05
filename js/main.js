@@ -19,7 +19,7 @@ import { restoreHardPlayed, rememberLevel, rememberGame, splashMode } from './sp
 import { draw, drawResults } from './render.js';
 import { showPhoto, dodgePhoto, startGallery, stopGallery, clearPhotos } from './photo.js';
 import { debugEnabled, createDebug } from './debug.js';
-import { startBotExplosions, setBotCrashHook } from './bot/recovery.js';
+import { startBotExplosions, spawnAllBots, setBotCrashHook } from './bot/recovery.js';
 import { getConsent, setConsent, resolveAnswer, buildBotCrash, buildUserReport, reportCrash, submitUserReport } from './crashreport.js';
 import { setBareForks, bareForksEnabled } from './gl/models.js';
 import { setParticlesEnabled } from './gl/particles.js';
@@ -1886,6 +1886,11 @@ document.getElementById('menuDebug').hidden = !debug;
 document.getElementById('menuExplodeBots').addEventListener('click', () => {
   if (!debug || mp?.role === 'guest') return;
   startBotExplosions(game.root);
+  toggleMenu(false);
+});
+document.getElementById('menuSpawnBots').addEventListener('click', () => {
+  if (!debug || mp?.role === 'guest') return;
+  spawnAllBots(game.root);
   toggleMenu(false);
 });
 initTestingBanner();

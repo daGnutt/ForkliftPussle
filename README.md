@@ -123,7 +123,7 @@ The site is a PWA. Once loaded on the official host, its service worker caches t
 | `?multiplayer=CODE` | Open a join flow for the supplied party code |
 | `?observer` | Start observer mode |
 | `?firstplay` | Use isolated QA first-play storage |
-| `?debug` | Show debug UI and overlays |
+| `?debug` | Show debug UI and overlays, including options to spawn or explode all bots |
 | `?testing` | Treat the page as a testing deployment |
 
 Launch parameters are primarily development, tournament, or sharing conveniences and may be combined only where supported by the UI.

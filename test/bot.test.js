@@ -10,7 +10,7 @@ import { floorDecals } from '../js/decals.js';
 import { BOT_WORK_SPACE, FLEE_TURN_RATE, makeHatch, rectDist, truckCircles, hatchGap, HATCH_CLEARANCE, requestHatch } from '../js/bot/common.js';
 import { clearConeSpot, conePlacement, coneDoorsOpen } from '../js/bot/conebot.js';
 import { FIX_LEAVE_DIST } from '../js/bot/fixbot.js';
-import { MAX_ROUTE_FAILURES, BOT_OIL_RADIUS, TILE_SECS, hatchBlocked, floorArrivalSpot, routeResult, explodeBot, startBotExplosions, stepBotExplosions, setBotCrashHook } from '../js/bot/recovery.js';
+import { MAX_ROUTE_FAILURES, BOT_OIL_RADIUS, TILE_SECS, hatchBlocked, floorArrivalSpot, routeResult, explodeBot, startBotExplosions, stepBotExplosions, spawnAllBots, setBotCrashHook } from '../js/bot/recovery.js';
 import { stepHead } from '../js/bot/state.js';
 import { goHome, viewingSpot } from '../js/bot/loiter.js';
 import { stepCompanions, roomAt, markPlayerPens, playerOf } from '../js/bot/companion.js';
@@ -761,6 +761,39 @@ const loiterStep = (g, kind, dt) => stepWorker(g, g[kind], dt, false, null, null
   stepFixBot(g, 1 / 120);
   assert.deepEqual(stack.pen[0].loose, { x: 5, y: 6, a: 0, set: true });
   assert.equal(b.generation, 1);
+}
+
+// Debug spawning brings every hidden bot out without disturbing a bot already working.
+{
+  const kinds = ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot'];
+  const activeGame = solo('bot'), active = out(activeGame.bot, { x: 8, y: 6, state: 'working', task: { key: 'existing' } });
+  spawnAllBots(activeGame);
+  assert.equal(active.debugSpawn, undefined);
+  assert.deepEqual(active.task, { key: 'existing' });
+  const g = solo(...kinds);
+  spawnAllBots(g);
+  assert.ok(kinds.every((kind) => g[kind].debugSpawn));
+  const data = serializeGame(g);
+  data.state.stacks = newGame(g.level, g.seed, g.hard).stacks;
+  const saved = deserializeGame(JSON.parse(JSON.stringify(data)));
+  assert.ok(kinds.every((kind) => saved[kind].debugSpawn), 'pending requests survive saving');
+  for (let i = 0; i < 120 * 90 && kinds.some((kind) => g[kind].show < 1 || g[kind].debugSpawn); i++) {
+    update(g, NONE, 1 / 120);
+  }
+  assert.ok(kinds.every((kind) => g[kind].show === 1 && !g[kind].debugSpawn), 'all hidden bots emerge and clear their requests');
+}
+
+// Debug arrivals use a floor tile when the hatch is obstructed.
+{
+  const g = solo('coneBot'), b = g.coneBot;
+  g.hatch = { x: 0, y: 6, nx: 1, ny: 0, a: 0 };
+  g.stacks = [{ x: 1.1, y: 6, layers: [0] }];
+  spawnAllBots(g);
+  stepHead(g, b, 1 / 120, false);
+  assert.ok(b.floorTile);
+  for (let i = 0; i < 300 && b.floorTile; i++) { g.clock += 1 / 120; stepHead(g, b, 1 / 120, false); }
+  assert.equal(b.show, 1);
+  assert.equal(b.debugSpawn, undefined);
 }
 
 // The debug sequence targets the initial generation once per second, never its replacements.

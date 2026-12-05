@@ -59,8 +59,8 @@ export function threatOf(g, bot) {
 // when it handled the frame, or false when the caller should run its job logic (and then call `settle`).
 export function stepHead(g, bot, dt, hasWork) {
   if (stepRecovery(g, bot, dt)) return 'hatch';
-  const pendingWork = hasWork;
-  hasWork ||= !!bot.replacement;
+  const pendingWork = hasWork || !!bot.debugSpawn;
+  hasWork ||= !!bot.replacement || !!bot.debugSpawn;
   if (hasWork || bot.state === 'flee') bot.companion = null;
   if (!hasWork && bot.planKey === 'home' && bot.show === 1) {
     bot.planKey = null; bot.path = []; bot.passing = null; bot.routeLoiter = null; bot.waiting = false; bot.repath = 0;
@@ -79,7 +79,7 @@ export function stepHead(g, bot, dt, hasWork) {
       if (pendingWork) startFloorArrival(g, bot);
     } else {
       emerge(g, bot, dt);
-      if (bot.show === 1) delete bot.replacement;
+      if (bot.show === 1) { delete bot.replacement; delete bot.debugSpawn; }
     }
     return 'hatch';
   }
