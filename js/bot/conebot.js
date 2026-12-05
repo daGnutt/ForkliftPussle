@@ -153,65 +153,140 @@ export function stepConeCollisions(g) {
 }
 function crashSites(g) {
   const fix = g.fixBot?.fix, carried = g.fixBot?.carry;
+  const stacks = [...g.stacks, ...(carried ? [carried] : [])];
+  const bot = g.fixBot;
+  const fixing = bot && (bot.state !== 'loiter' || bot.fix || bot.carry || bot.fixLeave);
+  const damaged = (s) => !!(s.pen?.[0]?.tip || s.pen?.[0]?.loose);
   const hazards = [];
-  for (const stack of [...g.stacks, ...(carried ? [carried] : [])]) {
+  for (const stack of stacks) {
     const pen = stack.pen?.[0];
-    if (!pen || (!pen.tip && !pen.loose) || stack.roll || stack.fall) continue;
+    if (!pen || stack.roll || stack.fall) continue;
+    if (stack.crashHandled && !damaged(stack)) {
+      delete stack.crashGroup; delete stack.crashItem; delete stack.crashHandled;
+    }
+    if (damaged(stack) && !stack.crashItem && g.coneBot) {
+      const id = stack.crashGroup || `${g.clock},${g.coneBot.crashSeq = (g.coneBot.crashSeq || 0) + 1}`;
+      stack.crashGroup = id; stack.crashItem = `${id},${stack.x.toFixed(2)},${stack.y.toFixed(2)}`;
+    }
+    if (!damaged(stack) && !stack.crashItem) continue;
     const carrying = stack === carried && fix?.kind === 'box';
     const x = carrying ? fix.sx ?? stack.x : stack.x, y = carrying ? fix.sy ?? stack.y : stack.y;
-    const angle = carrying ? fix.oa ?? stack.a ?? 0 : stack.rots?.[0] ?? stack.a ?? 0;
-    const bounds = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
-    const include = (px, py, a) => {
-      const hx = Math.abs(Math.cos(a)) * BOX_HALF_X + Math.abs(Math.sin(a)) * halfY(pen);
-      const hy = Math.abs(Math.sin(a)) * BOX_HALF_X + Math.abs(Math.cos(a)) * halfY(pen);
-      bounds.x0 = Math.min(bounds.x0, px - hx); bounds.x1 = Math.max(bounds.x1, px + hx);
-      bounds.y0 = Math.min(bounds.y0, py - hy); bounds.y1 = Math.max(bounds.y1, py + hy);
-    };
-    include(x, y, angle ?? 0);
+    const key = stack.crashItem || `${x.toFixed(2)},${y.toFixed(2)}`;
+    const r = 1 + Math.hypot(BOX_HALF_X, halfY(pen));
+    const circles = [{ x, y, r, owner: key }];
     if (pen.loose) {
       const moving = fix?.kind === 'pallet' && fix.sx === stack.x && fix.sy === stack.y && fix.ox != null;
       const l = carrying && fix.pallet ? fix.pallet : moving ? { x: fix.ox, y: fix.oy, a: fix.oa } : pen.loose;
-      include(l.x, l.y, l.a ?? 0);
+      circles.push({ x: l.x, y: l.y, r, owner: key });
     }
-    hazards.push({ key: `${x.toFixed(2)},${y.toFixed(2)}`, ...bounds, sourceTruck: pen.sourceTruck ?? null });
+    hazards.push({ key, legacyKey: `${x.toFixed(2)},${y.toFixed(2)}`, circles, group: stack.crashGroup, sourceTruck: pen.sourceTruck ?? null });
   }
   hazards.sort((a, b) => a.key.localeCompare(b.key));
-  const active = new Set(hazards.map((h) => h.key));
-  const fixBot = g.fixBot;
-  const busy = fixBot && (fixBot.state !== 'loiter' || fixBot.fix || fixBot.carry || fixBot.fixLeave);
-  const sites = (g.coneBot?.crashSites || []).filter((s) => busy || s.members.some((key) => active.has(key)));
-  const close = (a, b) => Math.hypot(Math.max(a.x0 - b.x1, b.x0 - a.x1, 0), Math.max(a.y0 - b.y1, b.y0 - a.y1, 0)) <= 1.5;
-  const extend = (s, h) => {
-    s.x0 = Math.min(s.x0, h.x0); s.y0 = Math.min(s.y0, h.y0);
-    s.x1 = Math.max(s.x1, h.x1); s.y1 = Math.max(s.y1, h.y1);
-  };
+  const active = new Set(hazards.flatMap((h) => [h.key, h.legacyKey]));
+  const sites = (g.coneBot?.crashSites || []).filter((s) => s.members.some((key) => active.has(key)));
+  const next = new Map(sites.map((s) => [s, { circles: [], members: [], groups: [] }]));
+  const close = (a, b) => a.some((c) => b.some((d) => Math.hypot(c.x - d.x, c.y - d.y) < c.r + d.r - 1e-8));
   for (const h of hazards) {
-    let site = sites.find((s) => s.members.includes(h.key)) || sites.find((s) => close(s, h));
+    let site = sites.find((s) => s.members.includes(h.key) || s.members.includes(h.legacyKey) || h.group && (s.groups || []).includes(h.group))
+      || sites.find((s) => close(next.get(s).circles, h.circles));
     if (!site) {
-      site = { id: h.key, members: [], x0: h.x0, y0: h.y0, x1: h.x1, y1: h.y1 };
+      site = { id: h.key, members: [], groups: [], circles: [] };
       sites.push(site);
+      next.set(site, { circles: [], members: [], groups: [] });
     }
-    if (!site.members.includes(h.key)) site.members.push(h.key);
-    extend(site, h);
+    const n = next.get(site);
+    n.members.push(h.key);
+    const old = (site.circles || []).filter((c) => c.owner === h.key);
+    if (fixing && old.length) n.circles.push(...old);
+    else for (const circle of h.circles) {
+      n.circles.push(old.find((c) => Math.hypot(c.x - circle.x, c.y - circle.y) < 0.1 && c.r >= circle.r) || circle);
+    }
+    if (h.group && !n.groups.includes(h.group)) n.groups.push(h.group);
   }
   for (let i = 0; i < sites.length; i++) {
     for (let j = i + 1; j < sites.length;) {
-      if (!close(sites[i], sites[j])) { j++; continue; }
-      extend(sites[i], sites[j]);
-      sites[i].members.push(...sites[j].members);
+      const a = next.get(sites[i]), b = next.get(sites[j]);
+      if (!close(a.circles, b.circles) && !a.groups.some((group) => b.groups.includes(group))) { j++; continue; }
+      a.circles.push(...b.circles); a.members.push(...b.members); a.groups.push(...b.groups);
       sites.splice(j, 1);
       j = i + 1;
     }
-    sites[i].members = sites[i].members.filter((key) => active.has(key));
+    const n = next.get(sites[i]);
+    if (n.members.length) Object.assign(sites[i], n);
   }
   if (g.coneBot) g.coneBot.crashSites = sites;
-  return sites.map((site) => ({ ...site, sourceTruck: hazards.find((h) => site.members.includes(h.key) && h.sourceTruck != null)?.sourceTruck ?? null }));
+  return sites.map((site) => ({ site, sourceTruck: hazards.find((h) => site.members.includes(h.key) && h.sourceTruck != null)?.sourceTruck ?? null }));
 }
 
-export const crashSiteBounds = (site) => ({
-  x0: Math.floor(site.x0 - 2), y0: Math.floor(site.y0 - 2),
-  x1: Math.ceil(site.x1 + 2), y1: Math.ceil(site.y1 + 2),
-});
+const contourCache = new WeakMap(), TAU = Math.PI * 2;
+const wrap = (a) => (a % TAU + TAU) % TAU;
+
+// Trace the exposed arcs of the circle union; negative-area loops are interior holes.
+export function crashSiteContours(site) {
+  const circles = site.circles || [], signature = JSON.stringify(circles), cached = contourCache.get(site);
+  if (cached?.signature === signature) return cached.contours;
+  const arcs = [], point = (c, a) => ({ x: c.x + c.r * Math.cos(a), y: c.y + c.r * Math.sin(a) });
+  circles.forEach((c, i) => {
+    const angles = [0, TAU];
+    let covered = false;
+    circles.forEach((o, j) => {
+      if (i === j) return;
+      const dx = o.x - c.x, dy = o.y - c.y, d = Math.hypot(dx, dy);
+      if (d + c.r <= o.r + 1e-9) {
+        if (d + c.r < o.r - 1e-9 || j < i) covered = true;
+      } else if (d < c.r + o.r && d > Math.abs(c.r - o.r)) {
+        const center = Math.atan2(dy, dx), span = Math.acos(Math.max(-1, Math.min(1, (d * d + c.r * c.r - o.r * o.r) / (2 * d * c.r))));
+        angles.push(wrap(center - span), wrap(center + span));
+      }
+    });
+    if (covered) return;
+    angles.sort((a, b) => a - b);
+    for (let k = 0; k + 1 < angles.length; k++) {
+      const start = angles[k], end = angles[k + 1];
+      if (end - start < 1e-9) continue;
+      const mid = point(c, (start + end) / 2);
+      if (circles.some((o, j) => j !== i && Math.hypot(mid.x - o.x, mid.y - o.y) < o.r - 1e-8)) continue;
+      arcs.push({ c, start, end, a: point(c, start), b: point(c, end) });
+    }
+  });
+  const contours = [], used = new Set();
+  for (let i = 0; i < arcs.length; i++) {
+    if (used.has(i)) continue;
+    const contour = [];
+    let current = i, closed = false;
+    while (current >= 0 && !used.has(current)) {
+      used.add(current);
+      const arc = arcs[current], steps = Math.max(1, Math.ceil((arc.end - arc.start) * arc.c.r / 0.1));
+      for (let n = 0; n < steps; n++) contour.push(point(arc.c, arc.start + (arc.end - arc.start) * n / steps));
+      if (Math.hypot(arc.b.x - arcs[i].a.x, arc.b.y - arcs[i].a.y) < 1e-6) { closed = true; break; }
+      current = arcs.findIndex((next, j) => !used.has(j) && Math.hypot(arc.b.x - next.a.x, arc.b.y - next.a.y) < 1e-6);
+    }
+    const area = contour.reduce((sum, p, n) => {
+      const q = contour[(n + 1) % contour.length];
+      return sum + p.x * q.y - q.x * p.y;
+    }, 0);
+    if (closed && area > 1e-8) contours.push(contour);
+  }
+  contourCache.set(site, { signature, contours });
+  return contours;
+}
+
+function crashSitePoints(site) {
+  return crashSiteContours(site).flatMap((contour, loop) => {
+    const lengths = contour.map((p, i) => {
+      const q = contour[(i + 1) % contour.length];
+      return Math.hypot(q.x - p.x, q.y - p.y);
+    });
+    const length = lengths.reduce((a, b) => a + b, 0), count = Math.max(3, Math.ceil(length));
+    let edge = 0, traveled = 0;
+    return Array.from({ length: count }, (_, n) => {
+      const distance = n * length / count;
+      while (edge < lengths.length - 1 && traveled + lengths[edge] < distance) traveled += lengths[edge++];
+      const a = contour[edge], b = contour[(edge + 1) % contour.length], t = (distance - traveled) / lengths[edge];
+      return { id: `crash:${site.id}:c${loop}-${n}`, x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+    });
+  });
+}
 
 // Targets are reconciled against stable IDs as hazards change.
 export function coneTargets(g, doneZones, stackAt = (z) => g.stacks.find((s) => Math.hypot(s.x - z.x, s.y - z.y) < 0.5), markedZones = doneZones, onlyId = null) {
@@ -252,17 +327,9 @@ export function coneTargets(g, doneZones, stackAt = (z) => g.stacks.find((s) => 
       if (!nearNeighbourCorner) add(`stack:${zoneMarkKey(z)}:${i}`, x, y);
     }
   }
-  for (const site of crashSites(g)) {
-    const { x0, y0, x1, y1 } = crashSiteBounds(site);
-    const points = [];
-    const add = (edge, coordinate, x, y) => {
-      points.push({ id: `crash:${site.id}:${edge}${coordinate}`, x, y });
-    };
-    for (let x = x0; x < x1; x++) add('top', x, x, y0);
-    for (let y = y0; y < y1; y++) add('right', y, x1, y);
-    for (let x = x1; x > x0; x--) add('bottom', x, x, y1);
-    for (let y = y1; y > y0; y--) add('left', y, x0, y);
-    points.forEach((point, lapIndex) => addTarget(point.id, { ...point, sourceTruck: site.sourceTruck, lapIndex, lapLength: points.length }));
+  for (const { site, sourceTruck } of crashSites(g)) {
+    const points = crashSitePoints(site);
+    points.forEach((point, lapIndex) => addTarget(point.id, { ...point, sourceTruck, lapIndex, lapLength: points.length }));
   }
   // Touched upright barrels retain their individual corner markers.
   const hazard = (id, x, y, angle, pen) => {

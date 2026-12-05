@@ -2,7 +2,7 @@ import { zoneDone, score, maxScore, crashProbes, crashAlert, alertTriggers } fro
 import { unloadRate, interval, DOCKS } from './endless.js';
 
 import { truckCircles, BOT_R } from './bot.js';
-import { crashSiteBounds } from './bot/conebot.js';
+import { crashSiteContours } from './bot/conebot.js';
 import { COLORS } from './level.js';
 
 function botTask(b, name) {
@@ -110,10 +110,8 @@ export function drawCrashSites(ctx, g, proj, unit = 1) {
   if (!sites.length) return;
   ctx.save();
   ctx.fillStyle = 'rgba(255,120,40,0.22)'; ctx.strokeStyle = '#ff7828'; ctx.lineWidth = 2 * unit;
-  for (const site of sites) {
-    const { x0, y0, x1, y1 } = crashSiteBounds(site);
-    const vertices = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
-      .map(([x, y]) => ({ x, y, p: proj(x, y) }));
+  for (const site of sites) for (const contour of crashSiteContours(site)) {
+    const vertices = contour.map(({ x, y }) => ({ x, y, p: proj(x, y) }));
     const outline = [], edges = [];
     for (let i = 0; i < vertices.length; i++) {
       const a = vertices[i], b = vertices[(i + 1) % vertices.length];

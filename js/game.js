@@ -590,7 +590,7 @@ function fallOff(g, S, i, dx, dy) {
   } else {
     // Every fallen box (a barrel is one unit of two layers) tumbles on its own: it lands beside the others, upright, on its side or
     // upside down, and may lose its pallet. A barrel on its side rolls on.
-    const taken = [];
+    const taken = [], fallen = [];
     for (let j = 0; j < layers.length; j += pen[j].barrelPart === 'base' ? 2 : 1) {
       const n = pen[j].barrelPart === 'base' ? 2 : 1, ps = pen.slice(j, j + n);
       const spot = j === 0 ? { x: nx, y: ny } : scatterSpot(g, nx, ny, rots[j], pen[j], taken) || { x: nx + rel[j].x, y: ny + rel[j].y };
@@ -609,7 +609,11 @@ function fallOff(g, S, i, dx, dy) {
       const st = { x: spot.x, y: spot.y, layers: layers.slice(j, j + n), rots: rots.slice(j, j + n).map(() => ang), pen: ps, a: ang,
         offs: ps.map(() => ({ x: 0, y: 0 })), fall: fall(0, startZ + j, S.x + offs[j].x, S.y + offs[j].y, spot.x, spot.y) };
       if (rolls) st.roll = { vx: dx * ROLL_SPEED, vy: dy * ROLL_SPEED };
-      g.stacks.push(st);
+      g.stacks.push(st); fallen.push(st);
+    }
+    if (g.coneBot && fallen.length) {
+      const id = `${g.clock},${g.coneBot.crashSeq = (g.coneBot.crashSeq || 0) + 1}`;
+      fallen.forEach((s, i) => { s.crashGroup = id; s.crashItem = `${id},${i}`; });
     }
   }
   if (!S.layers.length) g.stacks.splice(g.stacks.indexOf(S), 1);
@@ -890,8 +894,17 @@ function catchFallingBoxes(g, S, from) {
   return true;
 }
 
+function releaseCrashBox(s) {
+  if (s.fall || s.roll) return;
+  if (s.pen?.[0]?.tip || s.pen?.[0]?.loose) s.crashHandled = true;
+  else {
+    delete s.crashGroup; delete s.crashItem; delete s.crashHandled;
+  }
+}
+
 function liftBoxes(g, S, from) {
   markPlayerPens(S.pen, g.truck.id, g.clock);
+  if (from === 0) { delete S.crashGroup; delete S.crashItem; delete S.crashHandled; }
   markTapeNear(g, S, g.truck.id);
   for (let i = from; i < S.pen.length; i++) touchBarrel(S.pen, i);
   g.carriedOffs = S.offs.splice(from).map((o) => {
@@ -1230,7 +1243,7 @@ function resolveHardTines(g, s, shapes, moveF, wf, motion, events, moving, unsta
   if (!contacts.length) return false;
   ensure(s);
   touchStack(s);
-  if (Math.abs(g.fl.speed) > 0.05) { markPlayerPens(s.pen, g.truck.id, g.clock); markTapeNear(g, s, g.truck.id); }
+  if (Math.abs(g.fl.speed) > 0.05) { markPlayerPens(s.pen, g.truck.id, g.clock); markTapeNear(g, s, g.truck.id); releaseCrashBox(s); }
   touchBarrel(s.pen, g.H);
   const from = g.H, ws = 1 / ((s.layers.length - from) * boxMass(s));
   for (const { m, point } of contacts) {
@@ -1412,7 +1425,7 @@ function resolveHard(g, motion) {
       if (!m) return;
       const from = c.layer, ws = 1 / ((s.layers.length - from) * boxMass(s));
       touchStack(s);
-      if (Math.abs(g.fl.speed) > 0.05) { markPlayerPens(s.pen, g.truck.id, g.clock); markTapeNear(g, s, g.truck.id); }
+      if (Math.abs(g.fl.speed) > 0.05) { markPlayerPens(s.pen, g.truck.id, g.clock); markTapeNear(g, s, g.truck.id); releaseCrashBox(s); }
       touchBarrel(s.pen, from);
       if (sh.carried) forgetInspection(g.carriedPen);
       const p = boxPos(s, from), start = starts.get(s)?.[from] || p;
@@ -1493,6 +1506,7 @@ function pushPallets(g) {
       for (const sh of shapes) {
         const m = sat(sh.poly, poly);
         if (!m) continue;
+        if (Math.abs(g.fl.speed) > 0.05) releaseCrashBox(s);
         const at = intersectionCenter(sh.poly, poly) || l, turn = ((at.x - l.x) * -m.y - (at.y - l.y) * -m.x) * m.depth * 0.8;
         const a = l.a + Math.max(-0.1, Math.min(0.1, turn)), x = l.x - m.x * (m.depth + WALL_GAP), y = l.y - m.y * (m.depth + WALL_GAP);
         for (const q of s.pen) q.loose = { ...q.loose, x, y, a };
@@ -1564,7 +1578,7 @@ function resolve(g, motion) {
         if (!m) continue;
         ensure(s);
         touchStack(s);
-        if (Math.abs(g.fl.speed) > 0.05) { markPlayerPens(s.pen, g.truck.id, g.clock); markTapeNear(g, s, g.truck.id); }
+        if (Math.abs(g.fl.speed) > 0.05) { markPlayerPens(s.pen, g.truck.id, g.clock); markTapeNear(g, s, g.truck.id); releaseCrashBox(s); }
         touchBarrel(s.pen, from);
         if (sh.carried) forgetInspection(g.carriedPen);
         const ws = 1 / ((s.layers.length - from) * boxMass(s));

@@ -56,7 +56,7 @@ index.html
 - Idle bots search locally for parking near walls or cargo, clear of forklifts, bot routes, sorter work areas and the hatch; they keep suitable spots without requiring a sightline.
 - Idle bots stay out indefinitely. They follow the player attributed to their last job, or a randomly chosen live truck if none is attributed. A doorway crossing can send the bot to a safe spot in the room that player left; destinations are reserved, disrupted routes retry for a bounded time, and real work takes priority.
 - The cleaner defers targets inside active sorter work areas, refreshes whether cargo covers its current target, and temporarily skips inaccessible cleaning jobs without counting them as navigation failures.
-- The cone bot places a wider, one-tile-spaced crash perimeter clockwise and retains it until the site is repaired and the fix bot is idle.
+- The cone bot places a clockwise, roughly one-tile-spaced perimeter around merged crash-debris clearance circles. Fixed or upright crash boxes remain marked until a forklift bumps or picks them up; warnings for still-toppled boxes persist through repair.
 - `demo.js` controls the splash forklift's random roaming and pallet jobs through the normal fixed-step hard-mode simulation and supplies its dedicated warehouse layout.
 - `splash-mode.js` tracks played modes and highest level for splash recommendations; `main.js` connects these to daily saves and controls.
 - `render.js` owns HUD, result, overlay, minimap, and 2D photo drawing.

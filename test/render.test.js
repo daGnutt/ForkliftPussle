@@ -1172,12 +1172,11 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
 // Crash-site shading follows the cone bot's actual perimeter without changing its state.
 {
   const { drawWorldDebug } = await import('../js/debug.js');
-  const { coneTargets } = await import('../js/bot/conebot.js');
+  const { coneTargets, crashSiteContours } = await import('../js/bot/conebot.js');
   const g = newGame(1, 0), calls = [];
   g.stacks = [{ x: 8, y: 8, layers: [0], rots: [0], pen: [{ tip: 1 }] }];
   const targets = coneTargets(g, []).filter((t) => t.id.startsWith('crash:'));
-  const xs = targets.map((t) => t.x), ys = targets.map((t) => t.y);
-  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const contour = crashSiteContours(g.coneBot.crashSites[0])[0];
   const ctx = new Proxy({}, {
     get: (t, k) => k in t ? t[k] : (...args) => calls.push([k, ...args]),
     set: (t, k, v) => { t[k] = v; return true; },
@@ -1185,10 +1184,15 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   const options = { doors: false, bots: false, probes: false, marks: false };
   const before = JSON.stringify(g.coneBot);
   drawWorldDebug(ctx, g, (x, y) => [x * 10, y * 10], options);
-  assert.deepEqual(calls.filter(([op]) => op === 'moveTo' || op === 'lineTo').slice(0, 4), [
-    ['moveTo', x0 * 10, y0 * 10], ['lineTo', x1 * 10, y0 * 10],
-    ['lineTo', x1 * 10, y1 * 10], ['lineTo', x0 * 10, y1 * 10],
-  ], 'painted bounds match the cone targets');
+  assert.deepEqual(calls.filter(([op]) => op === 'moveTo' || op === 'lineTo').slice(0, contour.length),
+    contour.map((p, i) => [i ? 'lineTo' : 'moveTo', p.x * 10, p.y * 10]), 'the painted outline uses the exact shared contour');
+  for (const target of targets) {
+    assert.ok(contour.some((a, i) => {
+      const b = contour[(i + 1) % contour.length], dx = b.x - a.x, dy = b.y - a.y;
+      const t = Math.max(0, Math.min(1, ((target.x - a.x) * dx + (target.y - a.y) * dy) / (dx * dx + dy * dy)));
+      return Math.hypot(target.x - a.x - t * dx, target.y - a.y - t * dy) < 1e-8;
+    }), 'each cone target lies on the painted outline');
+  }
   assert.ok(calls.some(([op]) => op === 'fill') && calls.some(([op]) => op === 'stroke'), 'the perimeter is shaded and outlined');
   assert.equal(JSON.stringify(g.coneBot), before, 'drawing does not update bot jobs or site state');
   calls.length = 0;
@@ -1197,14 +1201,21 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   calls.length = 0;
   drawWorldDebug(ctx, g, (x, y) => x >= 8 ? [x, y] : null, options);
   assert.ok(calls.some(([op]) => op === 'fill'), 'a partially visible site is shaded');
-  assert.equal(calls.filter(([op]) => op === 'moveTo').length, 4, 'only visible perimeter edges are outlined, not the camera clip');
+  const strokeMoves = calls.filter(([op]) => op === 'moveTo');
+  assert.ok(strokeMoves.length > 4, 'visible curved perimeter segments are outlined');
+  for (let i = calls.findIndex(([op]) => op === 'fill') + 1; i < calls.length - 1; i++) {
+    if (calls[i][0] === 'moveTo' && calls[i + 1][0] === 'lineTo') {
+      assert.ok(Math.abs(calls[i][1] - 8) > 0.0001 || Math.abs(calls[i + 1][1] - 8) > 0.0001
+        || Math.abs(calls[i][2] - calls[i + 1][2]) < 0.11, 'no false edge is drawn on the camera clip');
+    }
+  }
   calls.length = 0;
   g.stacks.push({ x: 16, y: 13, layers: [0], rots: [0], pen: [{ tip: 1 }] });
   coneTargets(g, []);
   drawWorldDebug(ctx, g, (x, y) => [x, y], options);
   assert.equal(calls.filter(([op]) => op === 'fill').length, 2, 'separate crash sites each get an outline');
   calls.length = 0;
-  for (const stack of g.stacks) delete stack.pen[0].tip;
+  g.stacks = [];
   coneTargets(g, []);
   drawWorldDebug(ctx, g, (x, y) => [x, y], options);
   assert.equal(calls.length, 0, 'a cleared site no longer draws');
