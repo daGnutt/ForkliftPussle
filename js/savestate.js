@@ -2,8 +2,9 @@ import { newGame, forkHeight } from './game.js';
 import { newEndless, endlessSnapshot, restoreEndless } from './endless.js';
 import { MAX_H, MAX_LAYERS } from './forklift.js';
 import { FORK_CLEARANCE } from './geom.js';
-import { BOT_KEYS, laneAt, makeBot, stackSig } from './bot.js';
+import { BOT_KEYS, laneAt, makeBot, makeHatch, stackSig } from './bot.js';
 import { HARD_PHYSICS_VERSION } from './hard-physics.js';
+import { setStation } from './repair.js';
 
 const SAVE_VERSION = 1;
 const LEVEL_LAYOUT_VERSION = 5;
@@ -158,6 +159,7 @@ export function deserializeGame(data) {
   checkState(s);
   const boxes = (stacks, carried, ...extra) => stacks.reduce((n, st) => n + st.layers.length, 0) + (carried ? carried.length : 0) + extra.reduce((n, a) => n + (a?.length || 0), 0);
   if (boxes(s.stacks, s.carried, s.fixBot?.carry?.layers, s.sorterBot?.carry?.layers) !== boxes(g.stacks, null)) throw new Error('State does not match level');
+  if (s.repair !== undefined && setStation(g, s.repair)) g.hatch = makeHatch(g);
   Object.assign(g, clone(s));
   if (!g.bot) g.bot = makeBot(g);
   migrateBots(g);

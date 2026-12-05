@@ -35,6 +35,21 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.deepEqual(guest.skidMarks, [], 'cleaned marks disappear on guests');
 }
 
+// Guest prediction uses the host's current station mast instead of a regenerated one.
+{
+  const g = newGame(1);
+  g.stacks = [];
+  g.walls = [{ x: 8, y: 4, w: 0.36, h: 2, poly: rectPoly(8.18, 5, 0.18, 1), mast: true }];
+  Object.assign(g.fl, { x: 6, y: 5, a: 0, speed: 0 });
+  const predictor = createPredictor();
+  predictor.reset(g);
+  for (let i = 0; i < 180; i++) { predictor.step(g, { up: true }, 1 / 120, i / 120); predictor.apply(g, i / 120); }
+  assert.ok(g.fl.x < 7, 'predicted forklift stops at the synchronized mast');
+  g.walls = [];
+  for (let i = 180; i < 360; i++) { predictor.step(g, { up: true }, 1 / 120, i / 120); predictor.apply(g, i / 120); }
+  assert.ok(g.fl.x > 8, 'prediction follows later station collision changes');
+}
+
 // Drop height is authoritative per-truck state, including when heights otherwise agree.
 {
   const host = newGame(1, 0, true), guest = newGame(1, 0, true);

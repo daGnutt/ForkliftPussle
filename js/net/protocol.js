@@ -6,6 +6,7 @@
 //   host -> guest (fast):     { t: 'snap', ...snapshot }
 import { makeTruck } from '../game.js';
 import { endlessSnapshot, restoreEndless } from '../endless.js';
+import { setStation } from '../repair.js';
 
 const TRUCK_FIELDS = ['id', 'color', 'name', 'gone', 'fl', 'carried', 'carriedRel', 'carriedRots', 'carriedPen', 'carriedOffs', 'carriedRest', 'bonks', 'bonkPower', 'bonkAt', 'scrape', 'contact', 'slip', 'H', 'hy', 'hf', 'dropH', 'ef', 'hitAt', 'horn', 'lifting', 'liftedBy', 'liftRel', 'perchZ', 'rideLv', 'rideOff'];
 export const SNAPSHOT_HZ = 30;
@@ -30,6 +31,8 @@ export function snapshot(g, withStacks = true, withPhotoScenes = true) {
     skidMarks: r.skidMarks,
     cones: r.cones,
     tapes: r.tapes,
+    repair: r.repair,
+    hatch: r.hatch,
     bot: r.bot,
     inspector,
     coneBot: r.coneBot,
@@ -74,6 +77,8 @@ export function applySnapshot(g, s) {
   if (s.skidMarks) g.skidMarks = s.skidMarks;
   if (s.cones) g.cones = s.cones;
   if (s.tapes) g.tapes = s.tapes;
+  if (s.repair !== undefined) setStation(g, s.repair);
+  if (s.hatch !== undefined) g.hatch = s.hatch;
   if (s.bot !== undefined) g.bot = s.bot;
   if (s.inspector !== undefined) g.inspector = s.inspector;
   if (s.coneBot !== undefined) g.coneBot = s.coneBot;

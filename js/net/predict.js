@@ -54,7 +54,10 @@ export function createPredictor() {
     sim.started = g.started;
     sim.status = g.status;
     sim.hits = [];
-    if (g.endless) { sim.walls = g.walls; sim.pillars = g.pillars; } // the moving trucks and gates of the endless warehouse
+    sim.walls = g.walls;
+    sim.pillars = g.pillars;
+    sim.repair = structuredClone(g.repair);
+    sim.hatch = structuredClone(g.hatch);
   }
 
   return {
@@ -66,6 +69,7 @@ export function createPredictor() {
       sim.self = g.self;
       sim.stacks = structuredClone(g.stacks);
       sim.trucks = structuredClone(g.trucks);
+      syncWorld(g);
       pred = sim.trucks[g.self].fl;
       hist = []; acc = 0; movedAt = []; forkAt = -Infinity;
     },

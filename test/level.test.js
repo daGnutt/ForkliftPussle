@@ -73,6 +73,22 @@ for (let n = 1; n <= 40; n++) {
   assert.deepEqual(generateLevel(n), l, 'deterministic');
 }
 
+// Repair pads and their solid masts leave the whole doorway and its approaches clear.
+{
+  const gap = (a, b) => Math.hypot(
+    Math.max(a.x - b.x - b.w, b.x - a.x - a.w, 0),
+    Math.max(a.y - b.y - b.h, b.y - a.y - a.h, 0));
+  for (const [level, seed, hard] of [[74, 0, false], [74, 0, true], [74, 7, false], [22, 42, true], [12, 0, false]]) {
+    const g = newGame(level, seed, hard), r = g.repair;
+    assert.ok(r, `level ${level}, seed ${seed}: repair station exists`);
+    const pad = { x: r.x - 0.65, y: r.y - 0.65, w: 1.3, h: 1.3 };
+    for (const door of g.doors) {
+      assert.ok(gap(pad, door) >= 1 - 1e-9, `level ${level}, seed ${seed}: repair pad clears doorway`);
+      assert.ok(gap(r.mast, door) >= 1 - 1e-9, `level ${level}, seed ${seed}: repair mast clears doorway`);
+    }
+  }
+}
+
 // Rooms and corridors: from the start, every stack and zone is reachable for a forklift-wide path.
 for (let n = 1; n <= 40; n++) {
   const l = generateLevel(n);

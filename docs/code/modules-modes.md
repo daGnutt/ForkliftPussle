@@ -52,7 +52,7 @@ Bot state is dynamic, saved, and synchronized. Treat identifiers, job keys, and 
 
 ## Repair
 
-`js/repair.js` builds and updates the repair station and placement/fix logic. `js/repairhint.js` decides when guidance should be shown in the HUD. Repair work affects box damage/placement penalties but not the static level layout.
+`js/repair.js` builds and updates the repair station and placement/fix logic. New stations keep their pad and mast at least one tile from doorway rectangles; saved stations retain their positions and matching mast collision on restore. Party snapshots synchronize the station, mast collision and hatch, including legacy saves. `js/repairhint.js` decides when guidance should be shown in the HUD. Repair work affects box damage/placement penalties but not the static level layout.
 
 ## Scores
 
