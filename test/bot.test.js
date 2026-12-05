@@ -3757,16 +3757,104 @@ for (const { start, target, offset } of [
   assert.ok(Math.hypot(g.stacks[0].x - b.x, g.stacks[0].y - b.y) < 0.05, 'the box is placed beneath the bot');
 }
 
-// Toppled boxes and their lost pallets get cones around them until righted.
+// Nearby crash debris shares a stable perimeter until the entire site is repaired.
 {
-  const g = newGame(1, 0, false);
-  g.stacks = [{ x: 8, y: 8, layers: [0], rots: [0], a: 0, pen: [{ tip: 1, loose: { x: 10, y: 8, a: 0 } }] }];
-  g.zones = [];
-  const ids = coneTargets(g, []).map((t) => t.id);
-  assert.equal(ids.filter((id) => id.startsWith('tip:')).length, 4, 'four cones around the toppled box');
-  assert.equal(ids.filter((id) => id.startsWith('pallet:')).length, 4, 'four cones around the loose pallet');
-  delete g.stacks[0].pen[0].tip; delete g.stacks[0].pen[0].loose;
-  assert.equal(coneTargets(g, []).length, 0, 'none once it is righted');
+  const g = solo('coneBot', 'fixBot');
+  const stack = (x, y, pen) => ({ x, y, layers: [0], rots: [0], offs: [{ x: 0, y: 0 }], a: 0, pen: [pen] });
+  const first = stack(7, 7, { tip: 1, sourceTruck: 0, loose: { x: 9, y: 7, a: 0 } });
+  const second = stack(10.5, 7, { tip: 1 });
+  const distant = stack(16, 11, { tip: 1 });
+  g.stacks = [first, second, distant];
+  const initial = coneTargets(g, []);
+  const keys = [...new Set(initial.map((t) => t.id.slice(0, t.id.lastIndexOf(':'))))];
+  assert.equal(keys.length, 2, 'nearby debris shares a site, but a distant crash is separate');
+  const near = initial.filter((t) => t.id.startsWith(`${keys[0]}:`));
+  assert.ok(near.length > 4 && near.every((t) => t.sourceTruck === 0), 'the larger perimeter has intermediate markers and source attribution');
+  assert.ok(Math.min(...near.map((t) => t.x)) <= 4.5 && Math.max(...near.map((t) => t.x)) >= 13, 'the perimeter leaves two tiles beyond the debris');
+  assert.ok(near.every((t) => t.x <= 4.5 || t.x >= 13 || t.y <= 4.5 || t.y >= 9.5), 'no cones are placed between the debris');
+  for (let i = 0; i < near.length; i++) {
+    const a = near[i], b = near[(i + 1) % near.length];
+    assert.equal(Math.hypot(a.x - b.x, a.y - b.y), 1, 'adjacent markers are one tile apart');
+  }
+  const signedArea = near.reduce((sum, a, i) => {
+    const b = near[(i + 1) % near.length];
+    return sum + a.x * b.y - b.x * a.y;
+  }, 0);
+  assert.ok(signedArea > 0, 'targets proceed clockwise in the overhead view');
+  assert.deepEqual(coneTargets(g, [], undefined, [], near[0].id), [near[0]], 'single-target validation finds the same marker');
+
+  delete second.pen[0].tip;
+  assert.deepEqual(coneTargets(g, []).filter((t) => t.id.startsWith(`${keys[0]}:`)), near, 'repairing one box does not shrink the active site');
+  g.fixBot.fix = { kind: 'pallet', sx: 7, sy: 7, ox: 9, oy: 7, oa: 0 };
+  Object.assign(first.pen[0].loose, { x: 8, y: 9, lift: 0.4 });
+  assert.deepEqual(coneTargets(g, []).filter((t) => t.id.startsWith(`${keys[0]}:`)), near, 'the lifted pallet does not drag the perimeter along');
+  Object.assign(first.pen[0].loose, { x: 9, y: 7 }); delete first.pen[0].loose.lift;
+  g.stacks.splice(g.stacks.indexOf(first), 1);
+  g.fixBot.carry = first;
+  g.fixBot.fix = { kind: 'box', sx: 7, sy: 7, oa: 0 };
+  first.x = 8; first.y = 9;
+  assert.deepEqual(coneTargets(g, []).filter((t) => t.id.startsWith(`${keys[0]}:`)), near, 'the site stays in place while the fix bot carries the box');
+  g.fixBot.carry = null; g.fixBot.fix = null;
+  assert.ok(coneTargets(g, []).every((t) => !t.id.startsWith(`${keys[0]}:`)), 'the cleared site disappears independently');
+  delete distant.pen[0].tip;
+  assert.equal(coneTargets(g, []).length, 0, 'no crash targets remain after all repairs');
+}
+
+// The cone bot places and retrieves the shared perimeter.
+{
+  const g = solo('coneBot', 'fixBot'), b = out(g.coneBot, { x: 5, y: 7 });
+  const fix = g.fixBot; g.fixBot = null;
+  g.zones = []; g.oil = [];
+  g.stacks = [7, 9].map((x) => ({ x, y: 7, a: 0, layers: [0], rots: [0], offs: [{ x: 0, y: 0 }], pen: [{ tip: 1 }] }));
+  const targets = coneTargets(g, []);
+  const step = () => { g.clock += 0.05; stepConeBot(g, 0.05, []); };
+  let interrupted = false;
+  for (let i = 0; i < 18000 && g.cones.length < targets.length; i++) {
+    step();
+    if (!interrupted && g.cones.length >= 3) { b.workKey = null; interrupted = true; }
+  }
+  assert.equal(g.cones.length, targets.length, 'the bot places the full crash-site perimeter');
+  const order = g.cones.map((cone) => targets.findIndex((t) => t.id === cone.goalId));
+  for (let i = 1; i < order.length; i++) {
+    assert.equal(order[i], (order[i - 1] + 1) % targets.length, 'each placement follows the previous one clockwise');
+  }
+  g.fixBot = out(fix, { x: 6, y: 9, state: 'working' });
+  let carried = false, partial = false;
+  for (let i = 0; i < 6000 && (g.stacks.some((s) => s.pen[0].tip) || fix.carry); i++) {
+    g.clock += 0.05; stepFixBot(g, 0.05);
+    carried ||= !!fix.carry;
+    if (g.stacks.some((s) => !s.pen[0].tip) && (g.stacks.some((s) => s.pen[0].tip) || fix.carry)) {
+      partial = true;
+      assert.deepEqual(coneTargets(g, []), targets, 'the perimeter stays fixed while the remaining box is repaired');
+    }
+    stepConeBot(g, 0.05, []);
+  }
+  assert.ok(carried && partial && !g.stacks.some((s) => s.pen[0].tip) && !fix.carry, 'the fix bot repairs both boxes');
+  assert.ok(fix.fixLeave && coneTargets(g, []).length, 'the perimeter remains while the fix bot leaves the repaired stack');
+  assert.equal(g.cones.length, targets.length, 'the placed cones stay up while the fix bot leaves');
+  for (let i = 0; i < 1200 && fix.state !== 'loiter'; i++) { g.clock += 0.05; stepFixBot(g, 0.05); }
+  assert.equal(fix.state, 'loiter', 'the fix bot becomes idle');
+  assert.equal(coneTargets(g, []).length, 0, 'the site is released once the fix bot is idle');
+  g.fixBot = null;
+  for (let i = 0; i < 18000 && g.cones.length; i++) step();
+  assert.equal(g.cones.length, 0, 'the bot collects the perimeter once repairs finish');
+  assert.ok(b.crashSites.length === 0, 'the site state is cleared');
+}
+
+// Crash-site outlines persist through saves and party snapshots.
+{
+  const g = newGame(1, 0);
+  g.stacks[0].pen[0].tip = 1;
+  const targets = coneTargets(g, []);
+  const marker = targets.find((t) => t.id.startsWith('crash:'));
+  g.coneBot.crashLap = { key: marker.id.slice(0, marker.id.lastIndexOf(':')), id: marker.id };
+  const restored = deserializeGame(JSON.parse(JSON.stringify(serializeGame(g))));
+  assert.deepEqual(coneTargets(restored, []), targets, 'saved site targets remain stable');
+  assert.deepEqual(restored.coneBot.crashLap, g.coneBot.crashLap, 'the saved lap resumes at the last marker');
+  const guest = newGame(1, 0);
+  applySnapshot(guest, JSON.parse(JSON.stringify(snapshot(g))));
+  assert.deepEqual(coneTargets(guest, []), targets, 'the party snapshot preserves the site');
+  assert.deepEqual(guest.coneBot.crashLap, g.coneBot.crashLap, 'the party snapshot preserves lap progress');
 }
 
 // A floor-level barrel gets cones only after player contact, and its markers follow it.
@@ -3799,7 +3887,7 @@ for (const { start, target, offset } of [
     assert.equal(coneTargets(g, [z], undefined, []).length, 0, 'completed drop points still wait for their inspection');
     g.zones = [];
     base.tip = 1;
-    assert.ok(coneTargets(g, []).every((t) => t.id.startsWith('tip:')), 'the existing toppled job takes over');
+    assert.ok(coneTargets(g, []).every((t) => t.id.startsWith('crash:')), 'the crash-site job takes over');
     delete base.tip;
     g.stacks = [];
     assert.equal(coneTargets(g, []).length, 0, 'no targets remain while the barrel is lifted');

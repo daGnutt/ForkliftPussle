@@ -151,7 +151,64 @@ export function stepConeCollisions(g) {
     }
   }
 }
-// reconciled against these stable IDs, so a moving truck naturally takes its markings with it.
+function crashSites(g) {
+  const fix = g.fixBot?.fix, carried = g.fixBot?.carry;
+  const hazards = [];
+  for (const stack of [...g.stacks, ...(carried ? [carried] : [])]) {
+    const pen = stack.pen?.[0];
+    if (!pen || (!pen.tip && !pen.loose) || stack.roll || stack.fall) continue;
+    const carrying = stack === carried && fix?.kind === 'box';
+    const x = carrying ? fix.sx ?? stack.x : stack.x, y = carrying ? fix.sy ?? stack.y : stack.y;
+    const angle = carrying ? fix.oa ?? stack.a ?? 0 : stack.rots?.[0] ?? stack.a ?? 0;
+    const bounds = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+    const include = (px, py, a) => {
+      const hx = Math.abs(Math.cos(a)) * BOX_HALF_X + Math.abs(Math.sin(a)) * halfY(pen);
+      const hy = Math.abs(Math.sin(a)) * BOX_HALF_X + Math.abs(Math.cos(a)) * halfY(pen);
+      bounds.x0 = Math.min(bounds.x0, px - hx); bounds.x1 = Math.max(bounds.x1, px + hx);
+      bounds.y0 = Math.min(bounds.y0, py - hy); bounds.y1 = Math.max(bounds.y1, py + hy);
+    };
+    include(x, y, angle ?? 0);
+    if (pen.loose) {
+      const moving = fix?.kind === 'pallet' && fix.sx === stack.x && fix.sy === stack.y && fix.ox != null;
+      const l = carrying && fix.pallet ? fix.pallet : moving ? { x: fix.ox, y: fix.oy, a: fix.oa } : pen.loose;
+      include(l.x, l.y, l.a ?? 0);
+    }
+    hazards.push({ key: `${x.toFixed(2)},${y.toFixed(2)}`, ...bounds, sourceTruck: pen.sourceTruck ?? null });
+  }
+  hazards.sort((a, b) => a.key.localeCompare(b.key));
+  const active = new Set(hazards.map((h) => h.key));
+  const fixBot = g.fixBot;
+  const busy = fixBot && (fixBot.state !== 'loiter' || fixBot.fix || fixBot.carry || fixBot.fixLeave);
+  const sites = (g.coneBot?.crashSites || []).filter((s) => busy || s.members.some((key) => active.has(key)));
+  const close = (a, b) => Math.hypot(Math.max(a.x0 - b.x1, b.x0 - a.x1, 0), Math.max(a.y0 - b.y1, b.y0 - a.y1, 0)) <= 1.5;
+  const extend = (s, h) => {
+    s.x0 = Math.min(s.x0, h.x0); s.y0 = Math.min(s.y0, h.y0);
+    s.x1 = Math.max(s.x1, h.x1); s.y1 = Math.max(s.y1, h.y1);
+  };
+  for (const h of hazards) {
+    let site = sites.find((s) => s.members.includes(h.key)) || sites.find((s) => close(s, h));
+    if (!site) {
+      site = { id: h.key, members: [], x0: h.x0, y0: h.y0, x1: h.x1, y1: h.y1 };
+      sites.push(site);
+    }
+    if (!site.members.includes(h.key)) site.members.push(h.key);
+    extend(site, h);
+  }
+  for (let i = 0; i < sites.length; i++) {
+    for (let j = i + 1; j < sites.length;) {
+      if (!close(sites[i], sites[j])) { j++; continue; }
+      extend(sites[i], sites[j]);
+      sites[i].members.push(...sites[j].members);
+      sites.splice(j, 1);
+      j = i + 1;
+    }
+    sites[i].members = sites[i].members.filter((key) => active.has(key));
+  }
+  if (g.coneBot) g.coneBot.crashSites = sites;
+  return sites.map((site) => ({ ...site, sourceTruck: hazards.find((h) => site.members.includes(h.key) && h.sourceTruck != null)?.sourceTruck ?? null }));
+}
+
+// Targets are reconciled against stable IDs as hazards change.
 export function coneTargets(g, doneZones, stackAt = (z) => g.stacks.find((s) => Math.hypot(s.x - z.x, s.y - z.y) < 0.5), markedZones = doneZones, onlyId = null) {
   const targets = new Map();
   const addTarget = (id, target) => { if (!onlyId || id === onlyId) targets.set(id, target); };
@@ -190,7 +247,20 @@ export function coneTargets(g, doneZones, stackAt = (z) => g.stacks.find((s) => 
       if (!nearNeighbourCorner) add(`stack:${zoneMarkKey(z)}:${i}`, x, y);
     }
   }
-  // Floor hazards use the same corner layout, whether upright, toppled or a loose pallet.
+  for (const site of crashSites(g)) {
+    const x0 = Math.floor(site.x0 - 2), y0 = Math.floor(site.y0 - 2);
+    const x1 = Math.ceil(site.x1 + 2), y1 = Math.ceil(site.y1 + 2);
+    const points = [];
+    const add = (edge, coordinate, x, y) => {
+      points.push({ id: `crash:${site.id}:${edge}${coordinate}`, x, y });
+    };
+    for (let x = x0; x < x1; x++) add('top', x, x, y0);
+    for (let y = y0; y < y1; y++) add('right', y, x1, y);
+    for (let x = x1; x > x0; x--) add('bottom', x, x, y1);
+    for (let y = y1; y > y0; y--) add('left', y, x0, y);
+    points.forEach((point, lapIndex) => addTarget(point.id, { ...point, sourceTruck: site.sourceTruck, lapIndex, lapLength: points.length }));
+  }
+  // Touched upright barrels retain their individual corner markers.
   const hazard = (id, x, y, angle, pen) => {
     const hx = BOX_HALF_X + 0.18, hy = halfY(pen) + 0.18;
     for (let i = 0; i < 4; i++) {
@@ -203,17 +273,12 @@ export function coneTargets(g, doneZones, stackAt = (z) => g.stacks.find((s) => 
   for (const stack of g.stacks) {
     const pen = stack.pen?.[0];
     if (!pen || stack.roll || stack.fall) continue;
-    const tipId = `tip:${stack.x.toFixed(1)},${stack.y.toFixed(1)}`;
-    if (pen.tip && (!onlyId || onlyId.startsWith(`${tipId}:`))) hazard(tipId, stack.x, stack.y, stack.rots?.[0] ?? stack.a ?? 0, pen);
     const barrelId = `barrel:${pen.barrelId || ''}:${stack.x.toFixed(1)},${stack.y.toFixed(1)}`;
     if (pen.barrelPart === 'base' && pen.playerTouched && !pen.tip && !pen.loose
         && !doneZones.some((z) => stackAt(z) === stack)
         && (!onlyId || onlyId.startsWith(`${barrelId}:`))) {
       hazard(barrelId, stack.x, stack.y, stack.rots?.[0] ?? stack.a ?? 0, pen);
     }
-    const l = pen.loose;
-    const palletId = l && `pallet:${l.x.toFixed(1)},${l.y.toFixed(1)}`;
-    if (l && !l.lift && (!onlyId || onlyId.startsWith(`${palletId}:`))) hazard(palletId, l.x, l.y, l.a, pen);
   }
   const unique = [];
   for (const target of targets.values()) {
@@ -262,6 +327,7 @@ registerCommit('cone', (g, bot, s, phase) => {
   }
   if (!clearConeSpot(g, s.at)) return;
   bot.lastJobTruck = d.sourceTruck ?? null;
+  if (d.goalId?.startsWith('crash:')) bot.crashLap = { key: coneWorkKey({ id: d.goalId }), id: d.goalId };
   const old = d.old && g.cones.find((c) => c.id === d.old);
   if (old) old.retire = true;
   g.cones.push({ id: d.id, goalId: d.goalId, x: s.at.x, y: s.at.y, a: 0, tipped: false, squished: false,
@@ -336,6 +402,7 @@ function findConeJobs(g, bot, doneZones, stackAt) {
 
   const invalid = g.cones.filter((cone) => !accepted.has(cone) && !protectedCone(g, cone, areas));
   const missing = targets.filter((target) => !good.has(target.id));
+  const cursor = byId.get(bot.crashLap?.id);
   const trucks = truckCircles(g);
   const safe = (job) => clearOfTrucks(job.item, trucks) && (!job.cone || clearOfTrucks(job.cone, trucks));
   const jobs = [
@@ -343,7 +410,9 @@ function findConeJobs(g, bot, doneZones, stackAt) {
       const target = byId.get(cone.goalId);
       return { type: 'retrieve', item: cone, key: coneWorkKey({ id: cone.goalId }), point: target ? coneApproach(target, cone) : cone };
     }),
-    ...missing.map((target) => ({ type: 'place', item: target, key: coneWorkKey(target), point: coneApproach(target) })),
+    ...missing.map((target) => ({ type: 'place', item: target, key: coneWorkKey(target), point: coneApproach(target),
+      lapDistance: cursor && coneWorkKey(target) === bot.crashLap.key
+        ? (target.lapIndex - cursor.lapIndex + target.lapLength) % target.lapLength : null })),
   ].filter(safe);
 
   if (!jobs.some((job) => !skipped(g, bot, coneJobKey(job)))) {
@@ -358,9 +427,13 @@ function findConeJobs(g, bot, doneZones, stackAt) {
 }
 
 function pickConeJob(g, bot, jobs) {
-  const current = jobs.filter((job) => job.key === bot.workKey);
+  const current = jobs.filter((job) => job.key === (bot.workKey || bot.crashLap?.key));
   const pool = current.length ? current : jobs;
   if (pool.length < 2) return pool[0] || null;
+  if (current.length && !pool.some((job) => job.type === 'retrieve')) {
+    const lap = pool.filter((job) => job.type === 'place' && job.lapDistance != null);
+    if (lap.length) return lap.reduce((a, b) => a.lapDistance <= b.lapDistance ? a : b);
+  }
 
   const points = pool.map((job) => job.point);
   const distances = routeDistances(buildGrid(g, 0.45, false, bot), bot, points);
