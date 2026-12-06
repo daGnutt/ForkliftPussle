@@ -9,7 +9,7 @@ import { padPolys } from '../repair.js';
 import { reverseLight } from '../revlight.js';
 import { theme } from '../theme.js';
 import { hsl, Mesh, parseColor, shade } from './mesh.js';
-import { shadowsEnabled } from './shadow.js';
+import { shadowsEnabled, shadowQuality } from './shadow.js';
 import { addCarried, addForklift, addForks, addStack, bareForksEnabled, BOX_H, CARRIAGE_LAMP_UP, LAMP_Y, PAL, ROOF_LAMP_X, ROOF_LAMP_Y, ROOF_LAMP_Z, TAIL_X, TAIL_Z, WALL_H } from './models.js';
 import { addParticles } from './particles.js';
 import { chargerDecal, paintWallDecals } from './wall-decals.js';
@@ -20,6 +20,7 @@ import { chargerDecal, paintWallDecals } from './wall-decals.js';
 // dynamic ones (stacks, forklift, markings) are rebuilt every frame.
 
 const OV_WALL_H = 1.1; // lowest height the camera-side walls are clipped to in 'ov'
+export const WALL_LIGHT_OCCLUDER_Z = WALL_H - 0.25; // just below the height pass cutoff, so the ceiling remains excluded
 
 // Clip for the static walls: [nx, ny, d, zMax] hides geometry with dot(xy, n) > d above zMax. The overview cuts every
 // wall at OV_WALL_H (n = 0, d = -1 matches everything); the third-person view (`cam.chase`) shows them full height (null).
@@ -59,6 +60,16 @@ export function wallCaps(g, [nx, ny, d, z]) {
       if (da > 0 !== db > 0) out.push([a[0] + ((b[0] - a[0]) * da) / (da - db), a[1] + ((b[1] - a[1]) * da) / (da - db)]);
     }
     for (let i = 1; i + 1 < out.length; i++) m.tri([...out[0], z], [...out[i], z], [...out[i + 1], z], [0, 0, 1], col);
+  }
+  return m;
+}
+
+function wallLightOccluders(g) {
+  const m = new Mesh(), z = WALL_LIGHT_OCCLUDER_Z, white = parseColor('#fff');
+  for (let w of g.walls) {
+    if (w.charger || w.truck || w.mast) continue;
+    if (w.draw) w = { ...w, ...w.draw };
+    m.quad([w.x, w.y, z], [w.x + w.w, w.y, z], [w.x + w.w, w.y + w.h, z], [w.x, w.y + w.h, z], [0, 0, 1], white);
   }
   return m;
 }
@@ -278,7 +289,7 @@ export function staticMeshes(g, mode) {
   if (mode === 'pov') addCeiling(sm, g);
   addTruckRoofs(cm, g, mode);
   addDoorways(sm, g, mode);
-  return (e[mode] = { key, opaque: sm, trans: tm, cabs: cm });
+  return (e[mode] = { key, opaque: sm, trans: tm, cabs: cm, lightOccluders: wallLightOccluders(g) });
 }
 
 const revAlpha = (g) => 0.45 + 0.2 * Math.sin(g.clock * 14);
@@ -353,8 +364,14 @@ function addRevLight(tm, g) {
   const L = theme().dark ? null : reverseLight(g); // dark mode uses real white reverse lights instead
   if (!L) return;
   const a = revAlpha(g);
-  tm.poly(L.pts.map((p) => [p.x, p.y]), 0.004, [41 / 255, 121 / 255, 1, a]);
-  tm.poly(L.pts.map((p) => [L.x + (p.x - L.x) * 0.45, L.y + (p.y - L.y) * 0.45]), 0.006, [144 / 255, 202 / 255, 249 / 255, a]);
+  const fan = (scale, z, color) => {
+    const at = (p) => [L.ox + (p.x - L.ox) * scale, L.oy + (p.y - L.oy) * scale, z];
+    for (let i = 0; i < L.pts.length; i++) {
+      tm.tri([L.ox, L.oy, z], at(L.pts[i]), at(L.pts[(i + 1) % L.pts.length]), [0, 0, 1], color);
+    }
+  };
+  fan(1, 0.004, [41 / 255, 121 / 255, 1, a]);
+  fan(0.45, 0.006, [144 / 255, 202 / 255, 249 / 255, a]);
   const n = L.pts.length;
   for (let i = 0; i < n; i++) {
     const p = L.pts[i], q = L.pts[(i + 1) % n];
@@ -399,7 +416,7 @@ function darkLights(g, eye) {
   const trucks = [...(!g.truck.gone ? [g] : []), ...otherTrucksShown(g).filter((t) => !isGhost(g, t.truck.id))];
   for (const t of trucks) truckLights(t, out);
   for (const l of out) l.d = Math.hypot(l.x - eye[0], l.y - eye[1]);
-  return out.sort((p, q) => p.d - q.d).slice(0, LIGHT_MAX);
+  return out.sort((p, q) => Number(!!q.lowShadow) - Number(!!p.lowShadow) || p.d - q.d).slice(0, LIGHT_MAX);
 }
 
 // Headlights: two shadow-casting spots on the outer front corners of the overhead guard, aimed at the floor ~7 tiles ahead so the
@@ -413,14 +430,25 @@ function truckLights(g, out, headsOnly = false) {
   };
   const aim = (fx, fy, fz) => [c * fx - s * fy, s * fx + c * fy, fz];
   const alert = crashBlink(g);
-  for (const side of [-1, 1]) {
-    lamp(ROOF_LAMP_X, side * ROOF_LAMP_Y, ROOF_LAMP_Z, alert ? 8 : 15, alert ? [1.4, 0.07, 0.04] : WARM.map((v) => v * HEAD_I), aim(7, -side * 0.3, -ROOF_LAMP_Z), 0.78, { decay: 1.1 });
+  const mergeHeadlights = !headsOnly && shadowQuality() === 'low';
+  for (const side of mergeHeadlights ? [0] : [-1, 1]) {
+    const scale = mergeHeadlights ? 2 : 1;
+    const color = alert ? [1.4, 0.07, 0.04] : WARM.map((v) => v * HEAD_I);
+    lamp(ROOF_LAMP_X, side * ROOF_LAMP_Y, ROOF_LAMP_Z, alert ? 8 : 15, color.map((v) => v * scale), aim(7, -side * 0.3, -ROOF_LAMP_Z), 0.78,
+      { decay: 1.1, ...(mergeHeadlights && { lowShadow: true }) });
   }
   lamp(FL.tineX0 - 0.1, 0, (g.hf || 0) * (BOX_H + PAL) + CARRIAGE_LAMP_UP, alert ? 3 : 4, alert ? [0.4, 0.02, 0.01] : WARM.map((v) => v * FORK_I), aim(1, 0, -0.45), 0.8, { noShadow: true, decay: 1.2 });
   if (headsOnly) return;
   const back = [-c * 0.8, -s * 0.8, -0.6];
   for (const side of [-1, 1]) lamp(TAIL_X, side * LAMP_Y, TAIL_Z, 1.8, [0.5, 0.05, 0.03], back, 0.2); // idle tail glow
-  if (f.gear === 'R') for (const side of [-1, 1]) lamp(TAIL_X, side * LAMP_Y, TAIL_Z, 4.5, [0.9, 0.9, 0.95], back, 0.45);
+  if (f.gear === 'R') {
+    const mergeReverse = shadowQuality() === 'low';
+    for (const side of mergeReverse ? [0] : [-1, 1]) {
+      const scale = mergeReverse ? 2 : 1;
+      lamp(TAIL_X, side * LAMP_Y, TAIL_Z, 4.5, [0.9 * scale, 0.9 * scale, 0.95 * scale], back, 0.45,
+        mergeReverse ? { lowShadow: true } : {});
+    }
+  }
   if (f.brake) for (const side of [-1, 1]) lamp(TAIL_X, side * LAMP_Y, TAIL_Z, 2.2, [0.8, 0.1, 0.06], back, 0.3);
 }
 

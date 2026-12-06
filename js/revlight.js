@@ -31,7 +31,7 @@ export function reversing(g) {
 }
 
 // Returns null when not reversing (or the centre is inside a wall), else
-// { x, y, r, pts: [{x, y, d, wall, climb}] } with pts in angle order.
+// { x, y, ox, oy, r, pts: [{x, y, d, wall, climb}] } with pts in angle order.
 export function reverseLight(g) {
   if (!reversing(g)) return null;
   // The disc centre is fixed behind the forklift, so walls cut it off ever
@@ -58,5 +58,5 @@ export function reverseLight(g) {
     const r0 = Math.hypot(px - c0.x, py - c0.y);
     pts.push({ x: px, y: py, d, wall, climb: wall ? Math.sqrt(Math.max(0, REV_RADIUS * REV_RADIUS - r0 * r0)) : 0 });
   }
-  return { x: c0.x, y: c0.y, r: REV_RADIUS, pts };
+  return { x: c0.x, y: c0.y, ox: c.x, oy: c.y, r: REV_RADIUS, pts };
 }

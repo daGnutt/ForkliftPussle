@@ -6,14 +6,15 @@ import { reverseLight, REV_RADIUS } from '../js/revlight.js';
 import { serializeGame, deserializeGame, encodeState, decodeState, serializeEndless, deserializeEndless } from '../js/savestate.js';
 import { chaseOrbit, lookYawDelta, toggleCabinView } from '../js/gl/camera.js';
 import { chaseDrift, povCamera, overviewCamera, chaseCamera, chaseRig, chaseTiles, chaseZoom, clearChaseTilt, groundFootprint, blendCameras, enterRotatedChase, springRotatedChase, advanceRotatedChase, CHASE_TILT } from '../js/gl/camera.js';
-import { staticMeshes, dynamicMeshes, ceilingClip, renderMode, CEILING_HIDE_Z } from '../js/gl/scene.js';
-import { addStack as addGLStack, addForks as addGLForks, addForklift as addGLForklift, PAL, PALLET_COLOR } from '../js/gl/models.js';
+import { staticMeshes, dynamicMeshes, ceilingClip, renderMode, CEILING_HIDE_Z, WALL_LIGHT_OCCLUDER_Z } from '../js/gl/scene.js';
+import { addStack as addGLStack, addForks as addGLForks, addForklift as addGLForklift, PAL, PALLET_COLOR, ROOF_LAMP_X, TAIL_X } from '../js/gl/models.js';
 import { tapeShapes, TAPE_FILL } from '../js/repair.js';
 import { popupScale, placePhoto, drawPhoto, damageSpots, boxStatus, issues, stripHeight, scoreText } from '../js/photo.js';
 import { projectPoint } from '../js/gl/mat.js';
 import { photoCamera } from '../js/gl/photoview.js';
 import { floorGrateDecal, setDecalsEnabled } from '../js/decals.js';
 import { setThemeMode } from '../js/theme.js';
+import { setShadowQuality, shadowConfig } from '../js/gl/shadow.js';
 import { setVolume } from '../js/audio.js';
 import { draw, drawForkGauge, observerLayout, placeObserverCard, observerObstacles } from '../js/render.js';
 import { drawHintArrow, repairHintOn, setRepairHint } from '../js/repairhint.js';
@@ -1254,6 +1255,19 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   g.fl.x = wall.x - 0.5 + (FL.back - 1.0);
   const M = reverseLight(g);
   assert.ok(M.pts.every((p) => p.x <= wall.x + 1e-9), 'light stops at wall');
+  setThemeMode('light');
+  const fan = dynamicMeshes(g, 'ov', [g.fl.x, g.fl.y]).trans.floats();
+  const lightTris = [];
+  for (let i = 0; i < fan.length; i += 30) {
+    const z = fan[i + 2], rgb = [fan[i + 6], fan[i + 7], fan[i + 8]];
+    if ((Math.abs(z - 0.004) < 1e-5 || Math.abs(z - 0.006) < 1e-5) &&
+      [0, 1, 2].every((v) => Math.abs(fan[i + v * 10 + 2] - z) < 1e-5) &&
+      rgb[0] > 0.15 && rgb[1] > 0.45 && rgb[2] > 0.9) {
+      lightTris.push([[fan[i], fan[i + 1]], [fan[i + 10], fan[i + 11]], [fan[i + 20], fan[i + 21]]]);
+    }
+  }
+  assert.equal(lightTris.length, 2 * M.pts.length, 'both reverse-light pools use radial triangles');
+  assert.ok(lightTris.every((tri) => tri.some(([x, y]) => Math.hypot(x - M.ox, y - M.oy) < 1e-5)), 'every pool triangle starts at the ray origin');
   g.fl.x += 0.9; // centre would be inside the wall: light must still show
   const N = reverseLight(g);
   assert.ok(N && N.pts.every((p) => p.x <= wall.x + 1e-9), 'light survives wall contact');
@@ -1421,6 +1435,22 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   console.log('gl scene ok');
 }
 
+// Closed wall doors enter the light height map; chargers and the mast do not become full-height blockers.
+{
+  const g = newGame(1);
+  g.walls = [
+    { x: 2, y: 3, w: 1, h: 2 },
+    { x: 5, y: 3, w: 1, h: 1, charger: true },
+    { x: 7, y: 3, w: 1, h: 1, roller: true },
+    { x: 9, y: 3, w: 1, h: 1, mast: true },
+  ];
+  const mesh = staticMeshes(g, 'ov').lightOccluders, v = mesh.floats();
+  assert.equal(mesh.count, 12);
+  assert.ok(Array.from({ length: mesh.count }, (_, i) => v[i * 10 + 2]).every((z) => z === WALL_LIGHT_OCCLUDER_Z));
+  const corners = [...new Set(Array.from({ length: mesh.count }, (_, i) => `${v[i * 10]},${v[i * 10 + 1]}`))].sort();
+  assert.deepEqual(corners, ['2,3', '2,5', '3,3', '3,5', '7,3', '7,4', '8,3', '8,4']);
+}
+
 // GL cabin forklift roof has a visible underside panel
 {
   const g = newGame(1);
@@ -1454,6 +1484,37 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.equal(ls.length, 5, 'headlights, fork carriage light and idle tail glow while standing still');
   assert.ok(heads.every((l) => l.z > 1.2 && !l.noShadow && Math.abs(l.y - g.fl.y) > 0.3), 'headlights sit on the overhead guard corners and cast shadows');
   assert.ok(ls.filter((l) => l.cone === 0.8).every((l) => l.noShadow && l.z < 1.2), 'the fork carriage light casts no shadows');
+  setShadowQuality('high');
+  const sample = newGame(26, 0, true);
+  Object.assign(sample.fl, { x: 8.509566385411173, y: 15.756403175872967, a: -1.0206594307984866, gear: 'R' });
+  const highReverse = dynamicMeshes(sample, 'ov', [sample.fl.x, sample.fl.y + 10]).lights.filter((l) => l.cone === 0.45);
+  assert.equal(highReverse.length, 2, 'High quality retains two reverse lights');
+  setShadowQuality('low');
+  assert.equal(shadowConfig().lights, 8, 'Low quality tests up to eight lights for shadows');
+  const lowLights = dynamicMeshes(sample, 'ov', [sample.fl.x, sample.fl.y + 10]).lights;
+  const lowHeads = lowLights.filter((l) => l.cone === 0.78);
+  assert.equal(lowHeads.length, 1, 'Low quality combines the two headlight sources');
+  assert.ok(lowHeads[0].lowShadow, 'the combined headlight casts shadows');
+  const center = toWorld(sample.fl, ROOF_LAMP_X, 0);
+  assert.ok(Math.hypot(lowHeads[0].x - center.x, lowHeads[0].y - center.y) < 1e-9, 'the merged source is centered between the bulbs');
+  assert.ok(lowHeads[0].col.every((v, i) => Math.abs(v - heads[0].col[i] - heads[1].col[i]) < 1e-9), "the merged light preserves the two headlights' combined intensity");
+  const lowReverse = lowLights.filter((l) => l.cone === 0.45);
+  assert.equal(lowReverse.length, 1, 'Low quality combines the two reverse-light sources');
+  assert.ok(lowReverse[0].lowShadow, 'the combined reverse light casts shadows');
+  const reverseCenter = toWorld(sample.fl, TAIL_X, 0);
+  assert.ok(Math.hypot(lowReverse[0].x - reverseCenter.x, lowReverse[0].y - reverseCenter.y) < 1e-9, 'the merged reverse source is centered between the lamps');
+  assert.ok(lowReverse[0].col.every((v, i) => Math.abs(v - highReverse.reduce((sum, l) => sum + l.col[i], 0)) < 1e-9), "the merged reverse light preserves the two lamps' combined intensity");
+  const otherId = addTruck(sample, 'Other', 1), other = truckView(sample, otherId);
+  Object.assign(other.fl, { x: 30, y: 24, a: 0, gear: 'R' });
+  sample.ghostPairs = [];
+  const multiLights = dynamicMeshes(sample, 'ov', [sample.fl.x, sample.fl.y + 10]).lights;
+  const designated = multiLights.filter((l) => l.lowShadow);
+  assert.equal(designated.length, 4, 'each reversing forklift has one merged shadow-casting headlight and reverse light');
+  assert.equal(designated.filter((l) => l.cone === 0.78).length, 2, 'both multiplayer headlights are designated for shadows');
+  assert.equal(designated.filter((l) => l.cone === 0.45).length, 2, 'both multiplayer reverse lights are designated for shadows');
+  assert.ok(multiLights.slice(0, 4).every((l) => l.lowShadow), 'designated lights lead the shadow budget');
+  setShadowQuality('high');
+  assert.equal(dynamicMeshes(sample, 'ov', [sample.fl.x, sample.fl.y]).lights.filter((l) => l.cone === 0.78).length, 4, 'High quality retains two headlight sources per forklift');
   run(g, { down: true }, 0.5);
   ls = dynamicMeshes(g, 'pov', eye).lights;
   assert.ok(g.fl.speed < -0.05 && ls.length === 7, 'reversing adds two reverse lights');

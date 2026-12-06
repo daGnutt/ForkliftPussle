@@ -1,9 +1,9 @@
 import { WALL_H } from './models.js';
 import { theme } from '../theme.js';
-import { staticMeshes, dynamicMeshes, wallClip, wallCaps, ceilingClip, renderMode, LIGHT_MAX } from './scene.js';
+import { staticMeshes, dynamicMeshes, wallClip, wallCaps, ceilingClip, renderMode, LIGHT_MAX, WALL_LIGHT_OCCLUDER_Z } from './scene.js';
 import { parseColor } from './mesh.js';
 import { projectPoint } from './mat.js';
-import { initShadow, ensureTargets, sunMatrix, heightMatrix, shadowsEnabled, shadowConfig } from './shadow.js';
+import { initShadow, ensureTargets, sunMatrix, heightMatrix, shadowsEnabled, shadowConfig, shadowQuality } from './shadow.js';
 
 // WebGL2 renderer. In the game, the GL canvas (`attachGlCanvas`) sits visibly behind the transparent 2D canvas, which
 // punches holes (clearRect) where a 3D view goes, so the HUD, minimap and menus stay plain 2D without any per-frame
@@ -48,6 +48,7 @@ uniform mat4 uSM;
 uniform vec4 uHB; // height map: level w, h; z top, z range
 uniform vec2 uFX; // x: shadows/AO on (0|1), y: sun texel size
 uniform vec4 uQ; // quality: sun taps, AO taps, light march steps, nearest lights that cast shadows
+const float WALL_LIGHT_OCCLUDER_THRESHOLD = ${WALL_LIGHT_OCCLUDER_Z - 0.01};
 out vec4 o;
 float noise(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
 float heightAt(vec2 q) { return uHB.z - texture(uHm, q / uHB.xy).r * uHB.w; }
@@ -75,7 +76,9 @@ float ambientOcc(vec3 p, vec3 n) {
     vec2 d = vec2(cos(a), sin(a));
     float w = side > 0.5 ? step(0.0, dot(d, n.xy)) : 1.0; // on a wall face only look outwards
     vec2 q = o0 + d * r;
-    float h = heightAt(q), raised = underAt(q) > p.z + 0.15 ? 0.35 : 1.0; // raised cargo shades less
+    float h = heightAt(q);
+    if (h > WALL_LIGHT_OCCLUDER_THRESHOLD) h = p.z; // wall-only blockers affect direct lights, not ambient occlusion
+    float raised = underAt(q) > p.z + 0.15 ? 0.35 : 1.0; // raised cargo shades less
     occ += w * clamp((h - p.z - 0.05) / (r * 2.0 + 0.1), 0.0, 1.0) * (1.0 - 0.6 * r) * raised;
     tot += w;
   }
@@ -86,6 +89,7 @@ float ambientOcc(vec3 p, vec3 n) {
 // Point/spot light visibility: march the segment p -> light through the height map; taller geometry on the way blocks it.
 float lightVis(vec3 p, vec3 n, vec3 lp) {
   vec3 s = p + n * 0.06, d = lp - s;
+  bool clippedWallCap = n.z > 0.9 && abs(p.z - uClip.w) < 0.01 && uClip.w < WALL_LIGHT_OCCLUDER_THRESHOLD;
   float j = noise(gl_FragCoord.xy + 31.0), occ = 0.0;
   float tMax = max(0.1, 1.0 - 0.6 / max(length(d), 1e-3)); // stop short of the lamp so its own truck (roof, mast) doesn't flicker-shadow the beam
   for (int i = 0; i < 16; i++) {
@@ -93,7 +97,12 @@ float lightVis(vec3 p, vec3 n, vec3 lp) {
     float t = (float(i) + 0.3 + 0.6 * j) / (uQ.z + 0.5) * tMax;
     vec3 q = s + d * t;
     vec2 uv = q.xy;
-    occ = max(occ, smoothstep(0.02, 0.4, heightAt(uv) - q.z) * smoothstep(-0.2, -0.03, q.z - underAt(uv))); // inside the slab between underside and top
+    float h = heightAt(uv);
+    if (h > WALL_LIGHT_OCCLUDER_THRESHOLD) {
+      if (!clippedWallCap && q.z < h) return 0.0;
+      h = -0.1;
+    }
+    occ = max(occ, smoothstep(0.02, 0.4, h - q.z) * smoothstep(-0.2, -0.03, q.z - underAt(uv))); // inside the slab between underside and top
   }
   return 1.0 - 0.92 * occ;
 }
@@ -288,14 +297,14 @@ function staticBuffers(r, g, mode) {
   const meshes = staticMeshes(g, mode), { gl } = r;
   let e = r.statics[mode];
   if (e && e.meshes === meshes) return e;
-  if (e) { gl.deleteBuffer(e.opaque.buf); gl.deleteBuffer(e.trans.buf); gl.deleteBuffer(e.cabs.buf); }
+  if (e) { gl.deleteBuffer(e.opaque.buf); gl.deleteBuffer(e.trans.buf); gl.deleteBuffer(e.cabs.buf); gl.deleteBuffer(e.lightOccluders.buf); }
   const up = (m) => {
     const buf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
     gl.bufferData(gl.ARRAY_BUFFER, m.floats(), gl.STATIC_DRAW);
     return { buf, count: m.count };
   };
-  e = r.statics[mode] = { meshes, opaque: up(meshes.opaque), trans: up(meshes.trans), cabs: up(meshes.cabs) };
+  e = r.statics[mode] = { meshes, opaque: up(meshes.opaque), trans: up(meshes.trans), cabs: up(meshes.cabs), lightOccluders: up(meshes.lightOccluders) };
   return e;
 }
 
@@ -356,6 +365,7 @@ function depthPasses(r, g, st, parts, sun, clip) {
       drawBuffer(r, st.opaque.buf, st.opaque.count);
       gl.uniform4fv(sh.u.uClip, off);
       drawBuffer(r, st.cabs.buf, st.cabs.count);
+      if (name === 'height') drawBuffer(r, st.lightOccluders.buf, st.lightOccluders.count);
       sh.cacheKey[name] = { st, key };
     }
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, cache.fbo);
@@ -448,10 +458,11 @@ export function drawGl(ctx, g, mode, cam, x, y, dpr) {
   gl.uniform1f(u.uFogMax, L.fogMax);
   gl.uniform1f(u.uAdd, 0);
   const lp = new Float32Array(LIGHT_MAX * 4), lc = new Float32Array(LIGHT_MAX * 3), ld = new Float32Array(LIGHT_MAX * 4), ls = new Float32Array(LIGHT_MAX), le = new Float32Array(LIGHT_MAX).fill(2);
+  const lowShadow = shadowQuality() === 'low';
   dyn.lights.forEach((l, i) => {
     lp.set([l.x, l.y, l.z, l.r], i * 4);
     lc.set(l.col.slice(0, 3), i * 3);
-    ls[i] = l.noShadow ? 1 : 0;
+    ls[i] = l.noShadow || (lowShadow && !l.lowShadow) ? 1 : 0;
     le[i] = l.decay ?? 2;
     if (l.dir) { const n = Math.hypot(...l.dir); ld.set([l.dir[0] / n, l.dir[1] / n, l.dir[2] / n, l.cone], i * 4); } else ld[i * 4 + 3] = -2;
   });

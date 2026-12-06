@@ -7,7 +7,7 @@ import { mul, viewBasis } from './mat.js';
 // Quality tiers: map resolutions, then shader sample counts (sun PCF taps, AO taps, light march steps, nearest lights that cast shadows).
 export const QUALITY = {
   high: { sun: 2048, height: 1024, sunTaps: 16, aoTaps: 12, lightSteps: 16, lights: 24 },
-  low: { sun: 1024, height: 512, sunTaps: 8, aoTaps: 6, lightSteps: 8, lights: 4 },
+  low: { sun: 1024, height: 512, sunTaps: 8, aoTaps: 6, lightSteps: 8, lights: 8 },
   off: { sun: 1, height: 1, sunTaps: 0, aoTaps: 0, lightSteps: 0, lights: 0 }, // 1x1 placeholders keep the samplers valid
 };
 let quality = typeof location !== 'undefined' && /[?&]shadows=0\b/.test(location.search) ? 'off' : 'high';
