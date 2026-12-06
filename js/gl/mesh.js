@@ -36,6 +36,29 @@ export class Mesh {
 
   get count() { return this.n / STRIDE; }
 
+  append(mesh, x, y, z, angle, color = null) {
+    const src = mesh.a, end = this.n + mesh.n;
+    if (end > this.a.length) {
+      let size = this.a.length;
+      while (size < end) size *= 2;
+      const a = new Float32Array(size); a.set(this.a); this.a = a;
+    }
+    const dst = this.a, co = Math.cos(angle), si = Math.sin(angle), tr = this.transform, alpha = this.alpha;
+    for (let i = 0, j = this.n; i < mesh.n; i += STRIDE, j += STRIDE) {
+      let px = x + src[i] * co - src[i + 1] * si, py = y + src[i] * si + src[i + 1] * co, pz = z + src[i + 2];
+      if (tr) { px = tr.x + (px - tr.x) * tr.scale; py = tr.y + (py - tr.y) * tr.scale; pz = tr.z + (pz - tr.z) * tr.scale; }
+      dst[j] = px; dst[j + 1] = py; dst[j + 2] = pz;
+      dst[j + 3] = src[i + 3] * co - src[i + 4] * si;
+      dst[j + 4] = src[i + 3] * si + src[i + 4] * co;
+      dst[j + 5] = src[i + 5];
+      dst[j + 6] = color ? color[0] : src[i + 6];
+      dst[j + 7] = color ? color[1] : src[i + 7];
+      dst[j + 8] = color ? color[2] : src[i + 8];
+      dst[j + 9] = (color ? color[3] : src[i + 9]) * alpha;
+    }
+    this.n = end;
+  }
+
   vert(p, n, c) {
     const tl = this.tilt;
     if (tl) {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { BARREL_COLOR, COLORS, ZONE_COLORS, generateLevel, parseSeed, isReachable } from '../js/level.js';
 import { pointRectDist, FORK_CLEARANCE, LEVEL_H, TINE_H, PALLET_DECK_H } from '../js/geom.js';
-import { FL, toLocal, toWorld, maxSteerFor } from '../js/forklift.js';
+import { FL, toLocal, toWorld, maxSteerFor, truckColor } from '../js/forklift.js';
 import { reverseLight, REV_RADIUS } from '../js/revlight.js';
 import { serializeGame, deserializeGame, encodeState, decodeState, serializeEndless, deserializeEndless } from '../js/savestate.js';
 import { chaseOrbit, lookYawDelta, toggleCabinView } from '../js/gl/camera.js';
@@ -26,7 +26,7 @@ import { createPredictor } from '../js/net/predict.js';
 import { applySnapshot, createInterpolator, snapshot } from '../js/net/protocol.js';
 import { rectPoly, sat } from '../js/geom.js';
 import { TRUCK_BONUS, lorryHonks, newEndless, stepEndless, endEndless, rampDecals, truckRoofs, numberRects, dockWaits, truckGeom, unloadRate, interval, endlessScore, animatedDoors } from '../js/endless.js';
-import { newGame, bindTrucks, update, addTruck, removeTruck, truckView, isGhost, ghostBetween, forkUp, forkDown, carriedDrawH, stackInZone, isParked, isFinished, score, maxScore, lostBreakdown, zoneWonky, zoneDone, zonePoints, zoneLabelPos, stackZ, wonkyStack, fallView } from '../js/game.js';
+import { newGame, bindTrucks, update, addTruck, removeTruck, truckView, isGhost, ghostBetween, forkUp, forkDown, carriedDrawH, liftedHf, truckPopScale, stackInZone, isParked, isFinished, score, maxScore, lostBreakdown, zoneWonky, zoneDone, zonePoints, zoneLabelPos, stackZ, wonkyStack, fallView } from '../js/game.js';
 import { capturePhotoScene } from '../js/photo-scene.js';
 import { addParticles, setParticlesEnabled, shouldSpawnSetdownDust } from '../js/gl/particles.js';
 import { Mesh, parseColor } from '../js/gl/mesh.js';
@@ -1451,6 +1451,70 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.ok(Array.from({ length: mesh.count }, (_, i) => v[i * 10 + 2]).every((z) => z === WALL_LIGHT_OCCLUDER_Z));
   const corners = [...new Set(Array.from({ length: mesh.count }, (_, i) => `${v[i * 10]},${v[i * 10 + 1]}`))].sort();
   assert.deepEqual(corners, ['2,3', '2,5', '3,3', '3,5', '7,3', '7,4', '8,3', '8,4']);
+}
+
+// Shared rigid geometry keeps each truck's palette, pose, lift, and cabin variant.
+{
+  const { addForklift: freshModel } = await import('../js/gl/models.js?shared-geometry-test');
+  const originalCuboid = Mesh.prototype.cuboid;
+  let cuboids = 0;
+  Mesh.prototype.cuboid = function (...args) { cuboids++; return originalCuboid.apply(this, args); };
+  try {
+    const first = newGame(1), second = newGame(1);
+    second.truck.color = 1;
+    freshModel(new Mesh(), first, true);
+    const cold = cuboids;
+    cuboids = 0;
+    freshModel(new Mesh(), second, true);
+    assert.ok(cuboids < cold, 'another truck reuses rigid geometry rather than building it again');
+  } finally {
+    Mesh.prototype.cuboid = originalCuboid;
+  }
+
+  const g = newGame(1), other = truckView(g, addTruck(g, 'Other', 1));
+  const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-5, `${a} differs from ${b}`);
+  const vertices = (mesh, color) => {
+    const rgb = parseColor(color), result = [];
+    for (let i = 0; i < mesh.n; i += 10)
+      if (rgb.slice(0, 3).every((v, j) => Math.abs(mesh.a[i + 6 + j] - v) < 1e-6))
+        result.push(Array.from(mesh.a.slice(i, i + 10)));
+    return result;
+  };
+  const model = (t, solid) => { const m = new Mesh(); addGLForklift(m, t, solid); return m; };
+  Object.assign(g.fl, { x: 0, y: 0, a: 0 });
+  Object.assign(other.fl, { x: 12, y: 8, a: Math.PI / 2 });
+  other.truck.perchZ = 2;
+  const lift = liftedHf(other) * LEVEL_H;
+  for (const solid of [true, false]) {
+    const local = vertices(model(g, solid), truckColor(0).body);
+    const remote = vertices(model(other, solid), truckColor(1).body);
+    assert.ok(local.length > 0);
+    assert.equal(remote.length, local.length);
+    for (let i = 0; i < local.length; i++) {
+      close(remote[i][0], 12 - local[i][1]);
+      close(remote[i][1], 8 + local[i][0]);
+      close(remote[i][2], lift + local[i][2]);
+      close(remote[i][3], -local[i][4]);
+      close(remote[i][4], local[i][3]);
+      close(remote[i][5], local[i][5]);
+    }
+  }
+  assert.notEqual(vertices(model(g, true), truckColor(0).body).length,
+    vertices(model(g, false), truckColor(0).body).length, 'cabin and overview retain different bodies');
+
+  g.stacks = [];
+  g.ghostPairs = [[0, 1]];
+  g.popVis = { 1: { kind: 'in', t: g.clock } };
+  const reference = vertices(model(other, true), truckColor(1).body);
+  const ghost = vertices(dynamicMeshes(g, 'ov', [0, 0]).trans, truckColor(1).body).filter(v => v[2] >= lift);
+  const scale = truckPopScale(g, 1);
+  assert.equal(ghost.length, reference.length);
+  for (let i = 0; i < ghost.length; i++) {
+    close(ghost[i][0], other.fl.x + (reference[i][0] - other.fl.x) * scale);
+    close(ghost[i][1], other.fl.y + (reference[i][1] - other.fl.y) * scale);
+    close(ghost[i][2], lift + (reference[i][2] - lift) * scale);
+    close(ghost[i][9], 0.4);
+  }
 }
 
 // Driver pose follows cabin look and controls; only the viewed cabin driver hides their upper body.

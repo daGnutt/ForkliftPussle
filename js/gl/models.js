@@ -5,7 +5,7 @@ import { topShapes, DENT_FILL } from '../dents.js';
 import { tapeShapes, TAPE_FILL } from '../repair.js';
 import { decalsEnabled, boxDeco, boxDecalShapes, OPEN_BOX_DECAL_EDGES } from '../decals.js';
 import { carriedDrawH, carriedWorldOffs, carriedJoltZ, liftedHf, crashBlink } from '../game.js';
-import { parseColor, shade, mix } from './mesh.js';
+import { Mesh, parseColor, shade, mix } from './mesh.js';
 import { BOX_SCALE, BOX_HALF_X, halfY, palletRunnerDims, BOX_H, PAL, LEVEL_H, TINE_H, PALLET_DECK_H } from '../geom.js';
 
 // Geometry of the movable things (forklift, pallets, boxes). Heights in tiles; a box is BOX_H tall, a pallet PAL.
@@ -195,6 +195,42 @@ export function addDriver(m, g, camera, hideBody = false) {
 // Height of the tines' top (world z) under a lifted truck, 0 for a truck on the floor.
 const liftDz = (g) => { const h = liftedHf(g); return h == null ? 0 : h * (BOX_H + PAL); };
 
+const forkliftGeometry = new Map();
+function rigidForklift(solidRoof) {
+  if (forkliftGeometry.has(solidRoof)) return forkliftGeometry.get(solidRoof);
+  const parts = Object.fromEntries(['body', 'counter', 'seat', 'mast0', 'posts0', 'mast1', 'posts1', 'header', 'roof', 'roofShade', 'roofDetail'].map(k => [k, new Mesh()]));
+  const W = FL.halfW;
+  const box = (part, x0, y0, x1, y1, z0, z1, color = WHITE) =>
+    parts[part].cuboid((x0 + x1) / 2, (y0 + y1) / 2, 0, Math.abs(x1 - x0) / 2, Math.abs(y1 - y0) / 2, z0, z1, color);
+  if (solidRoof) box('body', FL.back, -W, FL.front, W, 0.15, 0.5);
+  else {
+    box('body', FL.back, -W, -0.75, W, 0.15, 0.5);
+    box('body', -0.75, -W, FL.front, W, 0.12, 0.2);
+  }
+  box('counter', FL.back, -W, FL.back + 0.55, W, 0.5, 0.85);
+  box('seat', -0.9, -0.3, -0.2, 0.3, 0.5, 0.6, '#2b2e33');
+  box('seat', -1.0, -0.3, -0.85, 0.3, 0.6, 1.05, '#2b2e33');
+  const pw = solidRoof ? 0.04 : 0.018, mw = solidRoof ? 0.06 : 0.03;
+  for (const [i, s] of [-1, 1].entries()) {
+    box(`mast${i}`, FL.front - 0.115, s * 0.38 - mw * 0.9, FL.front + 0.015, s * 0.38 + mw * 0.9, 0.5, 1.5, '#555');
+    for (const px of [-1.1, -0.05]) box(`posts${i}`, px - pw, s * 0.42 - pw, px + pw, s * 0.42 + pw, solidRoof ? 0.5 : 0.3, 1.15, '#37474f');
+  }
+  if (solidRoof) {
+    box('header', FL.front - 0.1, -0.35, FL.front, 0.35, 1.31, 1.46, '#555');
+    box('roof', -1.2, -0.5, 0.05, 0.5, 1.15, 1.25);
+    box('roofDetail', -1.0, -0.33, -0.1, 0.33, 1.25, 1.27, '#fff3c4');
+    parts.roofDetail.tri([-0.1, -0.1, 1.275], [0.2, 0, 1.275], [-0.1, 0.1, 1.275], [0, 0, 1], parseColor('#c62828'));
+  } else {
+    box('roof', -1.2, -0.5, 0.05, -0.46, 1.15, 1.2);
+    box('roof', -1.2, 0.46, 0.05, 0.5, 1.15, 1.2);
+    box('roof', 0.01, -0.5, 0.05, 0.5, 1.15, 1.2);
+    box('roof', -1.2, -0.5, -1.16, 0.5, 1.15, 1.2);
+    box('roofShade', -1.16, -0.46, 0.01, 0.46, 1.14, 1.17);
+  }
+  forkliftGeometry.set(solidRoof, parts);
+  return parts;
+}
+
 export function addForklift(m, g, solidRoof, driverCamera = null, hideDriverBody = false) {
   const f = g.fl, a = f.a, W = FL.halfW, pal = truckColor(g.truck.color);
   const dz = liftDz(g); // a truck on another's tines rides on top of them
@@ -210,22 +246,19 @@ export function addForklift(m, g, solidRoof, driverCamera = null, hideDriverBody
   wheel(FL.frontWheelX, W + 0.02, 0, 0.2125);
   wheel(-FL.L, -W + 0.08, -f.steer);
   wheel(-FL.L, W - 0.08, -f.steer);
-  if (solidRoof) box(FL.back, -W, FL.front, W, 0.15, 0.5, pal.body);
-  else { // cabin view: the hood in front of the eye stays low so it doesn't fill the screen
-    box(FL.back, -W, -0.75, W, 0.15, 0.5, pal.body);
-    box(-0.75, -W, FL.front, W, 0.12, 0.2, pal.body);
-  }
-  box(FL.back, -W, FL.back + 0.55, W, 0.5, 0.85, pal.counter);
-  box(-0.9, -0.3, -0.2, 0.3, 0.5, 0.6, '#2b2e33'); // seat
-  box(-1.0, -0.3, -0.85, 0.3, 0.6, 1.05, '#2b2e33');
+  const rigid = rigidForklift(solidRoof);
+  const append = (part, color) => m.append(rigid[part], f.x, f.y, dz, a, color && parseColor(color));
+  append('body', pal.body);
+  append('counter', pal.counter);
+  append('seat');
   addDriver(m, g, driverCamera, hideDriverBody);
-  const pw = solidRoof ? 0.04 : 0.018, mw = solidRoof ? 0.06 : 0.03;
-  for (const s of [-1, 1]) {
-    box(FL.front - 0.115, s * 0.38 - mw * 0.9, FL.front + 0.015, s * 0.38 + mw * 0.9, 0.5, 1.5, '#555');
+  const mw = solidRoof ? 0.06 : 0.03;
+  for (const [i, s] of [-1, 1].entries()) {
+    append(`mast${i}`);
     box(FL.front - 0.1, s * 0.3 - mw * 0.66, FL.front, s * 0.3 + mw * 0.66, 0.5, Math.max(1.5, g.hf * (BOX_H + PAL) + 0.9), '#8a8f96'); // inner mast
-    for (const px of [-1.1, -0.05]) box(px - pw, s * 0.42 - pw, px + pw, s * 0.42 + pw, solidRoof ? 0.5 : 0.3, 1.15, '#37474f');
+    append(`posts${i}`);
   }
-  if (solidRoof) box(FL.front - 0.1, -0.35, FL.front, 0.35, 1.31, 1.46, '#555');
+  append('header');
   const alert = crashBlink(g);
   const roofLamp = (s, col) => {
     box(ROOF_LAMP_X + 0.02, s * ROOF_LAMP_Y - 0.015, ROOF_LAMP_X + 0.06, s * ROOF_LAMP_Y + 0.015, 1.24, ROOF_LAMP_Z - 0.06, '#555');
@@ -239,18 +272,9 @@ export function addForklift(m, g, solidRoof, driverCamera = null, hideDriverBody
       box(TAIL_X - 0.02, s * LAMP_Y - 0.08, TAIL_X + 0.1, s * LAMP_Y + 0.08, TAIL_Z - 0.04, TAIL_Z + 0.04, tail, { emissive: true });
     }
   }
-  if (solidRoof) {
-    box(-1.2, -0.5, 0.05, 0.5, 1.15, 1.25, pal.roof);
-    box(-1.0, -0.33, -0.1, 0.33, 1.25, 1.27, '#fff3c4');
-    const q = toWorld(f, 0.2, 0), r1 = toWorld(f, -0.1, -0.1), r2 = toWorld(f, -0.1, 0.1);
-    m.tri([r1.x, r1.y, 1.275 + dz], [q.x, q.y, 1.275 + dz], [r2.x, r2.y, 1.275 + dz], [0, 0, 1], parseColor('#c62828'));
-  } else {
-    box(-1.2, -0.5, 0.05, -0.46, 1.15, 1.2, pal.roof);
-    box(-1.2, 0.46, 0.05, 0.5, 1.15, 1.2, pal.roof);
-    box(0.01, -0.5, 0.05, 0.5, 1.15, 1.2, pal.roof);
-    box(-1.2, -0.5, -1.16, 0.5, 1.15, 1.2, pal.roof);
-    box(-1.16, -0.46, 0.01, 0.46, 1.14, 1.17, shade(parseColor(pal.roof), 0.72));
-  }
+  append('roof', pal.roof);
+  append('roofShade', shade(parseColor(pal.roof), 0.72));
+  append('roofDetail');
 }
 
 // Fork carriage: backrest, upright shank and a blade with a tapered, thinner tip per tine.
