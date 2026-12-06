@@ -6,8 +6,8 @@ import { WALL_H } from './models.js';
 
 // Camera maths for the WebGL renderer (pure, no DOM). A camera is { vp, eye: [x, y, z], w, h } (w, h in css px).
 
-const EYE_X = -0.5; // seat position, local x (origin at the front axle)
-const EYE_Z = 0.95; // eye height with the fork on the floor
+const EYE_X = -0.75; // seat position, local x (origin at the front axle)
+const EYE_Z = 1.05; // eye height with the fork on the floor
 const LEAN_ARM = 0.75, LEAN_RATE = 1.2, LEAN_MAX = 0.85;
 const GL_HFOV = (100 * Math.PI) / 180; 
 const POV_NEAR = 0.06, POV_FAR = 90;
@@ -43,12 +43,13 @@ export function toggleCabinView(view) {
   return view.mode;
 }
 
-// Cabin view follows the fork tips (smoothed level g.ef); looking up leans the eye forward and down on a seat-mounted arm.
+// Cabin view follows the fork tips (smoothed level g.ef); looking away from the floor-fork view leans forward and down.
 // `look` ({ yaw, pitch } radians) turns the head; the lean follows the resulting view direction.
 export function povCamera(g, w, h, look = null, autoHead = true) {
   const a = g.fl.a + (look ? look.yaw : 0) + (autoHead ? headTurn(g.fl) : 0);
   const tip = FL.tineX1 - EYE_X, pitch = Math.atan2(g.ef * (BOX_H + PAL) - EYE_Z, tip) + LOW_LIFT * Math.max(0, 1 - g.ef / 2) + (look ? look.pitch : 0);
-  const lean = Math.min(LEAN_MAX, Math.abs(pitch) * LEAN_RATE);
+  const floorPitch = Math.atan2(-EYE_Z, tip) + LOW_LIFT;
+  const lean = Math.min(LEAN_MAX, Math.abs(pitch - floorPitch) * LEAN_RATE);
   const seat = toWorld(g.fl, EYE_X, 0), reach = LEAN_ARM * Math.sin(lean);
   const e = { x: seat.x + Math.cos(a) * reach, y: seat.y + Math.sin(a) * reach };
   const cp = Math.cos(pitch), sp = Math.sin(pitch), c = Math.cos(a), s = Math.sin(a);

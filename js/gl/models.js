@@ -18,7 +18,8 @@ const WHITE = [1, 1, 1, 1];
 // cast shadows from boxes), fill lamps high on the A-pillars, tail lamps on the counterweight.
 export const TAIL_Z = 0.7, LAMP_Y = 0.38, TAIL_X = FL.back - 0.03;
 // Headlights sit on the outer front corners of the overhead guard; an unseen low lamp rides on the fork carriage.
-export const ROOF_LAMP_X = 0.05, ROOF_LAMP_Y = 0.5, ROOF_LAMP_Z = 1.4, CARRIAGE_LAMP_UP = 0.88;
+const CAB_RAISE = 0.2;
+export const ROOF_LAMP_X = 0.05, ROOF_LAMP_Y = 0.5, ROOF_LAMP_Z = 1.4 + CAB_RAISE, CARRIAGE_LAMP_UP = 0.88;
 
 const SLATS = [-0.42, -0.21, 0, 0.21, 0.42];
 
@@ -164,8 +165,8 @@ export function addDriver(m, g, camera, hideBody = false) {
   const eye = camera?.eye;
   const dx = eye ? eye[0] - f.x : 0, dy = eye ? eye[1] - f.y : 0;
   const co = Math.cos(f.a), si = Math.sin(f.a);
-  const ex = eye ? dx * co + dy * si : -0.5, ey = eye ? -dx * si + dy * co : 0;
-  const ez = eye ? eye[2] - dz : 0.95;
+  const ex = eye ? dx * co + dy * si : -0.75, ey = eye ? -dx * si + dy * co : 0;
+  const ez = eye ? eye[2] - dz : 1.05;
   const pose = camera?.pose;
   const yaw = pose?.r ? Math.atan2(-pose.r[0], pose.r[1]) - f.a : 0;
   const headBox = (hx, hy, z0, z1, color, face = false) => {
@@ -239,19 +240,19 @@ function rigidForklift(solidRoof) {
   const pw = solidRoof ? 0.04 : 0.018, mw = solidRoof ? 0.06 : 0.03;
   for (const [i, s] of [-1, 1].entries()) {
     box(`mast${i}`, FL.front - 0.115, s * 0.38 - mw * 0.9, FL.front + 0.015, s * 0.38 + mw * 0.9, 0.5, 1.5, '#555');
-    for (const px of [-1.1, -0.05]) box(`posts${i}`, px - pw, s * 0.42 - pw, px + pw, s * 0.42 + pw, solidRoof ? 0.5 : 0.3, 1.15, '#37474f');
+    for (const px of [-1.1, -0.05]) box(`posts${i}`, px - pw, s * 0.42 - pw, px + pw, s * 0.42 + pw, solidRoof ? 0.5 : 0.3, 1.15 + CAB_RAISE, '#37474f');
   }
   if (solidRoof) {
     box('header', FL.front - 0.1, -0.35, FL.front, 0.35, 1.31, 1.46, '#555');
-    box('roof', -1.2, -0.5, 0.05, 0.5, 1.15, 1.25);
-    box('roofDetail', -1.0, -0.33, -0.1, 0.33, 1.25, 1.27, '#fff3c4');
-    parts.roofDetail.tri([-0.1, -0.1, 1.275], [0.2, 0, 1.275], [-0.1, 0.1, 1.275], [0, 0, 1], parseColor('#c62828'));
+    box('roof', -1.2, -0.5, 0.05, 0.5, 1.15 + CAB_RAISE, 1.25 + CAB_RAISE);
+    box('roofDetail', -1.0, -0.33, -0.1, 0.33, 1.25 + CAB_RAISE, 1.27 + CAB_RAISE, '#fff3c4');
+    parts.roofDetail.tri([-0.1, -0.1, 1.275 + CAB_RAISE], [0.2, 0, 1.275 + CAB_RAISE], [-0.1, 0.1, 1.275 + CAB_RAISE], [0, 0, 1], parseColor('#c62828'));
   } else {
-    box('roof', -1.2, -0.5, 0.05, -0.46, 1.15, 1.2);
-    box('roof', -1.2, 0.46, 0.05, 0.5, 1.15, 1.2);
-    box('roof', 0.01, -0.5, 0.05, 0.5, 1.15, 1.2);
-    box('roof', -1.2, -0.5, -1.16, 0.5, 1.15, 1.2);
-    box('roofShade', -1.16, -0.46, 0.01, 0.46, 1.14, 1.17);
+    box('roof', -1.2, -0.5, 0.05, -0.46, 1.15 + CAB_RAISE, 1.2 + CAB_RAISE);
+    box('roof', -1.2, 0.46, 0.05, 0.5, 1.15 + CAB_RAISE, 1.2 + CAB_RAISE);
+    box('roof', 0.01, -0.5, 0.05, 0.5, 1.15 + CAB_RAISE, 1.2 + CAB_RAISE);
+    box('roof', -1.2, -0.5, -1.16, 0.5, 1.15 + CAB_RAISE, 1.2 + CAB_RAISE);
+    box('roofShade', -1.16, -0.46, 0.01, 0.46, 1.14 + CAB_RAISE, 1.17 + CAB_RAISE);
   }
   forkliftGeometry.set(solidRoof, parts);
   return parts;
@@ -287,7 +288,7 @@ export function addForklift(m, g, solidRoof, driverCamera = null, hideDriverBody
   append('header');
   const alert = crashBlink(g);
   const roofLamp = (s, col) => {
-    box(ROOF_LAMP_X + 0.02, s * ROOF_LAMP_Y - 0.015, ROOF_LAMP_X + 0.06, s * ROOF_LAMP_Y + 0.015, 1.24, ROOF_LAMP_Z - 0.06, '#555');
+    box(ROOF_LAMP_X + 0.02, s * ROOF_LAMP_Y - 0.015, ROOF_LAMP_X + 0.06, s * ROOF_LAMP_Y + 0.015, 1.24 + CAB_RAISE, ROOF_LAMP_Z - 0.06, '#555');
     box(ROOF_LAMP_X - 0.02, s * ROOF_LAMP_Y - 0.06, ROOF_LAMP_X + 0.1, s * ROOF_LAMP_Y + 0.06, ROOF_LAMP_Z - 0.06, ROOF_LAMP_Z + 0.06, col, { emissive: true });
   };
   if (alert && !theme().dark) for (const s of [-1, 1]) roofLamp(s, '#ff2a1a');

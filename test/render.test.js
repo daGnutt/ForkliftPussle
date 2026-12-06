@@ -1448,18 +1448,21 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.ok(lookYawDelta(1, true) > 0 && lookYawDelta(-1, true) < 0, 'cabin right/left inputs turn the view in the matching direction');
   assert.equal(lookYawDelta(1, false), -1, 'overview drag direction is unchanged');
   const cam = povCamera(g, 800, 500);
+  const uprightSeat = toWorld(g.fl, -0.75, 0);
+  assert.ok(Math.abs(cam.eye[0] - uprightSeat.x) < 1e-9 && Math.abs(cam.eye[1] - uprightSeat.y) < 1e-9
+    && Math.abs(cam.eye[2] - 1.05) < 1e-9, 'the driver sits upright at the default floor-fork view');
   const cameraDown = povCamera(g, 800, 500, { yaw: 0, pitch: -0.7 });
   const cameraUp = povCamera(g, 800, 500, { yaw: 0, pitch: 0.7 });
   assert.ok(cameraDown.eye[0] > cam.eye[0] && cameraDown.eye[2] < cam.eye[2], 'looking down also translates the camera forward and down');
   assert.ok(cameraUp.eye[0] > cam.eye[0] && cameraUp.eye[2] < cam.eye[2], 'looking up leans forward and down');
   assert.ok(cameraUp.eye[0] < g.fl.x + FL.front && cameraUp.eye[2] > 0.6, 'the lean stays inside the truck and above the seat');
   const yawed = povCamera(g, 800, 500, { yaw: 1, pitch: 0.7 });
-  const seat = toWorld(g.fl, -0.5, 0), reach = Math.hypot(cameraUp.eye[0] - seat.x, cameraUp.eye[1] - seat.y);
+  const seat = toWorld(g.fl, -0.75, 0), reach = Math.hypot(cameraUp.eye[0] - seat.x, cameraUp.eye[1] - seat.y);
   assert.ok(Math.abs(yawed.eye[0] - seat.x - Math.cos(1) * reach) < 1e-9 &&
     Math.abs(yawed.eye[1] - seat.y - Math.sin(1) * reach) < 1e-9, 'head yaw rotates the lean before translating');
   g.fl.a = Math.PI / 2;
   const rotated = povCamera(g, 800, 500, { yaw: 0, pitch: 0.7 });
-  assert.ok(Math.abs(rotated.eye[0] - g.fl.x) < 1e-9 && rotated.eye[1] > g.fl.y - 0.5, 'the lean follows the truck heading');
+  assert.ok(Math.abs(rotated.eye[0] - g.fl.x) < 1e-9 && rotated.eye[1] > g.fl.y - 0.75, 'the lean follows the truck heading');
   g.fl.a = 0;
   g.ef = 5;
   const raised = povCamera(g, 800, 500);
@@ -1616,6 +1619,9 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   };
   const driver = (cam, hide = false) => { const m = new Mesh(); addDriver(m, g, cam, hide); return m; };
   const cam = povCamera(g, 800, 500), initial = driver(cam);
+  const bodyAxis = [0, 1, 2].map(i => initial.a[10 + i] - initial.a[i]);
+  assert.ok(Math.abs(bodyAxis[0]) < 1e-6 && Math.abs(bodyAxis[1]) < 1e-6 && bodyAxis[2] > 0,
+    'the driver torso is straight when the forks are down');
   assert.ok(vertices(initial, '#e8be43').length, 'external driver has a hard hat');
   assert.equal(vertices(initial, '#30211b').length, 18, 'external driver has two eyes and a mouth');
   assert.equal(vertices(driver(cam, true), '#e8be43').length, 0, 'local cabin omits the head');
@@ -1679,14 +1685,14 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   let hasInnerRoof = false;
   for (let i = 0; i < v.length; i += 30) {
     const xs = [v[i], v[i + 10], v[i + 20]], ys = [v[i + 1], v[i + 11], v[i + 21]];
-    if ([0, 10, 20].every((o) => Math.abs(v[i + o + 2] - 1.14) < 1e-5 && v[i + o + 5] === -1)
+    if ([0, 10, 20].every((o) => Math.abs(v[i + o + 2] - 1.34) < 1e-5 && v[i + o + 5] === -1)
       && Math.min(...xs) < -1.1 && Math.max(...xs) > -0.05
       && Math.min(...ys) < -0.4 && Math.max(...ys) > 0.4) {
       hasInnerRoof = true;
       break;
     }
   }
-  assert.ok(hasInnerRoof, 'the cab has a broad downward-facing ceiling panel');
+  assert.ok(hasInnerRoof, 'the taller cab has a broad downward-facing ceiling panel');
 }
 
 // Dark mode: headlights, reverse/brake lights; ceiling fixtures give no point light
