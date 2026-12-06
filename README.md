@@ -82,6 +82,7 @@ Rotating the overview camera enters a temporary, angled chase view. The camera h
 In local multiplayer, players in overview share one view; cabin and chase views get separate tiles alongside it. If all four players use separate tiles, a central minimap replaces the shared overview. Tab/M toggles the keyboard player's cabin and C toggles its chase view. Each joined gamepad controls only its own view: D-pad up selects overview, left selects cabin, right selects chase, and down or right-stick click resets its camera. Y toggles cabin, and the right stick looks or orbits.
 
 Hard mode uses held fork keys for continuous movement. In normal mode the fork actions move one logical level at a time.
+Lowering carried cargo into another truck is softly blocked without damaging the load; lowering resumes once the truck moves away.
 
 ### Touch
 

@@ -253,6 +253,42 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.equal(addTruck(spawnClearance, 'Underneath'), 1);
   assert.deepEqual(spawnClearance.ghostPairs, [], 'spawning beneath an overhead load does not create a ghost pair');
 
+  // Lowering onto a truck is a soft block: cargo stays carried and is undamaged until the truck moves away.
+  for (const hard of [false, true]) {
+    const lowering = newGame(1, 0, hard);
+    addTruck(lowering, 'Underneath');
+    lowering.walls = []; lowering.stacks = []; lowering.ghostPairs = [];
+    const under = lowering.trucks[0], carrier = truckView(lowering, 1);
+    Object.assign(carrier.fl, { x: 10, y: 10, a: 0 });
+    Object.assign(under.fl, { x: 13, y: 10, a: 0 });
+    carrier.H = 3; carrier.hy = carrier.hf = 3 + (hard ? FORK_CLEARANCE : 0);
+    carrier.carried = [0]; carrier.carriedRots = [0]; carrier.carriedPen = [{ crash: 0 }];
+    carrier.carriedOffs = [{ x: 0, y: 0 }]; carrier.carriedRel = 0;
+    assert.equal(forkDown(carrier), 'blocked', `${hard ? 'hard' : 'easy'} lowering is softly blocked`);
+    assert.equal(carrier.H, 3, 'the load stays above the truck');
+    assert.ok(carrier.carried, 'the load is not released');
+    assert.equal(carrier.carriedPen[0].crash, 0, 'the soft block causes no damage');
+    under.fl.x = 30;
+    forkDown(carrier);
+    assert.equal(carrier.H, 2, 'lowering resumes after the other truck moves away');
+  }
+  {
+    const lowering = newGame(1, 0, true);
+    addTruck(lowering, 'Underneath');
+    lowering.walls = []; lowering.stacks = []; lowering.ghostPairs = [];
+    const under = lowering.trucks[0], carrier = lowering.trucks[1];
+    Object.assign(carrier.fl, { x: 10, y: 10, a: 0 });
+    Object.assign(under.fl, { x: 13, y: 10, a: 0 });
+    carrier.H = 3; carrier.hy = carrier.hf = 3 + FORK_CLEARANCE;
+    carrier.carried = [0]; carrier.carriedRots = [0]; carrier.carriedPen = [{ crash: 0 }];
+    carrier.carriedOffs = [{ x: 0, y: 0 }]; carrier.carriedRel = 0;
+    carrier.input = { forkDown: true };
+    for (let i = 0; i < 120; i++) update(lowering, {}, 1 / 120);
+    assert.ok(Math.abs(carrier.hy - 2.5 - FORK_CLEARANCE) < 1e-6, 'held lowering stops at the truck roof');
+    assert.ok(carrier.carried, 'held lowering does not release the load into the truck');
+    assert.equal(carrier.carriedPen[0].crash, 0, 'held soft blocking causes no damage');
+  }
+
   // handoff: truck 1 lifts a floor stack, truck 0 takes it over by raising its tines under it, then gives it back by lowering
   g.ghostPairs = [];
   const S = g.stacks[0], n = S.layers.length;

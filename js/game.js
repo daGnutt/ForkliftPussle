@@ -391,6 +391,17 @@ const truckHeightsOverlap = (a, aLayer, b, bLayer) => {
   const [aLow, aHigh] = truckHeightRange(a, aLayer), [bLow, bHigh] = truckHeightRange(b, bLayer);
   return aLow < bHigh - 1e-6 && bLow < aHigh - 1e-6;
 };
+const truckClearanceHeight = (g) => {
+  let height = 0;
+  for (const o of otherTrucks(g)) {
+    if (o.truck.liftedBy === g.truck.id) continue;
+    const body = bodyPoly(o.truck);
+    for (let i = 0; i < g.carried.length; i++) {
+      if (sat(carriedPoly(g, i), body)) height = Math.max(height, TRUCK_BODY_HEIGHT - i);
+    }
+  }
+  return Math.max(0, height);
+};
 const carriedLevel = (g) => Math.floor(carriedBase(g) + 1e-6);
 export const carriedDrawH = (g) => g.carried ? Math.max(g.hf - FORK_CLEARANCE, g.carriedRest || 0) + (liftedHf(g) ?? 0) : null;
 
@@ -2506,6 +2517,14 @@ function fluidDown(g, k, dt) {
   if (g.carried) {
     const { S, n, minH } = carriedRest(g);
     const from = forkHeight(g), hy = from - FORK_RATE * dt;
+    const truckLimit = truckClearanceHeight(g);
+    if (truckLimit > 0) {
+      const safeHeight = Math.min(from, truckLimit);
+      if (hy < safeHeight - 1e-6) {
+        setHy(g, safeHeight);
+        return 'blocked';
+      }
+    }
     squishBots(g, from, Math.max(minH, hy));
     if (hy <= minH + 1e-6) {
       if (minH !== n) { setHy(g, Math.max(minH, hy)); return; } // cannot be merged: it rests on top
@@ -2570,11 +2589,15 @@ function forkDownStep(g) {
   const { S, n, minH } = carriedRest(g);
   if (g.H > minH) {
     const next = Math.max(minH, g.H - 1);
+    if (next < truckClearanceHeight(g) - 1e-6) return 'blocked';
     squishBots(g, forkHeight(g), next);
     g.H = next;
   }
   // Reaching the resting height puts the boxes down.
-  if (g.H === n && minH === n) putDown(g, S, n);
+  if (g.H === n && minH === n) {
+    if (g.H < truckClearanceHeight(g) - 1e-6) return 'blocked';
+    putDown(g, S, n);
+  }
 }
 
 function squishBots(g, from, to) {

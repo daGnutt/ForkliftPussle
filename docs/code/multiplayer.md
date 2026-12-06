@@ -5,7 +5,7 @@
 Online play is host-authoritative. The host runs the game simulation; guests send normalized input and render host snapshots. Observer hosts run and display the warehouse without occupying a driving truck.
 
 Up to four trucks are represented in `g.trucks`. Local multiplayer is separate and cannot run concurrently with an online party.
-Truck bodies occupy the floor through 2.5 box levels; carried loads collide with another truck only when their vertical spans overlap. This applies in both physics modes and when deciding whether newly joined trucks need spawn ghosting.
+Truck bodies occupy the floor through 2.5 box levels; carried loads collide with another truck only when their vertical spans overlap. This applies in both physics modes and when deciding whether newly joined trucks need spawn ghosting. Lowering cargo into another truck is softly blocked without damage; held hard-mode lowering stops at the clearance height until that truck moves away.
 
 Local gamepad camera state is held per joined slot by `local.js`, not in the simulation. The keyboard's camera state remains in `main.js`; `render.js` combines cabin and chase views with one shared overview for players in overview mode.
 
