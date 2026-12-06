@@ -21,7 +21,7 @@ WebGL2 is the required world renderer. The game shows an error when context crea
 - **Overview** — camera fits the relevant map and can zoom; rotating it enters a temporary chase view.
 - **Chase** — follows the active forklift with configurable orbit and tilt.
 - Rotating the overview enters a temporary angled chase view. The selected orbit stays fixed relative to the forklift for three tiles of accumulated travel, then blends back toward overview while the truck moves. Further rotation springs the blend back toward chase and restarts the distance.
-- **Cabin** — driver’s viewpoint; the driver sits upright at the default floor-fork view. Looking away from that view leans the camera forward and down on a bounded seat-mounted arc. The lean follows the yawed view direction, including when the camera tracks raised forks. Body/mast visibility is controlled by bare-forks mode.
+- **Cabin** — driver’s viewpoint; the driver sits upright at the default floor-fork view. Looking away from that view leans the camera forward and down on a bounded seat-mounted arc. Below the default pitch, horizontal lean is halved straight ahead and eases to full reach at either side, staying full toward the rear; upward lean is unchanged. The lean follows the yawed view direction, including when the camera tracks raised forks. Body/mast visibility is controlled by bare-forks mode.
 - **Look windows / split views** — local party trucks and observer layouts use the same scene and camera APIs.
 
 Camera interaction state lives in `main.js`’s `view` object. Keep camera movement visual-only and independent of simulation state.

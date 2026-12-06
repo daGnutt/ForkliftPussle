@@ -46,10 +46,16 @@ export function toggleCabinView(view) {
 // Cabin view follows the fork tips (smoothed level g.ef); looking away from the floor-fork view leans forward and down.
 // `look` ({ yaw, pitch } radians) turns the head; the lean follows the resulting view direction.
 export function povCamera(g, w, h, look = null, autoHead = true) {
-  const a = g.fl.a + (look ? look.yaw : 0) + (autoHead ? headTurn(g.fl) : 0);
+  const yaw = (look ? look.yaw : 0) + (autoHead ? headTurn(g.fl) : 0), a = g.fl.a + yaw;
   const tip = FL.tineX1 - EYE_X, pitch = Math.atan2(g.ef * (BOX_H + PAL) - EYE_Z, tip) + LOW_LIFT * Math.max(0, 1 - g.ef / 2) + (look ? look.pitch : 0);
   const floorPitch = Math.atan2(-EYE_Z, tip) + LOW_LIFT;
-  const lean = Math.min(LEAN_MAX, Math.abs(pitch - floorPitch) * LEAN_RATE);
+  let lean = Math.min(LEAN_MAX, Math.abs(pitch - floorPitch) * LEAN_RATE);
+  if (pitch < floorPitch) {
+    const angle = Math.abs(Math.atan2(Math.sin(yaw), Math.cos(yaw)));
+    const t = Math.min(1, angle / (Math.PI / 2));
+    const reachScale = 0.5 + 0.5 * t * t * (3 - 2 * t);
+    lean = Math.asin(Math.sin(lean) * reachScale);
+  }
   const seat = toWorld(g.fl, EYE_X, 0), reach = LEAN_ARM * Math.sin(lean);
   const e = { x: seat.x + Math.cos(a) * reach, y: seat.y + Math.sin(a) * reach };
   const cp = Math.cos(pitch), sp = Math.sin(pitch), c = Math.cos(a), s = Math.sin(a);

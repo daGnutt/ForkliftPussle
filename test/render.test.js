@@ -1455,6 +1455,26 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   const cameraUp = povCamera(g, 800, 500, { yaw: 0, pitch: 0.7 });
   assert.ok(cameraDown.eye[0] > cam.eye[0] && cameraDown.eye[2] < cam.eye[2], 'looking down also translates the camera forward and down');
   assert.ok(cameraUp.eye[0] > cam.eye[0] && cameraUp.eye[2] < cam.eye[2], 'looking up leans forward and down');
+  const leanReach = camera => Math.hypot(camera.eye[0] - uprightSeat.x, camera.eye[1] - uprightSeat.y);
+  const fullReach = leanReach(cameraUp);
+  for (const [yaw, scale] of [[0, 0.5], [Math.PI / 4, 0.75], [-Math.PI / 4, 0.75],
+    [Math.PI / 2, 1], [-Math.PI / 2, 1], [Math.PI, 1], [-Math.PI, 1], [2 * Math.PI, 0.5]]) {
+    const down = povCamera(g, 800, 500, { yaw, pitch: -0.7 });
+    const up = povCamera(g, 800, 500, { yaw, pitch: 0.7 });
+    assert.ok(Math.abs(leanReach(down) - fullReach * scale) < 1e-9, 'downward reach follows the heading-relative limit');
+    assert.ok(Math.abs(leanReach(up) - fullReach) < 1e-9 && Math.abs(up.eye[2] - cameraUp.eye[2]) < 1e-9,
+      'upward lean is unchanged in every direction');
+  }
+  const almostDown = povCamera(g, 800, 500, { yaw: 0, pitch: -1e-8 });
+  const almostUp = povCamera(g, 800, 500, { yaw: 0, pitch: 1e-8 });
+  assert.ok(Math.hypot(...almostDown.eye.map((v, i) => v - almostUp.eye[i])) < 1e-7, 'lean is continuous through neutral pitch');
+  g.fl.steer = FL.maxSteer;
+  const steeringDown = povCamera(g, 800, 500, { yaw: 0, pitch: -0.7 });
+  assert.ok(leanReach(steeringDown) > fullReach / 2 && leanReach(steeringDown) < fullReach * 0.75,
+    'automatic steering head-turn contributes to the relative look direction');
+  assert.ok(Math.abs(leanReach(povCamera(g, 800, 500, { yaw: 0, pitch: -0.7 }, false)) - fullReach / 2) < 1e-9,
+    'manual cabin control does not include steering head-turn');
+  g.fl.steer = 0;
   assert.ok(cameraUp.eye[0] < g.fl.x + FL.front && cameraUp.eye[2] > 0.6, 'the lean stays inside the truck and above the seat');
   const yawed = povCamera(g, 800, 500, { yaw: 1, pitch: 0.7 });
   const seat = toWorld(g.fl, -0.75, 0), reach = Math.hypot(cameraUp.eye[0] - seat.x, cameraUp.eye[1] - seat.y);
@@ -1463,6 +1483,10 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   g.fl.a = Math.PI / 2;
   const rotated = povCamera(g, 800, 500, { yaw: 0, pitch: 0.7 });
   assert.ok(Math.abs(rotated.eye[0] - g.fl.x) < 1e-9 && rotated.eye[1] > g.fl.y - 0.75, 'the lean follows the truck heading');
+  const rotatedSeat = toWorld(g.fl, -0.75, 0);
+  const rotatedDown = povCamera(g, 800, 500, { yaw: 0, pitch: -0.7 });
+  assert.ok(Math.abs(Math.hypot(rotatedDown.eye[0] - rotatedSeat.x, rotatedDown.eye[1] - rotatedSeat.y) - fullReach / 2) < 1e-9,
+    'the forward limit rotates with the truck');
   g.fl.a = 0;
   g.ef = 5;
   const raised = povCamera(g, 800, 500);
