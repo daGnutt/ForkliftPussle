@@ -821,7 +821,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   const borders = [];
   const ctx = new Proxy({ canvas: { width: 1200, height: 800 } }, {
     get: (t, k) => k in t ? t[k] : k === 'measureText' ? (text) => ({ width: text.length * 7 })
-      : k === 'strokeRect' ? (x, y) => borders.push({ color: t.strokeStyle, x, y })
+      : k === 'strokeRect' ? (x, y) => borders.push({ color: t.strokeStyle, x, y, width: t.lineWidth })
       : k === 'createLinearGradient' || k === 'createRadialGradient' ? () => ({ addColorStop() {} }) : () => {},
     set: (t, k, v) => { t[k] = v; return true; },
   });
@@ -832,15 +832,17 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     const view = { width: 1200, height: 800, dpr: 1, shared: true, mode: 'overview', localCameras: cameras };
     draw(ctx, g, view);
     assert.equal(view.camG, undefined, 'shared overview does not create a chase rig');
-    assert.ok(borders.some(b => b.color === truckColor(0).body && b.x === 602 && b.y === 2)
-      && borders.some(b => b.color === truckColor(1).body && b.x === 2 && b.y === 402)
-      && borders.some(b => b.color === truckColor(2).body && b.x === 602 && b.y === 402), 'every player has a tile, including overview views');
+    assert.deepEqual(borders.filter(b => b.width === 4), [{ color: truckColor(1).body, x: 602, y: 2, width: 4 }], 'overview players share one viewport');
+    assert.equal(g.truck.cameraLook, null);
+    assert.deepEqual(g.trucks[1].cameraLook, { yaw: 0.5, pitch: 0.2, autoHead: false });
     borders.length = 0;
     view.mode = 'cabin';
     view.look = { yaw: -0.4, pitch: 0.1 };
     draw(ctx, g, view);
-    assert.ok(borders.some(b => b.color === truckColor(0).body && b.x === 602 && b.y === 2)
-      && borders.some(b => b.color === truckColor(1).body && b.x === 2 && b.y === 402), 'yellow and controller cabins have separate tiles');
+    assert.deepEqual(borders.filter(b => b.width === 4), [
+      { color: truckColor(0).body, x: 2, y: 402, width: 4 },
+      { color: truckColor(1).body, x: 602, y: 402, width: 4 },
+    ], 'yellow and controller cabins have separate tiles');
     assert.equal(cameras.get(1).look.yaw, 0.5, 'keyboard camera does not alter the controller camera');
     view.mode = 'chase';
     cameras.get(2).mode = 'chase';
@@ -854,8 +856,21 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     cameras.set(3, { mode: 'overview' });
     borders.length = 0;
     draw(ctx, g, view);
-    assert.ok(borders.some(b => b.color === truckColor(0).body && b.x === 2 && b.y === 2)
-      && borders.some(b => b.color === truckColor(3).body && b.x === 602 && b.y === 402), 'four players each get a quadrant');
+    assert.equal(borders.filter(b => b.width === 4).length, 3, 'a fourth player in overview shares the overview');
+    cameras.get(3).mode = 'cabin';
+    borders.length = 0;
+    draw(ctx, g, view);
+    assert.ok(borders.some(b => b.width === 4 && b.color === truckColor(0).body && b.x === 2 && b.y === 2)
+      && borders.some(b => b.width === 4 && b.color === truckColor(3).body && b.x === 602 && b.y === 402), 'four personal views fill the quadrants');
+    view.mode = 'overview';
+    for (const camera of cameras.values()) camera.mode = 'overview';
+    borders.length = 0;
+    draw(ctx, g, view);
+    assert.equal(borders.filter(b => b.width === 4).length, 0, 'all overview players use one viewport');
+    assert.ok(g.trucks.every(t => t.cameraLook === null), 'leaving cabin clears all local poses');
+    g.truck.cameraLook = { yaw: 1, pitch: 0.2, autoHead: false };
+    draw(ctx, g, { ...view, shared: false, fullMap: true });
+    assert.equal(g.truck.cameraLook.yaw, 1, 'observer rendering does not overwrite a player pose');
   } finally {
     if (previous === undefined) delete globalThis.OffscreenCanvas;
     else globalThis.OffscreenCanvas = previous;
@@ -1602,10 +1617,26 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   const driver = (cam, hide = false) => { const m = new Mesh(); addDriver(m, g, cam, hide); return m; };
   const cam = povCamera(g, 800, 500), initial = driver(cam);
   assert.ok(vertices(initial, '#e8be43').length, 'external driver has a hard hat');
+  assert.equal(vertices(initial, '#30211b').length, 18, 'external driver has two eyes and a mouth');
   assert.equal(vertices(driver(cam, true), '#e8be43').length, 0, 'local cabin omits the head');
+  assert.equal(vertices(driver(cam, true), '#30211b').length, 0, 'local cabin omits the face');
   assert.ok(vertices(driver(cam, true), '#e8932d').length, 'arms remain in the cabin');
   const turned = driver(povCamera(g, 800, 500, { yaw: 0.8, pitch: 0.7 }));
   assert.notDeepEqual(vertices(initial, '#e8be43'), vertices(turned, '#e8be43'), 'head follows the yawed and leaning cabin camera');
+  const fixed = { ...cam, pose: { ...cam.pose, f: [1, 0, 0], r: [0, 1, 0], u: [0, 0, 1] } };
+  const pitched = { ...fixed, pose: { ...fixed.pose, f: [Math.cos(0.6), 0, Math.sin(0.6)], u: [-Math.sin(0.6), 0, Math.cos(0.6)] } };
+  const flatHat = vertices(driver(fixed), '#e8be43'), pitchedHat = vertices(driver(pitched), '#e8be43');
+  assert.ok(flatHat.slice(24, 30).every(v => Math.abs(v[2] - flatHat[24][2]) < 1e-6));
+  assert.notEqual(pitchedHat[24][2], pitchedHat[25][2], 'head and hat pitch, not just translate, with the camera');
+  assert.notDeepEqual(vertices(driver(fixed), '#30211b'), vertices(driver(pitched), '#30211b'), 'face follows head pitch');
+  const twisted = { ...fixed, pose: { ...fixed.pose, f: [Math.cos(0.8), Math.sin(0.8), 0], r: [-Math.sin(0.8), Math.cos(0.8), 0] } };
+  assert.notDeepEqual(vertices(driver(fixed), '#e8932d').slice(0, 24),
+    vertices(driver(twisted), '#e8932d').slice(0, 24), 'torso rotates with yaw even without eye movement');
+  const torso = driver(twisted);
+  const axis = [0, 1, 2].map(i => torso.a[10 + i] - torso.a[i]), length = Math.hypot(...axis);
+  assert.ok(axis.reduce((sum, v, i) => sum + v / length * torso.a[24 * 10 + 3 + i], 0) > 0.999,
+    'torso has a top lid perpendicular to its leaning axis');
+  assert.notDeepEqual(vertices(driver(fixed), '#30211b'), vertices(driver(twisted), '#30211b'), 'face follows head yaw');
   g.fl.steer = FL.maxSteer / 8;
   assert.notDeepEqual(vertices(initial, '#d4a074'), vertices(driver(cam), '#d4a074'), 'steering moves the hand around the wheel');
   const before = driver(cam);
@@ -1625,6 +1656,14 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   const cabin = dynamicMeshes(g, 'pov', cam.eye, cam).opaque;
   const hats = vertices(cabin, '#e8be43');
   assert.ok(hats.length && hats.every(([x]) => x > 10), 'another truck keeps its driver in the local cabin view');
+  const defaultHat = vertices(dynamicMeshes(g, 'ov', cam.eye).opaque, '#e8be43').filter(([x]) => x > 10);
+  other.truck.cameraLook = { yaw: 0.7, pitch: 0.5, autoHead: false };
+  const overviewHat = vertices(dynamicMeshes(g, 'ov', cam.eye).opaque, '#e8be43').filter(([x]) => x > 10);
+  const cabinHat = vertices(dynamicMeshes(g, 'pov', cam.eye, cam).opaque, '#e8be43');
+  assert.notDeepEqual(overviewHat, defaultHat, 'another driver follows their cabin camera');
+  assert.deepEqual(cabinHat, overviewHat, 'other driver pose is consistent across views');
+  other.truck.cameraLook = null;
+  assert.deepEqual(vertices(dynamicMeshes(g, 'ov', cam.eye).opaque, '#e8be43').filter(([x]) => x > 10), defaultHat, 'leaving cabin restores default pose');
   setBareForks(true);
   assert.ok(vertices(dynamicMeshes(g, 'pov', cam.eye, cam).opaque, '#e8be43').length, 'bare forks preserves other drivers');
   setBareForks(false);

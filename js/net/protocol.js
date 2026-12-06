@@ -1,6 +1,6 @@
 // Wire format and state sync of a party. The host runs the simulation and sends snapshots; guests send their inputs.
 //
-//   guest -> host (reliable): { t: 'hello', name, playerId? } | { t: 'in', up, down, left, right, horn, fu, fd (held fork keys, hard mode) } | { t: 'fork', dir: 'up' | 'down' } (easy mode) | { t: 'gping', n } | { t: 'ready', id }
+//   guest -> host (reliable): { t: 'hello', name, playerId? } | { t: 'in', up, down, left, right, horn, fu, fd (held fork keys, hard mode), cameraLook? } | { t: 'fork', dir: 'up' | 'down' } (easy mode) | { t: 'gping', n } | { t: 'ready', id }
 //   host -> guest (reliable): { t: 'welcome', slot, started, ...level } | { t: 'level', ...level } | { t: 'bye' } | { t: 'round', id, remaining, eligible, ready }
 //     where level = { level, seed, hard, seedText, endless, snap } (snap is a full snapshot)
 //   host -> guest (fast):     { t: 'snap', ...snapshot }
@@ -8,7 +8,7 @@ import { makeTruck } from '../game.js';
 import { endlessSnapshot, restoreEndless } from '../endless.js';
 import { setStation } from '../repair.js';
 
-const TRUCK_FIELDS = ['id', 'color', 'name', 'gone', 'fl', 'carried', 'carriedRel', 'carriedRots', 'carriedPen', 'carriedOffs', 'carriedRest', 'bonks', 'bonkPower', 'bonkAt', 'scrape', 'contact', 'slip', 'H', 'hy', 'hf', 'dropH', 'ef', 'hitAt', 'horn', 'lifting', 'liftedBy', 'liftRel', 'perchZ', 'rideLv', 'rideOff'];
+const TRUCK_FIELDS = ['id', 'color', 'name', 'gone', 'fl', 'carried', 'carriedRel', 'carriedRots', 'carriedPen', 'carriedOffs', 'carriedRest', 'bonks', 'bonkPower', 'bonkAt', 'scrape', 'contact', 'slip', 'H', 'hy', 'hf', 'dropH', 'ef', 'hitAt', 'horn', 'lifting', 'liftedBy', 'liftRel', 'perchZ', 'rideLv', 'rideOff', 'cameraLook'];
 export const SNAPSHOT_HZ = 30;
 const STACK_RESEND = 5; // snapshots are unreliable, so changed stacks are repeated this many times
 const STACK_REFRESH = 2; // seconds between full stack refreshes while nothing changes
@@ -16,6 +16,11 @@ const STACK_REFRESH = 2; // seconds between full stack refreshes while nothing c
 // Compact JSON: numbers are rounded to 1/10000.
 export const encode = (msg) => JSON.stringify(msg, (k, v) => (typeof v === 'number' ? Math.round(v * 1e4) / 1e4 : v));
 export const photoId = (photo) => JSON.stringify([photo.n, Math.round(photo.t * 1e4), photo.sig]);
+export function normalizeCameraLook(look) {
+  if (!look || !Number.isFinite(look.yaw) || !Number.isFinite(look.pitch)) return null;
+  const yaw = ((look.yaw + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
+  return { yaw, pitch: Math.max(-0.7, Math.min(0.7, look.pitch)), autoHead: look.autoHead !== false };
+}
 
 // Plain-data snapshot of the whole game state a guest needs; `stacks` is left out when `withStacks` is false.
 export function snapshot(g, withStacks = true, withPhotoScenes = true) {
@@ -70,6 +75,7 @@ export function applySnapshot(g, s) {
     const t = g.trucks[i] || (g.trucks[i] = makeTruck(g.start, i));
     Object.assign(t, d);
     t.fl = { ...d.fl };
+    t.cameraLook = normalizeCameraLook(d.cameraLook);
   });
   g.trucks.length = s.trucks.length;
   if (s.stacks) g.stacks = s.stacks;

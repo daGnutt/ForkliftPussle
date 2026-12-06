@@ -25,7 +25,7 @@ WebGL2 is the required world renderer. The game shows an error when context crea
 - **Look windows / split views** — local party trucks and observer layouts use the same scene and camera APIs.
 
 Camera interaction state lives in `main.js`’s `view` object. Keep camera movement visual-only and independent of simulation state.
-Local multiplayer's shared overview frames all trucks. Each player has an independent overview, cabin or chase tile, with per-player controls, camera state and transition state; the keyboard and mouse control the keyboard truck's tile. Four personal tiles replace the shared overview with a central minimap.
+Local multiplayer's shared overview frames all trucks and serves every player in overview mode. Players in cabin or chase mode have independent tiles with per-player controls, camera state and transition state; the keyboard and mouse control the keyboard truck's view. Four personal tiles replace the shared overview with a central minimap.
 
 ## Scene rules
 
@@ -37,4 +37,4 @@ Local multiplayer's shared overview frames all trucks. Each player has an indepe
 - Each bot has a flush, head-width roof lightbar with a body-colored grille housing and transparent lenses over inner emitters. Active status colors alternate between sides; idle leaves both dark.
 - The cleaner, tape bot, repair bot and sorter animate independent track treads from their movement and turns; track phases are visual state.
 - Theme and reduced-effects preferences are inputs to rendering, not separate gameplay state.
-- Each forklift has a low-poly driver and controls. Steering drives the wheel and hand, fork-height motion moves the lever and other hand, and the driver's upper pose follows the cabin camera; the viewed truck's head and torso are hidden in cabin view. Bare-forks mode still hides the entire truck.
+- Each forklift has a low-poly driver with a face and controls. Steering drives the wheel and hand, fork-height motion moves the lever and other hand, and the driver's head (including pitch) and torso follow the cabin camera; the viewed truck's head and torso are hidden in cabin view. Bare-forks mode still hides the entire truck.

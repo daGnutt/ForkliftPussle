@@ -28,7 +28,7 @@ import { glAvailable, attachGlCanvas, onGlLost } from './gl/renderer.js';
 import { themeMode, setThemeMode, theme } from './theme.js';
 import { shadowQuality, setShadowQuality } from './gl/shadow.js';
 import { setDiscoEnabled } from './disco.js';
-import { chaseDrift, chaseOrbit, lookYawDelta, toggleCabinView, enterRotatedChase, springRotatedChase, holdingRotatedChase, advanceRotatedChase, CHASE_TILES, CHASE_DEFAULT, CHASE_TILT, chaseZoom as chaseZoomOf } from './gl/camera.js';
+import { chaseDrift, chaseOrbit, lookYawDelta, toggleCabinView, enterRotatedChase, springRotatedChase, holdingRotatedChase, advanceRotatedChase, CHASE_TILES, CHASE_DEFAULT, CHASE_TILT, chaseZoom as chaseZoomOf, cameraLook } from './gl/camera.js';
 import { initTestingBanner, isTesting } from './testing.js';
 import { startSplash3d } from './splash3d.js';
 import { repairHintWanted, setRepairHint, REPAIRED_KEY } from './repairhint.js';
@@ -2010,11 +2010,11 @@ function frame(now) {
     const sec = performance.now() / 1000;
     if (!splashOn && mp.go && mp.guest.interp.apply(game, sec)) {
       const inp = input.state();
-      mp.guest.sendInput(inp);
       if (!view.paused) mp.guest.predictor.step(game, inp, dtReal, sec);
       mp.guest.predictor.apply(game, sec);
       cameraStep(inp, dtReal);
       followStep(dtReal);
+      mp.guest.sendInput({ ...inp, cameraLook: cameraLook(view, !view.gamepadCab && !view.touchManualCab) });
       if (game.hard) watchForkEvents(mp.guest.predictor.fkEv());
       else if (game.H !== mp.lastH) { if (mp.lastH != null) playFork(game.H > mp.lastH); mp.lastH = game.H; }
     }
@@ -2034,7 +2034,10 @@ function frame(now) {
     steps++;
   }
   if (game.daily && !splashOn && now - dailySavedAt >= 1000) { dailySavedAt = now; saveState(); }
-  if (mp?.role === 'host' && !splashOn) mp.host.broadcast(game);
+  if (mp?.role === 'host' && !splashOn) {
+    if (!mp.observer) game.truck.cameraLook = cameraLook(view, !view.gamepadCab && !view.touchManualCab);
+    mp.host.broadcast(game);
+  }
   const t1 = performance.now();
   checkTutorial();
   checkRecord();

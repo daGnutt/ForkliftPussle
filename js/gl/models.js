@@ -122,11 +122,16 @@ export function bareForksEnabled() { return bareForks; }
 const driverMotion = new WeakMap();
 
 // Draw a small square-section limb between two world-space joints.
-function driverLimb(m, a, b, width, color) {
+function driverLimb(m, a, b, width, color, twist = null, cap = false) {
   const d = b.map((v, i) => v - a[i]), len = Math.hypot(...d);
   if (len < 1e-6) return;
   const n = d.map(v => v / len), h = Math.hypot(n[0], n[1]);
-  const u = h > 1e-6 ? [-n[1] / h, n[0] / h, 0] : [1, 0, 0];
+  let u = h > 1e-6 ? [-n[1] / h, n[0] / h, 0] : [1, 0, 0];
+  if (twist !== null) {
+    const facing = [Math.cos(twist), Math.sin(twist), 0], dot = facing[0] * n[0] + facing[1] * n[1];
+    const projected = facing.map((v, i) => v - dot * n[i]), len = Math.hypot(...projected);
+    if (len > 1e-6) u = projected.map(v => v / len);
+  }
   const v = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
   const at = (p, s, t) => p.map((x, i) => x + width * (s * u[i] + t * v[i]));
   const c = parseColor(color), signs = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
@@ -135,6 +140,7 @@ function driverLimb(m, a, b, width, color) {
     const normal = u.map((x, j) => x * (s + s1) / 2 + v[j] * (t + t1) / 2);
     m.quad(at(a, s, t), at(b, s, t), at(b, s1, t1), at(a, s1, t1), normal, c);
   }
+  if (cap) m.quad(at(b, -1, -1), at(b, 1, -1), at(b, 1, 1), at(b, -1, 1), n, c);
 }
 
 // The pose is visual-only and keyed by truck so multiple views share the same lever motion.
@@ -150,7 +156,7 @@ export function addDriver(m, g, camera, hideBody = false) {
   driverMotion.set(g.truck, motion);
   const lever = motion.lever || Math.sign((g.hy ?? g.hf) - g.hf);
   const world = ([x, y, z]) => { const p = toWorld(f, x, y); return [p.x, p.y, z + dz]; };
-  const limb = (a, b, w, c) => driverLimb(m, world(a), world(b), w, c);
+  const limb = (a, b, w, c, twist, cap) => driverLimb(m, world(a), world(b), w, c, twist, cap);
   const box = (p, hx, hy, z0, z1, color, angle = 0) => {
     const q = toWorld(f, p[0], p[1]);
     m.cuboid(q.x, q.y, f.a + angle, hx, hy, z0 + dz, z1 + dz, color);
@@ -160,14 +166,34 @@ export function addDriver(m, g, camera, hideBody = false) {
   const co = Math.cos(f.a), si = Math.sin(f.a);
   const ex = eye ? dx * co + dy * si : -0.5, ey = eye ? -dx * si + dy * co : 0;
   const ez = eye ? eye[2] - dz : 0.95;
-  const forward = camera?.pose?.f;
-  const yaw = forward ? Math.atan2(forward[1], forward[0]) - f.a : 0;
+  const pose = camera?.pose;
+  const yaw = pose?.r ? Math.atan2(-pose.r[0], pose.r[1]) - f.a : 0;
+  const headBox = (hx, hy, z0, z1, color, face = false) => {
+    const c = Math.cos(f.a), s = Math.sin(f.a);
+    const axes = pose?.f && pose.r && pose.u ? [pose.f, pose.r, pose.u] : [[c, s, 0], [-s, c, 0], [0, 0, 1]];
+    const origin = world([ex, ey, ez]), colorValue = parseColor(color);
+    const at = (x, y, z) => origin.map((v, i) => v + x * axes[0][i] + y * axes[1][i] + z * axes[2][i]);
+    const corners = [[-hx, -hy], [hx, -hy], [hx, hy], [-hx, hy]];
+    for (let i = 0; i < 4; i++) {
+      const [x0, y0] = corners[i], [x1, y1] = corners[(i + 1) % 4];
+      const normal = i === 0 ? axes[1].map(v => -v) : i === 1 ? axes[0] : i === 2 ? axes[1] : axes[0].map(v => -v);
+      m.quad(at(x0, y0, z0), at(x1, y1, z0), at(x1, y1, z1), at(x0, y0, z1), normal, colorValue);
+    }
+    m.quad(at(-hx, -hy, z1), at(hx, -hy, z1), at(hx, hy, z1), at(-hx, hy, z1), axes[2], colorValue);
+    m.quad(at(-hx, -hy, z0), at(hx, -hy, z0), at(hx, hy, z0), at(-hx, hy, z0), axes[2].map(v => -v), colorValue);
+    if (face) {
+      const ink = parseColor('#30211b'), x = hx + 0.001;
+      const mark = (y0, y1, low, high) => m.quad(at(x, y0, low), at(x, y1, low), at(x, y1, high), at(x, y0, high), axes[0], ink);
+      for (const y of [-0.045, 0.045]) mark(y - 0.012, y + 0.012, 0.025, 0.048);
+      mark(-0.027, 0.027, -0.035, -0.026);
+    }
+  };
   const shoulder = (side) => [ex - Math.sin(yaw) * side * 0.17, ey + Math.cos(yaw) * side * 0.17, ez - 0.16];
   const hip = [-0.75, 0, 0.65], shirt = '#e8932d', skin = '#d4a074', pants = '#344b60';
   if (!hideBody) {
-    limb(hip, [ex, ey, ez - 0.15], 0.14, shirt);
-    box([ex, ey], 0.105, 0.105, ez - 0.08, ez + 0.11, skin, yaw);
-    box([ex, ey], 0.12, 0.12, ez + 0.10, ez + 0.14, '#e8be43', yaw);
+    limb(hip, [ex, ey, ez - 0.15], 0.14, shirt, yaw + f.a, true);
+    headBox(0.105, 0.105, -0.08, 0.11, skin, true);
+    headBox(0.12, 0.12, 0.10, 0.14, '#e8be43');
   }
   for (const s of [-1, 1]) {
     limb([-0.75, s * 0.11, 0.64], [-0.43, s * 0.11, 0.52], 0.065, pants);

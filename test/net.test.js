@@ -35,6 +35,25 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.deepEqual(guest.skidMarks, [], 'cleaned marks disappear on guests');
 }
 
+// Visual camera poses are optional, bounded and cleared by legacy snapshots.
+{
+  const host = newGame(1), guest = newGame(1);
+  host.truck.cameraLook = { yaw: 2 * Math.PI + 0.4, pitch: 3, autoHead: false };
+  applySnapshot(guest, structuredClone(snapshot(host)));
+  assert.ok(Math.abs(guest.truck.cameraLook.yaw - 0.4) < 1e-10);
+  assert.equal(guest.truck.cameraLook.pitch, 0.7);
+  assert.equal(guest.truck.cameraLook.autoHead, false);
+  const invalid = structuredClone(snapshot(host));
+  invalid.trucks[0].cameraLook = { yaw: '1', pitch: 0 };
+  applySnapshot(guest, invalid);
+  assert.equal(guest.truck.cameraLook, null);
+  guest.truck.cameraLook = { yaw: 1, pitch: 0 };
+  const legacy = structuredClone(snapshot(host));
+  delete legacy.trucks[0].cameraLook;
+  applySnapshot(guest, legacy);
+  assert.equal(guest.truck.cameraLook, null);
+}
+
 // Guest prediction uses the host's current station mast instead of a regenerated one.
 {
   const g = newGame(1);
@@ -434,6 +453,29 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.equal(host.trucks[1].name, 'Bob');
   assert.equal(guestGame.trucks[1].color, 1, 'the guest is the second colour');
   assert.deepEqual(h.players().map((p) => p.name), ['Anna', 'Bob']);
+
+  guest.sendInput({ cameraLook: { yaw: 0.6, pitch: -0.5, autoHead: false } });
+  await tick(); await tick();
+  assert.ok(Math.abs(host.trucks[1].cameraLook.yaw - 0.6) < 1e-8, 'host receives guest look');
+  assert.equal(host.trucks[1].cameraLook.pitch, -0.5);
+  assert.equal(host.trucks[1].cameraLook.autoHead, false);
+  host.trucks[0].cameraLook = { yaw: -0.3, pitch: 0.4, autoHead: true };
+  h.broadcast(host, 0.5);
+  for (let i = 0; i < 3; i++) await tick();
+  guest.interp.apply(guestGame, performance.now() / 1000 + 1);
+  assert.ok(Math.abs(guestGame.trucks[0].cameraLook.yaw + 0.3) < 1e-8, 'guest receives host look');
+  assert.equal(guestGame.trucks[1].cameraLook.pitch, -0.5, 'guest look is included in snapshots');
+  guest.sendInput({ cameraLook: { yaw: 0, pitch: -99 } });
+  await tick(); await tick();
+  assert.equal(host.trucks[1].cameraLook.pitch, -0.7, 'host clamps untrusted look');
+  guest.sendInput({ cameraLook: null });
+  await tick(); await tick();
+  assert.equal(host.trucks[1].cameraLook, null, 'leaving cabin clears the look');
+  guest.sendInput({ cameraLook: { yaw: 1, pitch: 0 } });
+  await tick(); await tick();
+  guest.sendInput({});
+  await tick(); await tick();
+  assert.equal(host.trucks[1].cameraLook, null, 'legacy inputs clear stale looks');
 
   // Large frozen scenes travel reliably in chunks, not in every fast snapshot.
   const scene = { origin: { x: 1, y: 2 }, state: { data: 'x'.repeat(36000) } };

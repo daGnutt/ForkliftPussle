@@ -1,7 +1,7 @@
 // The host side of a party: owns the relay party, one WebRTC link per guest and the guests' trucks in the running game.
 import { addTruck, removeTruck, truckView, forkUp, forkDown } from '../game.js';
 import { createLink } from './peer.js';
-import { createSnapshotter, snapshot, encode, photoId, SNAPSHOT_HZ } from './protocol.js';
+import { createSnapshotter, snapshot, encode, photoId, SNAPSHOT_HZ, normalizeCameraLook } from './protocol.js';
 import { HARD_PHYSICS_VERSION } from '../hard-physics.js';
 import { createRound } from './round.js';
 import { createVote } from './vote.js';
@@ -153,7 +153,10 @@ export function createHost({ relay, getGame, levelInfo, isStarted, name, meta, o
     } else if (m.slot >= 0) {
       const t = g.trucks[m.slot];
       if (!t || t.gone) return;
-      if (msg.t === 'in') t.input = { up: !!msg.up, down: !!msg.down, left: !!msg.left, right: !!msg.right, ...(Number.isFinite(msg.thr) && { thr: Math.max(-1, Math.min(1, msg.thr)) }), ...(Number.isFinite(msg.str) && { str: Math.max(-1, Math.min(1, msg.str)) }), ...(msg.brake === true && { brake: true }), horn: !!msg.horn, forkUp: !!msg.fu, forkDown: !!msg.fd };
+      if (msg.t === 'in') {
+        t.input = { up: !!msg.up, down: !!msg.down, left: !!msg.left, right: !!msg.right, ...(Number.isFinite(msg.thr) && { thr: Math.max(-1, Math.min(1, msg.thr)) }), ...(Number.isFinite(msg.str) && { str: Math.max(-1, Math.min(1, msg.str)) }), ...(msg.brake === true && { brake: true }), horn: !!msg.horn, forkUp: !!msg.fu, forkDown: !!msg.fd };
+        t.cameraLook = normalizeCameraLook(msg.cameraLook);
+      }
       else if (msg.t === 'fork') (msg.dir === 'up' ? forkUp : forkDown)(truckView(g, m.slot));
     }
   }

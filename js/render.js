@@ -4,7 +4,7 @@ import { FL, MAX_H, toWorld, truckColor } from './forklift.js';
 import { botDrawPos } from './bot.js';
 import { repairHintOn, repairBlink } from './repairhint.js';
 import { drawFlag } from './gl/overlay.js';
-import { chaseTiles as chaseTilesFor, chaseRig, clearChaseTilt, CHASE_TILT, CHASE_TILES, CHASE_DEFAULT, headTurn } from './gl/camera.js';
+import { chaseTiles as chaseTilesFor, chaseRig, clearChaseTilt, CHASE_TILT, CHASE_TILES, CHASE_DEFAULT, headTurn, cameraLook } from './gl/camera.js';
 import { beginGlFrame } from './gl/renderer.js';
 import { clearTruckSpot, addHudRect, boxStatus } from './photo.js';
 import { drawPov3d, drawOverview3d, drawLook3d } from './gl/views.js';
@@ -678,6 +678,10 @@ function cabTiles(width, height, n) {
 export function draw(ctx, g, view) {
   const { width, height } = view;
   const portrait = height >= width;
+  if (!view.fullMap) g.truck.cameraLook = cameraLook(view, !view.gamepadCab && !view.touchManualCab);
+  if (view.shared) for (const [i, camera] of view.localCameras || []) {
+    if (g.trucks[i]) g.trucks[i].cameraLook = cameraLook(camera, false);
+  }
   clearTruckSpot();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   beginGlFrame(ctx, theme().bg);
@@ -687,8 +691,8 @@ export function draw(ctx, g, view) {
   const hx0 = 20;
   ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
   const personal = view.shared ? [
-    ...(!g.truck.gone ? [g.self] : []),
-    ...[...(view.localCameras || new Map()).keys()].filter((i) => g.trucks[i] && !g.trucks[i].gone),
+    ...(!g.truck.gone && view.mode !== 'overview' ? [g.self] : []),
+    ...[...(view.localCameras || new Map())].filter(([i, camera]) => camera.mode !== 'overview' && g.trucks[i] && !g.trucks[i].gone).map(([i]) => i),
   ].sort((a, b) => a - b) : [];
   const tiles = personal.length ? cabTiles(width, height, personal.length) : null;
   if (view.mode === 'cabin' && !view.shared) {

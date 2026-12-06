@@ -476,6 +476,10 @@ function addDisco(om, g, eye) {
 // Per-frame meshes: { opaque, trans, lights } for the game state `g` seen from `eye` ([x, y]).
 export function dynamicMeshes(g, mode, eye, driverCamera = null) {
   const om = new Mesh(), tm = new Mesh();
+  const truckCamera = (t) => {
+    const look = t.truck.cameraLook;
+    return povCamera(t, 1, 1, look, look ? look.autoHead !== false : true);
+  };
   for (const m of g.skidMarks || []) {
     const d = skidMark(m);
     tm.poly(d.pts, 0.006, d.fill);
@@ -503,7 +507,7 @@ export function dynamicMeshes(g, mode, eye, driverCamera = null) {
     const transform = popScale < 1 ? { x: t.fl.x, y: t.fl.y, z: lift, scale: popScale } : null;
     om.transform = tm.transform = transform;
     addCarried(m, tm, t);
-    addForklift(m, t, true, povCamera(t, 1, 1));
+    addForklift(m, t, true, truckCamera(t));
     addForks(m, t);
     om.transform = tm.transform = null;
     tm.alpha = 1;
@@ -511,7 +515,7 @@ export function dynamicMeshes(g, mode, eye, driverCamera = null) {
   const bare = mode === 'pov' && !g.photoScene && bareForksEnabled();
   if (!g.truck.gone) {
     if (!bare) addForklift(om, g, mode === 'ov' || g.photoScene,
-      driverCamera || povCamera(g, 1, 1), mode === 'pov' && !g.photoScene);
+      driverCamera || truckCamera(g), mode === 'pov' && !g.photoScene);
     addForks(om, g, bare);
   }
   addMarks(tm, g, mode);

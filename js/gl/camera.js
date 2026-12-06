@@ -23,6 +23,12 @@ export function lookYawDelta(delta, cabinView) {
   return cabinView ? delta : -delta;
 }
 
+export function cameraLook(view, autoHead = true) {
+  return view.mode === 'cabin'
+    ? { yaw: view.look?.yaw || 0, pitch: view.look?.pitch || 0, autoHead }
+    : null;
+}
+
 export function toggleCabinView(view) {
   if (view.mode === 'cabin') {
     view.mode = view.cabReturnMode || 'overview';
