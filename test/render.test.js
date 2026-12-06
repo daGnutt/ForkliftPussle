@@ -683,6 +683,26 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.equal(tm.tilt, null);
 }
 
+// Carriage parts must not expose overlapping faces in the same plane at any fork height.
+{
+  const g = newGame(1);
+  Object.assign(g.fl, { x: 0, y: 0, a: 0 });
+  for (const height of [0, 1, 5]) {
+    g.hf = height;
+    const boxes = [];
+    addGLForks({ cuboid: (...p) => boxes.push(p) }, g);
+    const bounds = boxes.map(([x, y, , hx, hy, z0, z1]) => [[x - hx, x + hx], [y - hy, y + hy], [z0, z1]]);
+    for (let i = 0; i < bounds.length; i++) for (let j = 0; j < i; j++) {
+      for (let axis = 0; axis < 3; axis++) for (const side of [0, 1]) {
+        const a = bounds[i], b = bounds[j], u = (axis + 1) % 3, v = (axis + 2) % 3;
+        const overlap = k => Math.min(a[k][1], b[k][1]) - Math.max(a[k][0], b[k][0]);
+        assert.ok(Math.abs(a[axis][side] - b[axis][side]) > 1e-8 || overlap(u) <= 1e-8 || overlap(v) <= 1e-8,
+          `fork height ${height}: parts ${i} and ${j} overlap on axis ${axis}`);
+      }
+    }
+  }
+}
+
 // Barrel pallets retain the full-size footprint and leave room for the tines beneath the deck.
 {
   const layers = [BARREL_COLOR, BARREL_COLOR], pen = [{ barrelPart: 'base' }, { barrelPart: 'top' }];
@@ -711,6 +731,21 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   };
   const [wideX, wideY] = bounds(0), [tallX, tallY] = bounds(Math.PI / 2);
   assert.ok(wideY > wideX && tallX > tallY, 'the strap follows the same local axis as standard-box tape');
+}
+
+// Open-box top markings and repair tape sit above the raised strap at every rotation.
+{
+  for (const rot of [0, Math.PI / 2, 0.37]) {
+    const mesh = new Mesh(), decals = new Mesh();
+    addGLStack(mesh, decals, 0, 0, [rot], [0], 0, [], 0, 0, [{ open: true, tape: 2 }]);
+    const strap = parseColor('#555b60'), heights = [], overlays = [];
+    for (let i = 0; i < mesh.n; i += 10)
+      if (strap.slice(0, 3).every((v, j) => Math.abs(mesh.a[i + 6 + j] - v) < 1e-6)) heights.push(mesh.a[i + 2]);
+    for (let i = 0; i < decals.n; i += 10)
+      if (decals.a[i + 5] > 0.9) overlays.push(decals.a[i + 2]);
+    assert.ok(heights.length && overlays.length && Math.min(...overlays) > Math.max(...heights),
+      'top overlays clear the strap');
+  }
 }
 
 // Open-top warning decals appear on the two fork-entry faces, not the blocked sides.
@@ -1567,6 +1602,43 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.deepEqual(corners, ['2,3', '2,5', '3,3', '3,5', '7,3', '7,4', '8,3', '8,4']);
 }
 
+// Inner and outer mast pieces do not share their exposed caps or header faces.
+{
+  class MastMesh extends Mesh {
+    constructor() { super(); this.parts = []; this.inner = []; }
+    append(mesh, ...args) {
+      if (Math.abs(mesh.a[6] - 1 / 3) < 1e-6) {
+        const bounds = [0, 1, 2].map(axis => {
+          const values = [];
+          for (let i = axis; i < mesh.n; i += 10) values.push(mesh.a[i]);
+          return [Math.min(...values), Math.max(...values)];
+        });
+        this.parts.push(bounds);
+      }
+      super.append(mesh, ...args);
+    }
+    cuboid(...args) {
+      if (args[7] === '#8a8f96') this.inner.push(args);
+      super.cuboid(...args);
+    }
+  }
+  for (const solid of [false, true]) {
+    const g = newGame(1); Object.assign(g.fl, { x: 0, y: 0, a: 0 }); g.hf = 0;
+    const mesh = new MastMesh(); addGLForklift(mesh, g, solid);
+    const outer = mesh.parts.filter(p => Math.abs(p[2][0] - 0.5) < 1e-6);
+    assert.equal(outer.length, 2);
+    assert.equal(mesh.inner.length, 2);
+    for (const inner of mesh.inner) {
+      assert.ok(inner[5] > outer[0][2][0] && inner[6] > outer[0][2][1], 'mast caps are separated');
+      if (solid) {
+        const header = mesh.parts.find(p => Math.abs(p[2][0] - 1.31) < 1e-6);
+        assert.ok(header && inner[0] - inner[3] > header[0][0] && inner[0] + inner[3] < header[0][1],
+          'header and inner mast sides are on different planes');
+      }
+    }
+  }
+}
+
 // Shared rigid geometry keeps each truck's palette, pose, lift, and cabin variant.
 {
   const { addForklift: freshModel } = await import('../js/gl/models.js?shared-geometry-test');
@@ -1681,6 +1753,13 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   const leftHand = centerOf(skin.slice(-96, -60)), rightHand = centerOf(skin.slice(-36));
   assert.ok(Math.hypot(leftHand[0] - wheel[0], leftHand[1] - wheel[1], leftHand[2] - wheel[2] - 0.13) < 1e-6
     && Math.hypot(...rightHand.map((v, i) => v - knob[i])) < 1e-6, 'hands stay on the relocated controls');
+  const range = (points, axis) => [Math.min(...points.map(p => p[axis])), Math.max(...points.map(p => p[axis]))];
+  const handBounds = [0, 1, 2].map(i => range(skin.slice(-36), i));
+  const knobBounds = [0, 1, 2].map(i => range(vertices(initial, '#25292c'), i));
+  assert.ok([0, 1, 2].every(i => knobBounds[i].every((v, j) => Math.abs(v - handBounds[i][j]) > 1e-4)),
+    'the lever knob and hand do not share exposed planes');
+  const wheelX = range(vertices(initial, '#262b30'), 0), spokeX = range(vertices(initial, '#737a7e'), 0);
+  assert.ok(spokeX[0] > wheelX[0] && spokeX[1] < wheelX[1], 'steering spokes do not share the rim faces');
   assert.ok(vertices(initial, '#e8be43').length, 'external driver has a hard hat');
   assert.equal(vertices(initial, '#30211b').length, 18, 'external driver has two eyes and a mouth');
   assert.equal(vertices(driver(cam, true), '#e8be43').length, 0, 'local cabin omits the head');

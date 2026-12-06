@@ -38,3 +38,4 @@ Local multiplayer's shared overview frames all trucks and serves every player in
 - The cleaner, tape bot, repair bot and sorter animate independent track treads from their movement and turns; track phases are visual state.
 - Theme and reduced-effects preferences are inputs to rendering, not separate gameplay state.
 - Each forklift has a low-poly driver with a face and controls positioned close to the seat. Steering drives the wheel and hand, fork-height motion moves the lever and other hand, and the driver's head (including pitch) and torso follow the cabin camera; the viewed truck's head and torso are hidden in cabin view. Bare-forks mode still hides the entire truck.
+- Fork carriage parts and driver controls avoid overlapping coplanar faces; open-box top decals and repair tape sit above the raised strap.

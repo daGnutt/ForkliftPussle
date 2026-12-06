@@ -86,7 +86,7 @@ function addParts(m, tm, x, y, r, z, col, pen, level, withPallet) {
     m.cuboid(x, y, r, 0.07 * scale, hy + 0.005 * scale, z0, z1 + 0.018, mix(body, WHITE, 0.45), { bottom: false });
     if (pen?.wide) m.cuboid(x, y, r, 0.505 * scale, 0.012 * scale, z0, z1 + 0.016, shade(body, 0.55), { bottom: false }); // seam between the two pallets
   }
-  const top = z1 + 0.02;
+  const top = z1 + (pen?.open ? 0.03 : 0.02);
   const place = (u, v) => [x + (u * co - v * si) * scale, y + (u * si + v * co) * scale];
   if (dented) for (const poly of topShapes(pen, level + Math.round(col * 7))) tm.poly(poly.map(([u, v]) => place(u, v)), top, [...parseColor(DENT_FILL).slice(0, 3), 0.6]);
   if (pen?.tape) for (const poly of tapeShapes(pen)) tm.poly(poly.map(([u, v]) => place(u, v)), top + 0.002, [...parseColor(TAPE_FILL).slice(0, 3), 0.9]);
@@ -204,12 +204,27 @@ export function addDriver(m, g, camera, hideBody = false) {
   const center = [-0.75 + (0.20 + 0.75) * 2 / 3, -0.08 * 2 / 3, 0.70], radius = 0.13, spin = f.steer / FL.maxSteer * Math.PI * 4;
   const rim = (angle) => [center[0], center[1] + radius * Math.cos(angle), center[2] + radius * Math.sin(angle)];
   limb([center[0] + 0.04, center[1], 0.58], center, 0.025, '#444a50');
-  for (let i = 0; i < 12; i++) limb(rim(i * Math.PI / 6), rim((i + 1) * Math.PI / 6), 0.012, '#262b30');
-  for (let i = 0; i < 3; i++) limb(center, rim(spin + i * Math.PI * 2 / 3), 0.012, '#737a7e');
+  const rimColor = parseColor('#262b30'), half = 0.012;
+  const ringPoint = (angle, rad, x) => world([center[0] + x, center[1] + rad * Math.cos(angle), center[2] + rad * Math.sin(angle)]);
+  const axis = [co, si, 0];
+  for (let i = 0; i < 12; i++) {
+    const a0 = i * Math.PI / 6, a1 = (i + 1) * Math.PI / 6, mid = (a0 + a1) / 2;
+    const radial = [-si * Math.cos(mid), co * Math.cos(mid), Math.sin(mid)];
+    for (const side of [-1, 1]) {
+      m.quad(ringPoint(a0, radius - half, side * half), ringPoint(a1, radius - half, side * half),
+        ringPoint(a1, radius + half, side * half), ringPoint(a0, radius + half, side * half), axis.map(v => v * side), rimColor);
+      m.quad(ringPoint(a0, radius + side * half, -half), ringPoint(a1, radius + side * half, -half),
+        ringPoint(a1, radius + side * half, half), ringPoint(a0, radius + side * half, half), radial.map(v => v * side), rimColor);
+    }
+  }
+  for (let i = 0; i < 3; i++) {
+    const angle = spin + i * Math.PI * 2 / 3;
+    limb(center, [center[0], center[1] + (radius - half) * Math.cos(angle), center[2] + (radius - half) * Math.sin(angle)], 0.009, '#737a7e');
+  }
   const leftHand = rim(spin + Math.PI / 2);
   const leverBase = [center[0], 0.34 * 2 / 3, 0.50], rightHand = [center[0] - lever * 0.07, leverBase[1], 0.68];
   limb(leverBase, rightHand, 0.015, '#53595d');
-  box(rightHand, 0.035, 0.035, rightHand[2] - 0.025, rightHand[2] + 0.025, '#25292c');
+  box(rightHand, 0.025, 0.025, rightHand[2] - 0.04, rightHand[2] + 0.04, '#25292c');
   for (const [s, hand] of [[-1, leftHand], [1, rightHand]]) {
     const sh = shoulder(s), elbow = [(sh[0] + hand[0]) / 2 - 0.08, (sh[1] + hand[1]) / 2 + s * 0.06, (sh[2] + hand[2]) / 2 - 0.08];
     limb(sh, elbow, 0.035, shirt);
@@ -243,7 +258,7 @@ function rigidForklift(solidRoof) {
     for (const px of [-1.1, -0.05]) box(`posts${i}`, px - pw, s * 0.42 - pw, px + pw, s * 0.42 + pw, solidRoof ? 0.5 : 0.3, 1.15 + CAB_RAISE, '#37474f');
   }
   if (solidRoof) {
-    box('header', FL.front - 0.1, -0.35, FL.front, 0.35, 1.31, 1.46, '#555');
+    box('header', FL.front - 0.105, -0.35, FL.front + 0.005, 0.35, 1.31, 1.46, '#555');
     box('roof', -1.2, -0.5, 0.05, 0.5, 1.15 + CAB_RAISE, 1.25 + CAB_RAISE);
     box('roofDetail', -1.0, -0.33, -0.1, 0.33, 1.25 + CAB_RAISE, 1.27 + CAB_RAISE, '#fff3c4');
     parts.roofDetail.tri([-0.1, -0.1, 1.275 + CAB_RAISE], [0.2, 0, 1.275 + CAB_RAISE], [-0.1, 0.1, 1.275 + CAB_RAISE], [0, 0, 1], parseColor('#c62828'));
@@ -282,7 +297,7 @@ export function addForklift(m, g, solidRoof, driverCamera = null, hideDriverBody
   const mw = solidRoof ? 0.06 : 0.03;
   for (const [i, s] of [-1, 1].entries()) {
     append(`mast${i}`);
-    box(FL.front - 0.1, s * 0.3 - mw * 0.66, FL.front, s * 0.3 + mw * 0.66, 0.5, Math.max(1.5, g.hf * (BOX_H + PAL) + 0.9), '#8a8f96'); // inner mast
+    box(FL.front - 0.1, s * 0.3 - mw * 0.66, FL.front, s * 0.3 + mw * 0.66, 0.505, Math.max(1.505, g.hf * (BOX_H + PAL) + 0.9), '#8a8f96'); // inner mast
     append(`posts${i}`);
   }
   append('header');
@@ -322,21 +337,21 @@ export function addForks(m, g, hideMast = false) {
   const tipX = x1 - 0.3;
   for (const side of [-1, 1]) {
     const y = side * off;
-    cub(x0, y - hw, tipX, y + hw, tz, tz + TINE_H, col);
+    cub(x0 + 0.1, y - hw, tipX, y + hw, tz, tz + TINE_H, col);
     cub(tipX, y - hw * 0.55, x1, y + hw * 0.55, tz, tz + TINE_H * 0.5, col);
     cub(x0, y - hw, x0 + 0.1, y + hw, tz, tz + 0.5, col);
   }
   cub(x0 - 0.06, -off - hw, x0, off + hw, tz + 0.3, tz + 0.4, col);
-  for (const s of [-0.45, -0.15, 0.15, 0.45]) cub(x0 - 0.04, s - 0.02, x0, s + 0.02, tz + 0.1, tz + 0.85, col);
-  cub(x0 - 0.04, -0.47, x0, 0.47, tz + 0.82, tz + 0.86, col);
+  for (const s of [-0.45, -0.15, 0.15, 0.45]) cub(x0 - 0.035, s - 0.02, x0 - 0.005, s + 0.02, tz + 0.1, tz + 0.85, col);
+  cub(x0 - 0.04, -0.48, x0, 0.48, tz + 0.82, tz + 0.86, col);
   cub(x0 - 0.06, -0.47, x0, 0.47, tz, tz + 0.06, col);
   if (hideMast) return;
   const mast = '#8a8f96', chain = '#3a3d42', top = Math.max(1.5, tz + 0.9);
   for (const s of [-1, 1]) {
-    cub(x0 - 0.09, s * 0.41 - 0.025, x0 + 0.03, s * 0.41 + 0.025, tz, tz + 0.86, col); // side plates wrapping the inner mast
+    cub(x0 - 0.09, s * 0.45 - 0.025, x0 + 0.03, s * 0.45 + 0.025, tz + 0.065, tz + 0.87, col); // side plates wrapping the inner mast
     cub(x0 - 0.01, s * 0.3 - 0.012, x0 + 0.02, s * 0.3 + 0.012, tz + 0.86, top, chain); // lift chains up to the mast head
   }
-  cub(x0 - 0.12, -0.38, x0 + 0.02, 0.38, top - 0.1, top - 0.05, mast); // mast head cross-member
+  cub(x0 - 0.12, -0.38, x0 + 0.025, 0.38, top - 0.1, top - 0.045, mast); // mast head cross-member
   cub(x0 - 0.1, -0.04, x0 - 0.04, 0.04, 0.5, tz + 0.82, mast); // lift cylinder rod
 }
 
