@@ -288,7 +288,14 @@ export function addForklift(m, g, solidRoof, driverCamera = null, hideDriverBody
   append('header');
   const alert = crashBlink(g);
   const roofLamp = (s, col) => {
-    box(ROOF_LAMP_X + 0.02, s * ROOF_LAMP_Y - 0.015, ROOF_LAMP_X + 0.06, s * ROOF_LAMP_Y + 0.015, 1.24 + CAB_RAISE, ROOF_LAMP_Z - 0.06, '#555');
+    const x0 = ROOF_LAMP_X - 0.11, x1 = ROOF_LAMP_X + 0.07;
+    const y0 = s * ROOF_LAMP_Y - 0.085, y1 = s * ROOF_LAMP_Y + 0.085;
+    const z0 = ROOF_LAMP_Z - 0.085, z1 = ROOF_LAMP_Z + 0.085, wall = 0.025;
+    box(x0, y0, x1, y1, z1 - wall, z1, pal.body);
+    box(x0, y0, x1, y1, z0, z0 + wall, pal.body);
+    box(x0, y0, x1, y0 + wall, z0, z1, pal.body);
+    box(x0, y1 - wall, x1, y1, z0, z1, pal.body);
+    box(x0, y0, x0 + wall, y1, z0, z1, pal.body);
     box(ROOF_LAMP_X - 0.02, s * ROOF_LAMP_Y - 0.06, ROOF_LAMP_X + 0.1, s * ROOF_LAMP_Y + 0.06, ROOF_LAMP_Z - 0.06, ROOF_LAMP_Z + 0.06, col, { emissive: true });
   };
   if (alert && !theme().dark) for (const s of [-1, 1]) roofLamp(s, '#ff2a1a');

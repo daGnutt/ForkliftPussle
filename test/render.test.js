@@ -8,7 +8,7 @@ import { chaseOrbit, lookYawDelta, toggleCabinView } from '../js/gl/camera.js';
 import { chaseDrift, povCamera, overviewCamera, chaseCamera, chaseRig, chaseTiles, chaseZoom, clearChaseTilt, groundFootprint, blendCameras, enterRotatedChase, springRotatedChase, advanceRotatedChase, CHASE_TILT } from '../js/gl/camera.js';
 import { staticMeshes, dynamicMeshes, ceilingClip, renderMode, CEILING_HIDE_Z, WALL_LIGHT_OCCLUDER_Z } from '../js/gl/scene.js';
 import { createCameraSwoop } from '../js/gl/views.js';
-import { addStack as addGLStack, addForks as addGLForks, addForklift as addGLForklift, addDriver, setBareForks, PAL, PALLET_COLOR, ROOF_LAMP_X, TAIL_X } from '../js/gl/models.js';
+import { addStack as addGLStack, addForks as addGLForks, addForklift as addGLForklift, addDriver, setBareForks, PAL, PALLET_COLOR, ROOF_LAMP_X, ROOF_LAMP_Z, TAIL_X } from '../js/gl/models.js';
 import { tapeShapes, TAPE_FILL } from '../js/repair.js';
 import { popupScale, placePhoto, drawPhoto, damageSpots, boxStatus, issues, stripHeight, scoreText } from '../js/photo.js';
 import { projectPoint } from '../js/gl/mat.js';
@@ -1628,6 +1628,30 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     close(ghost[i][1], other.fl.y + (reference[i][1] - other.fl.y) * scale);
     close(ghost[i][2], lift + (reference[i][2] - lift) * scale);
     close(ghost[i][9], 0.4);
+  }
+}
+
+// Front roof lamps keep their exposed lenses inside body-coloured housings.
+{
+  const g = newGame(1);
+  Object.assign(g.fl, { x: 0, y: 0, a: 0 });
+  setThemeMode('dark');
+  try {
+    const mesh = new Mesh();
+    addGLForklift(mesh, g, true);
+    const body = parseColor(truckColor(g.truck.color).body).slice(0, 3);
+    const housingYs = new Set(), lensYs = new Set(), nearLamps = (i) =>
+      Math.abs(mesh.a[i + 2] - ROOF_LAMP_Z) < 0.1 && Math.abs(mesh.a[i + 1]) > 0.4 && Math.abs(mesh.a[i + 1]) < 0.6;
+    for (let i = 0; i < mesh.n; i += 10) {
+      const y = mesh.a[i + 1], rgb = mesh.a.slice(i + 6, i + 9);
+      if (nearLamps(i) && body.every((v, j) => Math.abs(rgb[j] - v) < 1e-6)) housingYs.add(Math.sign(y));
+      if (nearLamps(i) && mesh.a[i] > 0.08 && rgb.every((v, j) => Math.abs(v - parseColor('#fff4cf')[j]) < 1e-6))
+        lensYs.add(Math.sign(y));
+    }
+    assert.deepEqual([...housingYs].sort(), [-1, 1], 'each lamp has a body-coloured housing');
+    assert.deepEqual([...lensYs].sort(), [-1, 1], 'both forward-facing lenses remain visible');
+  } finally {
+    setThemeMode('light');
   }
 }
 
