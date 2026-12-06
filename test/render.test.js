@@ -1363,11 +1363,13 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   const cam = povCamera(g, 800, 500);
   const cameraDown = povCamera(g, 800, 500, { yaw: 0, pitch: -0.7 });
   const cameraUp = povCamera(g, 800, 500, { yaw: 0, pitch: 0.7 });
-  assert.deepEqual(cameraDown.eye, cam.eye, 'looking down keeps the eye at the seat');
+  assert.ok(cameraDown.eye[0] > cam.eye[0] && cameraDown.eye[2] < cam.eye[2], 'looking down also translates the camera forward and down');
   assert.ok(cameraUp.eye[0] > cam.eye[0] && cameraUp.eye[2] < cam.eye[2], 'looking up leans forward and down');
   assert.ok(cameraUp.eye[0] < g.fl.x + FL.front && cameraUp.eye[2] > 0.6, 'the lean stays inside the truck and above the seat');
   const yawed = povCamera(g, 800, 500, { yaw: 1, pitch: 0.7 });
-  assert.deepEqual(yawed.eye, cameraUp.eye, 'head yaw does not rotate the seat-mounted lean');
+  const seat = toWorld(g.fl, -0.5, 0), reach = Math.hypot(cameraUp.eye[0] - seat.x, cameraUp.eye[1] - seat.y);
+  assert.ok(Math.abs(yawed.eye[0] - seat.x - Math.cos(1) * reach) < 1e-9 &&
+    Math.abs(yawed.eye[1] - seat.y - Math.sin(1) * reach) < 1e-9, 'head yaw rotates the lean before translating');
   g.fl.a = Math.PI / 2;
   const rotated = povCamera(g, 800, 500, { yaw: 0, pitch: 0.7 });
   assert.ok(Math.abs(rotated.eye[0] - g.fl.x) < 1e-9 && rotated.eye[1] > g.fl.y - 0.5, 'the lean follows the truck heading');

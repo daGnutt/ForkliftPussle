@@ -38,12 +38,13 @@ export function toggleCabinView(view) {
 }
 
 // Cabin view follows the fork tips (smoothed level g.ef); looking up leans the eye forward and down on a seat-mounted arm.
-// `look` ({ yaw, pitch } radians) turns the head; the lean remains aligned with the truck.
+// `look` ({ yaw, pitch } radians) turns the head; the lean follows the resulting view direction.
 export function povCamera(g, w, h, look = null, autoHead = true) {
   const a = g.fl.a + (look ? look.yaw : 0) + (autoHead ? headTurn(g.fl) : 0);
   const tip = FL.tineX1 - EYE_X, pitch = Math.atan2(g.ef * (BOX_H + PAL) - EYE_Z, tip) + LOW_LIFT * Math.max(0, 1 - g.ef / 2) + (look ? look.pitch : 0);
-  const lean = Math.min(LEAN_MAX, Math.max(0, pitch) * LEAN_RATE);
-  const e = toWorld(g.fl, EYE_X + LEAN_ARM * Math.sin(lean), 0);
+  const lean = Math.min(LEAN_MAX, Math.abs(pitch) * LEAN_RATE);
+  const seat = toWorld(g.fl, EYE_X, 0), reach = LEAN_ARM * Math.sin(lean);
+  const e = { x: seat.x + Math.cos(a) * reach, y: seat.y + Math.sin(a) * reach };
   const cp = Math.cos(pitch), sp = Math.sin(pitch), c = Math.cos(a), s = Math.sin(a);
   const f2w = 1 / Math.tan(GL_HFOV / 2);
   const proj = perspective(f2w, (f2w * w) / h, 0, POV_NEAR, POV_FAR);
