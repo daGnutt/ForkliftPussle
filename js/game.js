@@ -838,7 +838,7 @@ export function gameFromLayout(lvl, levelNumber, seed = 0, hard = false) {
   g.tapeBot = makeTapeBot(g);
   g.fixBot = makeFixBot(g);
   g.sorterBot = levelNumber > 0 ? makeSorterBot(g) : null;
-  g.sorterPads = levelNumber > 0 ? makeSorterPads(g) : [];
+  g.sorterPads = makeSorterPads(g);
   bindTrucks(g);
   markSpawnStacks(g, 0);
   return g;

@@ -14,6 +14,7 @@ import { explodeBot } from '../js/bot/recovery.js';
 import { serializeGame, deserializeGame } from '../js/savestate.js';
 import { snapshot, applySnapshot } from '../js/net/protocol.js';
 import { newEndless } from '../js/endless.js';
+import { floorDecals } from '../js/decals.js';
 
 const source = { x: 10, y: 10, layers: [1, 2, 1, 3, 4], rots: [0, 0, 0, 0, 0], pen: [{}, {}, {}, {}, {}] };
 const g = { w: 20, h: 20, walls: [], stacks: [source], zones: [], trucks: [] };
@@ -61,7 +62,18 @@ for (const n of [1, 4, 5, 12, 16, 22]) {
     assert.ok(planSorterFan(empty, stack), 'each pad fits a five-color fan after movable obstructions are cleared');
   }
 }
-assert.deepEqual(makeSorterPads(newGame(1, 0, false)), [], 'easy mode has no drop-off pads');
+for (const n of [1, 4, 12, 22]) {
+  const easy = newGame(n, 0, false), easyPads = makeSorterPads(easy);
+  assert.equal(easyPads.length, 1, 'easy mode has an alignment sorting spot');
+  assert.deepEqual(easyPads, makeSorterPads(easy), 'easy pad layout is deterministic');
+  for (const d of floorDecals(easy)) {
+    const xs = d.pts.map((p) => p[0]), ys = d.pts.map((p) => p[1]);
+    const bx = Math.min(...xs), by = Math.min(...ys), bw = Math.max(...xs) - bx, bh = Math.max(...ys) - by;
+    for (const pad of easyPads) assert.ok(
+      bx >= pad.x + 1.2 || bx + bw <= pad.x - 1.2 || by >= pad.y + 1.2 || by + bh <= pad.y - 1.2,
+      'other decals stay clear on and adjacent to easy sorting spots');
+  }
+}
 
 for (const hard of [false, true]) {
   const game = newEndless(1, hard, 1);

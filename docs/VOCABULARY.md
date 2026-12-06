@@ -78,7 +78,7 @@ Use these terms consistently in code, UI, tests, and documentation. Prefer the f
 | fix bot | Handles repairable cargo jobs. |
 | sorter bot | Groups mixed cargo by color and reassembles it in level-frequency order. |
 | bot companion | An idle bot whose last completed job is attributable to a player; it may park in the room that player just left. |
-| sorter drop-off pad | Station where players leave mixed stacks for sorting in hard and endless modes. |
+| sorter drop-off pad / sorting spot | Station for mixed-stack sorting in hard and endless modes, and a floor alignment aid in easy mode. |
 | sorting fan | Reserved work area containing a source and temporary color-staging positions. |
 | bot state | Shared lifecycle such as hidden, loiter, right-of-way, working, or fleeing. |
 | job | A valid bot objective with key/goal/progress state. |

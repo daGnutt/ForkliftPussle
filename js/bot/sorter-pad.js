@@ -7,13 +7,14 @@ export const SORTER_PAD_AREA_STEP = 450;
 export const SORTER_PAD_MAX = 3;
 export const sorterPadCount = (g) => Math.min(SORTER_PAD_MAX, 1 + Math.floor(g.w * g.h / SORTER_PAD_AREA_STEP));
 
-export function makeSorterPads(g, { enabled = g.hard, bounds = null, count = sorterPadCount(g) } = {}) {
+export function makeSorterPads(g, { enabled = true, bounds = null, count = g.hard ? sorterPadCount(g) : 1 } = {}) {
   if (!enabled || !g.hatch) return [];
   const area = bounds || { x0: 1.5, y0: 1.5, x1: g.w - 1, y1: g.h - 1 };
   const candidates = [];
   for (let y = area.y0; y < area.y1; y += 1) for (let x = area.x0; x < area.x1; x += 1) {
     const p = { x, y };
     if (g.walls.some((w) => rectDist(x, y, w) < SORTER_PAD_RADIUS + 0.4)
+      || g.doors?.some((d) => rectDist(x, y, d) < SORTER_PAD_RADIUS + 1.2)
       || g.stacks.some((s) => nearBox(s, x, y, SORTER_PAD_RADIUS + 0.4))
       || (g.zones || []).some((z) => Math.hypot(x - z.x, y - z.y) < 2)
       || Math.hypot(x - g.start.x, y - g.start.y) < 3

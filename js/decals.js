@@ -122,17 +122,25 @@ export function floorDecals(g) {
   const out = [];
   const walls = g.pillars || [];
   const doors = g.doors || [];
+  const padClear = (g.sorterPads || []).map((p) => ({
+    x: p.x - 1.2, y: p.y - 1.2, w: 2.4, h: 2.4,
+  }));
+  const clearOfPads = (pts, m = 0) => {
+    const [a, b, c, d] = ptsBox(pts);
+    return !padClear.some((r) => bboxHit(a, b, c, d, r, m));
+  };
   // Yellow markings never run through a doorway (only its own hazard stripes and centre lane line do); bay outlines keep 1.2 away.
   const inDoor = (pts, m = 0.3) => { const [a, b, c, d] = ptsBox(pts); return doors.some((r) => bboxHit(a, b, c, d, r, m)); };
   const inside = (pts, m = 0.05) => pts.every(([x, y]) => x >= m && y >= m && x <= g.w - m && y <= g.h - m);
   const clearOfWalls = (pts, m) => { const [a, b, c, d] = ptsBox(pts); return !walls.some((r) => bboxHit(a, b, c, d, r, m)); };
-  const trackOk = (list) => list.every((pts) => inside(pts) && pts.every(([x, y]) => !walls.some((r) => bboxHit(x, y, x, y, r, 0.45))));
+  const trackOk = (list) => list.every((pts) => inside(pts) && clearOfPads(pts, 0.15)
+    && pts.every(([x, y]) => !walls.some((r) => bboxHit(x, y, x, y, r, 0.45))));
   const addTracks = (list) => { if (trackOk(list)) for (const pts of list) out.push(...strip(pts, 0.16, RUBBER)); };
 
   // Random filler: not on the drop-offs or parking spot.
   const zoneBoxes = g.zones.map((z) => ({ x: z.x - (z.hx ?? 0.6), y: z.y - (z.hy ?? 0.6), w: 2 * (z.hx ?? 0.6), h: 2 * (z.hy ?? 0.6) }));
   const pk = g.parking, pr = { x: pk.x - 1.8, y: pk.y - 1.8, w: 3.6, h: 3.6 };
-  const keepClear = [...zoneBoxes, pr, ...g.areas.map((a) => ({ x: a.x - 0.3, y: a.y - 0.3, w: a.w + 0.6, h: a.h + 0.6 })), ...(g.bays || [])];
+  const keepClear = [...zoneBoxes, pr, ...padClear, ...g.areas.map((a) => ({ x: a.x - 0.3, y: a.y - 0.3, w: a.w + 0.6, h: a.h + 0.6 })), ...(g.bays || [])];
   const free = (pts, m) => { const [a, b, c, d] = ptsBox(pts); return !keepClear.some((r) => bboxHit(a, b, c, d, r, m)); };
   for (let cx = 0; cx <= Math.floor(g.w / CELL); cx++) {
     for (let cy = 0; cy <= Math.floor(g.h / CELL); cy++) {
@@ -166,7 +174,9 @@ export function floorDecals(g) {
   }
 
   // Yellow bays: one outline around each whole drop-off area, plus a few unused empty bays elsewhere.
-  const outline = (x, y, w, h) => !inDoor([[x, y], [x + w, y + h]], 1.2) && out.push(...strip([[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y - 0.045]], 0.09, YELLOW));
+  const outline = (x, y, w, h) => !inDoor([[x, y], [x + w, y + h]], 1.2)
+    && clearOfPads([[x, y], [x + w, y], [x + w, y + h], [x, y + h]], 0)
+    && out.push(...strip([[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y - 0.045]], 0.09, YELLOW));
   const bays = [...(g.bays || [])];
   for (const b of g.bays || []) if (inside([[b.x, b.y], [b.x + b.w, b.y + b.h]], 0.1)) outline(b.x, b.y, b.w, b.h);
   for (const a of g.areas) {
@@ -181,6 +191,7 @@ export function floorDecals(g) {
     const b = { x: 1 + Math.floor(hash(t, g.h, 112) * (g.w - w - 2)), y: 1 + Math.floor(hash(t, g.w, 113) * (g.h - h - 2)), w, h };
     const pts = [[b.x, b.y], [b.x + w, b.y + h]];
     if (!inside(pts, 0.5) || !clearOfWalls(pts, 0.8) || hit(b, pr, 0.3) || inDoor(pts, 1.2)) continue;
+    if (padClear.some((r) => hit(b, r, 0))) continue;
     if (bays.some((o) => hit(b, o, 0.6)) || g.zones.some((z) => hit(b, { x: z.x - 0.6, y: z.y - 0.6, w: 1.2, h: 1.2 }, 0.6))) continue;
     bays.push(b);
     outline(b.x, b.y, b.w, b.h);
@@ -191,7 +202,7 @@ export function floorDecals(g) {
   for (const d of g.doors || []) {
     const vert = d.h > d.w, len = vert ? d.h : d.w, th = vert ? d.w : d.h;
     const at = (u, v, du, dv) => (vert ? rect(d.x + v, d.y + u, dv, du, '') : rect(d.x + u, d.y + v, du, dv, ''));
-    const add = (r, fill) => { if (inside(r.pts) && clearOfWalls(r.pts, 0.05)) out.push({ pts: r.pts, fill }); };
+    const add = (r, fill) => { if (inside(r.pts) && clearOfWalls(r.pts, 0.05) && clearOfPads(r.pts, 0)) out.push({ pts: r.pts, fill }); };
     const n = Math.floor(len / 0.3);
     for (const v0 of [0, th - 0.3]) {
       for (let i = 0; i < n; i++) add(at(i * 0.3, v0, 0.3, 0.3), i & 1 ? 'rgba(20,20,20,0.5)' : YELLOW);
