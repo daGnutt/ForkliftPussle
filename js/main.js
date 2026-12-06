@@ -20,6 +20,7 @@ import { draw, drawResults } from './render.js';
 import { showPhoto, dodgePhoto, startGallery, stopGallery, clearPhotos } from './photo.js';
 import { debugEnabled, createDebug } from './debug.js';
 import { startBotExplosions, spawnAllBots, setBotCrashHook } from './bot/recovery.js';
+import { botSpeedAtLeast } from './bot/common.js';
 import { getConsent, setConsent, resolveAnswer, buildBotCrash, buildUserReport, reportCrash, submitUserReport } from './crashreport.js';
 import { setBareForks, bareForksEnabled } from './gl/models.js';
 import { setParticlesEnabled } from './gl/particles.js';
@@ -231,11 +232,17 @@ function watchBots() {
     if (!b) continue;
     const p = botPrev.get(key), vol = hearVol(b.x, b.y);
     const now = { show: b.show > 0, scared: b.state === 'flee', say: b.say, shoot: (b.shooting || 0) > 0, clean: !!b.cleaning,
-      loiter: b.state === 'loiter', nextTalk: p?.nextTalk ?? game.clock + 3 };
+      fast: b.show === 1 && botSpeedAtLeast(b, 1), loiter: b.state === 'loiter', nextTalk: p?.nextTalk ?? game.clock + 3,
+      nextFastTalk: p?.nextFastTalk ?? 0 };
     botPrev.set(key, now);
     if (!p) continue;
     const say = (mood) => { playDroid(mood, vol, key); now.nextTalk = game.clock + 4 + Math.random() * 4; };
-    if (now.say && now.say !== p.say && now.say.until > game.clock) say(now.say.reason === 'yell' ? 'alarm' : 'mumble');
+    if (now.fast) {
+      if (game.clock >= now.nextFastTalk) {
+        playDroid('alarm', vol, key);
+        now.nextFastTalk = game.clock + 1.5;
+      }
+    } else if (now.say && now.say !== p.say && now.say.until > game.clock) say(now.say.reason === 'yell' ? 'alarm' : 'mumble');
     else if (now.scared && !p.scared) say('alarm');
     else if (now.show && !p.show) say('hello');
     else if (!now.show && p.show) say('bye');

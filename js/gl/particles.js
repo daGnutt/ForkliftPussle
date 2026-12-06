@@ -4,6 +4,7 @@ import { FL, toWorld, wheelPoints } from '../forklift.js';
 import { zoneDone, zoneExt, otherTrucks, isGhost } from '../game.js';
 import { parseColor } from './mesh.js';
 import { BOX_H, PAL } from './models.js';
+import { bots, botKey, botSpeedAtLeast } from '../bot/common.js';
 
 // Purely visual particles for the GL views (no DOM, nothing here feeds back into the game). The system watches the game
 // state between frames and spawns: sparks (wall bonks, scraping), tyre smoke (`slip`: wheels spinning against something
@@ -151,6 +152,17 @@ function step(s, g, dt) {
   const root = g.root;
   const trucks = [g, ...otherTrucks(g).filter((t) => !isGhost(g, t.truck.id))];
   for (const t of trucks) watchTruck(s, t, dt);
+  for (const b of bots(root)) {
+    if (b.show !== 1 || !botSpeedAtLeast(b, 1)) continue;
+    const key = botKey(root, b), x = b.x - Math.cos(b.a) * 0.2, y = b.y - Math.sin(b.a) * 0.2;
+    const accumulate = (kind, rate) => {
+      const id = `bot-${kind}-${key}`, n = (s.acc.get(id) || 0) + rate * dt;
+      s.acc.set(id, n % 1);
+      return Math.floor(n);
+    };
+    for (let n = accumulate('dust', 12); n > 0; n--) puff(s, x, y, 0.05, { size: 0.08, grow: 0.35, col: [0.76, 0.7, 0.62], a0: 0.35, life: 0.7 });
+    if (botSpeedAtLeast(b, 1.2)) sparks(s, x, y, 0.05, -Math.cos(b.a), -Math.sin(b.a), accumulate('spark', 10), 1.4);
+  }
   watchHits(s, g);
   watchPops(s, g.root);
   watchZones(s, root);

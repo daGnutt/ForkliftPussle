@@ -1,5 +1,5 @@
 import { repairable } from '../repair.js';
-import { SPEED, turnTo, botHome, truckCircles, clearOfTrucks, beaconState } from './common.js';
+import { FL_SPEED, SPEED, turnTo, botHome, truckCircles, clearOfTrucks, beaconState } from './common.js';
 import { buildGrid, plan, pathLength, REPLAN, KEEP_ROUTE, blockedAhead, followPath, pushOut, watchStuck, skipped, reachableWithoutTrucks, startRouteLoiter, reachableWithoutBots, yieldToBots } from './nav.js';
 import { stepHead, settle, beaconPulse } from './state.js';
 import { capturePhotoScene } from '../photo-scene.js';
@@ -360,8 +360,9 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
     }
   }
   const start = { x: bot.x, y: bot.y };
-  followPath(g, bot, SPEED * dt, dt);
-  if (!bot.waiting) watchStuck(g, bot, dt, start, SPEED * dt);
+  const speed = bot.state === 'right-of-way' ? FL_SPEED : SPEED;
+  followPath(g, bot, speed * dt, dt);
+  if (!bot.waiting) watchStuck(g, bot, dt, start, speed * dt);
   if (bot.task !== task) { abortInspectorJob(g, bot); return; }
   pushOut(g, bot);
 

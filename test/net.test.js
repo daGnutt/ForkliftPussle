@@ -24,6 +24,20 @@ import { newGame, update, addTruck, removeTruck, truckView, isGhost, ghostBetwee
 
 import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
 
+// Repair bot movement and speed-dependent effects follow the host.
+{
+  const host = newGame(1), guest = newGame(1);
+  Object.assign(host.fixBot, { show: 1, x: 7, y: 8, travelSpeed: 3, rowUntil: 5 });
+  applySnapshot(guest, structuredClone(snapshot(host)));
+  assert.equal(guest.fixBot.x, 7);
+  assert.equal(guest.fixBot.travelSpeed, 3);
+  assert.equal(guest.fixBot.rowUntil, 5);
+  const legacy = structuredClone(snapshot(host));
+  delete legacy.fixBot;
+  applySnapshot(guest, legacy);
+  assert.equal(guest.fixBot.x, 7, 'older snapshots leave the repair bot intact');
+}
+
 // Fresh skid marks and their cleaning progress are authoritative multiplayer state.
 {
   const host = newGame(1), guest = newGame(1);

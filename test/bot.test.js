@@ -8,7 +8,7 @@ import { BOX_HALF_X, halfY, zoneExt, rectPoly } from '../js/geom.js';
 import { FL } from '../js/forklift.js';
 import { run, NONE, flatWorld, driveUntil } from './common.js';
 import { floorDecals } from '../js/decals.js';
-import { BOT_WORK_SPACE, FLEE_TURN_RATE, makeHatch, rectDist, truckCircles, hatchGap, HATCH_CLEARANCE, requestHatch } from '../js/bot/common.js';
+import { BOT_WORK_SPACE, FLEE_TURN_RATE, botSpeedAtLeast, makeHatch, rectDist, truckCircles, hatchGap, HATCH_CLEARANCE, requestHatch } from '../js/bot/common.js';
 import { clearConeSpot, conePlacement, coneDoorsOpen, crashSiteContours } from '../js/bot/conebot.js';
 import { FIX_LEAVE_DIST } from '../js/bot/fixbot.js';
 import { MAX_ROUTE_FAILURES, BOT_OIL_RADIUS, TILE_SECS, hatchBlocked, floorArrivalSpot, routeResult, explodeBot, startBotExplosions, stepBotExplosions, spawnAllBots, setBotCrashHook } from '../js/bot/recovery.js';
@@ -1395,7 +1395,7 @@ for (const interruption of ['moved', 'flee']) {
   }
 }
 
-// Right of way is entered only from going-to-work when a bot is in the way, at 0.75x; lower-priority bots flee from it at 1.25x.
+// Right of way is entered only from going-to-work when a bot is in the way; lower-priority bots flee from it.
 {
   const g = solo('coneBot', 'bot', 'inspector');
   g.hard = true;
@@ -1417,8 +1417,70 @@ for (const interruption of ['moved', 'flee']) {
   loiterStep(g, 'coneBot', 0.05);
   assert.ok(Math.hypot(lower.x - x, lower.y - y) <= FL_SPEED * 1.25 * 0.05 + 1e-6, 'flees at 1.25x');
   work(g, 'bot', 0.05);
-  assert.equal(asker.state, 'right-of-way', 'it stays in right-of-way until it reaches the job');
+  assert.equal(asker.state, 'right-of-way', 'it remains in right-of-way during the burst');
   assert.equal(asker.task.key, 'priority', 'the bot with right of way keeps its task');
+}
+
+// A right-of-way burst is faster, expires after three seconds, and cannot immediately restart.
+{
+  const g = solo('bot', 'coneBot');
+  g.hard = true;
+  const b = out(g.bot, { x: 5, y: 6, state: 'going-to-work', path: [{ x: 14, y: 6 }] });
+  const blocker = out(g.coneBot, { x: 6.1, y: 6, state: 'loiter' });
+  work(g, 'bot', 0.05);
+  assert.equal(b.state, 'right-of-way');
+  const start = { x: b.x, y: b.y };
+  work(g, 'bot', 0.05);
+  assert.ok(Math.abs(Math.hypot(b.x - start.x, b.y - start.y) - FL_SPEED * 0.05) < 1e-6, 'burst travels at forklift top speed');
+  g.clock = b.rowUntil;
+  blocker.x = b.x + 1.1;
+  work(g, 'bot', 0.05);
+  assert.equal(b.state, 'going-to-work', 'burst ends at three seconds');
+  work(g, 'bot', 0.05);
+  assert.equal(b.state, 'going-to-work', 'cooldown prevents an immediate new burst');
+  g.clock = b.rowRetryAt;
+  blocker.x = b.x + 1.1;
+  work(g, 'bot', 0.05);
+  assert.equal(b.state, 'right-of-way', 'a blocked bot can request another burst after cooldown');
+}
+
+{
+  const b = { travelSpeed: FL_SPEED * 0.99 };
+  assert.equal(botSpeedAtLeast(b, 1), false);
+  b.travelSpeed = FL_SPEED;
+  assert.equal(botSpeedAtLeast(b, 1), true);
+  assert.equal(botSpeedAtLeast(b, 1.2), false);
+  b.travelSpeed = FL_SPEED * 1.2;
+  assert.equal(botSpeedAtLeast(b, 1.2), true);
+}
+
+{
+  const g = botGame();
+  Object.assign(g.bot, { state: 'right-of-way', rowUntil: 3, rowRetryAt: 4, travelSpeed: FL_SPEED });
+  const saved = deserializeGame(JSON.parse(JSON.stringify(serializeGame(g))));
+  assert.equal(saved.bot.rowUntil, 3);
+  assert.equal(saved.bot.rowRetryAt, 4);
+  assert.equal(saved.bot.travelSpeed, FL_SPEED);
+}
+
+// Cleaner and inspector have their own movement loops; both use the burst speed.
+for (const kind of ['bot', 'inspector']) {
+  const g = solo(kind), dt = 1 / 120;
+  g.hard = true;
+  const b = out(g[kind], { x: 5, y: 6, state: 'right-of-way', rowUntil: 3, planKey: 'job', path: [{ x: 14, y: 6 }] });
+  if (kind === 'bot') {
+    g.oil = [{ id: 'job', x: 14, y: 6, r: 0.5 }];
+    b.task = { type: 'spill', key: 'job', id: 'job', goal: { x: 14, y: 6, r: 0.2 }, covered: false };
+  } else {
+    b.task = { type: 'inspect', key: 'job', goal: { x: 14, y: 6 }, target: null };
+  }
+  update(g, NONE, dt);
+  assert.ok(Math.abs(b.travelSpeed - FL_SPEED) < 1e-6, `${kind} records actual burst speed`);
+  assert.ok(botSpeedAtLeast(b, 1), `${kind} qualifies for fast effects`);
+  b.path = []; b.waiting = true;
+  b.repath = 1e9;
+  update(g, NONE, dt);
+  assert.equal(b.travelSpeed, 0, `${kind} stops emitting effects when stationary`);
 }
 
 // A first-time loiterer does not enter right of way (only going-to-work does).

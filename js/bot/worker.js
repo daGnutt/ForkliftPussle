@@ -1,4 +1,4 @@
-import { SPEED, WORK_SPEED, TURN_FIRST, turnAfterPath, botKey } from './common.js';
+import { FL_SPEED, SPEED, WORK_SPEED, TURN_FIRST, turnAfterPath, botKey } from './common.js';
 import { buildGrid, plan, REPLAN, KEEP_ROUTE, blockedAhead, moveBot, followPath, pushOut, watchStuck, reachableWithoutTrucks, startRouteLoiter, yieldToBots } from './nav.js';
 import { stepHead, settle } from './state.js';
 import { tapeDeploying } from './tapebot.js';
@@ -10,6 +10,7 @@ export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, at
   bot.goal = null;
   if (stepHead(g, bot, dt, hasWork)) return;
   if (bot === g.tapeBot) speed = tapeDeploying(bot) ? WORK_SPEED : SPEED;
+  if (bot.state === 'right-of-way') speed = FL_SPEED;
   if (!goal) { settle(g, bot, hasWork, atJob); return; }
   bot.goal = { x: goal.x, y: goal.y };
   const newGoal = bot.planKey !== goalKey;

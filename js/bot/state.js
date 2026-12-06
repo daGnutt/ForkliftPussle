@@ -12,6 +12,7 @@ export const beaconColor = (color, on) => on ? color === '#ef941f' ? '#ffc45a' :
 export const proximityBeaconOn = (g, p) => beaconPulse(g)
   && truckCircles(g).some((c) => Math.hypot(p.x - c.x, p.y - c.y) < c.r + 3);
 export const ROW_NEAR = BOT_SPACE + 0.6, YELL_SECS = 0.8, FLEE_BOT_HOLD = 0.5;
+const ROW_SECS = 3, ROW_COOLDOWN = 1;
 
 // Changing state discards the old route when the bot starts or stops having a job (or stops fleeing).
 export function setState(bot, next) {
@@ -58,6 +59,13 @@ export function threatOf(g, bot) {
 // The part of a bot's step that every bot shares: hatch emerging/retracting, fleeing and loitering. Returns 'hatch', 'flee' or 'loiter'
 // when it handled the frame, or false when the caller should run its job logic (and then call `settle`).
 export function stepHead(g, bot, dt, hasWork) {
+  if (bot.state === 'right-of-way') {
+    bot.rowUntil ??= g.clock + ROW_SECS;
+    if (g.clock >= bot.rowUntil) {
+      bot.rowRetryAt = g.clock + ROW_COOLDOWN;
+      setState(bot, 'going-to-work');
+    }
+  }
   if (stepRecovery(g, bot, dt)) return 'hatch';
   const pendingWork = hasWork || !!bot.debugSpawn;
   hasWork ||= !!bot.replacement || !!bot.debugSpawn;
@@ -129,16 +137,18 @@ export function stepHead(g, bot, dt, hasWork) {
   return false;
 }
 
-// After the job logic: pick going-to-work / right-of-way / working. Right-of-way is entered only from going-to-work, when another bot is in the way,
-// and kept until the job is reached.
+// After the job logic: pick going-to-work / right-of-way / working.
 export function settle(g, bot, hasWork, atJob) {
   if (bot.state === 'flee' || bot.show < 1) return;
   let next = 'going-to-work';
   if (!hasWork) next = 'loiter';
   else if (atJob) next = 'working';
   else if (g.hard && bot.state === 'right-of-way') next = 'right-of-way';
-  else if (bot.state === 'going-to-work' && bot.path.length && botAhead(g, bot, bot.path[0])) next = 'right-of-way';
-  if (next === 'right-of-way' && bot.state !== 'right-of-way') speak(g, bot, 'right-of-way');
+  else if (g.hard && bot.state === 'going-to-work' && g.clock >= (bot.rowRetryAt ?? 0) && bot.path.length && botAhead(g, bot, bot.path[0])) next = 'right-of-way';
+  if (next === 'right-of-way' && bot.state !== 'right-of-way') {
+    bot.rowUntil = g.clock + ROW_SECS;
+    speak(g, bot, 'right-of-way');
+  }
   setState(bot, next);
   if (next === 'working' && (!bot.goal || Math.hypot(bot.goal.x - bot.x, bot.goal.y - bot.y) < 0.6 || bot.cleaning)) {
     bot.routeFailures = 0; bot.stuckFailures = 0;

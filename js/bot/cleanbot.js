@@ -1,4 +1,4 @@
-import { SPEED, TURN_FIRST, turnAfterPath, botHome, truckCircles, truckGap, clearOfTrucks, REACH, underStack, beaconState, updateTracks } from './common.js';
+import { FL_SPEED, SPEED, TURN_FIRST, turnAfterPath, botHome, truckCircles, truckGap, clearOfTrucks, REACH, underStack, beaconState, updateTracks } from './common.js';
 import { REPLAN, KEEP_ROUTE, preferLive, blockedAhead, goalPlan, moveBot, followPath, pushOut, buildGrid, routeDistances, watchStuck, outsideSorterZones } from './nav.js';
 import { stepHead, settle, beaconPulse } from './state.js';
 import { addBotShape, addLightbar, addTrackTreads } from './mesh.js';
@@ -110,7 +110,7 @@ function cleanBotStep(g, dt, dropArea) {
   bot.goal = null;
   if (stepHead(g, bot, dt, !!task)) return;
   if (!task) return;
-  const speed = SPEED;
+  const speed = bot.state === 'right-of-way' ? FL_SPEED : SPEED;
   const key = task.key;
   if (bot.planKey !== key) { bot.planKey = key; bot.repath = 0; }
   const goal = task.goal;

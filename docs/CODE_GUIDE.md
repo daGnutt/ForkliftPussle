@@ -48,6 +48,7 @@ index.html
 - `bot/sorterbot.js`, `bot/sorter-plan.js`, and `bot/sorter-pad.js` own the sorting bot, reserved fan jobs, and drop-off pads; see [modes and bots](code/modules-modes.md).
 - Bot navigation ignores tines and carried cargo above the bot's height. Lowering a carried box onto an exposed bot explodes it; forklift bodies remain obstacles.
 - In easy mode bots pass through each other; hard mode retains bot collision and yielding.
+- Hard-mode right-of-way lasts at most three seconds at unloaded forklift top speed, with a one-second retry cooldown. Actual bot travel speed drives fast bot dust, sparks and angry speech.
 - The wall hatch clears every bot's travel pose. Blocked-hatch arrivals share one reusable floor tile (`botArrivalTile`), opening it for one bot at a time and waiting while it is occupied.
 - The debug menu can bring all existing hidden bots out as companions of the default player truck, using normal hatch and blocked-hatch arrival handling without disturbing active bots.
 - Debug overlay checkboxes default on and persist in browser storage; doorway outlines show companion crossing regions, and crash-site outlines show the cone bot's intended perimeter.

@@ -6,6 +6,7 @@ export const BOT_R = 0.3; // about a quarter of a forklift's footprint
 // every bot's speed is a fraction of the forklift's top speed
 export const FL_SPEED = topSpeed(0), SPEED = FL_SPEED * 0.75, WORK_SPEED = FL_SPEED * 0.25;
 export const FLEE_SPEED = FL_SPEED * 1.2, FLEE_BOT_SPEED = FL_SPEED * 1.25; // fleeing a moving forklift / a bot in right-of-way or a yelling worker
+export const botSpeedAtLeast = (bot, factor) => (bot.travelSpeed || 0) >= FL_SPEED * factor - 1e-6;
 export const CELL = 0.25, SCARE = 1.3, CALM = 2.0, SHOW_SECS = 0.6;
 export const TURN_RATE = 5, TURN_FIRST = 0.6; // max turning speed (rad/s; a tracked bot spins on the spot) and the heading error above which it turns before driving on
 export const FLEE_TURN_RATE = 16;

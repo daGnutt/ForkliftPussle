@@ -1155,6 +1155,21 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     }
   }
 
+  // Fast bots emit dust at forklift speed and sparks at 1.2 times that speed.
+  {
+    const { FL_SPEED } = await import('../js/bot/common.js');
+    for (const [speed, dust, spark] of [[0.99, false, false], [1, true, false], [1.2, true, true]]) {
+      const g = newGame(1), om = new Mesh(), tm = new Mesh();
+      Object.assign(g.bot, { show: 1, x: 8, y: 8, a: 0, travelSpeed: FL_SPEED * speed });
+      const eye = [8, 5, 3];
+      addParticles(om, tm, g, eye);
+      g.clock += 0.1;
+      addParticles(om, tm, g, eye);
+      assert.equal(tm.count > 0, dust, `dust at ${speed}x`);
+      assert.equal(om.count > 0, spark, `sparks at ${speed}x`);
+    }
+  }
+
   // Battery saver drops cosmetic GL particles and lights, then allows them again.
   {
     const g = newGame(1), om = new Mesh(), tm = new Mesh();

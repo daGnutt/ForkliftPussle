@@ -1815,6 +1815,7 @@ function updateStep(g, input, dt) {
   stepOil(root, dt);
   if (!root.truck.gone) watchForkedStack(root);
   stepRepair(root, dt, root.trucks.flatMap((t, i) => (t.gone ? [] : [truckView(root, i).fl])));
+  const botStarts = new Map(bots(root).map((b) => [b, { x: b.x, y: b.y, show: b.show }]));
   stepBot(root, dt, OIL_DROP_AREA);
   const doneZones = root.zones.filter((z) => zoneDone(root, z));
   const stackAt = (z) => stackForZone(root, z);
@@ -1843,6 +1844,10 @@ function updateStep(g, input, dt) {
   stepTapeBot(root, dt, doneZones, stackAt, wonky, tapeShapes);
   stepFixBot(root, dt);
   stepSorterBot(root, dt);
+  for (const b of bots(root)) {
+    const start = botStarts.get(b);
+    b.travelSpeed = dt > 0 && start?.show === 1 && b.show === 1 ? Math.hypot(b.x - start.x, b.y - start.y) / dt : 0;
+  }
   updateGhosts(root);
   if (root.status === 'play' && root.started) root.time += dt; // the level timer runs from the first move until solved
   scorePopups(root);

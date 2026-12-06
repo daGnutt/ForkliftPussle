@@ -42,6 +42,7 @@ export function snapshot(g, withStacks = true, withPhotoScenes = true) {
     inspector,
     coneBot: r.coneBot,
     tapeBot: r.tapeBot,
+    fixBot: r.fixBot,
     sorterBot: r.sorterBot,
     sorterPads: r.sorterPads,
     botArrivalTile: r.botArrivalTile,
@@ -89,6 +90,7 @@ export function applySnapshot(g, s) {
   if (s.inspector !== undefined) g.inspector = s.inspector;
   if (s.coneBot !== undefined) g.coneBot = s.coneBot;
   if (s.tapeBot !== undefined) g.tapeBot = s.tapeBot;
+  if (s.fixBot !== undefined) g.fixBot = s.fixBot;
   if (s.sorterBot !== undefined) g.sorterBot = s.sorterBot;
   if (s.sorterPads !== undefined) g.sorterPads = s.sorterPads;
   if (s.botArrivalTile !== undefined) g.botArrivalTile = s.botArrivalTile;

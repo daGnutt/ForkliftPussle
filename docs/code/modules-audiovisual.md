@@ -30,6 +30,7 @@ Photo scenes are snapshots. They must not mutate the live game and need not reta
 - `js/disco.js` — disco light preference and generated visual sources.
 - `js/revlight.js` — reverse-light state.
 - `js/gl/particles.js` — sparks, smoke, oil, and decorative particles.
+- Bots moving at unloaded forklift top speed emit dust and angry droidspeak; at 1.2 times that speed they also emit track sparks. The particles obey effects reduction.
 - `js/gl/wall-decals.js` — meshes used for wall/floor markings.
 - `js/repairhint.js` — repair notification state and drawing.
 - `js/qr.js` — small in-app QR matrix generator for party links.
