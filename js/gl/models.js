@@ -201,13 +201,13 @@ export function addDriver(m, g, camera, hideBody = false) {
     limb([-0.43, s * 0.11, 0.52], [-0.31, s * 0.11, 0.25], 0.055, pants);
   }
   // Wheel lies in the driver's Y/Z plane; several wheel revolutions span full steering lock.
-  const center = [0.20, -0.08, 0.70], radius = 0.13, spin = f.steer / FL.maxSteer * Math.PI * 4;
+  const center = [-0.75 + (0.20 + 0.75) * 2 / 3, -0.08 * 2 / 3, 0.70], radius = 0.13, spin = f.steer / FL.maxSteer * Math.PI * 4;
   const rim = (angle) => [center[0], center[1] + radius * Math.cos(angle), center[2] + radius * Math.sin(angle)];
-  limb([0.24, -0.08, 0.58], center, 0.025, '#444a50');
+  limb([center[0] + 0.04, center[1], 0.58], center, 0.025, '#444a50');
   for (let i = 0; i < 12; i++) limb(rim(i * Math.PI / 6), rim((i + 1) * Math.PI / 6), 0.012, '#262b30');
   for (let i = 0; i < 3; i++) limb(center, rim(spin + i * Math.PI * 2 / 3), 0.012, '#737a7e');
   const leftHand = rim(spin + Math.PI / 2);
-  const leverBase = [0.20, 0.34, 0.50], rightHand = [0.20 - lever * 0.07, 0.34, 0.68];
+  const leverBase = [center[0], 0.34 * 2 / 3, 0.50], rightHand = [center[0] - lever * 0.07, leverBase[1], 0.68];
   limb(leverBase, rightHand, 0.015, '#53595d');
   box(rightHand, 0.035, 0.035, rightHand[2] - 0.025, rightHand[2] + 0.025, '#25292c');
   for (const [s, hand] of [[-1, leftHand], [1, rightHand]]) {

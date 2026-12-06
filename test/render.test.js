@@ -1622,6 +1622,17 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   const bodyAxis = [0, 1, 2].map(i => initial.a[10 + i] - initial.a[i]);
   assert.ok(Math.abs(bodyAxis[0]) < 1e-6 && Math.abs(bodyAxis[1]) < 1e-6 && bodyAxis[2] > 0,
     'the driver torso is straight when the forks are down');
+  const centerOf = points => [0, 1, 2].map(i => (Math.min(...points.map(p => p[i])) + Math.max(...points.map(p => p[i]))) / 2);
+  const wheel = centerOf(vertices(initial, '#262b30')), knob = centerOf(vertices(initial, '#25292c'));
+  const targetX = g.fl.x - 0.75 + (0.20 + 0.75) * 2 / 3;
+  assert.ok(Math.abs(wheel[0] - targetX) < 1e-6 && Math.abs(knob[0] - targetX) < 1e-6,
+    'wheel and lever are one third closer to the seated torso');
+  assert.ok(Math.abs(wheel[1] - (g.fl.y - 0.08 * 2 / 3)) < 1e-6
+    && Math.abs(knob[1] - (g.fl.y + 0.34 * 2 / 3)) < 1e-6, 'controls also move inward toward the torso');
+  const skin = vertices(initial, '#d4a074');
+  const leftHand = centerOf(skin.slice(-96, -60)), rightHand = centerOf(skin.slice(-36));
+  assert.ok(Math.hypot(leftHand[0] - wheel[0], leftHand[1] - wheel[1], leftHand[2] - wheel[2] - 0.13) < 1e-6
+    && Math.hypot(...rightHand.map((v, i) => v - knob[i])) < 1e-6, 'hands stay on the relocated controls');
   assert.ok(vertices(initial, '#e8be43').length, 'external driver has a hard hat');
   assert.equal(vertices(initial, '#30211b').length, 18, 'external driver has two eyes and a mouth');
   assert.equal(vertices(driver(cam, true), '#e8be43').length, 0, 'local cabin omits the head');
