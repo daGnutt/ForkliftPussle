@@ -221,8 +221,12 @@ const carriedPoly = (t, i = 0) => {
 export const solidPolys = (t) => [bodyPoly(t), carriedPoly(t)].filter(Boolean);
 const trucksOverlap = (a, b) => {
   if (Math.hypot(a.fl.x - b.fl.x, a.fl.y - b.fl.y) > 6) return false;
-  const pb = solidPolys(b);
-  return solidPolys(a).some((p) => pb.some((q) => sat(p, q)));
+  const parts = (t) => [
+    { poly: bodyPoly(t), layer: null },
+    ...(t.carried ? [{ poly: carriedPoly(t), layer: 0 }] : []),
+  ];
+  return parts(a).some((p) => parts(b).some((q) =>
+    truckHeightsOverlap(a, p.layer, b, q.layer) && sat(p.poly, q.poly)));
 };
 
 // Two trucks that are inside each other when one spawns are ghosts to each other (drawn translucent, no collision) until they separate.
@@ -376,6 +380,16 @@ const carriedBase = (g) => {
   const height = forkHeight(g);
   const hy = Math.floor(height + 1e-6) === g.H ? height : g.H;
   return g.hard ? hy : g.H;
+};
+const TRUCK_BODY_HEIGHT = 2.5; // box levels; clears the overhead guard
+const truckHeightRange = (g, layer) => {
+  if (layer == null) return [0, TRUCK_BODY_HEIGHT];
+  const low = carriedBase(g) + layer;
+  return [low, low + (g.hard ? 1 : Math.max(1, g.carried?.length || 0))];
+};
+const truckHeightsOverlap = (a, aLayer, b, bLayer) => {
+  const [aLow, aHigh] = truckHeightRange(a, aLayer), [bLow, bHigh] = truckHeightRange(b, bLayer);
+  return aLow < bHigh - 1e-6 && bLow < aHigh - 1e-6;
 };
 const carriedLevel = (g) => Math.floor(carriedBase(g) + 1e-6);
 export const carriedDrawH = (g) => g.carried ? Math.max(g.hf - FORK_CLEARANCE, g.carriedRest || 0) + (liftedHf(g) ?? 0) : null;
@@ -1309,9 +1323,7 @@ function resolveHard(g, motion) {
   };
   const truckPart = (o, layer) => layer == null ? bodyPoly(o.truck) : carriedPoly(o.truck, layer);
   const overlapsHeight = (sh, o, layer) => {
-    if (!sh.carried || layer == null) return true;
-    const a = carriedBase(g) + sh.layer, b = carriedBase(o) + layer;
-    return a < b + 1 - 1e-6 && b < a + 1 - 1e-6;
+    return truckHeightsOverlap(g, sh.carried ? sh.layer : null, o, layer);
   };
 
   const collect = (iteration) => {
@@ -1545,13 +1557,11 @@ function resolve(g, motion) {
       if (Math.hypot(o.fl.x - f.x, o.fl.y - f.y) > 6 || ghostBetween(g, g.truck.id, o.truck.id) || o.truck.liftedBy === g.truck.id) continue;
       const theirCarried = carriedPoly(o.truck);
       const theirs = [bodyPoly(o.truck), theirCarried].filter(Boolean).map((poly) => ({ poly, layer: poly === theirCarried ? 0 : null }));
-      // carried stacks only touch when their height ranges overlap (a stack held above or below another passes it)
-      const apart = g.carried && o.carried && (carriedBase(g) >= carriedBase(o) + o.carried.length || carriedBase(o) >= carriedBase(g) + g.carried.length);
       for (const sh of shapes) {
         if (sh.tine) continue;
         for (const part of theirs) {
           const q = part.poly;
-          if (apart && sh.carried && part.layer !== null) continue;
+          if (!truckHeightsOverlap(g, sh.carried ? (sh.layer ?? 0) : null, o, part.layer)) continue;
           const m = sat(sh.poly, q);
           if (!m) continue;
           if (sh.carried) forgetInspection(g.carriedPen);

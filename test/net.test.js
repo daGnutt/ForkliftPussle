@@ -224,6 +224,35 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.ok(t1.x - t0.x > 2.2, 'the driver did not pass through the other truck');
   assert.ok(t1.x > 6.5, 'and pushed it along');
 
+  // Trucks pass beneath a raised load, but collide when the load is below the roof.
+  for (const hard of [false, true]) {
+    const clearance = newGame(1, 0, hard);
+    addTruck(clearance, 'Carrier');
+    clearance.walls = []; clearance.stacks = []; clearance.ghostPairs = [];
+    const under = clearance.trucks[0], carrier = clearance.trucks[1];
+    Object.assign(carrier.fl, { x: 10, y: 10, a: 0, speed: 0 });
+    Object.assign(under.fl, { x: 13, y: 10, a: 0, speed: 0 });
+    carrier.carried = [0]; carrier.carriedRots = [0]; carrier.carriedPen = [{}];
+    carrier.carriedOffs = [{ x: 0, y: 0 }]; carrier.carriedRel = 0;
+    const collision = (height) => {
+      carrier.H = height;
+      carrier.hy = carrier.hf = height + (hard ? FORK_CLEARANCE : 0);
+      const before = under.fl.x;
+      update(clearance, {}, 1 / 120);
+      return Math.abs(under.fl.x - before);
+    };
+    assert.ok(collision(3) < 0.01, `${hard ? 'hard' : 'easy'} trucks pass under a load above the roof`);
+    assert.ok(collision(2) > 0.01, `${hard ? 'hard' : 'easy'} trucks still collide with a low load`);
+  }
+  const spawnClearance = newGame(1);
+  spawnClearance.start = { x: 13, y: 10, a: 0 };
+  const overhead = spawnClearance.trucks[0];
+  Object.assign(overhead.fl, { x: 10, y: 10, a: 0 });
+  overhead.H = 3; overhead.carried = [0]; overhead.carriedRots = [0]; overhead.carriedPen = [{}];
+  overhead.carriedOffs = [{ x: 0, y: 0 }]; overhead.carriedRel = 0;
+  assert.equal(addTruck(spawnClearance, 'Underneath'), 1);
+  assert.deepEqual(spawnClearance.ghostPairs, [], 'spawning beneath an overhead load does not create a ghost pair');
+
   // handoff: truck 1 lifts a floor stack, truck 0 takes it over by raising its tines under it, then gives it back by lowering
   g.ghostPairs = [];
   const S = g.stacks[0], n = S.layers.length;

@@ -75,6 +75,7 @@ index.html
 - Stack `layers` are bottom-to-top colour indices. `rots`, `offs`, and `pen` use the same indexing.
 - Tines do not collide with ordinary box sides in easy mode; pallet and box contact rules differ in hard mode.
 - Carried layers are everything from the fork level upward. Lowering releases and merges the carried stack at its resting height.
+- Multiplayer truck bodies extend 2.5 box levels high; truck-to-load collisions require vertical overlap, so a truck can pass beneath sufficiently raised cargo.
 - The sorter retains an already-correct bottom group or rebuilds incrementally on the staged bottom color while unloading the source. It lifts consecutive same-color source layers together, gripping below the group and preserving barrel pairs and open-top placement. When a source group is the next required color, it goes directly onto the staged rebuild rather than through a color slot. The original bottom box's orientation, rounded to the nearest 90 degrees, sets the rebuilt bottom's heading; each upper box aligns to the nearest of that heading or its opposite. The result returns to its pickup point; hard and endless pads also accept crooked stacks without sorting them.
 - Sorter pads pulse red for blocked eligible jobs unless a plan succeeds without forklifts; accepting a plan triggers a brief green glow and chime. Pad feedback is saved and synchronized.
 - Pads leave already-grouped, tidy color stacks alone regardless of group order; crooked grouped stacks receive alignment only.
