@@ -455,7 +455,7 @@ export function drawGl(ctx, g, mode, cam, x, y, dpr) {
   gl.uniform3f(u.uFogCol, bg[0], bg[1], bg[2]);
   gl.uniform1f(u.uFogA, L.fogA);
   gl.uniform1f(u.uFogB, L.fogB);
-  gl.uniform1f(u.uFogMax, L.fogMax);
+  gl.uniform1f(u.uFogMax, g.photoScene ? 0 : L.fogMax);
   gl.uniform1f(u.uAdd, 0);
   const lp = new Float32Array(LIGHT_MAX * 4), lc = new Float32Array(LIGHT_MAX * 3), ld = new Float32Array(LIGHT_MAX * 4), ls = new Float32Array(LIGHT_MAX), le = new Float32Array(LIGHT_MAX).fill(2);
   const lowShadow = shadowQuality() === 'low';

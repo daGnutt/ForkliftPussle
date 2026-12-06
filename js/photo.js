@@ -67,10 +67,6 @@ export function drawPhoto(ctx, photo, w = W, h = H) {
   ctx.fillStyle = '#d8d4cc'; ctx.fillRect(0, 0, w, h); // stays plain without WebGL
   const proj = drawPhotoGl(ctx, photo, 0, 0, w, h);
   if (proj) for (const { c, r } of damageSpots(photo, proj)) drawDamage(ctx, c, r);
-  // flash: hot centre, light vignette
-  const g = ctx.createRadialGradient(w / 2, h / 2, h * 0.2, w / 2, h / 2, h * 0.95);
-  g.addColorStop(0, 'rgba(255,255,255,.25)'); g.addColorStop(0.6, 'rgba(255,255,255,0)'); g.addColorStop(1, 'rgba(0,0,0,.35)');
-  ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
   ctx.restore();
   ctx.strokeStyle = '#fff'; ctx.lineWidth = 14; ctx.strokeRect(0, 0, w, h + sh); // polaroid border
   const text = photo.ok ? 'GOOD JOB' : 'COULD BE BETTER', col = photo.ok ? '#43a047' : '#e53935';
