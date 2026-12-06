@@ -11,6 +11,7 @@ const { createInput, createCameraPointerInput, hasGameplayInput } = await import
 import { drive } from '../js/forklift.js';
 import { newGame, update, forkDown } from '../js/game.js';
 import { createLocal } from '../js/local.js';
+import { CHASE_TILT } from '../js/gl/camera.js';
 const mkPad = ({ axes = [0, 0, 0, 0], pressed = [] } = {}) => ({
   connected: true, mapping: 'standard', axes,
   buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: pressed.includes(i) })),
@@ -303,6 +304,42 @@ assert.equal(hasGameplayInput({ forkUp: true }), true, 'fork input resumes a sav
   pads = [];
 }
 console.log('input tests passed');
+
+// Joined controllers independently select and aim their own cameras.
+{
+  const mk = (index, pressed = [], axes = [0, 0, 0, 0]) => ({ ...mkPad({ pressed, axes }), index });
+  let pads = [mk(0), mk(1)];
+  Object.defineProperty(globalThis.navigator, 'getGamepads', { value: () => pads, configurable: true });
+  const g = newGame(1), local = createLocal();
+  local.step(g, 0);
+  pads = [mk(0, [0]), mk(1, [0])]; local.step(g, 0.1);
+  pads = [mk(0), mk(1)]; local.step(g, 0.2);
+  pads = [mk(0, [14]), mk(1, [15])]; local.step(g, 0.3);
+  const first = local.cameras.get(1), second = local.cameras.get(2);
+  assert.equal(first.mode, 'cabin');
+  assert.equal(second.mode, 'chase');
+  pads = [mk(0, [], [0, 0, 1, -1]), mk(1)]; local.step(g, 0.4);
+  assert.ok(first.look.yaw > 0 && first.look.pitch > 0, 'right stick aims the first cabin');
+  assert.equal(second.orbit, null, 'the other camera is unchanged');
+  pads = [mk(0), mk(1, [], [0, 0, -1, 1])]; local.step(g, 0.5);
+  assert.ok(second.orbit.yaw > 0 && second.orbit.tilt < CHASE_TILT, 'the other pad orbits its chase view');
+  assert.ok(first.look.yaw > 0, 'aiming the second view leaves the first unchanged');
+  pads = [mk(0, [13]), mk(1, [12])]; local.step(g, 0.6);
+  assert.equal(first.mode, 'cabin');
+  assert.equal(first.look, null, 'reset affects only the active view');
+  assert.equal(second.mode, 'overview');
+  pads = [mk(0), mk(1)]; local.step(g, 0.7);
+  pads = [mk(0, [3]), mk(1)]; local.step(g, 0.8);
+  assert.equal(first.mode, 'overview', 'Y returns the first player to overview');
+  pads = [mk(1)]; local.step(g, 0.9);
+  assert.equal(local.cameras.has(1), false, 'unplugging removes the camera');
+  pads = [mk(0), mk(1)]; local.step(g, 1);
+  pads = [mk(0, [0]), mk(1)]; local.step(g, 1.1);
+  assert.equal(local.cameras.get(1).mode, 'overview', 'a rejoining player gets a fresh camera');
+  local.clear(g);
+  assert.equal(local.cameras.size, 0);
+  pads = [];
+}
 
 // Keyboard schemes: WASD drives, Q/E work the forks, Z/X look and V resets the camera; arrows only drive in the arrows scheme
 {

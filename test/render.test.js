@@ -798,39 +798,64 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   const overview = overviewCamera(5, 5, 15, 800, 600);
   const chase = chaseCamera(g, 800, 600);
   const cabin = povCamera(other, 400, 600);
-  const swoop = createCameraSwoop();
+  const swoop = createCameraSwoop(), first = {}, second = {};
   assert.equal(swoop(overview, 'ov', 'main', 0), overview);
-  assert.equal(swoop(cabin, 'pov', 'cabin-1', 0), cabin);
+  assert.equal(swoop(cabin, 'pov', first, 0), cabin);
   assert.equal(swoop(overview, 'ov', 'main', 0.1), overview);
   const start = swoop(chase, 'chase', 'main', 0.2);
   assert.deepEqual(start.eye, overview.eye);
-  assert.equal(swoop(cabin, 'pov', 'cabin-1', 0.3), cabin);
+  assert.equal(swoop(cabin, 'pov', first, 0.3), cabin);
   const middle = swoop(chase, 'chase', 'main', 0.6);
   assert.notDeepEqual(middle.eye, overview.eye);
   assert.notDeepEqual(middle.eye, chase.eye);
-  assert.equal(swoop(cabin, 'pov', 'cabin-2', 0.7), cabin);
+  assert.equal(swoop(cabin, 'pov', second, 0.7), cabin);
   assert.equal(swoop(chase, 'chase', 'main', 1.1), chase);
+  assert.equal(swoop(chase, 'chase', {}, 1.2), chase, 'a rejoined player has no stale transition');
 }
 
-// Local multiplayer can switch from its shared overview to the keyboard truck's chase camera.
+// Local multiplayer renders independent keyboard and controller views alongside the shared overview.
 {
   const g = newGame(1);
   addTruck(g, 'Other', 1);
+  addTruck(g, 'Third', 2);
+  const borders = [];
   const ctx = new Proxy({ canvas: { width: 1200, height: 800 } }, {
     get: (t, k) => k in t ? t[k] : k === 'measureText' ? (text) => ({ width: text.length * 7 })
+      : k === 'strokeRect' ? (x, y) => borders.push({ color: t.strokeStyle, x, y })
       : k === 'createLinearGradient' || k === 'createRadialGradient' ? () => ({ addColorStop() {} }) : () => {},
     set: (t, k, v) => { t[k] = v; return true; },
   });
   const previous = globalThis.OffscreenCanvas;
   globalThis.OffscreenCanvas = class { getContext() { return ctx; } };
   try {
-    const view = { width: 1200, height: 800, dpr: 1, shared: true, mode: 'overview' };
+    const cameras = new Map([[1, { mode: 'cabin', look: { yaw: 0.5, pitch: 0.2 } }], [2, { mode: 'overview' }]]);
+    const view = { width: 1200, height: 800, dpr: 1, shared: true, mode: 'overview', localCameras: cameras };
     draw(ctx, g, view);
     assert.equal(view.camG, undefined, 'shared overview does not create a chase rig');
+    assert.ok(borders.some(b => b.color === truckColor(0).body && b.x === 602 && b.y === 2)
+      && borders.some(b => b.color === truckColor(1).body && b.x === 2 && b.y === 402)
+      && borders.some(b => b.color === truckColor(2).body && b.x === 602 && b.y === 402), 'every player has a tile, including overview views');
+    borders.length = 0;
+    view.mode = 'cabin';
+    view.look = { yaw: -0.4, pitch: 0.1 };
+    draw(ctx, g, view);
+    assert.ok(borders.some(b => b.color === truckColor(0).body && b.x === 602 && b.y === 2)
+      && borders.some(b => b.color === truckColor(1).body && b.x === 2 && b.y === 402), 'yellow and controller cabins have separate tiles');
+    assert.equal(cameras.get(1).look.yaw, 0.5, 'keyboard camera does not alter the controller camera');
     view.mode = 'chase';
+    cameras.get(2).mode = 'chase';
     draw(ctx, g, view);
     assert.equal(view.camG, g, 'chase follows the keyboard truck even with local players');
     assert.ok(view.camP, 'chase camera position is updated');
+    assert.equal(cameras.get(2).camG, truckView(g, 2), 'the other chase camera follows its own truck');
+    assert.ok(cameras.get(2).camP, 'the other chase rig is independent');
+    assert.equal(view.shared, true, 'personal rendering does not change the shared-view setting');
+    addTruck(g, 'Fourth', 3);
+    cameras.set(3, { mode: 'overview' });
+    borders.length = 0;
+    draw(ctx, g, view);
+    assert.ok(borders.some(b => b.color === truckColor(0).body && b.x === 2 && b.y === 2)
+      && borders.some(b => b.color === truckColor(3).body && b.x === 602 && b.y === 402), 'four players each get a quadrant');
   } finally {
     if (previous === undefined) delete globalThis.OffscreenCanvas;
     else globalThis.OffscreenCanvas = previous;

@@ -89,9 +89,10 @@ export function drawPov3d(ctx, g, x, y, w, h, dpr, look = null, autoHead = true,
 // Swoop between the flat overview, chase camera and cabin: when the mode changes, the camera glides from the last drawn pose to the new one.
 const SWOOP_S = 0.8;
 export function createCameraSwoop() {
-  const views = new Map();
+  const views = new Map(), playerViews = new WeakMap();
   return (cam, mode, channel = 'main', now = performance.now() / 1000) => {
-    const state = views.get(channel) || {};
+    const states = typeof channel === 'object' && channel !== null ? playerViews : views;
+    const state = states.get(channel) || {};
     if (state.last && state.last.mode !== mode) state.swoop = { from: state.last.cam, t0: now };
     let out = cam;
     if (state.swoop) {
@@ -100,7 +101,7 @@ export function createCameraSwoop() {
       else out = blendCameras(state.swoop.from, cam, k * k * (3 - 2 * k));
     }
     state.last = { mode, cam: out };
-    views.set(channel, state);
+    states.set(channel, state);
     return out;
   };
 }
@@ -111,7 +112,7 @@ const swoopCamera = createCameraSwoop();
 // third-person camera at floor position `eye2` (null: behind `heading`), looking at the tines' middle (cx, cy, s ignored); `orbit` then swings it around the truck.
 // Returns false without WebGL, else true (chase: the floor footprint polygon, for the minimap).
 // `onProject`, when supplied, receives the active world-to-screen projector for floating observer overlays.
-export function drawOverview3d(ctx, g, rx, ry, rw, rh, cx, cy, s, dpr, orbit = null, chase = 0, heading = g.fl.a, eye2 = null, onProject = null, returnOverview = null) {
+export function drawOverview3d(ctx, g, rx, ry, rw, rh, cx, cy, s, dpr, orbit = null, chase = 0, heading = g.fl.a, eye2 = null, onProject = null, returnOverview = null, channel = 'main') {
   if (!glAvailable()) return false;
   let cam, foot = true;
   if (chase) {
@@ -127,7 +128,7 @@ export function drawOverview3d(ctx, g, rx, ry, rw, rh, cx, cy, s, dpr, orbit = n
     const co = Math.cos(orbit.yaw), si = Math.sin(orbit.yaw);
     cam = overviewCamera(cx, cy, rh / s, rw, rh, [si, -co], orbit.tilt);
   } else cam = overviewCamera(cx, cy, rh / s, rw, rh);
-  cam = swoopCamera(cam, chase ? 'chase' : 'ov');
+  cam = swoopCamera(cam, chase ? 'chase' : 'ov', channel);
   if (chase) foot = groundFootprint(cam);
   const proj = drawGl(ctx, g, 'ov', cam, rx, ry, dpr);
   if (!proj) return false;

@@ -1,5 +1,5 @@
 import './firstplay.js';
-import { newGame, update, endPhotos, forkUp, forkDown, zoneDone, zoneWonky, score, liveTrucks, topOpen, truckPopChanges, crashAlert, removeTruck } from './game.js';
+import { newGame, update, endPhotos, forkUp, forkDown, zoneDone, zoneWonky, score, liveTrucks, topOpen, truckPopChanges, crashAlert, removeTruck, truckView } from './game.js';
 import { newEndless, stepEndless, endEndless, endlessScore } from './endless.js';
 import { createInput, createCameraPointerInput, inTouchControlZone, hasGameplayInput } from './input.js';
 import { createLocal } from './local.js';
@@ -503,11 +503,8 @@ function resetCamera() {
 }
 
 // Local multiplayer: gamepads join the running game as extra trucks (see local.js).
-const toggleCab = (slot) => {
-  view.cabs ||= new Set();
-  if (!view.cabs.delete(slot)) view.cabs.add(slot);
-};
-const local = createLocal(toggleCab);
+const local = createLocal();
+view.localCameras = local.cameras;
 const startBtn = document.getElementById('startBtn');
 const input = createInput({
   anyKey: startAudio,
@@ -519,7 +516,6 @@ const input = createInput({
   cameraReset: resetCamera,
   swapView: () => {
     if (mp?.observer || isTouch) return;
-    if (view.shared) { toggleCab(game.self); return; }
     const mode = toggleCabinView(view);
     localStorage.setItem('forklift-cab-view', mode === 'cabin' ? '1' : '0');
     localStorage.setItem('forklift-chase-cam', mode === 'chase' || view.cabReturnMode === 'chase' ? '1' : '0');
@@ -1999,6 +1995,14 @@ function frame(now) {
     else if (view.camP && view.chaseD && !holding) view.camP = chaseDrift(game, view.camP, view.chaseD, dt);
     const tgt = view.mode === 'chase' ? view.chaseLiftTarget || 0 : 0, cur = view.chaseLift || 0;
     view.chaseLift = cur + (tgt - cur) * (1 - Math.exp(-(tgt > cur ? 8 : 3) * dt));
+    if (view.shared) for (const [slot, camera] of local.cameras) {
+      if (!game.trucks[slot] || game.trucks[slot].gone) continue;
+      const truck = truckView(game, slot);
+      if (camera.mode !== 'chase' || camera.camG !== truck) camera.camP = null;
+      else if (camera.camP && camera.chaseD) camera.camP = chaseDrift(truck, camera.camP, camera.chaseD, dt);
+      const target = camera.mode === 'chase' ? camera.chaseLiftTarget || 0 : 0, current = camera.chaseLift || 0;
+      camera.chaseLift = current + (target - current) * (1 - Math.exp(-(target > current ? 8 : 3) * dt));
+    }
   };
   if (mp?.role === 'guest') {
     // a guest never steps the game: it sends its keys and shows what the host sends

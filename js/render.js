@@ -86,16 +86,8 @@ function drawOverview(ctx, g, view, rx, ry, rw, rh, maxScale, follow = false, pa
     view.chaseLiftTarget = base - clearChaseTilt(g, chaseTiles, rig.heading, yaw, base, rig.pos);
   }
   const returnZoomed = view.zoom != null || fit < MIN_FOLLOW_SCALE;
-  let returnS = view.zoom != null ? rh / chaseTilesFor(view.zoom) : returnZoomed ? MIN_FOLLOW_SCALE : fit;
-  let returnCentre = returnZoomed ? toWorld(g.fl, (FL.front - FL.back) / 2, 0) : { x: g.w / 2, y: g.h / 2 };
-  if (view.rotateReturn && view.shared) {
-    const group = groupFrame(g, rw, rh), groupFit = Math.min(maxScale, rw / g.w, rh / g.h);
-    returnS = Math.min(maxScale, Math.max(groupFit, Math.min(group.s, MIN_FOLLOW_SCALE * 1.6)));
-    const centre = (pos, half, size) => size <= 2 * half ? size / 2 : Math.max(half, Math.min(pos, size - half));
-    returnCentre = returnS > groupFit * 1.001
-      ? { x: centre(group.cx, rw / (2 * returnS), g.w), y: centre(group.cy, rh / (2 * returnS), g.h) }
-      : { x: g.w / 2, y: g.h / 2 };
-  }
+  const returnS = view.zoom != null ? rh / chaseTilesFor(view.zoom) : returnZoomed ? MIN_FOLLOW_SCALE : fit;
+  const returnCentre = returnZoomed ? toWorld(g.fl, (FL.front - FL.back) / 2, 0) : { x: g.w / 2, y: g.h / 2 };
   const returnOverview = view.rotateReturn ? {
     progress: view.rotateReturnProgress,
     cx: returnCentre.x,
@@ -103,20 +95,20 @@ function drawOverview(ctx, g, view, rx, ry, rw, rh, maxScale, follow = false, pa
     tilesH: rh / returnS,
   } : null;
   const lifted = view.mode === 'chase' && view.chaseLift > 0.001 ? { yaw: view.orbit ? view.orbit.yaw : 0, tilt: Math.max(0.05, (view.orbit ? view.orbit.tilt : CHASE_TILT) - view.chaseLift) } : view.orbit;
-  const foot = follow && view.mode === 'chase' && !shared && drawOverview3d(ctx, g, rx, ry, rw, rh, 0, 0, 0, view.dpr, lifted, chaseTiles, view.camA ?? g.fl.a, view.camP, null, returnOverview);
+  const foot = follow && view.mode === 'chase' && !shared && drawOverview3d(ctx, g, rx, ry, rw, rh, 0, 0, 0, view.dpr, lifted, chaseTiles, view.camA ?? g.fl.a, view.camP, null, returnOverview, view.cameraChannel);
   if (foot) {
     if (zoomed) ctx.restore();
     return { x: 0, y: 0, w: g.w, h: g.h, poly: foot }; // chase: the minimap outlines the tilted floor footprint
   }
   if (follow && !shared && view.zoom != null) { // user zoom: centred on the forklift at the slider's zoom
     const c = toWorld(g.fl, (FL.front - FL.back) / 2, 0), s2 = rh / chaseTilesFor(view.zoom);
-    drawOverview3d(ctx, g, rx, ry, rw, rh, c.x, c.y, s2, view.dpr, view.orbit);
+    drawOverview3d(ctx, g, rx, ry, rw, rh, c.x, c.y, s2, view.dpr, view.orbit, 0, g.fl.a, null, null, null, view.cameraChannel);
     if (zoomed) ctx.restore();
     return { x: c.x - rw / s2 / 2, y: c.y - rh / s2 / 2, w: rw / s2, h: rh / s2 };
   }
   const orbit = view.fullMap ? { yaw: 0, tilt: 0 } : follow ? view.orbit : null;
   drawOverview3d(ctx, g, rx, ry, rw, rh, (rx + rw / 2 - ox) / s, (ry + rh / 2 - oy) / s, s, view.dpr, orbit, 0, g.fl.a, null,
-    view.fullMap ? (proj) => { view.observerProject = (x, y, z = 0) => proj(x, y, z * LEVEL_H); } : null);
+    view.fullMap ? (proj) => { view.observerProject = (x, y, z = 0) => proj(x, y, z * LEVEL_H); } : null, null, view.cameraChannel);
   if (zoomed) ctx.restore();
   return cam;
 }
@@ -674,8 +666,7 @@ function drawCompass(ctx, g, view, width) {
   ctx.restore();
 }
 
-// Screen split for `n` cabin views: { ov, cabs } with the overview's window (null when four cabins fill the screen) and one window per cabin.
-// 1 cabin: half overview, half cabin; 2: overview on top, the cabins side by side below; 3: quadrants, overview top left; 4: all quadrants are cabins.
+// Screen split for personal views: the shared overview remains until all four players have their own tile.
 function cabTiles(width, height, n) {
   const R = (x, y, w, h) => ({ x, y, w, h }), hw = width / 2, hh = height / 2;
   if (n === 1) return width >= height ? { ov: R(0, 0, hw, height), cabs: [R(hw, 0, hw, height)] } : { ov: R(0, 0, width, hh), cabs: [R(0, hh, width, hh)] };
@@ -695,8 +686,11 @@ export function draw(ctx, g, view) {
   view.miniHit = null;
   const hx0 = 20;
   ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
-  const cabs = view.shared && view.cabs ? [...view.cabs].filter((i) => g.trucks[i] && !g.trucks[i].gone).sort((a, b) => a - b) : [];
-  const tiles = cabs.length ? cabTiles(width, height, cabs.length) : null;
+  const personal = view.shared ? [
+    ...(!g.truck.gone ? [g.self] : []),
+    ...[...(view.localCameras || new Map()).keys()].filter((i) => g.trucks[i] && !g.trucks[i].gone),
+  ].sort((a, b) => a - b) : [];
+  const tiles = personal.length ? cabTiles(width, height, personal.length) : null;
   if (view.mode === 'cabin' && !view.shared) {
     drawPov3d(ctx, g, 0, 0, width, height, view.dpr, view.look, !view.gamepadCab && !view.touchManualCab);
     const mw = Math.min(150, width * 0.14), mh = mw * 0.75;
@@ -740,7 +734,7 @@ export function draw(ctx, g, view) {
       ry = Math.max(ry, Math.min(view.tutorialBottom + 12, height - bottom - 30));
       rh = height - ry - bottom;
     }
-    const ext = rotatedExtent(g, view), zoomedIn = !view.fullMap && Math.min(48, rw / ext.w, rh / ext.h) < MIN_FOLLOW_SCALE;
+    const ext = rotatedExtent(g, view.shared ? { mode: 'overview' } : view), zoomedIn = !view.fullMap && Math.min(48, rw / ext.w, rh / ext.h) < MIN_FOLLOW_SCALE;
     if (!tiles && touchLand && !zoomedIn) { rw = width - rx - GAUGE_W; rh = Math.min(rh, height - ry - PAD_H); }
     let mmX = 13, mmY = 100 + 6;
     if (strip) {
@@ -757,21 +751,31 @@ export function draw(ctx, g, view) {
       ({ x: rx, y: ry, w: rw, h: rh } = layout.area);
       joinCard = layout.card;
     }
-    const cam = tiles && !tiles.ov ? null : drawOverview(ctx, g, view, rx, ry, rw, rh, view.fullMap ? Infinity : 48, !view.fullMap, !tiles && touchLand && zoomedIn ? GAUGE_W : 0, !tiles && touchLand && zoomedIn ? PAD_H : 0);
+    const overviewView = view.shared ? { ...view, mode: 'overview', orbit: null, zoom: null, rotateReturn: false, cameraChannel: 'shared-overview' } : view;
+    const cam = tiles && !tiles.ov ? null : drawOverview(ctx, g, overviewView, rx, ry, rw, rh, view.fullMap ? Infinity : 48, !view.fullMap, !tiles && touchLand && zoomedIn ? GAUGE_W : 0, !tiles && touchLand && zoomedIn ? PAD_H : 0);
     ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
     if (joinCard && view.partyJoin && view.observerProject) {
       drawPartyJoinCard(ctx, view.partyJoin, floatingObserverCard(view, g, { x: rx, y: ry, w: rw, h: rh }, joinCard));
     } else view.observerCard = null;
     if (tiles) {
-      cabs.forEach((i, k) => {
+      personal.forEach((i, k) => {
         const t = tiles.cabs[k], tv = i === g.self ? g : truckView(g, i);
-        drawPov3d(ctx, tv, t.x, t.y, t.w, t.h, view.dpr, null, i === g.self && !view.gamepadCab && !view.touchManualCab, `cabin-${i}`);
+        const camera = i === g.self ? view : view.localCameras.get(i);
+        const channel = i === g.self ? 'player-0' : camera;
+        if (camera.mode === 'cabin') {
+          drawPov3d(ctx, tv, t.x, t.y, t.w, t.h, view.dpr, camera.look, i === g.self && !view.gamepadCab && !view.touchManualCab, channel);
+        } else {
+          const shared = camera.shared, previousChannel = camera.cameraChannel;
+          camera.shared = false; camera.cameraChannel = channel; camera.dpr = view.dpr;
+          try { drawOverview(ctx, tv, camera, t.x, t.y, t.w, t.h, 48, true); }
+          finally { camera.shared = shared; camera.cameraChannel = previousChannel; }
+        }
         ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
         ctx.strokeStyle = truckColor(g.trucks[i].color).body;
         ctx.lineWidth = 4;
         ctx.strokeRect(t.x + 2, t.y + 2, t.w - 4, t.h - 4);
       });
-      if (!tiles.ov) { // all four quadrants are cabins: a translucent whole-map minimap in the centre
+      if (!tiles.ov) { // four personal views: a translucent whole-map minimap in the centre
         const mm4 = miniSize(g, Math.min(260, width * 0.25), Math.min(160, height * 0.25));
         ctx.globalAlpha = 0.6;
         drawMiniMap(ctx, g, { x: 0, y: 0, w: g.w, h: g.h }, (width - mm4.w) / 2, (height - mm4.h) / 2, mm4.s);

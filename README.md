@@ -79,7 +79,7 @@ The start screen highlights your last played mode; Enter starts the highlighted 
 
 Rotating the overview camera enters a temporary, angled chase view. The camera holds that orbit until the truck travels three tiles, then slowly returns to the map overview while the truck moves. Rotating again brings it smoothly back into chase view and restarts the distance.
 
-In local multiplayer, Tab/M toggles the keyboard player's cabin tile, and Y toggles each joined gamepad's cabin tile. C switches between the shared overview and a chase view following the keyboard truck.
+In local multiplayer, each player has a camera tile alongside the shared overview (with four players, a central minimap replaces the shared overview). Tab/M toggles the keyboard player's cabin and C toggles its chase view. Each joined gamepad controls only its own tile: D-pad up selects overview, left selects cabin, right selects chase, and down or right-stick click resets its camera. Y toggles cabin, and the right stick looks or orbits.
 
 Hard mode uses held fork keys for continuous movement. In normal mode the fork actions move one logical level at a time.
 

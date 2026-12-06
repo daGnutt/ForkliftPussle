@@ -6,6 +6,8 @@ Online play is host-authoritative. The host runs the game simulation; guests sen
 
 Up to four trucks are represented in `g.trucks`. Local multiplayer is separate and cannot run concurrently with an online party.
 
+Local gamepad camera state is held per joined slot by `local.js`, not in the simulation. The keyboard's camera state remains in `main.js`; `render.js` combines each active personal view with the shared overview.
+
 ## Transport
 
 - `net/relay.js` — party creation/join, relay events, and public signaling service integration.
