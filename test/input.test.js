@@ -255,7 +255,8 @@ assert.equal(hasGameplayInput({ forkUp: true }), true, 'fork input resumes a sav
   let pads = [];
   Object.defineProperty(globalThis.navigator, 'getGamepads', { value: () => pads, configurable: true });
   let g = newGame(1, 1, false);
-  const local = createLocal();
+  const cabSlots = [];
+  const local = createLocal((slot) => cabSlots.push(slot));
   pads = [mk(0), mk(1), mk(2), mk(3)];
   local.step(g, 0);
   pads = [mk(0, [0]), mk(1, [0]), mk(2, [0]), mk(3, [0])];
@@ -263,6 +264,12 @@ assert.equal(hasGameplayInput({ forkUp: true }), true, 'fork input resumes a sav
   assert.equal(local.players, 3, 'at most three pads join besides the keyboard player');
   assert.deepEqual(local.slots(), [1, 2, 3]);
   assert.equal(g.trucks.length, 4);
+  pads = [mk(0), mk(1), mk(2), mk(3)];
+  local.step(g, 0.11);
+  pads = [mk(0, [3]), mk(1), mk(2, [3]), mk(3)];
+  local.step(g, 0.12);
+  local.step(g, 0.13);
+  assert.deepEqual(cabSlots, [1, 3], 'Y toggles only the corresponding local cabins, once per press');
   local.beginVote();
   assert.deepEqual(local.pollVote(g).ballots, [], 'buttons held when voting starts do not cast ballots');
   pads = [mk(0), mk(1), mk(2), mk(3)];

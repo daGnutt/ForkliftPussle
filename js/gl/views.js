@@ -36,11 +36,11 @@ function lineClear(g, x0, y0, x1, y1) {
 const floorProj = (proj) => (x, y) => { const p = proj(x, y, 0.06); return p && p[2] > 0.1 ? [p[0], p[1]] : null; };
 
 // Cabin view into the css-px box (x, y, w, h). Returns false if WebGL is unavailable.
-export function drawPov3d(ctx, g, x, y, w, h, dpr, look = null, autoHead = true) {
+export function drawPov3d(ctx, g, x, y, w, h, dpr, look = null, autoHead = true, channel = 'main') {
   if (!glAvailable()) return false;
   const driverCamera = povCamera(g, w, h, look, autoHead);
   let cam = driverCamera;
-  cam = swoopCamera(cam, 'pov');
+  cam = swoopCamera(cam, 'pov', channel);
   cam.driverCamera = driverCamera;
   const proj = drawGl(ctx, g, 'pov', cam, x, y, dpr);
   if (!proj) return false;
@@ -88,19 +88,23 @@ export function drawPov3d(ctx, g, x, y, w, h, dpr, look = null, autoHead = true)
 
 // Swoop between the flat overview, chase camera and cabin: when the mode changes, the camera glides from the last drawn pose to the new one.
 const SWOOP_S = 0.8;
-let swoop = null, lastDrawn = null;
-function swoopCamera(cam, mode) {
-  const now = performance.now() / 1000;
-  if (lastDrawn && lastDrawn.mode !== mode) swoop = { from: lastDrawn.cam, t0: now };
-  let out = cam;
-  if (swoop) {
-    const k = Math.min(1, (now - swoop.t0) / SWOOP_S);
-    if (k >= 1) swoop = null;
-    else out = blendCameras(swoop.from, cam, k * k * (3 - 2 * k));
-  }
-  lastDrawn = { mode, cam: out, t: now };
-  return out;
+export function createCameraSwoop() {
+  const views = new Map();
+  return (cam, mode, channel = 'main', now = performance.now() / 1000) => {
+    const state = views.get(channel) || {};
+    if (state.last && state.last.mode !== mode) state.swoop = { from: state.last.cam, t0: now };
+    let out = cam;
+    if (state.swoop) {
+      const k = Math.min(1, (now - state.swoop.t0) / SWOOP_S);
+      if (k >= 1) state.swoop = null;
+      else out = blendCameras(state.swoop.from, cam, k * k * (3 - 2 * k));
+    }
+    state.last = { mode, cam: out };
+    views.set(channel, state);
+    return out;
+  };
 }
+const swoopCamera = createCameraSwoop();
 
 // Overview into the css-px rect (rx, ry, rw, rh): centre (cx, cy) in tiles, s px per tile at the centre.
 // `orbit` ({ yaw, tilt } radians, set by dragging) rotates/tilts the camera around the same centre (cx, cy); `chase` (tiles visible vertically) uses the

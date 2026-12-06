@@ -7,6 +7,7 @@ import { serializeGame, deserializeGame, encodeState, decodeState, serializeEndl
 import { chaseOrbit, lookYawDelta, toggleCabinView } from '../js/gl/camera.js';
 import { chaseDrift, povCamera, overviewCamera, chaseCamera, chaseRig, chaseTiles, chaseZoom, clearChaseTilt, groundFootprint, blendCameras, enterRotatedChase, springRotatedChase, advanceRotatedChase, CHASE_TILT } from '../js/gl/camera.js';
 import { staticMeshes, dynamicMeshes, ceilingClip, renderMode, CEILING_HIDE_Z, WALL_LIGHT_OCCLUDER_Z } from '../js/gl/scene.js';
+import { createCameraSwoop } from '../js/gl/views.js';
 import { addStack as addGLStack, addForks as addGLForks, addForklift as addGLForklift, addDriver, setBareForks, PAL, PALLET_COLOR, ROOF_LAMP_X, TAIL_X } from '../js/gl/models.js';
 import { tapeShapes, TAPE_FILL } from '../js/repair.js';
 import { popupScale, placePhoto, drawPhoto, damageSpots, boxStatus, issues, stripHeight, scoreText } from '../js/photo.js';
@@ -788,6 +789,52 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.equal(observerObstacles(g, project)[1].length, 2, 'carried boxes are also protected');
   removeTruck(g, 1);
   assert.equal(observerObstacles(g, project)[0].length, 0, 'departed forklifts stop influencing the card');
+}
+
+// Simultaneous local cabin views do not restart or redirect the main camera's transition.
+{
+  const g = newGame(1), other = truckView(g, addTruck(g, 'Other', 1));
+  Object.assign(other.fl, { x: 12, y: 8, a: 1 });
+  const overview = overviewCamera(5, 5, 15, 800, 600);
+  const chase = chaseCamera(g, 800, 600);
+  const cabin = povCamera(other, 400, 600);
+  const swoop = createCameraSwoop();
+  assert.equal(swoop(overview, 'ov', 'main', 0), overview);
+  assert.equal(swoop(cabin, 'pov', 'cabin-1', 0), cabin);
+  assert.equal(swoop(overview, 'ov', 'main', 0.1), overview);
+  const start = swoop(chase, 'chase', 'main', 0.2);
+  assert.deepEqual(start.eye, overview.eye);
+  assert.equal(swoop(cabin, 'pov', 'cabin-1', 0.3), cabin);
+  const middle = swoop(chase, 'chase', 'main', 0.6);
+  assert.notDeepEqual(middle.eye, overview.eye);
+  assert.notDeepEqual(middle.eye, chase.eye);
+  assert.equal(swoop(cabin, 'pov', 'cabin-2', 0.7), cabin);
+  assert.equal(swoop(chase, 'chase', 'main', 1.1), chase);
+}
+
+// Local multiplayer can switch from its shared overview to the keyboard truck's chase camera.
+{
+  const g = newGame(1);
+  addTruck(g, 'Other', 1);
+  const ctx = new Proxy({ canvas: { width: 1200, height: 800 } }, {
+    get: (t, k) => k in t ? t[k] : k === 'measureText' ? (text) => ({ width: text.length * 7 })
+      : k === 'createLinearGradient' || k === 'createRadialGradient' ? () => ({ addColorStop() {} }) : () => {},
+    set: (t, k, v) => { t[k] = v; return true; },
+  });
+  const previous = globalThis.OffscreenCanvas;
+  globalThis.OffscreenCanvas = class { getContext() { return ctx; } };
+  try {
+    const view = { width: 1200, height: 800, dpr: 1, shared: true, mode: 'overview' };
+    draw(ctx, g, view);
+    assert.equal(view.camG, undefined, 'shared overview does not create a chase rig');
+    view.mode = 'chase';
+    draw(ctx, g, view);
+    assert.equal(view.camG, g, 'chase follows the keyboard truck even with local players');
+    assert.ok(view.camP, 'chase camera position is updated');
+  } finally {
+    if (previous === undefined) delete globalThis.OffscreenCanvas;
+    else globalThis.OffscreenCanvas = previous;
+  }
 }
 
 // Observer and desktop driving score bars stay visible in fullscreen.

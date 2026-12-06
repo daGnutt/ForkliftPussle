@@ -25,6 +25,7 @@ WebGL2 is the required world renderer. The game shows an error when context crea
 - **Look windows / split views** — local party trucks and observer layouts use the same scene and camera APIs.
 
 Camera interaction state lives in `main.js`’s `view` object. Keep camera movement visual-only and independent of simulation state.
+Local multiplayer's overview frames all trucks; chase follows the keyboard truck. Each split cabin has independent camera-transition state.
 
 ## Scene rules
 

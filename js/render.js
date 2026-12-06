@@ -45,7 +45,7 @@ function groupFrame(g, rw, rh, yaw = 0) {
 function drawOverview(ctx, g, view, rx, ry, rw, rh, maxScale, follow = false, panRight = 0, panBottom = 0) {
   const ext = rotatedExtent(g, view);
   const fit = Math.min(maxScale, rw / ext.w, rh / ext.h);
-  const shared = follow && view.shared ? groupFrame(g, rw, rh, view.orbit && view.mode !== 'chase' ? view.orbit.yaw : 0) : null;
+  const shared = follow && view.shared && view.mode !== 'chase' ? groupFrame(g, rw, rh, view.orbit ? view.orbit.yaw : 0) : null;
   const sharedS = shared ? Math.min(maxScale, Math.max(fit, Math.min(shared.s, MIN_FOLLOW_SCALE * 1.6))) : 0;
   const userS = !shared && follow && view.mode !== 'chase' && view.zoom != null ? rh / chaseTilesFor(view.zoom) : 0; // slider zoom (software view)
   const zoomed = follow && (shared ? sharedS > fit * 1.001 : userS > 0 || fit < MIN_FOLLOW_SCALE);
@@ -86,8 +86,16 @@ function drawOverview(ctx, g, view, rx, ry, rw, rh, maxScale, follow = false, pa
     view.chaseLiftTarget = base - clearChaseTilt(g, chaseTiles, rig.heading, yaw, base, rig.pos);
   }
   const returnZoomed = view.zoom != null || fit < MIN_FOLLOW_SCALE;
-  const returnS = view.zoom != null ? rh / chaseTilesFor(view.zoom) : returnZoomed ? MIN_FOLLOW_SCALE : fit;
-  const returnCentre = returnZoomed ? toWorld(g.fl, (FL.front - FL.back) / 2, 0) : { x: g.w / 2, y: g.h / 2 };
+  let returnS = view.zoom != null ? rh / chaseTilesFor(view.zoom) : returnZoomed ? MIN_FOLLOW_SCALE : fit;
+  let returnCentre = returnZoomed ? toWorld(g.fl, (FL.front - FL.back) / 2, 0) : { x: g.w / 2, y: g.h / 2 };
+  if (view.rotateReturn && view.shared) {
+    const group = groupFrame(g, rw, rh), groupFit = Math.min(maxScale, rw / g.w, rh / g.h);
+    returnS = Math.min(maxScale, Math.max(groupFit, Math.min(group.s, MIN_FOLLOW_SCALE * 1.6)));
+    const centre = (pos, half, size) => size <= 2 * half ? size / 2 : Math.max(half, Math.min(pos, size - half));
+    returnCentre = returnS > groupFit * 1.001
+      ? { x: centre(group.cx, rw / (2 * returnS), g.w), y: centre(group.cy, rh / (2 * returnS), g.h) }
+      : { x: g.w / 2, y: g.h / 2 };
+  }
   const returnOverview = view.rotateReturn ? {
     progress: view.rotateReturnProgress,
     cx: returnCentre.x,
@@ -757,7 +765,7 @@ export function draw(ctx, g, view) {
     if (tiles) {
       cabs.forEach((i, k) => {
         const t = tiles.cabs[k], tv = i === g.self ? g : truckView(g, i);
-        drawPov3d(ctx, tv, t.x, t.y, t.w, t.h, view.dpr, null, i === g.self && !view.gamepadCab && !view.touchManualCab);
+        drawPov3d(ctx, tv, t.x, t.y, t.w, t.h, view.dpr, null, i === g.self && !view.gamepadCab && !view.touchManualCab, `cabin-${i}`);
         ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
         ctx.strokeStyle = truckColor(g.trucks[i].color).body;
         ctx.lineWidth = 4;
