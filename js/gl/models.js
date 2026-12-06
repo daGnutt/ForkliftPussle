@@ -258,7 +258,7 @@ function rigidForklift(solidRoof) {
     for (const px of [-1.1, -0.05]) box(`posts${i}`, px - pw, s * 0.42 - pw, px + pw, s * 0.42 + pw, solidRoof ? 0.5 : 0.3, 1.15 + CAB_RAISE, '#37474f');
   }
   if (solidRoof) {
-    box('header', FL.front - 0.105, -0.35, FL.front + 0.005, 0.35, 1.31, 1.46, '#555');
+    box('header', FL.front - 0.3, -0.35, FL.front - 0.125, 0.35, 1.31, 1.46, '#555');
     box('roof', -1.2, -0.5, 0.05, 0.5, 1.15 + CAB_RAISE, 1.25 + CAB_RAISE);
     box('roofDetail', -1.0, -0.33, -0.1, 0.33, 1.25 + CAB_RAISE, 1.27 + CAB_RAISE, '#fff3c4');
     parts.roofDetail.tri([-0.1, -0.1, 1.275 + CAB_RAISE], [0.2, 0, 1.275 + CAB_RAISE], [-0.1, 0.1, 1.275 + CAB_RAISE], [0, 0, 1], parseColor('#c62828'));
@@ -297,7 +297,7 @@ export function addForklift(m, g, solidRoof, driverCamera = null, hideDriverBody
   const mw = solidRoof ? 0.06 : 0.03;
   for (const [i, s] of [-1, 1].entries()) {
     append(`mast${i}`);
-    box(FL.front - 0.1, s * 0.3 - mw * 0.66, FL.front, s * 0.3 + mw * 0.66, 0.505, Math.max(1.505, g.hf * (BOX_H + PAL) + 0.9), '#8a8f96'); // inner mast
+    box(FL.front - 0.1, s * 0.3 - mw * 0.66, FL.front - 0.005, s * 0.3 + mw * 0.66, 0.505, Math.max(1.505, g.hf * (BOX_H + PAL) + 0.9), '#8a8f96'); // inner mast
     append(`posts${i}`);
   }
   append('header');
@@ -349,7 +349,7 @@ export function addForks(m, g, hideMast = false) {
   const mast = '#8a8f96', chain = '#3a3d42', top = Math.max(1.5, tz + 0.9);
   for (const s of [-1, 1]) {
     cub(x0 - 0.09, s * 0.45 - 0.025, x0 + 0.03, s * 0.45 + 0.025, tz + 0.065, tz + 0.87, col); // side plates wrapping the inner mast
-    cub(x0 - 0.01, s * 0.3 - 0.012, x0 + 0.02, s * 0.3 + 0.012, tz + 0.86, top, chain); // lift chains up to the mast head
+    cub(x0 + 0.005, s * 0.3 - 0.012, x0 + 0.02, s * 0.3 + 0.012, tz + 0.86, top, chain); // lift chains up to the mast head
   }
   cub(x0 - 0.12, -0.38, x0 + 0.025, 0.38, top - 0.1, top - 0.045, mast); // mast head cross-member
   cub(x0 - 0.1, -0.04, x0 - 0.04, 0.04, 0.5, tz + 0.82, mast); // lift cylinder rod

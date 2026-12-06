@@ -1632,9 +1632,23 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
       assert.ok(inner[5] > outer[0][2][0] && inner[6] > outer[0][2][1], 'mast caps are separated');
       if (solid) {
         const header = mesh.parts.find(p => Math.abs(p[2][0] - 1.31) < 1e-6);
-        assert.ok(header && inner[0] - inner[3] > header[0][0] && inner[0] + inner[3] < header[0][1],
-          'header and inner mast sides are on different planes');
+        assert.ok(header && header[0][1] < inner[0] - inner[3], 'header stays behind the inner mast');
       }
+    }
+  }
+  for (const solid of [false, true]) for (const height of [0, 0.99, 1, 1.01, 2, 5]) {
+    const g = newGame(1); Object.assign(g.fl, { x: 0, y: 0, a: 0 }); g.hf = height;
+    const mesh = new MastMesh(), forks = [];
+    addGLForklift(mesh, g, solid);
+    addGLForks({ cuboid: (...p) => forks.push(p) }, g);
+    const bounds = ([x, y, , hx, hy, z0, z1]) => [[x - hx, x + hx], [y - hy, y + hy], [z0, z1]];
+    const mast = [...mesh.parts, ...mesh.inner.map(bounds)];
+    for (const a of forks.map(bounds)) for (const b of mast) for (let axis = 0; axis < 3; axis++) {
+      const u = (axis + 1) % 3, v = (axis + 2) % 3;
+      const overlap = k => Math.min(a[k][1], b[k][1]) - Math.max(a[k][0], b[k][0]);
+      for (const side of [0, 1])
+        assert.ok(Math.abs(a[axis][side] - b[axis][side]) > 1e-6 || overlap(u) <= 1e-6 || overlap(v) <= 1e-6,
+          `fork height ${height}: carriage and mast overlap on axis ${axis}`);
     }
   }
 }
