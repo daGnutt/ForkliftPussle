@@ -11,6 +11,7 @@ import { theme } from '../theme.js';
 import { hsl, Mesh, parseColor, shade } from './mesh.js';
 import { shadowsEnabled, shadowQuality } from './shadow.js';
 import { addCarried, addForklift, addForks, addStack, bareForksEnabled, BOX_H, CARRIAGE_LAMP_UP, LAMP_Y, PAL, ROOF_LAMP_X, ROOF_LAMP_Y, ROOF_LAMP_Z, TAIL_X, TAIL_Z, WALL_H } from './models.js';
+import { povCamera } from './camera.js';
 import { addParticles } from './particles.js';
 import { chargerDecal, paintWallDecals } from './wall-decals.js';
 
@@ -473,7 +474,7 @@ function addDisco(om, g, eye) {
 }
 
 // Per-frame meshes: { opaque, trans, lights } for the game state `g` seen from `eye` ([x, y]).
-export function dynamicMeshes(g, mode, eye) {
+export function dynamicMeshes(g, mode, eye, driverCamera = null) {
   const om = new Mesh(), tm = new Mesh();
   for (const m of g.skidMarks || []) {
     const d = skidMark(m);
@@ -502,14 +503,15 @@ export function dynamicMeshes(g, mode, eye) {
     const transform = popScale < 1 ? { x: t.fl.x, y: t.fl.y, z: lift, scale: popScale } : null;
     om.transform = tm.transform = transform;
     addCarried(m, tm, t);
-    addForklift(m, t, true);
+    addForklift(m, t, true, povCamera(t, 1, 1));
     addForks(m, t);
     om.transform = tm.transform = null;
     tm.alpha = 1;
   }
   const bare = mode === 'pov' && !g.photoScene && bareForksEnabled();
   if (!g.truck.gone) {
-    if (!bare) addForklift(om, g, mode === 'ov' || g.photoScene);
+    if (!bare) addForklift(om, g, mode === 'ov' || g.photoScene,
+      driverCamera || povCamera(g, 1, 1), mode === 'pov' && !g.photoScene);
     addForks(om, g, bare);
   }
   addMarks(tm, g, mode);

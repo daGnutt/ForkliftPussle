@@ -35,3 +35,4 @@ Camera interaction state lives in `main.js`’s `view` object. Keep camera movem
 - Each bot has a flush, head-width roof lightbar with a body-colored grille housing and transparent lenses over inner emitters. Active status colors alternate between sides; idle leaves both dark.
 - The cleaner, tape bot, repair bot and sorter animate independent track treads from their movement and turns; track phases are visual state.
 - Theme and reduced-effects preferences are inputs to rendering, not separate gameplay state.
+- Each forklift has a low-poly driver and controls. Steering drives the wheel and hand, fork-height motion moves the lever and other hand, and the driver's upper pose follows the cabin camera; the viewed truck's head and torso are hidden in cabin view. Bare-forks mode still hides the entire truck.

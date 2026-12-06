@@ -7,7 +7,7 @@ import { serializeGame, deserializeGame, encodeState, decodeState, serializeEndl
 import { chaseOrbit, lookYawDelta, toggleCabinView } from '../js/gl/camera.js';
 import { chaseDrift, povCamera, overviewCamera, chaseCamera, chaseRig, chaseTiles, chaseZoom, clearChaseTilt, groundFootprint, blendCameras, enterRotatedChase, springRotatedChase, advanceRotatedChase, CHASE_TILT } from '../js/gl/camera.js';
 import { staticMeshes, dynamicMeshes, ceilingClip, renderMode, CEILING_HIDE_Z, WALL_LIGHT_OCCLUDER_Z } from '../js/gl/scene.js';
-import { addStack as addGLStack, addForks as addGLForks, addForklift as addGLForklift, PAL, PALLET_COLOR, ROOF_LAMP_X, TAIL_X } from '../js/gl/models.js';
+import { addStack as addGLStack, addForks as addGLForks, addForklift as addGLForklift, addDriver, setBareForks, PAL, PALLET_COLOR, ROOF_LAMP_X, TAIL_X } from '../js/gl/models.js';
 import { tapeShapes, TAPE_FILL } from '../js/repair.js';
 import { popupScale, placePhoto, drawPhoto, damageSpots, boxStatus, issues, stripHeight, scoreText } from '../js/photo.js';
 import { projectPoint } from '../js/gl/mat.js';
@@ -1451,6 +1451,47 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.ok(Array.from({ length: mesh.count }, (_, i) => v[i * 10 + 2]).every((z) => z === WALL_LIGHT_OCCLUDER_Z));
   const corners = [...new Set(Array.from({ length: mesh.count }, (_, i) => `${v[i * 10]},${v[i * 10 + 1]}`))].sort();
   assert.deepEqual(corners, ['2,3', '2,5', '3,3', '3,5', '7,3', '7,4', '8,3', '8,4']);
+}
+
+// Driver pose follows cabin look and controls; only the viewed cabin driver hides their upper body.
+{
+  const g = newGame(1);
+  Object.assign(g.fl, { x: 8, y: 8, a: 0 });
+  const vertices = (mesh, color) => {
+    const c = parseColor(color), out = [];
+    for (let i = 0; i < mesh.n; i += 10)
+      if (c.slice(0, 3).every((v, j) => Math.abs(mesh.a[i + 6 + j] - v) < 1e-6)) out.push([...mesh.a.slice(i, i + 3)]);
+    return out;
+  };
+  const driver = (cam, hide = false) => { const m = new Mesh(); addDriver(m, g, cam, hide); return m; };
+  const cam = povCamera(g, 800, 500), initial = driver(cam);
+  assert.ok(vertices(initial, '#e8be43').length, 'external driver has a hard hat');
+  assert.equal(vertices(driver(cam, true), '#e8be43').length, 0, 'local cabin omits the head');
+  assert.ok(vertices(driver(cam, true), '#e8932d').length, 'arms remain in the cabin');
+  const turned = driver(povCamera(g, 800, 500, { yaw: 0.8, pitch: 0.7 }));
+  assert.notDeepEqual(vertices(initial, '#e8be43'), vertices(turned, '#e8be43'), 'head follows the yawed and leaning cabin camera');
+  g.fl.steer = FL.maxSteer / 8;
+  assert.notDeepEqual(vertices(initial, '#d4a074'), vertices(driver(cam), '#d4a074'), 'steering moves the hand around the wheel');
+  const before = driver(cam);
+  g.clock += 0.1; g.hf += 0.2; g.hy = g.hf;
+  const raising = driver(cam), sameFrame = driver(cam);
+  assert.notDeepEqual(vertices(before, '#25292c'), vertices(raising, '#25292c'), 'raising the forks moves the lever');
+  assert.deepEqual(vertices(raising, '#25292c'), vertices(sameFrame, '#25292c'), 'multiple views share lever motion');
+  g.clock += 0.1; g.hf -= 0.2; g.hy = g.hf;
+  assert.notDeepEqual(vertices(raising, '#25292c'), vertices(driver(cam), '#25292c'), 'lowering moves the lever the other way');
+  g.clock += 0.1;
+  assert.notDeepEqual(vertices(driver(cam), '#25292c'), vertices(raising, '#25292c'), 'lever returns to neutral when stopped');
+
+  const other = truckView(g, addTruck(g, 'Other', 1));
+  Object.assign(other.fl, { x: 12, y: 8, a: 0 });
+  g.ghostPairs = [];
+  setBareForks(false);
+  const cabin = dynamicMeshes(g, 'pov', cam.eye, cam).opaque;
+  const hats = vertices(cabin, '#e8be43');
+  assert.ok(hats.length && hats.every(([x]) => x > 10), 'another truck keeps its driver in the local cabin view');
+  setBareForks(true);
+  assert.ok(vertices(dynamicMeshes(g, 'pov', cam.eye, cam).opaque, '#e8be43').length, 'bare forks preserves other drivers');
+  setBareForks(false);
 }
 
 // GL cabin forklift roof has a visible underside panel

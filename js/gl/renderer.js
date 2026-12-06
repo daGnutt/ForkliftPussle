@@ -414,7 +414,7 @@ export function drawGl(ctx, g, mode, cam, x, y, dpr) {
   const bg = drawMode === 'pov' ? fogColor() : parseColor(theme().bg);
 
   const st = staticBuffers(r, g, mode);
-  const dyn = dynamicMeshes(g, mode, cam.eye);
+  const dyn = dynamicMeshes(g, mode, cam.eye, cam.driverCamera);
 
   const off = [0, 0, 1e9, 1e9];
   const clip = (mode === 'pov' && ceilingClip(cam)) || (mode === 'ov' && wallClip(cam)) || off;

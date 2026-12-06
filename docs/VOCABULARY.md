@@ -7,6 +7,7 @@ Use these terms consistently in code, UI, tests, and documentation. Prefer the f
 | Preferred term | Meaning |
 |---|---|
 | forklift / truck | The player vehicle. “Truck” is also the per-player data record inside `g.trucks`; avoid it for delivery vehicles unless qualified. |
+| driver | The visual-only seated forklift operator, with steering wheel and fork lever. |
 | delivery truck | A vehicle in endless mode that brings or receives cargo. |
 | front axle | The fixed axle used as the forklift coordinate origin in `forklift.js`. |
 | rear-wheel steering | Steering through the rear axle, causing tail swing. |

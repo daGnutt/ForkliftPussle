@@ -119,11 +119,83 @@ let bareForks = false; // cabin view only: draw just the carriage and tines
 export function setBareForks(on) { bareForks = !!on; }
 export function bareForksEnabled() { return bareForks; }
 
+const driverMotion = new WeakMap();
+
+// Draw a small square-section limb between two world-space joints.
+function driverLimb(m, a, b, width, color) {
+  const d = b.map((v, i) => v - a[i]), len = Math.hypot(...d);
+  if (len < 1e-6) return;
+  const n = d.map(v => v / len), h = Math.hypot(n[0], n[1]);
+  const u = h > 1e-6 ? [-n[1] / h, n[0] / h, 0] : [1, 0, 0];
+  const v = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
+  const at = (p, s, t) => p.map((x, i) => x + width * (s * u[i] + t * v[i]));
+  const c = parseColor(color), signs = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+  for (let i = 0; i < 4; i++) {
+    const [s, t] = signs[i], [s1, t1] = signs[(i + 1) % 4];
+    const normal = u.map((x, j) => x * (s + s1) / 2 + v[j] * (t + t1) / 2);
+    m.quad(at(a, s, t), at(b, s, t), at(b, s1, t1), at(a, s1, t1), normal, c);
+  }
+}
+
+// The pose is visual-only and keyed by truck so multiple views share the same lever motion.
+export function addDriver(m, g, camera, hideBody = false) {
+  const f = g.fl, dz = liftDz(g), clock = g.clock ?? 0;
+  let motion = driverMotion.get(g.truck);
+  if (!motion || clock < motion.clock) motion = { clock, height: g.hf, lever: 0 };
+  else if (clock > motion.clock) {
+    motion.lever = Math.sign(g.hf - motion.height);
+    motion.clock = clock;
+    motion.height = g.hf;
+  }
+  driverMotion.set(g.truck, motion);
+  const lever = motion.lever || Math.sign((g.hy ?? g.hf) - g.hf);
+  const world = ([x, y, z]) => { const p = toWorld(f, x, y); return [p.x, p.y, z + dz]; };
+  const limb = (a, b, w, c) => driverLimb(m, world(a), world(b), w, c);
+  const box = (p, hx, hy, z0, z1, color, angle = 0) => {
+    const q = toWorld(f, p[0], p[1]);
+    m.cuboid(q.x, q.y, f.a + angle, hx, hy, z0 + dz, z1 + dz, color);
+  };
+  const eye = camera?.eye;
+  const dx = eye ? eye[0] - f.x : 0, dy = eye ? eye[1] - f.y : 0;
+  const co = Math.cos(f.a), si = Math.sin(f.a);
+  const ex = eye ? dx * co + dy * si : -0.5, ey = eye ? -dx * si + dy * co : 0;
+  const ez = eye ? eye[2] - dz : 0.95;
+  const forward = camera?.pose?.f;
+  const yaw = forward ? Math.atan2(forward[1], forward[0]) - f.a : 0;
+  const shoulder = (side) => [ex - Math.sin(yaw) * side * 0.17, ey + Math.cos(yaw) * side * 0.17, ez - 0.16];
+  const hip = [-0.75, 0, 0.65], shirt = '#e8932d', skin = '#d4a074', pants = '#344b60';
+  if (!hideBody) {
+    limb(hip, [ex, ey, ez - 0.15], 0.14, shirt);
+    box([ex, ey], 0.105, 0.105, ez - 0.08, ez + 0.11, skin, yaw);
+    box([ex, ey], 0.12, 0.12, ez + 0.10, ez + 0.14, '#e8be43', yaw);
+  }
+  for (const s of [-1, 1]) {
+    limb([-0.75, s * 0.11, 0.64], [-0.43, s * 0.11, 0.52], 0.065, pants);
+    limb([-0.43, s * 0.11, 0.52], [-0.31, s * 0.11, 0.25], 0.055, pants);
+  }
+  // Wheel lies in the driver's Y/Z plane; several wheel revolutions span full steering lock.
+  const center = [0.20, -0.08, 0.70], radius = 0.13, spin = f.steer / FL.maxSteer * Math.PI * 4;
+  const rim = (angle) => [center[0], center[1] + radius * Math.cos(angle), center[2] + radius * Math.sin(angle)];
+  limb([0.24, -0.08, 0.58], center, 0.025, '#444a50');
+  for (let i = 0; i < 12; i++) limb(rim(i * Math.PI / 6), rim((i + 1) * Math.PI / 6), 0.012, '#262b30');
+  for (let i = 0; i < 3; i++) limb(center, rim(spin + i * Math.PI * 2 / 3), 0.012, '#737a7e');
+  const leftHand = rim(spin + Math.PI / 2);
+  const leverBase = [0.20, 0.34, 0.50], rightHand = [0.20 - lever * 0.07, 0.34, 0.68];
+  limb(leverBase, rightHand, 0.015, '#53595d');
+  box(rightHand, 0.035, 0.035, rightHand[2] - 0.025, rightHand[2] + 0.025, '#25292c');
+  for (const [s, hand] of [[-1, leftHand], [1, rightHand]]) {
+    const sh = shoulder(s), elbow = [(sh[0] + hand[0]) / 2 - 0.08, (sh[1] + hand[1]) / 2 + s * 0.06, (sh[2] + hand[2]) / 2 - 0.08];
+    limb(sh, elbow, 0.035, shirt);
+    limb(elbow, hand, 0.028, skin);
+    box(hand, 0.035, 0.035, hand[2] - 0.03, hand[2] + 0.03, skin);
+  }
+}
+
 // Forklift: wheels, chassis, counterweight, mast, overhead guard. In the cabin view the roof is a see-through grid.
 // Height of the tines' top (world z) under a lifted truck, 0 for a truck on the floor.
 const liftDz = (g) => { const h = liftedHf(g); return h == null ? 0 : h * (BOX_H + PAL); };
 
-export function addForklift(m, g, solidRoof) {
+export function addForklift(m, g, solidRoof, driverCamera = null, hideDriverBody = false) {
   const f = g.fl, a = f.a, W = FL.halfW, pal = truckColor(g.truck.color);
   const dz = liftDz(g); // a truck on another's tines rides on top of them
   const box = (x0, y0, x1, y1, z0, z1, col, opts) => {
@@ -146,6 +218,7 @@ export function addForklift(m, g, solidRoof) {
   box(FL.back, -W, FL.back + 0.55, W, 0.5, 0.85, pal.counter);
   box(-0.9, -0.3, -0.2, 0.3, 0.5, 0.6, '#2b2e33'); // seat
   box(-1.0, -0.3, -0.85, 0.3, 0.6, 1.05, '#2b2e33');
+  addDriver(m, g, driverCamera, hideDriverBody);
   const pw = solidRoof ? 0.04 : 0.018, mw = solidRoof ? 0.06 : 0.03;
   for (const s of [-1, 1]) {
     box(FL.front - 0.115, s * 0.38 - mw * 0.9, FL.front + 0.015, s * 0.38 + mw * 0.9, 0.5, 1.5, '#555');

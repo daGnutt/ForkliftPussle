@@ -38,8 +38,10 @@ const floorProj = (proj) => (x, y) => { const p = proj(x, y, 0.06); return p && 
 // Cabin view into the css-px box (x, y, w, h). Returns false if WebGL is unavailable.
 export function drawPov3d(ctx, g, x, y, w, h, dpr, look = null, autoHead = true) {
   if (!glAvailable()) return false;
-  let cam = povCamera(g, w, h, look, autoHead);
+  const driverCamera = povCamera(g, w, h, look, autoHead);
+  let cam = driverCamera;
   cam = swoopCamera(cam, 'pov');
+  cam.driverCamera = driverCamera;
   const proj = drawGl(ctx, g, 'pov', cam, x, y, dpr);
   if (!proj) return false;
   ctx.save();
