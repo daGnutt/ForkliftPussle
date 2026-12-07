@@ -448,7 +448,8 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
         b.shooting = 0.01;
         const [light] = dynamicMeshes(g, mode, [10, 5]).lights;
         assert.ok(light && light.cone > 0, `${theme} ${mode}: a spotlight is present`);
-        assert.deepEqual(light.dir, [b.aim.x - light.x, b.aim.y - light.y, b.aim.h * LEVEL_H / 2 - light.z]);
+        const targetDir = [b.aim.x - light.x, b.aim.y - light.y, b.aim.h * LEVEL_H / 2 - light.z];
+        light.dir.forEach((v, i) => assert.ok(Math.abs(v - targetDir[i]) < 1e-9, 'the initial scan aims at the stack'));
         const shape = inspectorBotShape(b, LEVEL_H - PAL, PAL);
         assert.ok(shape.lamp.active && shape.links.length >= 3, 'the lamp has an illuminated articulated housing');
         assert.deepEqual([light.x, light.y, light.z], [shape.lamp.x, shape.lamp.y, shape.lamp.z], 'spotlight originates at the muzzle');
@@ -460,6 +461,11 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     }
     b.shooting = 0.5; b.show = 0;
     assert.equal(dynamicMeshes(g, 'ov', [10, 5]).lights.length, 0, 'a hidden inspector casts no light');
+    b.show = 1; b.lampPose = { yaw: -0.5, pitch: 0.2, vyaw: 0, vpitch: 0 };
+    const pose = inspectorLampPose(b, g), light = inspectorFlashlight(b, g);
+    const distance = Math.hypot(...light.dir);
+    light.dir.forEach((v, i) => assert.ok(Math.abs(v / distance - pose.dir[i]) < 1e-9, 'the scan light follows the lagging barrel'));
+    assert.ok(Math.abs(light.dir[1] / distance - (b.aim.y - light.y) / distance) > 0.1, 'the light does not snap to the target ahead of the barrel');
   } finally {
     setThemeMode('light'); setDiscoEnabled(true);
   }

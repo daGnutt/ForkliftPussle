@@ -26,6 +26,8 @@ export const WHEEL_R = 0.12;
 // Maximum distance from a job target considered close enough to begin inspection.
 export const AT_JOB = 0.35;
 const LAMP_JOINT = [-0.12, 0.09, 0.65], LAMP_LENGTH = 0.23, LAMP_FRONT = LAMP_LENGTH * 2 / 3;
+export const LAMP_MAX_SPEED = 3;
+const LAMP_SPRING = 8;
 
 // The inspection bot photographs every completed drop point once.
 export function makeInspector(g) {
@@ -162,14 +164,50 @@ function idleLampTarget(g, b) {
   return { x: b.x + Math.cos(angle) * d, y: b.y + Math.sin(angle) * d, z: from.z + (to.z - from.z) * smooth };
 }
 
-export function inspectorLampPose(b, g = null) {
+export function inspectorLampPose(b, g = null, useSpring = true) {
   const sc = scanBeam(b), target = sc ? { x: sc.aim.x, y: sc.aim.y, z: sc.h * (BOX_H + PAL) / 2 } : idleLampTarget(g, b);
   const c = Math.cos(b.a), s = Math.sin(b.a), pos = botDrawPos(b, g?.hatch);
   const joint = [pos.x + LAMP_JOINT[0] * c - LAMP_JOINT[1] * s, pos.y + LAMP_JOINT[0] * s + LAMP_JOINT[1] * c, (pos.z || 0) + LAMP_JOINT[2]];
   const delta = target ? [target.x - joint[0], target.y - joint[1], target.z - joint[2]] : [c, s, 0];
-  const length = Math.hypot(...delta) || 1, dir = delta.map((v) => v / length);
+  const length = Math.hypot(...delta) || 1;
+  let dir = delta.map((v) => v / length);
+  const pose = useSpring && b.lampPose;
+  if (pose && Number.isFinite(pose.yaw) && Number.isFinite(pose.pitch)) {
+    const cp = Math.cos(pose.pitch);
+    dir = [Math.cos(pose.yaw) * cp, Math.sin(pose.yaw) * cp, Math.sin(pose.pitch)];
+  }
   const localDir = [dir[0] * c + dir[1] * s, -dir[0] * s + dir[1] * c, dir[2]];
   return { x: joint[0] + dir[0] * LAMP_FRONT, y: joint[1] + dir[1] * LAMP_FRONT, z: joint[2] + dir[2] * LAMP_FRONT, dir, localDir, target, active: !!sc };
+}
+
+function stepLamp(g, b, dt) {
+  if (b.show <= 0) { delete b.lampPose; return; }
+  const { dir } = inspectorLampPose(b, g, false);
+  const yaw = Math.atan2(dir[1], dir[0]), pitch = Math.atan2(dir[2], Math.hypot(dir[0], dir[1]));
+  if (!Number.isFinite(b.lampPose?.yaw) || !Number.isFinite(b.lampPose?.pitch)) {
+    b.lampPose = { yaw, pitch, vyaw: 0, vpitch: 0 };
+  }
+  const pose = b.lampPose;
+  if (dt <= 0) return;
+  const decay = Math.exp(-LAMP_SPRING * dt), next = {};
+  for (const [axis, goal] of [['yaw', yaw], ['pitch', pitch]]) {
+    const velocity = `v${axis}`, offset = axis === 'yaw'
+      ? Math.atan2(Math.sin(pose[axis] - goal), Math.cos(pose[axis] - goal)) : pose[axis] - goal;
+    const v = Number.isFinite(pose[velocity]) ? pose[velocity] : 0, k = v + LAMP_SPRING * offset;
+    next[axis] = goal + (offset + k * dt) * decay;
+    next[velocity] = (v - LAMP_SPRING * k * dt) * decay;
+  }
+  const dyaw = Math.atan2(Math.sin(next.yaw - pose.yaw), Math.cos(next.yaw - pose.yaw)), dpitch = next.pitch - pose.pitch;
+  const distance = Math.hypot(dyaw, dpitch), limit = Math.min(1, LAMP_MAX_SPEED * dt / (distance || 1));
+  pose.yaw += dyaw * limit;
+  pose.pitch += dpitch * limit;
+  const speed = Math.hypot(next.vyaw, next.vpitch), speedLimit = Math.min(1, LAMP_MAX_SPEED / (speed || 1));
+  pose.vyaw = next.vyaw * speedLimit;
+  pose.vpitch = next.vpitch * speedLimit;
+  if (Math.abs(pose.pitch) > Math.PI / 2) {
+    pose.pitch = Math.sign(pose.pitch) * Math.PI / 2;
+    pose.vpitch = 0;
+  }
 }
 
 export function inspectorFlashlight(b, g = null) {
@@ -177,7 +215,8 @@ export function inspectorFlashlight(b, g = null) {
   const pose = inspectorLampPose(b, g);
   if (!pose.active) return null;
   const { x, y, z, target } = pose;
-  const dir = [target.x - x, target.y - y, target.z - z];
+  const distance = Math.hypot(target.x - x, target.y - y, target.z - z);
+  const dir = pose.dir.map((v) => v * distance);
   return { x, y, z, dir, r: Math.hypot(...dir) + 3, col: [1.4, 1.32, 1.1], cone: 0.35, decay: 1.1, lowShadow: true };
 }
 
@@ -371,6 +410,7 @@ export function stepInspector(g, dt, done, stackAt, wonky) {
   if (g.photo && (photoTampered(g) || (g.hard && g.photo.pens?.[0]?.shift === undefined))) g.photo = null;
   inspectorStep(g, dt, done, stackAt, wonky);
   bot.roll = ((bot.roll || 0) + ((bot.x - x) * Math.cos(bot.a) + (bot.y - y) * Math.sin(bot.a)) / WHEEL_R) % (Math.PI * 2);
+  stepLamp(g, bot, dt);
 }
 
 // Inspector targeting: commit to the nearest reachable pending drop point and its viewing position.

@@ -15,7 +15,7 @@ import { MAX_ROUTE_FAILURES, BOT_OIL_RADIUS, TILE_SECS, hatchBlocked, floorArriv
 import { stepHead } from '../js/bot/state.js';
 import { goHome, sightHits, viewingSpot } from '../js/bot/loiter.js';
 import { stepCompanions, roomAt, markPlayerPens, playerOf } from '../js/bot/companion.js';
-import { BOX_SECS, inspectorFlashlight, scanBeam } from '../js/bot/inspector.js';
+import { BOX_SECS, LAMP_MAX_SPEED, inspectorFlashlight, inspectorLampPose, scanBeam } from '../js/bot/inspector.js';
 import { snapshot, applySnapshot } from '../js/net/protocol.js';
 
 const hasBarrel = (g) => g.stacks.some((s) => s.layers.includes(6));
@@ -2308,6 +2308,34 @@ for (const otherState of ['loiter', 'working', 'right-of-way']) {
     const saved = deserializeGame(JSON.parse(JSON.stringify(serializeGame(original))));
     assert.equal(saved[kind].idle, b.idle, `${kind} idle timer survives saving`);
   }
+}
+
+// The flashlight keeps its world heading briefly when the inspector turns, then catches up.
+{
+  const g = solo('inspector'), b = out(g.inspector, { x: 5, y: 6, state: 'loiter' });
+  const dt = 1 / 120, step = () => { g.clock += dt; stepInspector(g, dt, [], () => null, () => false); };
+  step();
+  const initial = b.lampPose.yaw;
+  b.a = initial + Math.PI / 2;
+  step();
+  const turn = Math.atan2(Math.sin(b.lampPose.yaw - initial), Math.cos(b.lampPose.yaw - initial));
+  assert.ok(Math.abs(turn) <= LAMP_MAX_SPEED * dt + 1e-9, 'the lamp rotation is speed-limited');
+  assert.ok(Math.abs(turn) < 0.1, 'the lamp lags behind a sudden body turn');
+  const direction = inspectorLampPose(b, g).dir;
+  assert.ok(Math.abs(Math.atan2(direction[1], direction[0]) - b.lampPose.yaw) < 1e-9, 'the model uses the spring pose');
+  for (let i = 0; i < 360; i++) {
+    b.a = initial + Math.PI / 2;
+    const previous = b.lampPose.yaw;
+    step();
+    const delta = Math.atan2(Math.sin(b.lampPose.yaw - previous), Math.cos(b.lampPose.yaw - previous));
+    assert.ok(Math.abs(delta) <= LAMP_MAX_SPEED * dt + 1e-9, 'the speed limit holds while catching up');
+  }
+  assert.ok(Math.abs(Math.atan2(Math.sin(b.lampPose.yaw - b.a), Math.cos(b.lampPose.yaw - b.a))) < 0.02, 'the damped lamp settles toward the body');
+  const saveGame = newGame(4, 0);
+  saveGame.inspector.lampPose = { ...b.lampPose };
+  const saved = deserializeGame(JSON.parse(JSON.stringify(serializeGame(saveGame))));
+  assert.deepEqual(saved.inspector.lampPose, b.lampPose, 'the visual spring survives saving');
+  assert.deepEqual(snapshot(g).inspector.lampPose, b.lampPose, 'the visual spring is included in network snapshots');
 }
 
 // Scanning takes the same time and traverses the whole stack at every height.
