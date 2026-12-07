@@ -5,7 +5,7 @@ import { FL, toLocal, toWorld, maxSteerFor, truckColor } from '../js/forklift.js
 import { reverseLight, REV_RADIUS } from '../js/revlight.js';
 import { serializeGame, deserializeGame, encodeState, decodeState, serializeEndless, deserializeEndless } from '../js/savestate.js';
 import { chaseOrbit, lookYawDelta, toggleCabinView, cameraLook } from '../js/gl/camera.js';
-import { chaseDrift, povCamera, overviewCamera, chaseCamera, chaseDriverCamera, chaseRig, chaseTiles, chaseZoom, clearChaseTilt, groundFootprint, blendCameras, enterRotatedChase, springRotatedChase, advanceRotatedChase, CHASE_TILT } from '../js/gl/camera.js';
+import { chaseDrift, povCamera, overviewCamera, chaseCamera, chaseDriverCamera, chaseCameraLook, chaseRig, chaseTiles, chaseZoom, clearChaseTilt, groundFootprint, blendCameras, enterRotatedChase, springRotatedChase, advanceRotatedChase, CHASE_TILT } from '../js/gl/camera.js';
 import { staticMeshes, dynamicMeshes, addRepairFilm, wallCaps, ceilingClip, renderMode, CEILING_HIDE_Z, WALL_LIGHT_OCCLUDER_Z } from '../js/gl/scene.js';
 import { createCameraSwoop } from '../js/gl/views.js';
 import { addStack as addGLStack, addForks as addGLForks, addForklift as addGLForklift, addDriver, setBareForks, PAL, PALLET_COLOR, ROOF_LAMP_X, ROOF_LAMP_Z, TAIL_X } from '../js/gl/models.js';
@@ -977,7 +977,11 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     assert.equal(cameras.get(1).look.yaw, 0.5, 'keyboard camera does not alter the controller camera');
     view.mode = 'chase';
     cameras.get(2).mode = 'chase';
+    view.chaseLook = { chase: true, forward: [1, 0, 0], right: [0, 1, 0] };
+    cameras.get(2).chaseLook = { chase: true, forward: [0, 1, 0], right: [-1, 0, 0] };
     draw(ctx, g, view);
+    assert.deepEqual(g.truck.cameraLook, view.chaseLook, 'keyboard chase pose is shared with local views');
+    assert.deepEqual(g.trucks[2].cameraLook, cameras.get(2).chaseLook, 'each gamepad shares its own chase pose');
     assert.equal(view.camG, g, 'chase follows the keyboard truck even with local players');
     assert.ok(view.camP, 'chase camera position is updated');
     assert.equal(cameras.get(2).camG, truckView(g, 2), 'the other chase camera follows its own truck');
@@ -2202,6 +2206,11 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     assert.ok(own.every((v) => cam.pose.f.every((component, i) => Math.abs(v[i + 3] - component) < 1e-6)),
       'rendered face points in the chase camera direction');
     assert.deepEqual(face(mesh, true), defaultOther, 'other drivers retain their own pose');
+    other.truck.cameraLook = chaseCameraLook(cam);
+    const shared = face(dynamicMeshes(g, 'ov', cam.eye).opaque, true);
+    assert.ok(shared.every((v) => cam.pose.f.every((component, i) => Math.abs(v[i + 3] - component) < 1e-6)),
+      'other views render the synchronized chase direction');
+    other.truck.cameraLook = null;
     if (first) assert.notDeepEqual(own, first, 'the driver follows camera orbit');
     else first = own;
   }

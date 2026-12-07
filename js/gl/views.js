@@ -3,7 +3,7 @@ import { hitLife, zoneDone, flaggedStacks } from '../game.js';
 import { repairHintOn, drawHintGlow, drawHintArrow, drawRepairEdgeArrow } from '../repairhint.js';
 import { setTruckSpot } from '../photo.js';
 import { label, drawFlag, labelRows, hitRows, honkers, drawHonk, pinHonk, drawBotSpeech } from './overlay.js';
-import { povCamera, overviewCamera, chaseCamera, chaseDriverCamera, groundFootprint, blendCameras } from './camera.js';
+import { povCamera, overviewCamera, chaseCamera, chaseDriverCamera, chaseCameraLook, groundFootprint, blendCameras } from './camera.js';
 import { drawGl, glAvailable } from './renderer.js';
 import { BOX_H, PAL } from './models.js';
 import { drawWorldDebug } from '../debug.js';
@@ -112,7 +112,7 @@ const swoopCamera = createCameraSwoop();
 // third-person camera at floor position `eye2` (null: behind `heading`), looking at the tines' middle (cx, cy, s ignored); `orbit` then swings it around the truck.
 // Returns false without WebGL, else true (chase: the floor footprint polygon, for the minimap).
 // `onProject`, when supplied, receives the active world-to-screen projector for floating observer overlays.
-export function drawOverview3d(ctx, g, rx, ry, rw, rh, cx, cy, s, dpr, orbit = null, chase = 0, heading = g.fl.a, eye2 = null, onProject = null, returnOverview = null, channel = 'main') {
+export function drawOverview3d(ctx, g, rx, ry, rw, rh, cx, cy, s, dpr, orbit = null, chase = 0, heading = g.fl.a, eye2 = null, onProject = null, returnOverview = null, channel = 'main', onChaseLook = null) {
   if (!glAvailable()) return false;
   let cam, foot = true;
   if (chase) {
@@ -131,7 +131,10 @@ export function drawOverview3d(ctx, g, rx, ry, rw, rh, cx, cy, s, dpr, orbit = n
   cam = swoopCamera(cam, chase ? 'chase' : 'ov', channel);
   if (chase) {
     foot = groundFootprint(cam);
-    if (!g.photoScene) cam.driverCamera = chaseDriverCamera(g, cam);
+    if (!g.photoScene) {
+      cam.driverCamera = chaseDriverCamera(g, cam);
+      onChaseLook?.(chaseCameraLook(cam));
+    }
   }
   const proj = drawGl(ctx, g, 'ov', cam, rx, ry, dpr);
   if (!proj) return false;

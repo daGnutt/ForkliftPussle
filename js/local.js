@@ -9,6 +9,7 @@ const LOOK_DEAD = 0.3, LOOK_SPEED = 2, LOOK_PITCH_MAX = 0.7, ORBIT_TILT_MAX = 1.
 
 function resetCamera(camera) {
   camera.look = null;
+  camera.chaseLook = null;
   camera.orbit = null;
   camera.camP = null;
   camera.camG = null;

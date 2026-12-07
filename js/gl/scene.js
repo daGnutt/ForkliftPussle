@@ -12,7 +12,7 @@ import { theme } from '../theme.js';
 import { hsl, Mesh, parseColor, shade } from './mesh.js';
 import { shadowsEnabled, shadowQuality } from './shadow.js';
 import { addCarried, addFilmWrap, addForklift, addForks, addStack, bareForksEnabled, BOX_H, CARRIAGE_LAMP_UP, LAMP_Y, PAL, ROOF_LAMP_X, ROOF_LAMP_Y, ROOF_LAMP_Z, TAIL_X, TAIL_Z, WALL_H } from './models.js';
-import { povCamera } from './camera.js';
+import { povCamera, syncedChaseDriverCamera } from './camera.js';
 import { addParticles, effectsEnabled } from './particles.js';
 import { chargerDecal, paintWallDecals } from './wall-decals.js';
 
@@ -542,6 +542,7 @@ export function dynamicMeshes(g, mode, eye, driverCamera = null) {
   const om = new Mesh(), tm = new Mesh();
   const truckCamera = (t) => {
     const look = t.truck.cameraLook;
+    if (look?.chase) return syncedChaseDriverCamera(t, look);
     return povCamera(t, 1, 1, look, look ? look.autoHead !== false : true);
   };
   for (const m of g.skidMarks || []) {

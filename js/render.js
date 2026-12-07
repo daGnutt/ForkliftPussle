@@ -95,7 +95,8 @@ function drawOverview(ctx, g, view, rx, ry, rw, rh, maxScale, follow = false, pa
     tilesH: rh / returnS,
   } : null;
   const lifted = view.mode === 'chase' && view.chaseLift > 0.001 ? { yaw: view.orbit ? view.orbit.yaw : 0, tilt: Math.max(0.05, (view.orbit ? view.orbit.tilt : CHASE_TILT) - view.chaseLift) } : view.orbit;
-  const foot = follow && view.mode === 'chase' && !shared && drawOverview3d(ctx, g, rx, ry, rw, rh, 0, 0, 0, view.dpr, lifted, chaseTiles, view.camA ?? g.fl.a, view.camP, null, returnOverview, view.cameraChannel);
+  const foot = follow && view.mode === 'chase' && !shared && drawOverview3d(ctx, g, rx, ry, rw, rh, 0, 0, 0, view.dpr, lifted, chaseTiles, view.camA ?? g.fl.a, view.camP, null, returnOverview, view.cameraChannel,
+    (look) => { view.chaseLook = look; g.truck.cameraLook = look; });
   if (foot) {
     if (zoomed) ctx.restore();
     return { x: 0, y: 0, w: g.w, h: g.h, poly: foot }; // chase: the minimap outlines the tilted floor footprint

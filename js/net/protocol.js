@@ -17,6 +17,18 @@ const STACK_REFRESH = 2; // seconds between full stack refreshes while nothing c
 export const encode = (msg) => JSON.stringify(msg, (k, v) => (typeof v === 'number' ? Math.round(v * 1e4) / 1e4 : v));
 export const photoId = (photo) => JSON.stringify([photo.n, Math.round(photo.t * 1e4), photo.sig]);
 export function normalizeCameraLook(look) {
+  if (look?.chase === true) {
+    const normalize = (v) => {
+      if (!Array.isArray(v) || v.length !== 3 || !v.every(Number.isFinite)) return null;
+      const length = Math.hypot(...v);
+      return Number.isFinite(length) && length > 1e-6 ? v.map((n) => n / length) : null;
+    };
+    const forward = normalize(look.forward), right = normalize(look.right);
+    if (!forward || !right) return null;
+    const dot = forward.reduce((sum, n, i) => sum + n * right[i], 0);
+    const orthogonal = normalize(right.map((n, i) => n - dot * forward[i]));
+    return orthogonal ? { chase: true, forward, right: orthogonal } : null;
+  }
   if (!look || !Number.isFinite(look.yaw) || !Number.isFinite(look.pitch)) return null;
   const yaw = ((look.yaw + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
   return { yaw, pitch: Math.max(-0.7, Math.min(0.7, look.pitch)), autoHead: look.autoHead !== false };

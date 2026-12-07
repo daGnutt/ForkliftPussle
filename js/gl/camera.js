@@ -27,6 +27,7 @@ export function lookYawDelta(delta, cabinView) {
 export const autoCabinHead = (view) => !view.manualCab && !view.gamepadCab && !view.touchManualCab;
 
 export function cameraLook(view, autoHead = autoCabinHead(view)) {
+  if (view.mode === 'chase') return view.chaseLook || null;
   return view.mode === 'cabin'
     ? { yaw: view.look?.yaw || 0, pitch: view.look?.pitch || 0, autoHead }
     : null;
@@ -41,6 +42,7 @@ export function toggleCabinView(view) {
     view.mode = 'cabin';
   }
   view.look = null;
+  view.chaseLook = null;
   view.manualCab = false;
   view.touchManualCab = false;
   return view.mode;
@@ -114,6 +116,7 @@ export function enterRotatedChase(view, yaw, fl) {
   view.cabReturnMode = null;
   view.orbit = { yaw, tilt: CHASE_TILT };
   view.look = null;
+  view.chaseLook = null;
   view.camP = null;
   view.chaseGoal = null;
   view.rotateReturn = true;
@@ -229,6 +232,16 @@ export function chaseCamera(g, w, h, tiles = CHASE_TILES, heading = g.fl.a, orbi
 
 export function chaseDriverCamera(g, cam) {
   return { eye: povCamera(g, 1, 1, null, false).eye, pose: cam.pose };
+}
+
+export function chaseCameraLook(cam) {
+  return { chase: true, forward: [...cam.pose.f], right: [...cam.pose.r] };
+}
+
+export function syncedChaseDriverCamera(g, look) {
+  const f = look.forward, r = look.right;
+  const u = [f[1] * r[2] - f[2] * r[1], f[2] * r[0] - f[0] * r[2], f[0] * r[1] - f[1] * r[0]];
+  return chaseDriverCamera(g, { pose: { f, r, u } });
 }
 
 const FOOT_MAX = 40; // tiles from the eye; floor points further away (or above the horizon) are pulled in

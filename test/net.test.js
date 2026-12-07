@@ -17,7 +17,7 @@ import { createGuest, withoutJoinParam } from '../js/net/guest.js';
 import { createRound } from '../js/net/round.js';
 import { createVote } from '../js/net/vote.js';
 import { createPredictor } from '../js/net/predict.js';
-import { applySnapshot, createInterpolator, snapshot } from '../js/net/protocol.js';
+import { applySnapshot, createInterpolator, normalizeCameraLook, snapshot } from '../js/net/protocol.js';
 import { rectPoly, sat, FORK_CLEARANCE } from '../js/geom.js';
 import { TRUCK_BONUS, lorryHonks, newEndless, stepEndless, endEndless, rampDecals, truckRoofs, numberRects, dockWaits, truckGeom, unloadRate, interval, endlessScore, animatedDoors } from '../js/endless.js';
 import { newGame, update, addTruck, removeTruck, truckView, isGhost, ghostBetween, forkUp, forkDown, stackInZone, isParked, isFinished, score, maxScore, lostBreakdown, zoneWonky, zoneDone, zonePoints, zoneLabelPos, stackZ, wonkyStack, fallView, POP_DELAY, truckPopScale, otherTrucksShown, truckPopChanges } from '../js/game.js';
@@ -57,6 +57,18 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.ok(Math.abs(guest.truck.cameraLook.yaw - 0.4) < 1e-10);
   assert.equal(guest.truck.cameraLook.pitch, 0.7);
   assert.equal(guest.truck.cameraLook.autoHead, false);
+  host.truck.cameraLook = { chase: true, forward: [2, 0, -2], right: [0, 3, 0] };
+  applySnapshot(guest, structuredClone(snapshot(host)));
+  assert.equal(guest.truck.cameraLook.chase, true);
+  assert.ok(Math.abs(guest.truck.cameraLook.forward[0] - Math.SQRT1_2) < 1e-10);
+  assert.deepEqual(guest.truck.cameraLook.right, [0, 1, 0]);
+  assert.equal(serializeGame(host).state.cameraLook, undefined, 'chase look is not saved');
+  for (const bad of [
+    { chase: true, forward: [0, 0, 0], right: [0, 1, 0] },
+    { chase: true, forward: [1, 0, 0], right: [2, 0, 0] },
+    { chase: true, forward: [1, 0, 0], right: [0, '1', 0] },
+    { chase: true, forward: [Number.MAX_VALUE, Number.MAX_VALUE, Number.MAX_VALUE], right: [0, 1, 0] },
+  ]) assert.equal(normalizeCameraLook(bad), null, 'invalid chase orientations are discarded');
   const invalid = structuredClone(snapshot(host));
   invalid.trucks[0].cameraLook = { yaw: '1', pitch: 0 };
   applySnapshot(guest, invalid);
@@ -544,6 +556,15 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   guest.interp.apply(guestGame, performance.now() / 1000 + 1);
   assert.ok(Math.abs(guestGame.trucks[0].cameraLook.yaw + 0.3) < 1e-8, 'guest receives host look');
   assert.equal(guestGame.trucks[1].cameraLook.pitch, -0.5, 'guest look is included in snapshots');
+  guest.sendInput({ cameraLook: { chase: true, forward: [0, 1, 0], right: [-1, 0, 0] } });
+  await tick(); await tick();
+  assert.deepEqual(host.trucks[1].cameraLook, { chase: true, forward: [0, 1, 0], right: [-1, 0, 0] }, 'host receives guest chase look');
+  host.trucks[0].cameraLook = { chase: true, forward: [1, 0, 0], right: [0, 1, 0] };
+  h.broadcast(host, 0.6);
+  for (let i = 0; i < 3; i++) await tick();
+  guest.interp.apply(guestGame, performance.now() / 1000 + 1);
+  assert.deepEqual(guestGame.trucks[0].cameraLook, host.trucks[0].cameraLook, 'guest receives host chase look');
+  assert.deepEqual(guestGame.trucks[1].cameraLook, host.trucks[1].cameraLook, 'guest chase look is relayed to all players');
   guest.sendInput({ cameraLook: { yaw: 0, pitch: -99 } });
   await tick(); await tick();
   assert.equal(host.trucks[1].cameraLook.pitch, -0.7, 'host clamps untrusted look');

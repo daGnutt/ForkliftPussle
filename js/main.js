@@ -448,6 +448,7 @@ function toggleChase() {
     localStorage.setItem('forklift-cab-view', '0');
   } else view.mode = view.mode === 'chase' ? 'overview' : 'chase';
   view.cabReturnMode = null;
+  view.chaseLook = null;
   view.orbit = null;
   view.chaseGoal = null;
   localStorage.setItem('forklift-chase-cam', view.mode === 'chase' ? '1' : '0');
@@ -455,6 +456,7 @@ function toggleChase() {
 
 function clearCameraMotion() {
   view.look = null;
+  view.chaseLook = null;
   view.orbit = null;
   view.rotateReturn = false;
   view.rotateReturnProgress = 0;
