@@ -572,15 +572,14 @@ export function dynamicMeshes(g, mode, eye, driverCamera = null) {
     const transform = popScale < 1 ? { x: t.fl.x, y: t.fl.y, z: lift, scale: popScale } : null;
     om.transform = tm.transform = transform;
     addCarried(m, tm, t);
-    addForklift(m, t, true, truckCamera(t));
+    addForklift(m, t, truckCamera(t));
     addForks(m, t);
     om.transform = tm.transform = null;
     tm.alpha = 1;
   }
   const bare = mode === 'pov' && !g.photoScene && bareForksEnabled();
   if (!g.truck.gone) {
-    if (!bare) addForklift(om, g, mode === 'ov' || g.photoScene,
-      driverCamera || truckCamera(g), mode === 'pov' && !g.photoScene);
+    if (!bare) addForklift(om, g, driverCamera || truckCamera(g), mode === 'pov' && !g.photoScene);
     addForks(om, g, bare);
   }
   addMarks(tm, g, mode);

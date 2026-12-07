@@ -166,7 +166,7 @@ function driverLimb(m, a, b, width, color, twist = null, cap = false) {
 }
 
 // The pose is visual-only and keyed by truck so multiple views share the same lever motion.
-export function addDriver(m, g, camera, hideBody = false) {
+export function addDriver(m, g, camera, hideHead = false) {
   const f = g.fl, dz = liftDz(g), clock = g.clock ?? 0;
   let motion = driverMotion.get(g.truck);
   if (!motion || clock < motion.clock) motion = { clock, height: g.hf, lever: 0 };
@@ -212,8 +212,8 @@ export function addDriver(m, g, camera, hideBody = false) {
   };
   const shoulder = (side) => [ex - Math.sin(yaw) * side * 0.17, ey + Math.cos(yaw) * side * 0.17, ez - 0.16];
   const hip = [-0.75, 0, 0.65], shirt = '#e8932d', skin = '#d4a074', pants = '#344b60';
-  if (!hideBody) {
-    limb(hip, [ex, ey, ez - 0.15], 0.14, shirt, yaw + f.a, true);
+  limb(hip, [ex, ey, ez - 0.15], 0.14, shirt, yaw + f.a, true);
+  if (!hideHead) {
     headBox(0.105, 0.105, -0.08, 0.11, skin, true);
     headBox(0.12, 0.12, 0.10, 0.14, '#e8be43');
   }
@@ -254,47 +254,35 @@ export function addDriver(m, g, camera, hideBody = false) {
   }
 }
 
-// Forklift: wheels, chassis, counterweight, mast, overhead guard. In the cabin view the roof is a see-through grid.
+// Forklift: wheels, chassis, counterweight, mast, and overhead guard.
 // Height of the tines' top (world z) under a lifted truck, 0 for a truck on the floor.
 const liftDz = (g) => { const h = liftedHf(g); return h == null ? 0 : h * (BOX_H + PAL); };
 
-const forkliftGeometry = new Map();
-function rigidForklift(solidRoof) {
-  if (forkliftGeometry.has(solidRoof)) return forkliftGeometry.get(solidRoof);
-  const parts = Object.fromEntries(['body', 'counter', 'seat', 'mast0', 'posts0', 'mast1', 'posts1', 'header', 'roof', 'roofShade', 'roofDetail'].map(k => [k, new Mesh()]));
+let forkliftGeometry;
+function rigidForklift() {
+  if (forkliftGeometry) return forkliftGeometry;
+  const parts = Object.fromEntries(['body', 'counter', 'seat', 'mast0', 'posts0', 'mast1', 'posts1', 'header', 'roof', 'roofDetail'].map(k => [k, new Mesh()]));
   const W = FL.halfW;
   const box = (part, x0, y0, x1, y1, z0, z1, color = WHITE) =>
     parts[part].cuboid((x0 + x1) / 2, (y0 + y1) / 2, 0, Math.abs(x1 - x0) / 2, Math.abs(y1 - y0) / 2, z0, z1, color);
-  if (solidRoof) box('body', FL.back, -W, FL.front, W, 0.15, 0.5);
-  else {
-    box('body', FL.back, -W, -0.75, W, 0.15, 0.5);
-    box('body', -0.75, -W, FL.front, W, 0.12, 0.2);
-  }
+  box('body', FL.back, -W, FL.front, W, 0.15, 0.5);
   box('counter', FL.back, -W, FL.back + 0.55, W, 0.5, 0.85);
   box('seat', -0.9, -0.3, -0.2, 0.3, 0.5, 0.6, '#2b2e33');
   box('seat', -1.0, -0.3, -0.85, 0.3, 0.6, 1.05, '#2b2e33');
-  const pw = solidRoof ? 0.04 : 0.018, mw = solidRoof ? 0.06 : 0.03;
+  const pw = 0.04, mw = 0.06;
   for (const [i, s] of [-1, 1].entries()) {
     box(`mast${i}`, FL.front - 0.115, s * 0.38 - mw * 0.9, FL.front + 0.015, s * 0.38 + mw * 0.9, 0.5, 1.5, '#555');
-    for (const px of [-1.1, -0.05]) box(`posts${i}`, px - pw, s * 0.42 - pw, px + pw, s * 0.42 + pw, solidRoof ? 0.5 : 0.3, 1.15 + CAB_RAISE, '#37474f');
+    for (const px of [-1.1, -0.05]) box(`posts${i}`, px - pw, s * 0.42 - pw, px + pw, s * 0.42 + pw, 0.5, 1.15 + CAB_RAISE, '#37474f');
   }
-  if (solidRoof) {
-    box('header', FL.front - 0.3, -0.35, FL.front - 0.125, 0.35, 1.31, 1.46, '#555');
-    box('roof', -1.2, -0.5, 0.05, 0.5, 1.15 + CAB_RAISE, 1.25 + CAB_RAISE);
-    box('roofDetail', -1.0, -0.33, -0.1, 0.33, 1.25 + CAB_RAISE, 1.27 + CAB_RAISE, '#fff3c4');
-    parts.roofDetail.tri([-0.1, -0.1, 1.275 + CAB_RAISE], [0.2, 0, 1.275 + CAB_RAISE], [-0.1, 0.1, 1.275 + CAB_RAISE], [0, 0, 1], parseColor('#c62828'));
-  } else {
-    box('roof', -1.2, -0.5, 0.05, -0.46, 1.15 + CAB_RAISE, 1.2 + CAB_RAISE);
-    box('roof', -1.2, 0.46, 0.05, 0.5, 1.15 + CAB_RAISE, 1.2 + CAB_RAISE);
-    box('roof', 0.01, -0.5, 0.05, 0.5, 1.15 + CAB_RAISE, 1.2 + CAB_RAISE);
-    box('roof', -1.2, -0.5, -1.16, 0.5, 1.15 + CAB_RAISE, 1.2 + CAB_RAISE);
-    box('roofShade', -1.16, -0.46, 0.01, 0.46, 1.14 + CAB_RAISE, 1.17 + CAB_RAISE);
-  }
-  forkliftGeometry.set(solidRoof, parts);
+  box('header', FL.front - 0.3, -0.35, FL.front - 0.125, 0.35, 1.31, 1.46, '#555');
+  box('roof', -1.2, -0.5, 0.05, 0.5, 1.15 + CAB_RAISE, 1.25 + CAB_RAISE);
+  box('roofDetail', -1.0, -0.33, -0.1, 0.33, 1.25 + CAB_RAISE, 1.27 + CAB_RAISE, '#fff3c4');
+  parts.roofDetail.tri([-0.1, -0.1, 1.275 + CAB_RAISE], [0.2, 0, 1.275 + CAB_RAISE], [-0.1, 0.1, 1.275 + CAB_RAISE], [0, 0, 1], parseColor('#c62828'));
+  forkliftGeometry = parts;
   return parts;
 }
 
-export function addForklift(m, g, solidRoof, driverCamera = null, hideDriverBody = false) {
+export function addForklift(m, g, driverCamera = null, hideDriverHead = false) {
   const f = g.fl, a = f.a, W = FL.halfW, pal = truckColor(g.truck.color);
   const dz = liftDz(g); // a truck on another's tines rides on top of them
   const box = (x0, y0, x1, y1, z0, z1, col, opts) => {
@@ -309,13 +297,13 @@ export function addForklift(m, g, solidRoof, driverCamera = null, hideDriverBody
   wheel(FL.frontWheelX, W + 0.02, 0, 0.2125);
   wheel(-FL.L, -W + 0.08, -f.steer);
   wheel(-FL.L, W - 0.08, -f.steer);
-  const rigid = rigidForklift(solidRoof);
+  const rigid = rigidForklift();
   const append = (part, color) => m.append(rigid[part], f.x, f.y, dz, a, color && parseColor(color));
   append('body', pal.body);
   append('counter', pal.counter);
   append('seat');
-  addDriver(m, g, driverCamera, hideDriverBody);
-  const mw = solidRoof ? 0.06 : 0.03;
+  addDriver(m, g, driverCamera, hideDriverHead);
+  const mw = 0.06;
   for (const [i, s] of [-1, 1].entries()) {
     append(`mast${i}`);
     box(FL.front - 0.1, s * 0.3 - mw * 0.66, FL.front - 0.005, s * 0.3 + mw * 0.66, 0.505, Math.max(1.505, g.hf * (BOX_H + PAL) + 0.9), '#8a8f96'); // inner mast
@@ -343,7 +331,6 @@ export function addForklift(m, g, solidRoof, driverCamera = null, hideDriverBody
     }
   }
   append('roof', pal.roof);
-  append('roofShade', shade(parseColor(pal.roof), 0.72));
   append('roofDetail');
 }
 

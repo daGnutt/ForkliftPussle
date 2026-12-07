@@ -1976,24 +1976,22 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
       super.cuboid(...args);
     }
   }
-  for (const solid of [false, true]) {
+  {
     const g = newGame(1); Object.assign(g.fl, { x: 0, y: 0, a: 0 }); g.hf = 0;
-    const mesh = new MastMesh(); addGLForklift(mesh, g, solid);
+    const mesh = new MastMesh(); addGLForklift(mesh, g);
     const outer = mesh.parts.filter(p => Math.abs(p[2][0] - 0.5) < 1e-6);
     assert.equal(outer.length, 2);
     assert.equal(mesh.inner.length, 2);
     for (const inner of mesh.inner) {
       assert.ok(inner[5] > outer[0][2][0] && inner[6] > outer[0][2][1], 'mast caps are separated');
-      if (solid) {
-        const header = mesh.parts.find(p => Math.abs(p[2][0] - 1.31) < 1e-6);
-        assert.ok(header && header[0][1] < inner[0] - inner[3], 'header stays behind the inner mast');
-      }
+      const header = mesh.parts.find(p => Math.abs(p[2][0] - 1.31) < 1e-6);
+      assert.ok(header && header[0][1] < inner[0] - inner[3], 'header stays behind the inner mast');
     }
   }
-  for (const solid of [false, true]) for (const height of [0, 0.99, 1, 1.01, 2, 5]) {
+  for (const height of [0, 0.99, 1, 1.01, 2, 5]) {
     const g = newGame(1); Object.assign(g.fl, { x: 0, y: 0, a: 0 }); g.hf = height;
     const mesh = new MastMesh(), forks = [];
-    addGLForklift(mesh, g, solid);
+    addGLForklift(mesh, g);
     addGLForks({ cuboid: (...p) => forks.push(p) }, g);
     const bounds = ([x, y, , hx, hy, z0, z1]) => [[x - hx, x + hx], [y - hy, y + hy], [z0, z1]];
     const mast = [...mesh.parts, ...mesh.inner.map(bounds)];
@@ -2007,7 +2005,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   }
 }
 
-// Shared rigid geometry keeps each truck's palette, pose, lift, and cabin variant.
+// Shared rigid geometry keeps each truck's palette, pose, and lift.
 {
   const { addForklift: freshModel } = await import('../js/gl/models.js?shared-geometry-test');
   const originalCuboid = Mesh.prototype.cuboid;
@@ -2016,10 +2014,10 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   try {
     const first = newGame(1), second = newGame(1);
     second.truck.color = 1;
-    freshModel(new Mesh(), first, true);
+    freshModel(new Mesh(), first);
     const cold = cuboids;
     cuboids = 0;
-    freshModel(new Mesh(), second, true);
+    freshModel(new Mesh(), second);
     assert.ok(cuboids < cold, 'another truck reuses rigid geometry rather than building it again');
   } finally {
     Mesh.prototype.cuboid = originalCuboid;
@@ -2034,14 +2032,14 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
         result.push(Array.from(mesh.a.slice(i, i + 10)));
     return result;
   };
-  const model = (t, solid) => { const m = new Mesh(); addGLForklift(m, t, solid); return m; };
+  const model = (t) => { const m = new Mesh(); addGLForklift(m, t); return m; };
   Object.assign(g.fl, { x: 0, y: 0, a: 0 });
   Object.assign(other.fl, { x: 12, y: 8, a: Math.PI / 2 });
   other.truck.perchZ = 2;
   const lift = liftedHf(other) * LEVEL_H;
-  for (const solid of [true, false]) {
-    const local = vertices(model(g, solid), truckColor(0).body);
-    const remote = vertices(model(other, solid), truckColor(1).body);
+  {
+    const local = vertices(model(g), truckColor(0).body);
+    const remote = vertices(model(other), truckColor(1).body);
     assert.ok(local.length > 0);
     assert.equal(remote.length, local.length);
     for (let i = 0; i < local.length; i++) {
@@ -2053,13 +2051,10 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
       close(remote[i][5], local[i][5]);
     }
   }
-  assert.notEqual(vertices(model(g, true), truckColor(0).body).length,
-    vertices(model(g, false), truckColor(0).body).length, 'cabin and overview retain different bodies');
-
   g.stacks = [];
   g.ghostPairs = [[0, 1]];
   g.popVis = { 1: { kind: 'in', t: g.clock } };
-  const reference = vertices(model(other, true), truckColor(1).body);
+  const reference = vertices(model(other), truckColor(1).body);
   const ghost = vertices(dynamicMeshes(g, 'ov', [0, 0]).trans, truckColor(1).body).filter(v => v[2] >= lift);
   const scale = truckPopScale(g, 1);
   assert.equal(ghost.length, reference.length);
@@ -2078,7 +2073,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   setThemeMode('dark');
   try {
     const mesh = new Mesh();
-    addGLForklift(mesh, g, true);
+    addGLForklift(mesh, g);
     const body = parseColor(truckColor(g.truck.color).body).slice(0, 3);
     const housingYs = new Set(), lensYs = new Set(), nearLamps = (i) =>
       Math.abs(mesh.a[i + 2] - ROOF_LAMP_Z) < 0.1 && Math.abs(mesh.a[i + 1]) > 0.4 && Math.abs(mesh.a[i + 1]) < 0.6;
@@ -2095,7 +2090,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   }
 }
 
-// Driver pose follows cabin look and controls; only the viewed cabin driver hides their upper body.
+// Driver pose follows cabin look and controls; only the viewed cabin driver hides their head.
 {
   const g = newGame(1);
   Object.assign(g.fl, { x: 8, y: 8, a: 0 });
@@ -2132,7 +2127,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.equal(vertices(initial, '#30211b').length, 18, 'external driver has two eyes and a mouth');
   assert.equal(vertices(driver(cam, true), '#e8be43').length, 0, 'local cabin omits the head');
   assert.equal(vertices(driver(cam, true), '#30211b').length, 0, 'local cabin omits the face');
-  assert.ok(vertices(driver(cam, true), '#e8932d').length, 'arms remain in the cabin');
+  assert.deepEqual(vertices(driver(cam, true), '#e8932d'), vertices(initial, '#e8932d'), 'torso and arms remain in the cabin');
   const turned = driver(povCamera(g, 800, 500, { yaw: 0.8, pitch: 0.7 }));
   assert.notDeepEqual(vertices(initial, '#e8be43'), vertices(turned, '#e8be43'), 'head follows the yawed and leaning cabin camera');
   const fixed = { ...cam, pose: { ...cam.pose, f: [1, 0, 0], r: [0, 1, 0], u: [0, 0, 1] } };
@@ -2181,24 +2176,37 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   setBareForks(false);
 }
 
-// GL cabin forklift roof has a visible underside panel
+// The same full forklift, including its roof and white top, is present in cabin and overview.
 {
   const g = newGame(1);
-  g.fl.x = 0; g.fl.y = 0; g.fl.a = 0;
-  const m = new Mesh();
-  addGLForklift(m, g, false);
-  const v = m.floats();
+  g.fl.x = 8; g.fl.y = 8; g.fl.a = 0;
+  g.stacks = [];
+  const cam = povCamera(g, 800, 500);
+  const cabin = dynamicMeshes(g, 'pov', cam.eye, cam).opaque;
+  const overview = dynamicMeshes(g, 'ov', cam.eye, cam).opaque;
+  const vertices = (mesh, color) => {
+    const c = parseColor(color), out = [];
+    for (let i = 0; i < mesh.n; i += 10)
+      if (c.slice(0, 3).every((v, j) => Math.abs(mesh.a[i + 6 + j] - v) < 1e-6))
+        out.push(Array.from(mesh.a.slice(i, i + 10)));
+    return out;
+  };
+  for (const color of [truckColor(0).body, truckColor(0).roof, truckColor(0).counter, '#fff3c4', '#37474f', '#8a8f96']) {
+    assert.ok(vertices(cabin, color).length, `cabin retains ${color} geometry`);
+    assert.deepEqual(vertices(cabin, color), vertices(overview, color), `forklift ${color} geometry matches the overview`);
+  }
+  const v = cabin.floats();
   let hasInnerRoof = false;
   for (let i = 0; i < v.length; i += 30) {
-    const xs = [v[i], v[i + 10], v[i + 20]], ys = [v[i + 1], v[i + 11], v[i + 21]];
-    if ([0, 10, 20].every((o) => Math.abs(v[i + o + 2] - 1.34) < 1e-5 && v[i + o + 5] === -1)
-      && Math.min(...xs) < -1.1 && Math.max(...xs) > -0.05
+    const xs = [v[i] - 8, v[i + 10] - 8, v[i + 20] - 8], ys = [v[i + 1] - 8, v[i + 11] - 8, v[i + 21] - 8];
+    if ([0, 10, 20].every((o) => Math.abs(v[i + o + 2] - 1.35) < 1e-5 && v[i + o + 5] === -1)
+      && Math.min(...xs) < -1.1 && Math.max(...xs) > 0
       && Math.min(...ys) < -0.4 && Math.max(...ys) > 0.4) {
       hasInnerRoof = true;
       break;
     }
   }
-  assert.ok(hasInnerRoof, 'the taller cab has a broad downward-facing ceiling panel');
+  assert.ok(hasInnerRoof, 'the solid roof has a broad downward-facing ceiling panel');
 }
 
 // Dark mode: headlights, reverse/brake lights; ceiling fixtures give no point light
