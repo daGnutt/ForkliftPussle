@@ -24,7 +24,9 @@ export function lookYawDelta(delta, cabinView) {
   return cabinView ? delta : -delta;
 }
 
-export function cameraLook(view, autoHead = true) {
+export const autoCabinHead = (view) => !view.manualCab && !view.gamepadCab && !view.touchManualCab;
+
+export function cameraLook(view, autoHead = autoCabinHead(view)) {
   return view.mode === 'cabin'
     ? { yaw: view.look?.yaw || 0, pitch: view.look?.pitch || 0, autoHead }
     : null;

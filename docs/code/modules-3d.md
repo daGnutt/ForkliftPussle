@@ -27,6 +27,8 @@ WebGL2 is the required world renderer. The game shows an error when context crea
 Camera interaction state lives in `main.js`’s `view` object. Keep camera movement visual-only and independent of simulation state.
 Local multiplayer's shared overview frames all trucks and serves every player in overview mode. Players in cabin or chase mode have independent tiles with per-player controls, camera state and transition state; the keyboard and mouse control the keyboard truck's view. Four personal tiles replace the shared overview with a central minimap.
 
+Manual cabin look suppresses the automatic steering head-turn until reset or re-entry; the cabin view, compass and synchronized driver pose use the same setting.
+
 ## Scene rules
 
 - Use shared geometry constants from `forklift.js`, `geom.js`, `level.js`, and `game.js` rather than duplicating dimensions.

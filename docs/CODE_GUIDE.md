@@ -65,7 +65,7 @@ index.html
 - Scores stay visible in fullscreen: desktop retains its full-size bar, portrait touch uses a compact header above the minimap, and touch landscape keeps its existing layout.
 - `js/gl/` owns the gameplay world renderer, cameras, meshes, models, overlays, and photo rendering.
 - Forklift drivers and their animated controls are visual-only; their head and torso follow their cabin camera, and cabin views hide the local driver's head and torso.
-- Local multiplayer keeps independent visual camera state per controller; keyboard and mouse control the keyboard truck's view, and players in overview share one viewport.
+- Local multiplayer keeps independent visual camera state per controller; keyboard and mouse control the keyboard truck's view, and players in overview share one viewport. Manual cabin look disables steering-driven head turns until the camera is reset or the cabin view is re-entered.
 - Rotating the overview enters a chase orbit that holds its position around the forklift for three tiles of travel before returning toward overview.
 - `net/` owns relay, signaling, host/guest simulation, snapshots, prediction, voting, and round transitions.
 

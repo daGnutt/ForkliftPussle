@@ -4,7 +4,7 @@ import { pointRectDist, FORK_CLEARANCE, LEVEL_H, TINE_H, PALLET_DECK_H } from '.
 import { FL, toLocal, toWorld, maxSteerFor, truckColor } from '../js/forklift.js';
 import { reverseLight, REV_RADIUS } from '../js/revlight.js';
 import { serializeGame, deserializeGame, encodeState, decodeState, serializeEndless, deserializeEndless } from '../js/savestate.js';
-import { chaseOrbit, lookYawDelta, toggleCabinView } from '../js/gl/camera.js';
+import { chaseOrbit, lookYawDelta, toggleCabinView, cameraLook } from '../js/gl/camera.js';
 import { chaseDrift, povCamera, overviewCamera, chaseCamera, chaseRig, chaseTiles, chaseZoom, clearChaseTilt, groundFootprint, blendCameras, enterRotatedChase, springRotatedChase, advanceRotatedChase, CHASE_TILT } from '../js/gl/camera.js';
 import { staticMeshes, dynamicMeshes, addRepairFilm, wallCaps, ceilingClip, renderMode, CEILING_HIDE_Z, WALL_LIGHT_OCCLUDER_Z } from '../js/gl/scene.js';
 import { createCameraSwoop } from '../js/gl/views.js';
@@ -966,10 +966,14 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     view.mode = 'cabin';
     view.look = { yaw: -0.4, pitch: 0.1 };
     draw(ctx, g, view);
+    assert.equal(g.truck.cameraLook.autoHead, true, 'keyboard cabin looks into turns before manual look');
     assert.deepEqual(borders.filter(b => b.width === 4), [
       { color: truckColor(0).body, x: 2, y: 402, width: 4 },
       { color: truckColor(1).body, x: 602, y: 402, width: 4 },
     ], 'yellow and controller cabins have separate tiles');
+    view.manualCab = true;
+    draw(ctx, g, view);
+    assert.equal(g.truck.cameraLook.autoHead, false, 'manual keyboard look is reflected in the shared driver pose');
     assert.equal(cameras.get(1).look.yaw, 0.5, 'keyboard camera does not alter the controller camera');
     view.mode = 'chase';
     cameras.get(2).mode = 'chase';
@@ -1883,6 +1887,17 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   const straight = projectPoint(povCamera(g, 800, 500, null, false).vp, g.fl.x + 6, g.fl.y, 0.5, 800, 500);
   const headTurned = projectPoint(povCamera(g, 800, 500, null, true).vp, g.fl.x + 6, g.fl.y, 0.5, 800, 500);
   assert.ok(straight && headTurned && Math.abs(straight[0] - 400) < 1 && Math.abs(headTurned[0] - straight[0]) > 10, 'controller cabin mode disables steering head-turn while keyboard mode retains it');
+  const manual = { mode: 'cabin', look: { yaw: 0.5, pitch: 0.1 }, manualCab: true };
+  const pose = cameraLook(manual);
+  assert.equal(pose.autoHead, false, 'manual look disables automatic head turning');
+  const steeringManual = povCamera(g, 800, 500, pose, pose.autoHead).pose;
+  g.fl.steer = 0;
+  assert.deepEqual(steeringManual, povCamera(g, 800, 500, pose, pose.autoHead).pose,
+    'steering does not change the manually selected look');
+  toggleCabinView(manual); toggleCabinView(manual);
+  assert.equal(cameraLook(manual).autoHead, true, 're-entering the cabin restores automatic head turning');
+  assert.equal(cameraLook({ mode: 'cabin', gamepadCab: true }).autoHead, false, 'controller behavior stays unchanged');
+  assert.equal(cameraLook({ mode: 'cabin', touchManualCab: true }).autoHead, false, 'manual touch behavior stays unchanged');
   g.fl.steer = 0;
   const left = projectPoint(cam.vp, g.fl.x + 6, g.fl.y - 2, 0.5, 800, 500);
   assert.ok(left[0] < 400, 'world -y is left of a forklift heading +x (screen-right is the forklift right)');

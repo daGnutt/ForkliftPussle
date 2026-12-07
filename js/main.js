@@ -676,7 +676,7 @@ const cameraDragging = createCameraPointerInput(canvas, {
   move: (dx, dy, e) => {
     lastTap = null;
     const touchCab = e.pointerType === 'touch' && view.mode === 'cabin';
-    lookBy(dx * 0.008, dy * 0.006, touchCab);
+    lookBy(dx * 0.008, dy * 0.006, view.mode === 'cabin');
     if (touchCab) view.touchManualCab = true;
   },
   tap: tapped,
@@ -2023,7 +2023,7 @@ function frame(now) {
       mp.guest.predictor.apply(game, sec);
       cameraStep(inp, dtReal);
       followStep(dtReal);
-      mp.guest.sendInput({ ...inp, cameraLook: cameraLook(view, !view.gamepadCab && !view.touchManualCab) });
+      mp.guest.sendInput({ ...inp, cameraLook: cameraLook(view) });
       if (game.hard) watchForkEvents(mp.guest.predictor.fkEv());
       else if (game.H !== mp.lastH) { if (mp.lastH != null) playFork(game.H > mp.lastH); mp.lastH = game.H; }
     }
@@ -2044,7 +2044,7 @@ function frame(now) {
   }
   if (game.daily && !splashOn && now - dailySavedAt >= 1000) { dailySavedAt = now; saveState(); }
   if (mp?.role === 'host' && !splashOn) {
-    if (!mp.observer) game.truck.cameraLook = cameraLook(view, !view.gamepadCab && !view.touchManualCab);
+    if (!mp.observer) game.truck.cameraLook = cameraLook(view);
     mp.host.broadcast(game);
   }
   const t1 = performance.now();

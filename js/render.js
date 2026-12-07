@@ -4,7 +4,7 @@ import { FL, MAX_H, toWorld, truckColor } from './forklift.js';
 import { botDrawPos } from './bot.js';
 import { repairHintOn, repairBlink } from './repairhint.js';
 import { drawFlag } from './gl/overlay.js';
-import { chaseTiles as chaseTilesFor, chaseRig, clearChaseTilt, CHASE_TILT, CHASE_TILES, CHASE_DEFAULT, headTurn, cameraLook } from './gl/camera.js';
+import { chaseTiles as chaseTilesFor, chaseRig, clearChaseTilt, CHASE_TILT, CHASE_TILES, CHASE_DEFAULT, headTurn, cameraLook, autoCabinHead } from './gl/camera.js';
 import { beginGlFrame } from './gl/renderer.js';
 import { clearTruckSpot, addHudRect, boxStatus } from './photo.js';
 import { drawPov3d, drawOverview3d, drawLook3d } from './gl/views.js';
@@ -631,7 +631,7 @@ export function drawForkGauge(ctx, g, gx, gy) {
 
 function drawCompass(ctx, g, view, width) {
   let a; // world heading of the screen's "up"
-  if (view.mode === 'cabin') a = g.fl.a + (view.look ? view.look.yaw : 0) + (view.gamepadCab || view.touchManualCab ? 0 : headTurn(g.fl));
+  if (view.mode === 'cabin') a = g.fl.a + (view.look ? view.look.yaw : 0) + (autoCabinHead(view) ? headTurn(g.fl) : 0);
   else if (view.mode === 'chase') a = (view.camA ?? g.fl.a) + (view.orbit ? view.orbit.yaw : 0);
   else a = view.orbit ? view.orbit.yaw - Math.PI / 2 : -Math.PI / 2;
   const theta = Math.atan2(-Math.cos(a), -Math.sin(a)), cx = width - 29, cy = 262, r = 18;
@@ -678,7 +678,7 @@ function cabTiles(width, height, n) {
 export function draw(ctx, g, view) {
   const { width, height } = view;
   const portrait = height >= width;
-  if (!view.fullMap) g.truck.cameraLook = cameraLook(view, !view.gamepadCab && !view.touchManualCab);
+  if (!view.fullMap) g.truck.cameraLook = cameraLook(view);
   if (view.shared) for (const [i, camera] of view.localCameras || []) {
     if (g.trucks[i]) g.trucks[i].cameraLook = cameraLook(camera, false);
   }
@@ -696,7 +696,7 @@ export function draw(ctx, g, view) {
   ].sort((a, b) => a - b) : [];
   const tiles = personal.length ? cabTiles(width, height, personal.length) : null;
   if (view.mode === 'cabin' && !view.shared) {
-    drawPov3d(ctx, g, 0, 0, width, height, view.dpr, view.look, !view.gamepadCab && !view.touchManualCab);
+    drawPov3d(ctx, g, 0, 0, width, height, view.dpr, view.look, autoCabinHead(view));
     const mw = Math.min(150, width * 0.14), mh = mw * 0.75;
     let mirrorX = 0;
     if (view.touch) { // the minimap stays tappable to return to the previous overview mode
@@ -767,7 +767,7 @@ export function draw(ctx, g, view) {
         const camera = i === g.self ? view : view.localCameras.get(i);
         const channel = i === g.self ? 'player-0' : camera;
         if (camera.mode === 'cabin') {
-          drawPov3d(ctx, tv, t.x, t.y, t.w, t.h, view.dpr, camera.look, i === g.self && !view.gamepadCab && !view.touchManualCab, channel);
+          drawPov3d(ctx, tv, t.x, t.y, t.w, t.h, view.dpr, camera.look, i === g.self && autoCabinHead(view), channel);
         } else {
           const shared = camera.shared, previousChannel = camera.cameraChannel;
           camera.shared = false; camera.cameraChannel = channel; camera.dpr = view.dpr;
