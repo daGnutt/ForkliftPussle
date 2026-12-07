@@ -87,9 +87,11 @@ export function stepBot(g, dt, dropArea, bot = g.bot) {
   updateTracks(bot, start, 0.25);
 }
 
+export const cleaningJobCount = (g) => (g.oil?.length || 0) + (g.skidMarks?.length || 0);
+
 export function scaleCleaners(g) {
   if (!g.bot || !g.hatch) return;
-  const count = (g.oil?.length || 0) + (g.skidMarks?.length || 0);
+  const count = cleaningJobCount(g);
   const extras = g.extraCleaners ||= [];
   while (count > (extras.length + 1) * 400) extras.push({ ...makeBot(g), enabled: true, debugSpawn: true });
   extras.forEach((bot, i) => {

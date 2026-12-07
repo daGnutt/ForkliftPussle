@@ -1,7 +1,7 @@
 import { zoneDone, score, maxScore, crashProbes, crashAlert, alertTriggers } from './game.js';
 import { unloadRate, interval, DOCKS } from './endless.js';
 
-import { truckCircles, BOT_R } from './bot.js';
+import { truckCircles, BOT_R, cleaningJobCount } from './bot.js';
 import { crashSiteContours } from './bot/conebot.js';
 import { COLORS } from './level.js';
 
@@ -233,6 +233,7 @@ export function createDebug() {
         `canvas ${view.width}×${view.height} @${view.dpr}x (${Math.round(view.width * view.dpr)}×${Math.round(view.height * view.dpr)} px)`,
         `boxes in place ${placed}/${zoneBoxes}  zones ${zonesDone.length}/${g.zones.length}  boxes ${total}`,
         `stacks ${g.stacks.length}  carried ${g.carried ? g.carried.length : 0}  walls ${g.walls.length}`,
+        `cleaning jobs ${cleaningJobCount(g)}`,
         `level ${g.level ?? '?'} seed ${g.seed}  ${g.hard ? 'hard' : 'normal'}  H ${g.H}  status ${g.status}  t ${g.time.toFixed(1)}s`,
         `fl x ${g.fl.x.toFixed(2)} y ${g.fl.y.toFixed(2)} a ${g.fl.a.toFixed(2)} v ${g.fl.speed.toFixed(2)}`,
         `score ${score(g)}/${maxScore(g)}  heap ${mem}${view.paused ? '  PAUSED' : ''}`,

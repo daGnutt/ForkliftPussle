@@ -1386,7 +1386,8 @@ const decalOpt = document.getElementById('decalOpt');
 const batteryResolutionOpt = document.getElementById('batteryResolutionOpt');
 const batteryFrameRateOpt = document.getElementById('batteryFrameRateOpt');
 const batteryEffectsOpt = document.getElementById('batteryEffectsOpt');
-startSplash3d(document.getElementById('splashGl'), () => splashOn, () => lowerResolutionOn, () => limitFrameRateOn);
+startSplash3d(document.getElementById('splashGl'), () => splashOn, () => lowerResolutionOn, () => limitFrameRateOn,
+  () => debugEnabled(location.search) && localStorage.getItem('forklift-debug-stats') !== '0');
 let decalsPreference = localStorage.getItem('forklift-decals-off') !== '1';
 setDecalsEnabled(decalsPreference && !reduceEffectsOn);
 const themeSel = document.getElementById('themeSel');

@@ -2,6 +2,7 @@ import { createDemo } from './demo.js';
 import { overviewCamera, chaseCamera, chaseDrift, chaseRig, clearChaseTilt, CHASE_TILT } from './gl/camera.js';
 import { drawGl, glAvailable } from './gl/renderer.js';
 import { startVisibleLoop } from './visible-loop.js';
+import { cleaningJobCount } from './bot/cleanbot.js';
 
 // Full-screen WebGL splash: the warehouse is shown from orbit, chase and swinging chase cameras.
 // Returns false without starting the loop when WebGL is unavailable.
@@ -10,6 +11,20 @@ const FADE = 0.35; // seconds of fade to black at each cut
 
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const CHASE_TILES = 8;
+
+export function drawSplashDebug(ctx, g, enabled) {
+  if (!enabled) return;
+  const text = `cleaning jobs ${cleaningJobCount(g)}`;
+  ctx.save();
+  ctx.font = '12px monospace';
+  ctx.textBaseline = 'top';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = 'rgba(0,0,0,0.7)';
+  ctx.fillRect(6, 6, ctx.measureText(text).width + 20, 28);
+  ctx.fillStyle = '#7CFC00';
+  ctx.fillText(text, 16, 13);
+  ctx.restore();
+}
 
 export function stepSplashChase(g, state, dt, yaw) {
   const heading = state.heading + wrap(g.fl.a - state.heading) * (1 - Math.exp(-dt / 0.35));
@@ -20,7 +35,7 @@ export function stepSplashChase(g, state, dt, yaw) {
   return { heading, eye2, tilt };
 }
 
-export function startSplash3d(canvas, isActive, isLowResolution = () => false, isFrameRateLimited = () => false) {
+export function startSplash3d(canvas, isActive, isLowResolution = () => false, isFrameRateLimited = () => false, isDebug = () => false) {
   if (!glAvailable()) return false;
   const demo = createDemo(), g = demo.g;
   let preDriven = !document.hidden;
@@ -56,6 +71,7 @@ export function startSplash3d(canvas, isActive, isLowResolution = () => false, i
       ctx.fillStyle = `rgba(0,0,0,${fade})`;
       ctx.fillRect(0, 0, w, h);
     }
+    drawSplashDebug(ctx, g, isDebug());
     return true;
   }
 

@@ -1313,12 +1313,18 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.strictEqual(debugEnabled(''), false);
   const d = createDebug();
   for (let i = 0; i < 10; i++) { d.frame(i * 16.7, 2, 0.5, 1); d.overhead(0.5); }
-  const lines = d.lines(newGame(1), { width: 800, height: 600, dpr: 1 });
+  const g = newGame(1), view = { width: 800, height: 600, dpr: 1 };
+  const lines = d.lines(g, view);
   assert.ok(lines[0].startsWith('FPS 60'), lines[0]);
   assert.ok(lines[2].startsWith('time share'), lines[2]);
   assert.ok(lines[1].includes('debug 0.50 ms'), lines[1]);
   assert.ok(lines[2].includes('update   3%') && lines[2].includes('draw   6%') && lines[2].includes('debug   3%') && lines[2].includes('idle  88%'), lines[2]);
   assert.ok(lines[4].includes('boxes in place 0/'), lines[4]);
+  assert.ok(lines.includes('cleaning jobs 0'));
+  g.oil = [{}, {}]; g.skidMarks = [{}, {}, {}];
+  assert.ok(d.lines(g, view).includes('cleaning jobs 5'), 'statistics count spills and skid marks');
+  g.skidMarks.pop();
+  assert.ok(d.lines(g, view).includes('cleaning jobs 4'), 'the count updates as jobs disappear');
 }
 
 // All active bots show their route, goal and state in the shared debug overlay.

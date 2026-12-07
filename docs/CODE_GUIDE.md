@@ -51,7 +51,7 @@ index.html
 - Hard-mode right-of-way lasts at most three seconds at unloaded forklift top speed, with a one-second retry cooldown. Actual bot travel speed drives fast bot dust, sparks and angry speech.
 - The wall hatch clears every bot's travel pose. Blocked-hatch arrivals share one reusable floor tile (`botArrivalTile`), opening it for one bot at a time and waiting while it is occupied.
 - The debug menu can bring all existing hidden bots out as companions of the default player truck, using normal hatch and blocked-hatch arrival handling without disturbing active bots.
-- Debug overlay checkboxes default on and persist in browser storage; doorway outlines show companion crossing regions, and crash-site outlines show the cone bot's intended perimeter.
+- Debug overlay checkboxes default on and persist in browser storage; statistics include the cleaning-job count in gameplay and the splash diorama, doorway outlines show companion crossing regions, and crash-site outlines show the cone bot's intended perimeter.
 - Wall-hatch traffic queues arrivals and returns, finishing active slides and clearing departures before admitting the next bot. Waiting spots prefer distance from the hatch approach, bots, and their routes; bot-only route blockages yield with a bounded grace period before counting failures.
 - Return-home routes use goal-directed A* with best-effort fallback for unreachable hatches. Queued bots retain valid waiting routes and parking spots instead of searching on every retry timer.
 - Idle bots search locally for parking near walls or cargo, clear of forklifts, bot routes, sorter work areas and the hatch; they keep suitable spots without requiring a sightline.

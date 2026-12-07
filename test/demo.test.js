@@ -13,7 +13,7 @@ import { projectPoint } from '../js/gl/mat.js';
 import { setThemeMode } from '../js/theme.js';
 import { setDiscoEnabled } from '../js/disco.js';
 import { createDemo } from '../js/demo.js';
-import { stepSplashChase } from '../js/splash3d.js';
+import { drawSplashDebug, stepSplashChase } from '../js/splash3d.js';
 import { createHost } from '../js/net/host.js';
 import { createGuest } from '../js/net/guest.js';
 import { createPredictor } from '../js/net/predict.js';
@@ -23,6 +23,19 @@ import { TRUCK_BONUS, lorryHonks, newEndless, stepEndless, endEndless, rampDecal
 import { newGame, update, addTruck, removeTruck, truckView, isGhost, ghostBetween, forkUp, forkDown, stackInZone, isParked, isFinished, score, maxScore, lostBreakdown, zoneWonky, zoneDone, zonePoints, zoneLabelPos, stackZ, wonkyStack, fallView } from '../js/game.js';
 
 import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
+
+// The splash debug counter follows the diorama's cleaning jobs and stays hidden otherwise.
+{
+  const { g } = createDemo(() => 0.5), labels = [];
+  const ctx = { save() {}, restore() {}, measureText: (s) => ({ width: s.length * 7 }), fillRect() {}, fillText: (s) => labels.push(s) };
+  g.oil = [{}, {}]; g.skidMarks = [{}];
+  drawSplashDebug(ctx, g, false);
+  assert.deepEqual(labels, []);
+  drawSplashDebug(ctx, g, true);
+  g.oil.pop();
+  drawSplashDebug(ctx, g, true);
+  assert.deepEqual(labels, ['cleaning jobs 3', 'cleaning jobs 2']);
+}
 
 // Autostart hides splash controls before the module and stylesheet load, but join links still need them.
 {
