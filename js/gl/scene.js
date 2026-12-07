@@ -377,16 +377,34 @@ export function addRepairFilm(tm, g) {
   if (!Number.isFinite(edge)) return;
   const start = { x: mx + dx * edge, y: my + dy * edge };
   const rot = box.rots?.[0] ?? box.a ?? 0, co = Math.cos(rot), si = Math.sin(rot);
-  const corners = [-0.5, 0.5].flatMap((u) => [-0.5, 0.5].map((v) => ({ x: box.x + u * co - v * si, y: box.y + u * si + v * co })));
-  const end = corners.reduce((a, b) => Math.hypot(b.x - mx, b.y - my) < Math.hypot(a.x - mx, a.y - my) ? b : a);
+  const corners = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]]
+    .map(([u, v]) => ({ x: box.x + u * co - v * si, y: box.y + u * si + v * co }));
+  // The positive rotation winds film onto the counterclockwise side of this tangent.
+  const end = corners.find((p) => corners.every((q) =>
+    (p.x - start.x) * (q.y - p.y) - (p.y - start.y) * (q.x - p.x) >= -1e-9));
+  if (!end) return;
+  const length = Math.hypot(end.x - start.x, end.y - start.y);
+  if (length < 1e-9) return;
+  const bend = Math.min(...corners.map((p) => Math.hypot(p.x - start.x, p.y - start.y))) / length;
+  if (bend < 1e-9) return;
+  // Reach box height before the closest corner so the sheet and glint don't jump at a tangent handoff.
   const point = (u, top) => [
     start.x + (end.x - start.x) * u,
     start.y + (end.y - start.y) * u,
-    (top ? REPAIR_MAST_H - 0.02 : REPAIR_MAST_H * 0.45) * (1 - u) + (top ? PAL + BOX_H : PAL + BOX_H * 0.12) * u,
+    (top ? REPAIR_MAST_H - 0.02 : REPAIR_MAST_H * 0.45) * (1 - Math.min(1, u / bend))
+      + (top ? PAL + BOX_H : PAL + BOX_H * 0.12) * Math.min(1, u / bend),
   ];
-  tm.quad(point(0, false), point(1, false), point(1, true), point(0, true), [0, 0, 0], [0.8, 0.92, 1, 0.2]);
-  const u = (((r.ang || 0) / (Math.PI * 2)) % 1 + 1) % 1, lo = Math.max(0, u - 0.06), hi = Math.min(1, u + 0.06);
+  const film = [0.8, 0.92, 1, 0.2];
+  tm.quad(point(0, false), point(bend, false), point(bend, true), point(0, true), [0, 0, 0], film);
+  tm.quad(point(bend, false), point(1, false), point(1, true), point(bend, true), [0, 0, 0], film);
+  const u = bend * (0.5 + 0.35 * Math.sin(r.ang || 0)), lo = u - bend * 0.06, hi = u + bend * 0.06;
   tm.quad(point(lo, false), point(hi, false), point(hi, true), point(lo, true), [0, 0, 0], [1, 1, 1, 0.35]);
+  for (let i = 0; i < corners.length; i++) {
+    const a = corners[i], b = corners[(i + 1) % corners.length];
+    const ox = (b.y - a.y) * 0.002, oy = (a.x - b.x) * 0.002;
+    tm.quad([a.x + ox, a.y + oy, PAL + BOX_H * 0.12], [b.x + ox, b.y + oy, PAL + BOX_H * 0.12],
+      [b.x + ox, b.y + oy, PAL + BOX_H], [a.x + ox, a.y + oy, PAL + BOX_H], [0, 0, 0], [0.8, 0.92, 1, 0.08]);
+  }
 }
 
 function addRevLight(tm, g) {

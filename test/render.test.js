@@ -1239,14 +1239,41 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   g.repair.on = true;
   const first = new Mesh();
   addRepairFilm(first, g);
-  assert.equal(first.count, 12, 'film and glint render while the station runs');
-  const film = Array.from({ length: 6 }, (_, i) => Array.from(first.a.slice(i * 10, i * 10 + 3)));
+  assert.equal(first.count, 42, 'film, glint and wrapped sides render while the station runs');
+  const film = Array.from({ length: 12 }, (_, i) => Array.from(first.a.slice(i * 10, i * 10 + 3)));
   assert.ok(film.some(([x, y]) => x >= m.x - 1e-5 && x <= m.x + m.w + 1e-5 && y >= m.y - 1e-5 && y <= m.y + m.h + 1e-5), 'film reaches the mast');
   assert.ok(film.some(([x, y]) => Math.abs(Math.abs(x - g.repair.x) - 0.5) < 1e-5 && Math.abs(Math.abs(y - g.repair.y) - 0.5) < 1e-5), 'film reaches a box corner');
   g.repair.ang = Math.PI / 2;
   const turned = new Mesh();
   addRepairFilm(turned, g);
-  assert.notDeepEqual(Array.from(first.a.slice(first.n - 60, first.n)), Array.from(turned.a.slice(turned.n - 60, turned.n)), 'glint moves with the turntable');
+  assert.notDeepEqual(Array.from(first.a.slice(120, 180)), Array.from(turned.a.slice(120, 180)), 'glint moves with the turntable');
+  for (const [dx, dy] of [[1.05, 0], [-1.05, 0], [0, 1.05], [0, -1.05]]) {
+    g.repair.mast = { x: g.repair.x + dx - 0.18, y: g.repair.y + dy - 0.18, w: 0.36, h: 0.36 };
+    let previous = null, changes = 0;
+    for (let i = 0; i <= 2048; i++) {
+      const angle = i * 2 * Math.PI / 2048, c = Math.cos(angle), s = Math.sin(angle), quads = [];
+      g.stacks[0].rots[0] = angle;
+      addRepairFilm({ quad: (...args) => quads.push(args) }, g);
+      assert.equal(quads.length, 7);
+      const start = quads[0][0], end = quads[1][1], vx = end[0] - start[0], vy = end[1] - start[1];
+      const corners = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]]
+        .map(([x, y]) => [g.repair.x + x * c - y * s, g.repair.y + x * s + y * c]);
+      const index = corners.findIndex(([x, y]) => Math.hypot(x - end[0], y - end[1]) < 1e-8);
+      assert.notEqual(index, -1, 'film reaches a rotating box corner');
+      assert.ok(corners.every(([x, y]) => vx * (y - end[1]) - vy * (x - end[0]) >= -1e-8), 'film does not pass through the box');
+      const ex = end[0] - g.repair.x, ey = end[1] - g.repair.y;
+      assert.ok(-ey * vx + ex * vy >= -1e-8, 'film follows the receding corner');
+      if (previous && index !== previous.index) {
+        changes++;
+        const cross = previous.vx * vy - previous.vy * vx;
+        assert.ok(Math.abs(cross) < 0.005, 'film stays aligned as it switches corners');
+        for (const [a, b] of [[previous.bend, quads[0][1]], [previous.glint, quads[2][0]]])
+          assert.ok(Math.hypot(...a.map((v, j) => v - b[j])) < 0.01, 'film and glint remain continuous at the handoff');
+      }
+      previous = { index, vx, vy, bend: quads[0][1], glint: quads[2][0] };
+    }
+    assert.equal(changes, 4, 'one corner handoff per side per revolution');
+  }
   g.repair.on = false;
   const paused = new Mesh();
   addRepairFilm(paused, g);
