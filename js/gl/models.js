@@ -23,6 +23,26 @@ export const ROOF_LAMP_X = 0.05, ROOF_LAMP_Y = 0.5, ROOF_LAMP_Z = 1.4 + CAB_RAIS
 
 const SLATS = [-0.42, -0.21, 0, 0.21, 0.42];
 
+export function addFilmWrap(tm, x, y, r, z0, hx = BOX_HALF_X, hy = BOX_HALF_X) {
+  const c = Math.cos(r), s = Math.sin(r);
+  const corners = [[-hx, -hy], [hx, -hy], [hx, hy], [-hx, hy]]
+    .map(([u, v]) => [x + u * c - v * s, y + u * s + v * c]);
+  for (let i = 0; i < 4; i++) {
+    const a = corners[i], b = corners[(i + 1) % 4], dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
+    const at = (u, v, offset) => [a[0] + dx * u + dy / len * offset, a[1] + dy * u - dx / len * offset, z0 + BOX_H * v];
+    const strip = (u0, u1, v0, v1, offset, color) =>
+      tm.quad(at(u0, v0, offset), at(u1, v0, offset), at(u1, v1, offset), at(u0, v1, offset), [0, 0, 0], color);
+    strip(0, 1, 0.12, 1, 0.002, [0.8, 0.92, 1, 0.08]);
+    for (let row = 0; row < 4; row++) {
+      const v = 0.22 + row * 0.18, shift = row % 2 * 0.12;
+      for (let k = 0; k < 3; k++) {
+        const u = 0.05 + k * 0.3 + shift;
+        strip(u, Math.min(0.98, u + 0.18), v, v + 0.012, 0.003, [0.86, 0.96, 1, 0.16]);
+      }
+    }
+  }
+}
+
 function addBarrelDecals(m, x, y, z0, r, rot) {
   const ink = '#20292b', n = 16;
   const mark = [[0, 0.12], [0.055, 0.035], [0.065, -0.015], [0, -0.12], [-0.065, -0.015], [-0.055, 0.035]];
@@ -88,6 +108,7 @@ function addParts(m, tm, x, y, r, z, col, pen, level, withPallet) {
   }
   const top = z1 + (pen?.open ? 0.03 : 0.02);
   const place = (u, v) => [x + (u * co - v * si) * scale, y + (u * si + v * co) * scale];
+  if (pen?.tape && !pen.wide && !pen.barrelPart) addFilmWrap(tm, x, y, r, z0, hx, hy);
   if (dented) for (const poly of topShapes(pen, level + Math.round(col * 7))) tm.poly(poly.map(([u, v]) => place(u, v)), top, [...parseColor(DENT_FILL).slice(0, 3), 0.6]);
   if (pen?.tape) for (const poly of tapeShapes(pen)) tm.poly(poly.map(([u, v]) => place(u, v)), top + 0.002, [...parseColor(TAPE_FILL).slice(0, 3), 0.9]);
   if (pen?.open && decalsEnabled()) {

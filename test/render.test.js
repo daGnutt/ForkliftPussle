@@ -1239,14 +1239,14 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   g.repair.on = true;
   const first = new Mesh();
   addRepairFilm(first, g);
-  assert.equal(first.count, 42, 'film, glint and wrapped sides render while the station runs');
+  assert.ok(first.count > 12, 'film and its texture render while the station runs');
   const film = Array.from({ length: 12 }, (_, i) => Array.from(first.a.slice(i * 10, i * 10 + 3)));
   assert.ok(film.some(([x, y]) => x >= m.x - 1e-5 && x <= m.x + m.w + 1e-5 && y >= m.y - 1e-5 && y <= m.y + m.h + 1e-5), 'film reaches the mast');
   assert.ok(film.some(([x, y]) => Math.abs(Math.abs(x - g.repair.x) - 0.5) < 1e-5 && Math.abs(Math.abs(y - g.repair.y) - 0.5) < 1e-5), 'film reaches a box corner');
-  g.repair.ang = Math.PI / 2;
+  g.repair.ang = Math.PI / 8;
   const turned = new Mesh();
   addRepairFilm(turned, g);
-  assert.notDeepEqual(Array.from(first.a.slice(120, 180)), Array.from(turned.a.slice(120, 180)), 'glint moves with the turntable');
+  assert.notDeepEqual(Array.from(first.a.slice(120, 180)), Array.from(turned.a.slice(120, 180)), 'film texture moves with the turntable');
   for (const [dx, dy] of [[1.05, 0], [-1.05, 0], [0, 1.05], [0, -1.05]]) {
     g.repair.mast = { x: g.repair.x + dx - 0.18, y: g.repair.y + dy - 0.18, w: 0.36, h: 0.36 };
     let previous = null, changes = 0;
@@ -1254,7 +1254,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
       const angle = i * 2 * Math.PI / 2048, c = Math.cos(angle), s = Math.sin(angle), quads = [];
       g.stacks[0].rots[0] = angle;
       addRepairFilm({ quad: (...args) => quads.push(args) }, g);
-      assert.equal(quads.length, 7);
+      assert.ok(quads.length > 2);
       const start = quads[0][0], end = quads[1][1], vx = end[0] - start[0], vy = end[1] - start[1];
       const corners = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]]
         .map(([x, y]) => [g.repair.x + x * c - y * s, g.repair.y + x * s + y * c]);
@@ -1267,13 +1267,26 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
         changes++;
         const cross = previous.vx * vy - previous.vy * vx;
         assert.ok(Math.abs(cross) < 0.005, 'film stays aligned as it switches corners');
-        for (const [a, b] of [[previous.bend, quads[0][1]], [previous.glint, quads[2][0]]])
-          assert.ok(Math.hypot(...a.map((v, j) => v - b[j])) < 0.01, 'film and glint remain continuous at the handoff');
+        assert.ok(Math.hypot(...previous.bend.map((v, j) => v - quads[0][1][j])) < 0.01, 'film remains continuous at the handoff');
       }
-      previous = { index, vx, vy, bend: quads[0][1], glint: quads[2][0] };
+      previous = { index, vx, vy, bend: quads[0][1] };
     }
     assert.equal(changes, 4, 'one corner handoff per side per revolution');
   }
+  g.stacks[0].pen[0].tape = 1;
+  g.stacks[0].rots[0] = 0;
+  const textureAt = (ang) => {
+    g.repair.ang = ang;
+    const quads = [];
+    addRepairFilm({ quad: (...args) => quads.push(args) }, g);
+    return quads;
+  };
+  const start = textureAt(0.1), later = textureAt(0.2);
+  const direction = start[1][1].map((v, i) => v - start[0][0][i]);
+  const shift = later[2][0].map((v, i) => v - start[2][0][i]);
+  assert.ok(shift[0] * direction[0] + shift[1] * direction[1] > 0, 'texture flows from mast toward box');
+  const loopStart = textureAt(0), loopEnd = textureAt(2 * Math.PI);
+  assert.deepEqual(loopStart, loopEnd, 'texture loops without a reset jump');
   g.repair.on = false;
   const paused = new Mesh();
   addRepairFilm(paused, g);
@@ -1285,6 +1298,30 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     addRepairFilm(reduced, g);
     assert.equal(reduced.count, 0, 'reduced effects hide the film');
   } finally { setParticlesEnabled(true); }
+}
+
+// Repaired boxes retain their film on all sides, including in photo snapshots with only tape state.
+{
+  const filmVertices = (pen, rot = 0) => {
+    const tm = new Mesh();
+    addGLStack(new Mesh(), tm, 0, 0, [rot], [0], 0, [], 0, 0, [pen]);
+    const vertices = [];
+    for (let i = 0; i < tm.n; i += 10)
+      if (Math.abs(tm.a[i + 6] - 0.86) < 1e-6 && Math.abs(tm.a[i + 9] - 0.16) < 1e-6)
+        vertices.push([tm.a[i], tm.a[i + 1], tm.a[i + 2]]);
+    return vertices;
+  };
+  setDecalsEnabled(false);
+  setParticlesEnabled(false);
+  try {
+    assert.equal(filmVertices({}).length, 0, 'unrepaired boxes have no wrap');
+    const film = filmVertices({ tape: 1 });
+    assert.ok(film.length > 0, 'repair tape state retains the side texture even with effects and decals disabled');
+    for (const [axis, sign] of [[0, -1], [0, 1], [1, -1], [1, 1]])
+      assert.ok(film.some((p) => Math.abs(p[axis] - sign * 0.503) < 1e-5), 'film covers each side');
+    assert.notDeepEqual(filmVertices({ tape: 1 }, 0.3), film, 'film turns with the box');
+    assert.equal(filmVertices({ tape: 1, wide: true }).length, 0, 'wide boxes do not receive repair film');
+  } finally { setParticlesEnabled(true); setDecalsEnabled(true); }
 }
 
 // Falling cargo emits once at landing, including on guests, and respects reduced effects.

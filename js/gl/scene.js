@@ -11,7 +11,7 @@ import { reverseLight } from '../revlight.js';
 import { theme } from '../theme.js';
 import { hsl, Mesh, parseColor, shade } from './mesh.js';
 import { shadowsEnabled, shadowQuality } from './shadow.js';
-import { addCarried, addForklift, addForks, addStack, bareForksEnabled, BOX_H, CARRIAGE_LAMP_UP, LAMP_Y, PAL, ROOF_LAMP_X, ROOF_LAMP_Y, ROOF_LAMP_Z, TAIL_X, TAIL_Z, WALL_H } from './models.js';
+import { addCarried, addFilmWrap, addForklift, addForks, addStack, bareForksEnabled, BOX_H, CARRIAGE_LAMP_UP, LAMP_Y, PAL, ROOF_LAMP_X, ROOF_LAMP_Y, ROOF_LAMP_Z, TAIL_X, TAIL_Z, WALL_H } from './models.js';
 import { povCamera } from './camera.js';
 import { addParticles, effectsEnabled } from './particles.js';
 import { chargerDecal, paintWallDecals } from './wall-decals.js';
@@ -387,24 +387,29 @@ export function addRepairFilm(tm, g) {
   if (length < 1e-9) return;
   const bend = Math.min(...corners.map((p) => Math.hypot(p.x - start.x, p.y - start.y))) / length;
   if (bend < 1e-9) return;
-  // Reach box height before the closest corner so the sheet and glint don't jump at a tangent handoff.
-  const point = (u, top) => [
-    start.x + (end.x - start.x) * u,
-    start.y + (end.y - start.y) * u,
-    (top ? REPAIR_MAST_H - 0.02 : REPAIR_MAST_H * 0.45) * (1 - Math.min(1, u / bend))
-      + (top ? PAL + BOX_H : PAL + BOX_H * 0.12) * Math.min(1, u / bend),
-  ];
+  // Reach box height before the closest corner so the sheet doesn't jump at a tangent handoff.
+  const point = (u, v) => {
+    const t = Math.min(1, u / bend), low = REPAIR_MAST_H * 0.45 * (1 - t) + (PAL + BOX_H * 0.12) * t;
+    const high = (REPAIR_MAST_H - 0.02) * (1 - t) + (PAL + BOX_H) * t;
+    return [start.x + (end.x - start.x) * u, start.y + (end.y - start.y) * u, low + (high - low) * v];
+  };
+  const strip = (lo, hi, bottom, top, color) =>
+    tm.quad(point(lo, bottom), point(hi, bottom), point(hi, top), point(lo, top), [0, 0, 0], color);
   const film = [0.8, 0.92, 1, 0.2];
-  tm.quad(point(0, false), point(bend, false), point(bend, true), point(0, true), [0, 0, 0], film);
-  tm.quad(point(bend, false), point(1, false), point(1, true), point(bend, true), [0, 0, 0], film);
-  const u = bend * (0.5 + 0.35 * Math.sin(r.ang || 0)), lo = u - bend * 0.06, hi = u + bend * 0.06;
-  tm.quad(point(lo, false), point(hi, false), point(hi, true), point(lo, true), [0, 0, 0], [1, 1, 1, 0.35]);
-  for (let i = 0; i < corners.length; i++) {
-    const a = corners[i], b = corners[(i + 1) % corners.length];
-    const ox = (b.y - a.y) * 0.002, oy = (a.x - b.x) * 0.002;
-    tm.quad([a.x + ox, a.y + oy, PAL + BOX_H * 0.12], [b.x + ox, b.y + oy, PAL + BOX_H * 0.12],
-      [b.x + ox, b.y + oy, PAL + BOX_H], [a.x + ox, a.y + oy, PAL + BOX_H], [0, 0, 0], [0.8, 0.92, 1, 0.08]);
+  strip(0, bend, 0, 1, film);
+  strip(bend, 1, 0, 1, film);
+  const spacing = 0.3, phase = ((((r.ang || 0) * 2 / Math.PI) % 1) + 1) % 1 * spacing;
+  for (let row = 0; row < 4; row++) {
+    const v = 0.12 + row * 0.2;
+    for (let d = phase + (row % 2) * spacing / 2 - spacing; d < length; d += spacing) {
+      const lo = Math.max(0, d / length), hi = Math.min(1, (d + 0.18) / length);
+      if (hi <= lo) continue;
+      const color = [0.86, 0.96, 1, 0.16];
+      if (lo < bend) strip(lo, Math.min(hi, bend), v, v + 0.014, color);
+      if (hi > bend) strip(Math.max(lo, bend), hi, v, v + 0.014, color);
+    }
   }
+  if (!box.pen[0].tape) addFilmWrap(tm, box.x, box.y, rot, PAL);
 }
 
 function addRevLight(tm, g) {
