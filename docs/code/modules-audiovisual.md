@@ -32,7 +32,7 @@ The inspector's articulated shoulder spotlight tracks the stack during its scan.
 - `js/revlight.js` — reverse-light state.
 - `js/gl/particles.js` — sparks, smoke, oil, and decorative particles.
 - Collisions with tape or its posts emit brief tape flashes, falling striped fragments, smoke, and post dust/debris; ordinary bot removal stays clean. Short-lived collision events are sent in party snapshots and are not saved.
-- Tumbling cargo emits dust at its visible landing, with cardboard flecks for boxes but not barrels. The active repair station shows translucent film with fine streaks flowing from its mast to the receding tangent corner; this animation obeys effects reduction. Repaired boxes retain a faint textured film on their sides, derived from their saved repair tape state. The mast is bright red and 1.5 box levels high.
+- Tumbling cargo emits dust at its visible landing, with cardboard flecks for boxes but not barrels. The active repair station shows translucent film with fine streaks flowing from a black slot in its mast to the receding tangent corner; this animation obeys effects reduction. Repaired boxes retain a faint textured film on their sides, derived from their saved repair tape state. The mast is bright red and 1.5 box levels high.
 - Bots moving at unloaded forklift top speed emit dust and angry droidspeak; at 1.2 times that speed they also emit track sparks. The particles obey effects reduction.
 - `js/gl/wall-decals.js` — meshes used for wall/floor markings.
 - `js/repairhint.js` — repair notification state and drawing.

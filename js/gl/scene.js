@@ -142,6 +142,15 @@ function addRollerDoor(sm, w, lift = 0) {
   sm.cuboid(cx, cy, 0, hl + 0.02, hw + 0.04, WALL_H - box, WALL_H, '#3b4048');
 }
 
+function repairFilmSource(r, m) {
+  if (!r) return null;
+  const cx = m.x + m.w / 2, cy = m.y + m.h / 2, dx = r.x - cx, dy = r.y - cy;
+  if (!dx && !dy) return null;
+  const nx = Math.abs(dx) / m.w >= Math.abs(dy) / m.h ? Math.sign(dx) : 0;
+  const ny = nx ? 0 : Math.sign(dy);
+  return { x: cx + nx * m.w / 2, y: cy + ny * m.h / 2, nx, ny };
+}
+
 // One wall rectangle: sides in 1-tile segments with a checker tint, plus decals in cabin mode.
 function addWall(sm, tm, g, w, mode) {
   if (w.hidden) return;
@@ -150,6 +159,12 @@ function addWall(sm, tm, g, w, mode) {
   const cx = w.x + w.w / 2, cy = w.y + w.h / 2;
   if (w.mast) {
     sm.cuboid(cx, cy, 0, w.w / 2, w.h / 2, 0, REPAIR_MAST_H, '#ff2020', { bottom: false });
+    const p = repairFilmSource(g.repair, w);
+    if (p) {
+      const x = p.x + p.nx * 0.002, y = p.y + p.ny * 0.002, tx = -p.ny * 0.04, ty = p.nx * 0.04;
+      sm.quad([x - tx, y - ty, REPAIR_MAST_H * 0.45], [x + tx, y + ty, REPAIR_MAST_H * 0.45],
+        [x + tx, y + ty, REPAIR_MAST_H - 0.02], [x - tx, y - ty, REPAIR_MAST_H - 0.02], [p.nx, p.ny, 0], parseColor('#101317'));
+    }
     return;
   }
   if (w.charger) {
@@ -371,11 +386,9 @@ export function addRepairFilm(tm, g) {
   if (!r?.on || !r.mast || !effectsEnabled() || g.photoScene) return;
   const box = g.stacks.find((s) => s.layers.length === 1 && s.pen?.[0] && !s.pen[0].wide && Math.hypot(s.x - r.x, s.y - r.y) < 0.5);
   if (!box) return;
-  const m = r.mast, mx = m.x + m.w / 2, my = m.y + m.h / 2;
-  const dx = box.x - mx, dy = box.y - my;
-  const edge = Math.min(dx ? m.w / (2 * Math.abs(dx)) : Infinity, dy ? m.h / (2 * Math.abs(dy)) : Infinity);
-  if (!Number.isFinite(edge)) return;
-  const start = { x: mx + dx * edge, y: my + dy * edge };
+  const source = repairFilmSource(r, r.mast);
+  if (!source) return;
+  const start = { x: source.x + source.nx * 0.004, y: source.y + source.ny * 0.004 };
   const rot = box.rots?.[0] ?? box.a ?? 0, co = Math.cos(rot), si = Math.sin(rot);
   const corners = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]]
     .map(([u, v]) => ({ x: box.x + u * co - v * si, y: box.y + u * si + v * co }));

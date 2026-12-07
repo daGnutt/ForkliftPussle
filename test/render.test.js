@@ -1241,7 +1241,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   addRepairFilm(first, g);
   assert.ok(first.count > 12, 'film and its texture render while the station runs');
   const film = Array.from({ length: 12 }, (_, i) => Array.from(first.a.slice(i * 10, i * 10 + 3)));
-  assert.ok(film.some(([x, y]) => x >= m.x - 1e-5 && x <= m.x + m.w + 1e-5 && y >= m.y - 1e-5 && y <= m.y + m.h + 1e-5), 'film reaches the mast');
+  assert.ok(film.some(([x, y]) => x >= m.x - 0.005 && x <= m.x + m.w + 0.005 && y >= m.y - 0.005 && y <= m.y + m.h + 0.005), 'film reaches the mast');
   assert.ok(film.some(([x, y]) => Math.abs(Math.abs(x - g.repair.x) - 0.5) < 1e-5 && Math.abs(Math.abs(y - g.repair.y) - 0.5) < 1e-5), 'film reaches a box corner');
   g.repair.ang = Math.PI / 8;
   const turned = new Mesh();
@@ -1249,6 +1249,29 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.notDeepEqual(Array.from(first.a.slice(120, 180)), Array.from(turned.a.slice(120, 180)), 'film texture moves with the turntable');
   for (const [dx, dy] of [[1.05, 0], [-1.05, 0], [0, 1.05], [0, -1.05]]) {
     g.repair.mast = { x: g.repair.x + dx - 0.18, y: g.repair.y + dy - 0.18, w: 0.36, h: 0.36 };
+    const mast = g.repair.mast, nx = -Math.sign(dx), ny = -Math.sign(dy);
+    const slot = [];
+    for (const mode of ['ov', 'pov']) {
+      const state = { ...g, walls: [{ ...mast, mast: true }] };
+      const mesh = staticMeshes(state, mode).opaque, black = parseColor('#101317'), vertices = [];
+      for (let i = 0; i < mesh.n; i += 10)
+        if (black.slice(0, 3).every((v, j) => Math.abs(mesh.a[i + 6 + j] - v) < 1e-6))
+          vertices.push(Array.from(mesh.a.slice(i, i + 3)));
+      assert.equal(vertices.length, 6, `${mode} draws one black slot`);
+      const cx = mast.x + mast.w / 2 + nx * 0.182, cy = mast.y + mast.h / 2 + ny * 0.182;
+      assert.ok(vertices.every(([x, y]) => Math.abs((x - cx) * nx + (y - cy) * ny) < 1e-5), 'slot faces the turntable');
+      assert.ok(Math.abs(Math.min(...vertices.map((p) => p[2])) - REPAIR_MAST_H * 0.45) < 1e-5);
+      assert.ok(Math.abs(Math.max(...vertices.map((p) => p[2])) - (REPAIR_MAST_H - 0.02)) < 1e-5);
+      slot.push([cx, cy]);
+    }
+    g.stacks[0].x += 0.15;
+    g.stacks[0].y += 0.1;
+    const shifted = [];
+    addRepairFilm({ quad: (...args) => shifted.push(args) }, g);
+    assert.ok(shifted.length);
+    assert.ok(Math.hypot(shifted[0][0][0] - slot[0][0], shifted[0][0][1] - slot[0][1]) < 0.003, 'film starts at the slot even when the box is off-centre');
+    g.stacks[0].x -= 0.15;
+    g.stacks[0].y -= 0.1;
     let previous = null, changes = 0;
     for (let i = 0; i <= 2048; i++) {
       const angle = i * 2 * Math.PI / 2048, c = Math.cos(angle), s = Math.sin(angle), quads = [];
