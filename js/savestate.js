@@ -2,7 +2,7 @@ import { newGame, forkHeight } from './game.js';
 import { newEndless, endlessSnapshot, restoreEndless } from './endless.js';
 import { MAX_H, MAX_LAYERS } from './forklift.js';
 import { FORK_CLEARANCE } from './geom.js';
-import { BOT_KEYS, laneAt, makeBot, makeHatch, stackSig } from './bot.js';
+import { bots, laneAt, makeBot, makeHatch, stackSig } from './bot.js';
 import { HARD_PHYSICS_VERSION } from './hard-physics.js';
 import { setStation } from './repair.js';
 
@@ -30,8 +30,7 @@ const okPen = (p) => !!p && num(p.crash) && num(p.sq) &&
 const OLD_BOT_FIELDS = ['activity', 'scared', 'curiosity', 'observing', 'lastView', 'yieldFor', 'yieldPath'];
 // Saves from before the unified bot state machine: drop the legacy fields and let each bot re-evaluate its jobs fresh.
 function migrateBots(g) {
-  for (const k of BOT_KEYS) {
-    const b = g[k];
+  for (const b of bots(g)) {
     if (!b) continue;
     for (const f of OLD_BOT_FIELDS) delete b[f];
     if (!b.state) b.state = 'loiter';
@@ -40,8 +39,7 @@ function migrateBots(g) {
 
 function migrateHatch(g, data) {
   if (data.hatchVersion === HATCH_VERSION || !g.hatch) return;
-  for (const k of BOT_KEYS) {
-    const b = g[k];
+  for (const b of bots(g)) {
     if (!b) continue;
     b.path = [];
     b.repath = 0;
@@ -52,7 +50,7 @@ function migrateHatch(g, data) {
   }
 }
 
-const DYNAMIC = ['stacks', 'fl', 'carried', 'carriedRel', 'carriedRots', 'carriedPen', 'carriedOffs', 'carriedRest', 'oil', 'skidMarks', 'cones', 'tapes', 'repair', 'bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot', 'sorterPads', 'botArrivalTile', 'photo', 'bonks', 'H', 'hy', 'hf', 'dropH', 'status', 'time', 'started', 'clock'];
+const DYNAMIC = ['stacks', 'fl', 'carried', 'carriedRel', 'carriedRots', 'carriedPen', 'carriedOffs', 'carriedRest', 'oil', 'skidMarks', 'cones', 'tapes', 'repair', 'bot', 'extraCleaners', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot', 'sorterPads', 'botArrivalTile', 'photo', 'bonks', 'H', 'hy', 'hf', 'dropH', 'status', 'time', 'started', 'clock'];
 
 // Plain-JSON snapshot of a level in progress; the static layout is regenerated from (level, seed, hard).
 export function serializeGame(g, seedText = '') {
@@ -107,6 +105,8 @@ function checkState(s) {
     && (t.wallSides === undefined || arr(t.wallSides, 4, (v) => v === null || num(v)))
     && (t.postPoints === undefined || arr(t.postPoints, 4, (p) => p === null || p && num(p.x) && num(p.y)))));
   const okBotArrivalTile = s.botArrivalTile === undefined || okOff(s.botArrivalTile);
+  const okExtraCleaners = s.extraCleaners === undefined || Array.isArray(s.extraCleaners) && s.extraCleaners.every((b) =>
+    b && okOff(b) && num(b.a) && num(b.show) && b.show >= 0 && b.show <= 1 && typeof b.enabled === 'boolean' && Array.isArray(b.path));
   const okSorterSlot = (slot) => !!slot && okOff(slot) && Number.isInteger(slot.color) && Number.isInteger(slot.height) && slot.height >= 0
     && (slot.token === null || typeof slot.token === 'string');
   const phases = ['plan', 'pickup', 'transport-pickup', 'relocate', 'relocate-drop', 'go', 'face', 'lift', 'pivot', 'pivot-anchor', 'lower', 'open-face', 'restack-select', 'align',
@@ -134,7 +134,7 @@ function checkState(s) {
     && (sorter.jobs === undefined || Array.isArray(sorter.jobs) && sorter.jobs.every(okSorterJob));
   const okSorterPads = s.sorterPads === undefined || Array.isArray(s.sorterPads)
     && s.sorterPads.length <= 3 && s.sorterPads.every((p) => okOff(p) && typeof p.id === 'string');
-  if (!okFl || !okStacks || !okCarried || !okOil || !okSkids || !okCones || !okTapes || !okBotArrivalTile || !okSorter || !okSorterPads || !Number.isInteger(s.H) || s.H < 0 || s.H > MAX_H ||
+  if (!okFl || !okStacks || !okCarried || !okOil || !okSkids || !okCones || !okTapes || !okBotArrivalTile || !okExtraCleaners || !okSorter || !okSorterPads || !Number.isInteger(s.H) || s.H < 0 || s.H > MAX_H ||
       !(s.dropH == null || num(s.dropH) && s.dropH >= 0 && s.dropH <= MAX_H + FORK_CLEARANCE)) throw new Error('Corrupt state');
   if (s.status !== 'play' && s.status !== 'won') throw new Error('Corrupt state');
 }

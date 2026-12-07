@@ -122,11 +122,22 @@ export const BOT_WORK_SPACE = BOT_SPACE + 0.12;
 export const HATCH_CLEARANCE = BOT_SPACE + 0.6;
 export const botsCollide = (g, a, b) => g.hard && a.state !== 'right-of-way' && b.state !== 'right-of-way';
 export const BOT_KEYS = ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot'];
-export const bots = (g) => BOT_KEYS.map((k) => g[k]).filter(Boolean);
-export const botKey = (g, bot) => BOT_KEYS.find((key) => g[key] === bot);
+export const bots = (g) => [...BOT_KEYS.map((k) => g[k]), ...(g.extraCleaners || [])].filter(Boolean);
+export const botKey = (g, bot) => BOT_KEYS.find((key) => g[key] === bot)
+  ?? (g.extraCleaners?.includes(bot) ? `extraCleaners.${g.extraCleaners.indexOf(bot)}` : undefined);
+export const botByKey = (g, key) => key?.startsWith('extraCleaners.')
+  ? g.extraCleaners?.[Number(key.slice('extraCleaners.'.length))] : g[key];
 // Priority, highest first: box resetter, inspector, tape bot, cleaner, cone bot.
 export const PRIORITY = ['fixBot', 'inspector', 'sorterBot', 'tapeBot', 'bot', 'coneBot'];
-export const outranks = (g, a, b) => PRIORITY.indexOf(botKey(g, a)) < PRIORITY.indexOf(botKey(g, b));
+export const outranks = (g, a, b) => {
+  const rank = (bot) => {
+    const key = botKey(g, bot);
+    return key?.startsWith('extraCleaners.')
+      ? [PRIORITY.indexOf('bot'), Number(key.slice('extraCleaners.'.length)) + 1] : [PRIORITY.indexOf(key), 0];
+  };
+  const [ar, ai] = rank(a), [br, bi] = rank(b);
+  return ar < br || ar === br && ai < bi;
+};
 const hatchTraffic = new WeakMap();
 export function hatchGap(g, p) {
   if (!g.hatch) return Infinity;

@@ -5,6 +5,7 @@ import { gameFromLayout, liveTrucks, wonkyStack, solidPolys, zoneDone, zonePoint
 import { fixAbort, freeSpot } from './bot/fixbot.js';
 import { makeSorterBot, abortSorterBot } from './bot/sorterbot.js';
 import { makeSorterPads, sorterPadCount } from './bot/sorter-pad.js';
+import { bots } from './bot/common.js';
 
 // Endless mode: incoming trucks park in bays along the west wall, each carrying 2x3 stacks of random height and colour. The player
 // carries them to the delivery truck of their colour south of the warehouse (one bay per colour). A full delivery truck (6 stacks
@@ -324,7 +325,7 @@ function clearDock(g, d) {
   g.skidMarks = (g.skidMarks || []).filter((m) => !inside(m));
   g.cones = (g.cones || []).filter((c) => !inside(c));
   g.oil = (g.oil || []).filter((s) => !inside(s));
-  for (const bot of [g.bot, g.inspector, g.coneBot, g.tapeBot, g.fixBot, g.sorterBot]) {
+  for (const bot of bots(g)) {
     if (!bot || !inside(bot)) continue;
     if (bot === g.fixBot && bot.carry) {
       const carried = bot.carry;

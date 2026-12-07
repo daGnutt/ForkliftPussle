@@ -10,7 +10,7 @@ import { chaseDrift, povCamera, overviewCamera, chaseCamera, chaseRig, chaseTile
 import { staticMeshes, dynamicMeshes } from '../js/gl/scene.js';
 import { projectPoint } from '../js/gl/mat.js';
 import { setThemeMode } from '../js/theme.js';
-import { laneAt, stackSig } from '../js/bot.js';
+import { laneAt, scaleCleaners, stackSig } from '../js/bot.js';
 import { setDiscoEnabled } from '../js/disco.js';
 import { createDemo } from '../js/demo.js';
 import { createHost } from '../js/net/host.js';
@@ -22,6 +22,24 @@ import { TRUCK_BONUS, lorryHonks, newEndless, stepEndless, endEndless, rampDecal
 import { newGame, update, addTruck, removeTruck, truckView, isGhost, ghostBetween, forkUp, forkDown, stackInZone, isParked, isFinished, score, maxScore, lostBreakdown, zoneWonky, zoneDone, zonePoints, zoneLabelPos, stackZ, wonkyStack, fallView } from '../js/game.js';
 
 import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
+
+// Extra cleaner state survives normal and endless saves and reaches multiplayer guests.
+{
+  for (const endless of [false, true]) {
+    const g = endless ? newEndless(7) : newGame(3, 7);
+    g.skidMarks = Array.from({ length: 401 }, (_, i) => ({ id: `m${i}`, x: 4, y: 4, a: 0, left: 1 }));
+    scaleCleaners(g);
+    Object.assign(g.extraCleaners[0], { show: 0.5, mode: 'out', leaving: true, enabled: false });
+    const data = endless ? serializeEndless(g) : serializeGame(g);
+    const restored = endless ? deserializeEndless(data) : deserializeGame(data);
+    assert.deepEqual(restored.extraCleaners, g.extraCleaners);
+    const guest = endless ? newEndless(7) : newGame(3, 7);
+    applySnapshot(guest, structuredClone(snapshot(g)));
+    assert.deepEqual(guest.extraCleaners, g.extraCleaners);
+    data.state.extraCleaners[0].enabled = 'yes';
+    assert.throws(() => endless ? deserializeEndless(data) : deserializeGame(data), /Corrupt state/);
+  }
+}
 
 // A barrel's player-contact history is saved and synced with the barrel.
 {

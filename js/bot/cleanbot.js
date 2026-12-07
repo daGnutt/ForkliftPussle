@@ -3,6 +3,7 @@ import { REPLAN, KEEP_ROUTE, preferLive, blockedAhead, goalPlan, moveBot, follow
 import { stepHead, settle, beaconPulse } from './state.js';
 import { addBotShape, addLightbar, addTrackTreads } from './mesh.js';
 import { routeReady } from './recovery.js';
+import { goHome } from './loiter.js';
 
 export const CLEAN_SECS = 5; // seconds per oil drop
 export const SKID_CLEAN_SECS = 0.3;
@@ -35,7 +36,9 @@ export function cleanBotShape(bot, g, beacon = null, lit = true) {
 
 export function addCleanBotMeshes(om, tm, g) {
   if (!g.hatch) return;
-  addBotShape(om, g.bot, g.hatch, cleanBotShape(g.bot, g, beaconState(g.bot), beaconPulse(g)), tm);
+  for (const bot of [g.bot, ...(g.extraCleaners || [])]) {
+    addBotShape(om, bot, g.hatch, cleanBotShape(bot, g, beaconState(bot), beaconPulse(g)), tm);
+  }
 }
 
 export const FAR_CAP = 8, FAR_WEIGHT = 2, CLEAN_FAR_WEIGHT = 6; // the cleaner weighs distance from forklifts well above its own travel distance
@@ -51,7 +54,8 @@ export function farFromTrucks(g, p) {
 export const spillDrops = (sp, dropArea) => sp.drops ?? sp.r * sp.r / dropArea;
 
 export function pickSpill(g, bot, dropArea) {
-  const spills = preferLive(g, bot, g.oil || [], (o) => o.id).filter((sp) => outsideSorterZones(g, bot, sp));
+  const claimed = new Set([g.bot, ...(g.extraCleaners || [])].filter((b) => b && b !== bot && b.task?.type === 'spill').map((b) => b.task.id));
+  const spills = preferLive(g, bot, g.oil || [], (o) => o.id).filter((sp) => !claimed.has(sp.id) && outsideSorterZones(g, bot, sp));
   if (!spills.length) return null;
   const distances = routeDistances(buildGrid(g, 0.45, false, bot), bot, spills);
   let best = null, bs = Infinity;
@@ -67,17 +71,43 @@ export function pickSpill(g, bot, dropArea) {
 }
 
 // Oil under a stack can't be driven to: the bot stops at the edge and reaches in with its brush arms.
-export function stepBot(g, dt, dropArea) {
-  const bot = g.bot;
+export function stepBot(g, dt, dropArea, bot = g.bot) {
   if (!bot) return;
   const start = { x: bot.x, y: bot.y, a: bot.a };
-  cleanBotStep(g, dt, dropArea);
+  if (bot !== g.bot && !bot.enabled) {
+    bot.task = null; bot.cleaning = false; bot.debugTask = null;
+    delete bot.debugSpawn;
+    delete bot.replacement;
+    if (bot.mode !== 'hidden' || bot.floorTile) {
+      if (bot.show === 0 && !bot.floorTile && !bot.leaving) bot.mode = 'hidden';
+      else if (bot.leaving) stepHead(g, bot, dt, false);
+      else if (!stepHead(g, bot, dt, true)) goHome(g, bot, dt);
+    }
+  } else cleanBotStep(g, bot, dt, dropArea);
   updateTracks(bot, start, 0.25);
 }
 
-function cleanBotStep(g, dt, dropArea) {
-  const bot = g.bot;
+export function scaleCleaners(g) {
+  if (!g.bot || !g.hatch) return;
+  const count = (g.oil?.length || 0) + (g.skidMarks?.length || 0);
+  const extras = g.extraCleaners ||= [];
+  while (count > (extras.length + 1) * 400) extras.push({ ...makeBot(g), enabled: true, debugSpawn: true });
+  extras.forEach((bot, i) => {
+    if (count < i * 400 + 200) bot.enabled = false;
+    else if (count > (i + 1) * 400 && !bot.enabled) {
+      bot.enabled = true;
+      if (bot.mode === 'hidden') bot.debugSpawn = true;
+    }
+  });
+}
+
+function cleanBotStep(g, bot, dt, dropArea) {
   if (!bot || !g.hatch) return;
+  if (bot !== g.bot && bot.leaving && bot.show < 1) {
+    stepHead(g, bot, dt, false);
+    if (bot.mode === 'hidden') bot.debugSpawn = true;
+    return;
+  }
   const safeMark = (m) => clearOfTrucks(m, truckCircles(g)) && outsideSorterZones(g, bot, m);
   if (bot.task && !outsideSorterZones(g, bot, bot.task.goal)) {
     bot.task = null; bot.path = []; bot.passing = null; bot.repath = 0;
@@ -85,7 +115,8 @@ function cleanBotStep(g, dt, dropArea) {
   }
   if (!bot.task && bot.state !== 'flee') {
     const spill = pickSpill(g, bot, dropArea);
-    const marks = spill ? [] : preferLive(g, bot, (g.skidMarks || []).filter(safeMark), (m) => m.id);
+    const claimed = new Set([g.bot, ...(g.extraCleaners || [])].filter((b) => b && b !== bot && b.task?.type === 'skid').map((b) => b.task.id));
+    const marks = spill ? [] : preferLive(g, bot, (g.skidMarks || []).filter((m) => !claimed.has(m.id) && safeMark(m)), (m) => m.id);
     const distances = marks.length ? routeDistances(buildGrid(g, 0.45, false, bot), bot, marks) : [];
     const mark = marks.reduce((best, m, index) => {
       const found = distances[index];

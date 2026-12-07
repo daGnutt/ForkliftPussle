@@ -5,7 +5,7 @@ import { FL, MAX_H, MAX_LAYERS, MAX_PLAYERS, makeForklift, drive, toWorld, toLoc
 import { addDent, dentIndex, toLocalDir } from './dents.js';
 import { BARREL_COLOR, OIL_DRAIN_SIZE, generateLevel } from './level.js';
 import { makeStation, stepRepair, repairable, recordDropAngle } from './repair.js';
-import { BOT_R, botDrawPos, botHeight, bots, makeHatch, makeBot, makeInspector, makeConeBot, makeTapeBot, makeFixBot, makeSorterBot, makeSorterPads, stepBot, stepInspector, stepConeBot, stepTapeBot, stepFixBot, stepSorterBot, stepConeCollisions, stepTapeCollisions, stackSig, makePhoto } from './bot.js';
+import { BOT_R, botDrawPos, botHeight, bots, makeHatch, makeBot, makeInspector, makeConeBot, makeTapeBot, makeFixBot, makeSorterBot, makeSorterPads, scaleCleaners, stepBot, stepInspector, stepConeBot, stepTapeBot, stepFixBot, stepSorterBot, stepConeCollisions, stepTapeCollisions, stackSig, makePhoto } from './bot.js';
 import { closingSpeed, contactCorrection, palletSupported, solveContacts, tinesInPallet, supported } from './hard-physics.js';
 import { capturePhotoScene } from './photo-scene.js';
 import { explodeBot, stepBotExplosions } from './bot/recovery.js';
@@ -1815,8 +1815,10 @@ function updateStep(g, input, dt) {
   stepOil(root, dt);
   if (!root.truck.gone) watchForkedStack(root);
   stepRepair(root, dt, root.trucks.flatMap((t, i) => (t.gone ? [] : [truckView(root, i).fl])));
+  scaleCleaners(root);
   const botStarts = new Map(bots(root).map((b) => [b, { x: b.x, y: b.y, show: b.show }]));
   stepBot(root, dt, OIL_DROP_AREA);
+  for (const bot of root.extraCleaners || []) stepBot(root, dt, OIL_DROP_AREA, bot);
   const doneZones = root.zones.filter((z) => zoneDone(root, z));
   const stackAt = (z) => stackForZone(root, z);
   const wonky = (s, z) => {

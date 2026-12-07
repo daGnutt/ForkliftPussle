@@ -31,7 +31,7 @@ import { newGame, bindTrucks, update, addTruck, removeTruck, truckView, isGhost,
 import { capturePhotoScene } from '../js/photo-scene.js';
 import { addParticles, setParticlesEnabled, shouldSpawnSetdownDust } from '../js/gl/particles.js';
 import { Mesh, parseColor } from '../js/gl/mesh.js';
-import { areaMarkKey, BEACON_COLORS, BOT_KEYS, beaconState, cleanBotShape, inspectorBotShape, coneBotShape, tapeBotShape, fixBotShape, sorterBotShape, tapeCorners, makePhoto } from '../js/bot.js';
+import { areaMarkKey, BEACON_COLORS, BOT_KEYS, beaconState, cleanBotShape, inspectorBotShape, coneBotShape, tapeBotShape, fixBotShape, sorterBotShape, tapeCorners, makeBot, makePhoto } from '../js/bot.js';
 import { addBotMeshes } from '../js/bot/render.js';
 import { inspectorFlashlight, inspectorLampPose } from '../js/bot/inspector.js';
 import { addBotShape } from '../js/bot/mesh.js';
@@ -185,6 +185,15 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     if (previous === undefined) delete globalThis.OffscreenCanvas;
     else globalThis.OffscreenCanvas = previous;
   }
+}
+
+// Additional cleaners use the normal visible bot meshes.
+{
+  const g = newGame(1, 0), extra = makeBot(g);
+  g.extraCleaners = [extra];
+  const hidden = dynamicMeshes(g, 'ov', [10, 5]).opaque.count;
+  Object.assign(extra, { x: 7, y: 5, show: 1, mode: 'out', enabled: true });
+  assert.ok(dynamicMeshes(g, 'ov', [10, 5]).opaque.count > hidden, 'visible extra cleaner is drawn');
 }
 
 // Visible working bots have beacons but cast no headlights in either theme or GL view.

@@ -2,13 +2,13 @@ import assert from 'node:assert/strict';
 import { newGame, update, addTruck, removeTruck, truckView, forkUp, forkDown, zoneDone, zoneWonky, flaggedStacks, flagSymbol, endPhotos, score } from '../js/game.js';
 import { issues } from '../js/photo.js';
 import { buildGrid, plan, fleePlan, pathLength, blockedAhead, routeDistance, routeDistances, moveBot, pushOut, watchStuck, STUCK_SECS, waitPlan, pathDistance, BOT_TRAFFIC_SECS } from '../js/bot/nav.js';
-import { BOT_R, CLEAN_SECS, JOB_TRUCK_CLEARANCE, clearOfTrucks, truckGap, botDrawPos, TURN_RATE, stepBot, stepInspector, stepConeBot, stepFixBot, coneTargets, areaComplete, areaMarkKey, stackSig, stepConeCollisions, stepTapeBot, stepTapeCollisions, tapeCorners, trailingTape, stepSeq, startSpawn } from '../js/bot.js';
+import { BOT_R, CLEAN_SECS, JOB_TRUCK_CLEARANCE, clearOfTrucks, truckGap, botDrawPos, TURN_RATE, scaleCleaners, stepBot, stepInspector, stepConeBot, stepFixBot, coneTargets, areaComplete, areaMarkKey, stackSig, stepConeCollisions, stepTapeBot, stepTapeCollisions, tapeCorners, trailingTape, stepSeq, startSpawn } from '../js/bot.js';
 import { serializeGame, deserializeGame } from '../js/savestate.js';
 import { BOX_HALF_X, halfY, zoneExt, rectPoly } from '../js/geom.js';
 import { FL } from '../js/forklift.js';
 import { run, NONE, flatWorld, driveUntil } from './common.js';
 import { floorDecals } from '../js/decals.js';
-import { BOT_WORK_SPACE, FLEE_TURN_RATE, botSpeedAtLeast, makeHatch, rectDist, truckCircles, hatchGap, HATCH_CLEARANCE, requestHatch } from '../js/bot/common.js';
+import { BOT_WORK_SPACE, FLEE_TURN_RATE, botSpeedAtLeast, botKey, botByKey, outranks, laneAt, makeHatch, rectDist, truckCircles, hatchGap, HATCH_CLEARANCE, requestHatch } from '../js/bot/common.js';
 import { clearConeSpot, conePlacement, coneDoorsOpen, crashSiteContours } from '../js/bot/conebot.js';
 import { FIX_LEAVE_DIST } from '../js/bot/fixbot.js';
 import { MAX_ROUTE_FAILURES, BOT_OIL_RADIUS, TILE_SECS, hatchBlocked, floorArrivalSpot, routeResult, explodeBot, startBotExplosions, stepBotExplosions, spawnAllBots, setBotCrashHook } from '../js/bot/recovery.js';
@@ -48,6 +48,91 @@ const idleStep = (g, kind, dt) => {
 
 assert.ok(newGame(1, 0).hatch && newGame(1, 0).bot && newGame(1, 0).inspector, 'levels without barrels also have a cleaning bot');
 assert.deepEqual(newGame(4, 0).hatch, newGame(4, 0).hatch, 'the hatch is deterministic');
+
+// Additional cleaners use independent 400/200 hysteresis bands for all outstanding jobs.
+{
+  const g = botGame();
+  const setJobs = (n) => {
+    g.oil = Array.from({ length: Math.min(n, 2) }, (_, i) => ({ id: `oil${i}`, x: 5, y: 5, r: 0.1 }));
+    g.skidMarks = Array.from({ length: Math.max(0, n - 2) }, (_, i) => ({ id: `skid${i}`, x: 6, y: 6, a: 0, left: 1 }));
+    scaleCleaners(g);
+    return g.extraCleaners.map((b) => b.enabled);
+  };
+  assert.deepEqual(setJobs(400), []);
+  assert.deepEqual(setJobs(401), [true]);
+  assert.deepEqual(setJobs(800), [true]);
+  assert.deepEqual(setJobs(801), [true, true]);
+  assert.deepEqual(setJobs(1201), [true, true, true]);
+  assert.deepEqual(setJobs(1000), [true, true, true]);
+  assert.deepEqual(setJobs(999), [true, true, false]);
+  assert.deepEqual(setJobs(600), [true, true, false]);
+  assert.deepEqual(setJobs(599), [true, false, false]);
+  assert.deepEqual(setJobs(200), [true, false, false]);
+  assert.deepEqual(setJobs(199), [false, false, false]);
+  assert.deepEqual(setJobs(801), [true, true, false], 'hidden cleaners are reused when demand returns');
+}
+
+// Extra cleaners choose separate work and return through the normal hatch when demand falls.
+{
+  const g = newGame(1, 0);
+  flatWorld(g); g.stacks = []; g.inspector = null; g.coneBot = null; g.tapeBot = null; g.fixBot = null; g.sorterBot = null; g.repair = null;
+  g.hatch = { x: 4, y: 0, nx: 0, ny: 1, a: Math.PI / 2 };
+  Object.assign(g.fl, { x: g.w - 2, y: g.h - 2, speed: 0 });
+  g.skidMarks = Array.from({ length: 401 }, (_, i) => ({ id: `m${i}`, x: 7 + i % 2 * 3, y: 5, a: 0, left: 1 }));
+  update(g, NONE, 1 / 120);
+  assert.equal(g.extraCleaners.length, 1, 'normal simulation creates an extra cleaner');
+  const extra = g.extraCleaners[0];
+  assert.ok(g.bot.task && extra.task, 'both cleaners select work');
+  assert.notEqual(g.bot.task?.id, extra.task?.id, 'cleaners do not choose the same target');
+  let emerged = false;
+  for (let i = 0; i < 120 * 20 && !emerged; i++) {
+    update(g, NONE, 1 / 120);
+    emerged = extra.show === 1;
+  }
+  assert.ok(emerged, 'extra cleaner emerges through the hatch');
+  g.skidMarks = [];
+  let returned = false;
+  for (let i = 0; i < 120 * 40 && !returned; i++) {
+    update(g, NONE, 1 / 120);
+    returned = extra.mode === 'hidden' && extra.show === 0;
+  }
+  assert.ok(returned, 'extra cleaner returns through the hatch');
+  assert.ok(g.bot, 'original cleaner remains available');
+  Object.assign(g.bot, { show: 0, mode: 'hidden' });
+  Object.assign(extra, laneAt(g.hatch, 0.5), { show: 0.5, mode: 'out', leaving: true, enabled: true, path: [] });
+  g.skidMarks = [{ id: 'renewed', x: 8, y: 5, a: 0, left: 1 }];
+  let closed = false, reopened = false;
+  for (let i = 0; i < 120 * 20 && !reopened; i++) {
+    g.clock += 1 / 120;
+    stepBot(g, 1 / 120, 1.15 ** 2 / 50, extra);
+    closed ||= extra.mode === 'hidden';
+    reopened = closed && extra.show === 1;
+  }
+  assert.ok(reopened, 'renewed demand finishes the return slide before the cleaner re-emerges');
+}
+
+// Additional cleaners clean normally and keep their identity through replacement.
+{
+  const g = newGame(1, 0, true);
+  flatWorld(g); g.stacks = []; g.inspector = null; g.coneBot = null; g.tapeBot = null; g.fixBot = null; g.sorterBot = null; g.repair = null;
+  Object.assign(g.fl, { x: g.w - 2, y: g.h - 2, speed: 0 });
+  g.skidMarks = Array.from({ length: 401 }, (_, i) => ({ id: `m${i}`, x: 5, y: 5, a: 0, left: 1 }));
+  scaleCleaners(g);
+  const extra = g.extraCleaners[0], key = botKey(g, extra);
+  assert.equal(botByKey(g, key), extra);
+  assert.ok(outranks(g, g.bot, extra), 'cleaners have stable distinct priorities');
+  g.skidMarks = [{ id: 'target', x: 5.1, y: 5, a: 0, left: 1 }];
+  Object.assign(extra, { x: 5, y: 5, a: 0, show: 1, mode: 'out', state: 'working', debugSpawn: false });
+  for (let i = 0; i < 120 && g.skidMarks.length; i++) {
+    g.clock += 1 / 120;
+    stepBot(g, 1 / 120, 1.15 ** 2 / 50, extra);
+  }
+  assert.equal(g.skidMarks.length, 0, 'extra cleaner removes marks');
+  explodeBot(g, extra);
+  assert.equal(extra.enabled, true);
+  assert.equal(extra.replacement, true);
+  assert.equal(botByKey(g, key), extra, 'replacement retains its identity');
+}
 
 // Choose the nearest clear point, including positions between the old fixed wall samples.
 {

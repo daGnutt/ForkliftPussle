@@ -40,6 +40,7 @@ export async function fitState(snapshot) {
   delete st.skidMarks;
   if (bytes(s) <= MAX_STATE) return s;
   for (const k of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot']) if (st[k]) st[k].path = [];
+  for (const bot of st.extraCleaners || []) bot.path = [];
   return bytes(s) <= MAX_STATE ? s : null;
 }
 

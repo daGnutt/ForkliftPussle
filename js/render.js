@@ -425,7 +425,7 @@ export function observerObstacles(g, project) {
     });
   }
   for (const z of g.zones) { const e = zoneExt(z); box(2, z.x, z.y, e.x, e.y, 0, 0, 0); }
-  for (const b of [g.bot, g.inspector]) {
+  for (const b of [g.bot, ...(g.extraCleaners || []), g.inspector]) {
     if (!b || b.show <= 0) continue;
     const p = botDrawPos(b, g.hatch);
     box(3, p.x, p.y, 0.55, 0.55, b.a || 0, 0, 0.8);

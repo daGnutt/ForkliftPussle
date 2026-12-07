@@ -22,7 +22,7 @@ export function drawBotDebug(ctx, g, proj, unit = 1, options = {}) {
   if (options.probes !== false) drawAlertProbes(ctx, g, proj, unit);
   if (options.marks !== false) drawAlertMarks(ctx, g, proj, unit);
   if (options.bots === false) return;
-  const bots = [[g.bot, '#ffb84a', 'cleaner'], [g.inspector, '#4ad8ff', 'inspector'],
+  const bots = [[g.bot, '#ffb84a', 'cleaner'], ...(g.extraCleaners || []).map((b) => [b, '#ffb84a', 'cleaner']), [g.inspector, '#4ad8ff', 'inspector'],
     [g.coneBot, '#ff785a', 'cone'], [g.tapeBot, '#e8be26', 'tape'], [g.fixBot, '#6fe08a', 'fix'],
     [g.sorterBot, '#ff9d27', 'sorter']].filter(([b]) => b && b.mode === 'out');
   if (!bots.length) return;

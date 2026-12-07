@@ -89,9 +89,11 @@ export function explodeBot(g, bot) {
   if (bot === g.fixBot) fixAbort(g, bot, bot.fix);
   if (bot === g.sorterBot) abortSorterBot(g, bot);
   (g.oil ||= []).push({ id: `bot:${botKey(g, bot)}:${generation}:${g.clock}`, x: burst.x, y: burst.y, r: BOT_OIL_RADIUS });
-  const fresh = factories[botKey(g, bot)](g);
+  const key = botKey(g, bot), extra = key?.startsWith('extraCleaners.');
+  const enabled = bot.enabled;
+  const fresh = (extra ? makeBot : factories[key])(g);
   for (const key of Object.keys(bot)) delete bot[key];
-  Object.assign(bot, fresh, { burst, generation, respawnAt: g.clock + RESPAWN_SECS, replacement: true });
+  Object.assign(bot, fresh, { burst, generation, respawnAt: g.clock + RESPAWN_SECS, replacement: !extra || enabled }, extra ? { enabled } : {});
 }
 
 let crashHook = null;

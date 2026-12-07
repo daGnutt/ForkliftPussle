@@ -228,7 +228,7 @@ function watchBots() {
     }
     if (time !== undefined) sorterCalls.set(pad.id, Math.max(time, sorterCalls.get(pad.id) ?? -Infinity));
   }
-  for (const [key, b] of [['cleaner', game.bot], ['inspector', game.inspector], ['cone', game.coneBot], ['tape', game.tapeBot], ['fix', game.fixBot], ['sorter', game.sorterBot]]) {
+  for (const [key, b] of [['cleaner', game.bot], ...(game.extraCleaners || []).map((b, i) => [`cleaner-${i}`, b]), ['inspector', game.inspector], ['cone', game.coneBot], ['tape', game.tapeBot], ['fix', game.fixBot], ['sorter', game.sorterBot]]) {
     if (!b) continue;
     const p = botPrev.get(key), vol = hearVol(b.x, b.y);
     const now = { show: b.show > 0, scared: b.state === 'flee', say: b.say, shoot: (b.shooting || 0) > 0, clean: !!b.cleaning,
@@ -236,10 +236,11 @@ function watchBots() {
       nextFastTalk: p?.nextFastTalk ?? 0 };
     botPrev.set(key, now);
     if (!p) continue;
-    const say = (mood) => { playDroid(mood, vol, key); now.nextTalk = game.clock + 4 + Math.random() * 4; };
+    const voice = key.startsWith('cleaner-') ? 'cleaner' : key;
+    const say = (mood) => { playDroid(mood, vol, voice); now.nextTalk = game.clock + 4 + Math.random() * 4; };
     if (now.fast) {
       if (game.clock >= now.nextFastTalk) {
-        playDroid('alarm', vol, key);
+        playDroid('alarm', vol, voice);
         now.nextFastTalk = game.clock + 1.5;
       }
     } else if (now.say && now.say !== p.say && now.say.until > game.clock) say(now.say.reason === 'yell' ? 'alarm' : 'mumble');

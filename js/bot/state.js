@@ -1,4 +1,4 @@
-import { BOT_SPACE, BOT_WORK_SPACE, FLEE_SPEED, FLEE_BOT_SPEED, SPEED, SCARE, CALM, HATCH_CLEARANCE, hatchGap, hatchExitPending, truckCircles, approachGap, bots, botKey, outranks, emerge, retract } from './common.js';
+import { BOT_SPACE, BOT_WORK_SPACE, FLEE_SPEED, FLEE_BOT_SPEED, SPEED, SCARE, CALM, HATCH_CLEARANCE, hatchGap, hatchExitPending, truckCircles, approachGap, bots, botKey, botByKey, outranks, emerge, retract } from './common.js';
 import { followPath, pushOut, fleePlan, pathDistance, botAhead, stepRouteLoiter, buildGrid, waitPlan, blockedAhead, watchStuck } from './nav.js';
 import { SPOOK_SECS } from './cleanbot.js';
 import { stepLoiter } from './loiter.js';
@@ -46,7 +46,7 @@ export function threatOf(g, bot) {
     if (bot.state === 'right-of-way' && !((bot.blockWait || 0) > 4 && outranks(g, o, bot))) continue; // a stuck lower-priority bot makes way
     if (Math.hypot(o.x - bot.x, o.y - bot.y) < ROW_NEAR || pathDistance(bot, o, o.path || []) < BOT_SPACE + 0.4) out.keys.push(botKey(g, o));
   }
-  if (g.hard && bot.yelledUntil > g.clock && g[bot.yelledBy]?.show > 0) out.keys.push(bot.yelledBy);
+  if (g.hard && bot.yelledUntil > g.clock && botByKey(g, bot.yelledBy)?.show > 0) out.keys.push(bot.yelledBy);
   if (out.keys.length) {
     out.speed = FLEE_BOT_SPEED; out.kind = out.kind || 'bot';
     bot.fleeUntil = g.clock + FLEE_BOT_HOLD; bot.fleeKeys = out.keys;
@@ -97,7 +97,7 @@ export function stepHead(g, bot, dt, hasWork) {
     if (bot.state !== 'flee') { enterFlee(g, bot); speak(g, bot, threat.kind === 'truck' ? 'flee-truck' : 'flee-bot'); }
     bot.fleeKind = threat.kind;
     bot.goal = null;
-    const threats = threat.keys.map((k) => g[k]).filter(Boolean);
+    const threats = threat.keys.map((k) => botByKey(g, k)).filter(Boolean);
     if (bot.repath <= 0 || !bot.fleePath) { bot.path = fleePlan(g, bot, threats); bot.fleePath = true; bot.repath = 0.25; }
     followPath(g, bot, threat.speed * dt, dt);
     pushOut(g, bot);
