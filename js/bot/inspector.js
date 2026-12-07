@@ -1,5 +1,5 @@
 import { repairable } from '../repair.js';
-import { FL_SPEED, SPEED, turnTo, botHome, truckCircles, clearOfTrucks, beaconState } from './common.js';
+import { FL_SPEED, SPEED, turnTo, botHome, botDrawPos, bots, truckCircles, clearOfTrucks, beaconState } from './common.js';
 import { buildGrid, plan, pathLength, REPLAN, KEEP_ROUTE, blockedAhead, followPath, pushOut, watchStuck, skipped, reachableWithoutTrucks, startRouteLoiter, reachableWithoutBots, yieldToBots } from './nav.js';
 import { stepHead, settle, beaconPulse } from './state.js';
 import { capturePhotoScene } from '../photo-scene.js';
@@ -25,6 +25,7 @@ export const FLASH_SECS = 0.35;
 export const WHEEL_R = 0.12;
 // Maximum distance from a job target considered close enough to begin inspection.
 export const AT_JOB = 0.35;
+const LAMP_JOINT = [-0.12, 0.09, 0.65], LAMP_LENGTH = 0.23, LAMP_FRONT = LAMP_LENGTH * 2 / 3;
 
 // The inspection bot photographs every completed drop point once.
 export function makeInspector(g) {
@@ -41,7 +42,7 @@ export function makeInspector(g) {
 // 2. SHAPE & MESH
 // ============================================================================
 
-export function inspectorBotShape(bot, boxH, pal, beacon = null, lit = true) {
+export function inspectorBotShape(bot, boxH, pal, beacon = null, lit = true, g = null) {
   if (!bot || bot.show <= 0) return null;
   const sc = scanBeam(bot);
   const face = bot.a + Math.PI / 2;
@@ -51,9 +52,17 @@ export function inspectorBotShape(bot, boxH, pal, beacon = null, lit = true) {
     [0, 0, 0.24, 0.2, 0.1, 0.45, '#f6f6f4'],
     [0.2, 0, 0.05, 0.18, 0.16, 0.4, '#111317'],
   ];
-  const lenses = addLightbar(cuboids, { u: -0.08, hl: 0.045, hw: 0.2, midHw: 0.03, z0: 0.45, z1: 0.51, body: '#f6f6f4' }, beacon, lit);
-  cuboids.push([-0.19, 0.155, 0.06, 0.045, 0.45, 0.54, '#343a3e']);
-  cuboids.push([-0.128, 0.155, 0.002, 0.033, 0.465, 0.525, sc ? '#fff5ce' : '#77766b', !!sc]);
+  const lenses = addLightbar(cuboids, { u: 0.09, hl: 0.045, hw: 0.2, midHw: 0.03, z0: 0.45, z1: 0.51, body: '#f6f6f4' }, beacon, lit);
+  const lamp = inspectorLampPose(bot, g);
+  const joint = LAMP_JOINT;
+  const start = joint.map((v, i) => v - lamp.localDir[i] * (LAMP_LENGTH - LAMP_FRONT));
+  const end = joint.map((v, i) => v + lamp.localDir[i] * LAMP_FRONT);
+  const collar = joint.map((v, i) => v + lamp.localDir[i] * (LAMP_FRONT - 0.07));
+  const links = [
+    [[joint[0], joint[1], 0.45], joint, 0.035, '#555e60'],
+    [start, end, 0.055, '#30383b'],
+    [collar, end, 0.065, '#586363'],
+  ];
 
   for (const v of [-0.25, 0.25]) {
     wheels.push([0, v, 0.12, 0.12, 0.05, '#1d2024', 12, spin]);
@@ -89,15 +98,22 @@ export function inspectorBotShape(bot, boxH, pal, beacon = null, lit = true) {
     scan = { lens, to, cx, cy, top, edge };
   }
 
-  return { cuboids, wheels, scan, lenses };
+  return { cuboids, wheels, links, lamp, scan, lenses };
 }
 
 export function addInspectorMeshes(om, tm, g) {
   const b = g.inspector;
   if (!b || !g.hatch) return;
-  const shape = inspectorBotShape(b, BOX_H, PAL, beaconState(b), beaconPulse(g));
+  const shape = inspectorBotShape(b, BOX_H, PAL, beaconState(b), beaconPulse(g), g);
   if (!shape) return;
   addBotShape(om, b, g.hatch, shape, tm);
+  const { x, y, z, dir, active } = shape.lamp;
+  const horizontal = Math.hypot(dir[0], dir[1]);
+  const side = horizontal > 1e-6 ? [-dir[1] / horizontal * 0.052, dir[0] / horizontal * 0.052, 0] : [0.052, 0, 0];
+  const up = [-dir[2] * side[1], dir[2] * side[0], horizontal * 0.052];
+  const p = (a, c) => [x + a * side[0] + c * up[0], y + a * side[1] + c * up[1], z + c * up[2]];
+  om.quad(p(-1, -1), p(1, -1), p(1, 1), p(-1, 1), active ? [0, 0, 0] : dir,
+    active ? [1, 0.96, 0.81, 1] : [0.35, 0.35, 0.31, 1]);
   const sc = shape.scan;
   if (!sc) return;
   const [lx, ly, lz] = sc.lens, [tx, ty, tz] = sc.to, w = 0.012;
@@ -130,12 +146,38 @@ export function scanBeam(b) {
   };
 }
 
-export function inspectorFlashlight(b) {
-  const sc = scanBeam(b);
-  if (!sc) return null;
-  const c = Math.cos(b.a), s = Math.sin(b.a);
-  const x = b.x - 0.126 * c - 0.155 * s, y = b.y - 0.126 * s + 0.155 * c, z = 0.495;
-  const dir = [sc.aim.x - x, sc.aim.y - y, sc.h * (BOX_H + PAL) / 2 - z];
+function idleLampTarget(g, b) {
+  if (!g || b.state !== 'loiter' || b.task || b.show <= 0) return null;
+  const targets = [
+    ...(g.stacks || []).filter((s) => s.layers?.length).map((s) => ({ x: s.x, y: s.y, z: s.layers.length * (BOX_H + PAL) / 2 })),
+    ...bots(g).filter((other) => other !== b && other.show > 0).map((other) => ({ x: other.x, y: other.y, z: 0.35 })),
+  ].map((target) => ({ ...target, d: Math.hypot(target.x - b.x, target.y - b.y) }))
+    .filter((target) => target.d > 0.1 && target.d <= 4)
+    .sort((a, c) => a.d - c.d).slice(0, 4);
+  if (!targets.length) return null;
+  const time = Math.max(0, g.clock || 0), index = Math.floor(time / 3), t = Math.min(1, (time % 3) / 0.6);
+  const smooth = t * t * (3 - 2 * t), from = targets[(index + targets.length - 1) % targets.length], to = targets[index % targets.length];
+  const a = Math.atan2(from.y - b.y, from.x - b.x), next = Math.atan2(to.y - b.y, to.x - b.x);
+  const angle = a + Math.atan2(Math.sin(next - a), Math.cos(next - a)) * smooth, d = from.d + (to.d - from.d) * smooth;
+  return { x: b.x + Math.cos(angle) * d, y: b.y + Math.sin(angle) * d, z: from.z + (to.z - from.z) * smooth };
+}
+
+export function inspectorLampPose(b, g = null) {
+  const sc = scanBeam(b), target = sc ? { x: sc.aim.x, y: sc.aim.y, z: sc.h * (BOX_H + PAL) / 2 } : idleLampTarget(g, b);
+  const c = Math.cos(b.a), s = Math.sin(b.a), pos = botDrawPos(b, g?.hatch);
+  const joint = [pos.x + LAMP_JOINT[0] * c - LAMP_JOINT[1] * s, pos.y + LAMP_JOINT[0] * s + LAMP_JOINT[1] * c, (pos.z || 0) + LAMP_JOINT[2]];
+  const delta = target ? [target.x - joint[0], target.y - joint[1], target.z - joint[2]] : [c, s, 0];
+  const length = Math.hypot(...delta) || 1, dir = delta.map((v) => v / length);
+  const localDir = [dir[0] * c + dir[1] * s, -dir[0] * s + dir[1] * c, dir[2]];
+  return { x: joint[0] + dir[0] * LAMP_FRONT, y: joint[1] + dir[1] * LAMP_FRONT, z: joint[2] + dir[2] * LAMP_FRONT, dir, localDir, target, active: !!sc };
+}
+
+export function inspectorFlashlight(b, g = null) {
+  if (!b || b.show <= 0) return null;
+  const pose = inspectorLampPose(b, g);
+  if (!pose.active) return null;
+  const { x, y, z, target } = pose;
+  const dir = [target.x - x, target.y - y, target.z - z];
   return { x, y, z, dir, r: Math.hypot(...dir) + 3, col: [1.4, 1.32, 1.1], cone: 0.35, decay: 1.1, lowShadow: true };
 }
 

@@ -33,7 +33,7 @@ import { addParticles, setParticlesEnabled, shouldSpawnSetdownDust } from '../js
 import { Mesh, parseColor } from '../js/gl/mesh.js';
 import { areaMarkKey, BEACON_COLORS, BOT_KEYS, beaconState, cleanBotShape, inspectorBotShape, coneBotShape, tapeBotShape, fixBotShape, sorterBotShape, tapeCorners, makePhoto } from '../js/bot.js';
 import { addBotMeshes } from '../js/bot/render.js';
-import { inspectorFlashlight } from '../js/bot/inspector.js';
+import { inspectorFlashlight, inspectorLampPose } from '../js/bot/inspector.js';
 import { addBotShape } from '../js/bot/mesh.js';
 import { addBotHatch } from '../js/bot/common.js';
 import { explodeBot, TILE_OPEN_SECS, TILE_SECS } from '../js/bot/recovery.js';
@@ -433,7 +433,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.ok(active.trans.count > idle.trans.count, 'scan sheet and tractor beam appear while active');
 }
 
-// The inspector's flashlight lights the stack in both themes and views, only during a visible scan.
+// The articulated flashlight follows the scan target in both themes and views.
 {
   const g = newGame(1, 0);
   g.truck.gone = true; g.stacks = []; g.zones = []; g.tapes = []; g.cones = [];
@@ -449,12 +449,11 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
         const [light] = dynamicMeshes(g, mode, [10, 5]).lights;
         assert.ok(light && light.cone > 0, `${theme} ${mode}: a spotlight is present`);
         assert.deepEqual(light.dir, [b.aim.x - light.x, b.aim.y - light.y, b.aim.h * LEVEL_H / 2 - light.z]);
-        const lamp = inspectorBotShape(b, LEVEL_H - PAL, PAL).cuboids.find((part) => part[6] === '#fff5ce');
-        assert.ok(lamp?.[7], 'the lit flashlight lens is emissive');
-        assert.ok(lamp[0] < 0 && lamp[1] > 0 && lamp[4] >= 0.45, 'the lamp sits at a rear corner on top of the head');
-        assert.ok(Math.abs(light.x - (b.x + (lamp[0] + lamp[2]) * Math.cos(b.a) - lamp[1] * Math.sin(b.a))) < 1e-9);
-        assert.ok(Math.abs(light.y - (b.y + (lamp[0] + lamp[2]) * Math.sin(b.a) + lamp[1] * Math.cos(b.a))) < 1e-9);
-        assert.equal(light.z, (lamp[4] + lamp[5]) / 2, 'spotlight originates at the lamp lens');
+        const shape = inspectorBotShape(b, LEVEL_H - PAL, PAL);
+        assert.ok(shape.lamp.active && shape.links.length >= 3, 'the lamp has an illuminated articulated housing');
+        assert.deepEqual([light.x, light.y, light.z], [shape.lamp.x, shape.lamp.y, shape.lamp.z], 'spotlight originates at the muzzle');
+        const length = Math.hypot(...light.dir);
+        light.dir.forEach((v, i) => assert.ok(Math.abs(v / length - shape.lamp.dir[i]) < 1e-9, 'the barrel points along the light'));
         b.shooting = 0;
         assert.equal(dynamicMeshes(g, mode, [10, 5]).lights.length, 0);
       }
@@ -464,6 +463,50 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   } finally {
     setThemeMode('light'); setDiscoEnabled(true);
   }
+}
+
+// Idle attention is visual-only, cycles nearby cargo and bots, and never selects a forklift.
+{
+  const g = newGame(1, 0);
+  for (const key of BOT_KEYS) g[key] = null;
+  const b = g.inspector = { x: 7, y: 5, a: 0, show: 1, state: 'loiter', shooting: 0 };
+  g.stacks = [{ x: 9, y: 5, layers: [0, 0] }, { x: 20, y: 5, layers: [0] }];
+  g.bot = { x: 7, y: 8, show: 1 };
+  Object.assign(g.fl, { x: 7.5, y: 5 });
+  g.clock = 1;
+  const before = JSON.stringify(b);
+  let pose = inspectorLampPose(b, g);
+  assert.deepEqual(pose.target, { x: 9, y: 5, z: LEVEL_H }, 'idle light targets the nearby stack, not the forklift');
+  assert.equal(inspectorFlashlight(b, g), null, 'idle attention does not illuminate the target');
+  const shape = inspectorBotShape(b, LEVEL_H - PAL, PAL, null, true, g);
+  assert.ok(!shape.lamp.active && shape.lamp.target, 'the unlit arm still points at the idle target');
+  assert.ok(shape.cuboids.find((part) => part[8] === 'beacon-housing')[0] > 0, 'the beacon sits toward the front of the head');
+  const cornerBot = { ...b, shooting: 1, aim: { x: b.x + 0.24, y: b.y - 0.2, h: 1 } };
+  const cornerShape = inspectorBotShape(cornerBot, LEVEL_H - PAL, PAL);
+  const joint = cornerShape.links[0][1], [rear, muzzle] = cornerShape.links[1];
+  const distance = (a, c) => Math.hypot(...a.map((v, i) => v - c[i]));
+  assert.ok(Math.abs(distance(joint, muzzle) - 2 * distance(joint, rear)) < 1e-9, 'the stalk joins two-thirds back from the muzzle');
+  for (const [start, end, radius] of cornerShape.links.slice(1)) {
+    for (const p of [start, end]) {
+      assert.ok(Math.abs(p[0]) + radius <= 0.24 && Math.abs(p[1]) + radius <= 0.2,
+        'the flashlight remains inside the head outline when aimed across it');
+    }
+  }
+  g.clock = 4;
+  pose = inspectorLampPose(b, g);
+  assert.ok(Math.abs(pose.target.x - 7) < 1e-9 && Math.abs(pose.target.y - 8) < 1e-9 && pose.target.z === 0.35,
+    'idle light turns toward another visible bot');
+  g.clock = 3.3;
+  pose = inspectorLampPose(b, g);
+  assert.ok(pose.target.x > 7 && pose.target.x < 9, 'the arm transitions smoothly between targets');
+  assert.equal(JSON.stringify(b), before, 'rendering does not modify bot state');
+  g.bot.show = 0; g.stacks = [];
+  assert.equal(inspectorFlashlight(b, g), null, 'the forklift and hidden bots do not attract the light');
+  g.stacks = [{ x: 9, y: 5, layers: [0] }];
+  b.state = 'going-to-work';
+  assert.equal(inspectorFlashlight(b, g), null, 'idle attention stops when working or travelling');
+  b.state = 'loiter'; b.task = { type: 'inspect' };
+  assert.equal(inspectorFlashlight(b, g), null, 'an assigned job takes priority over idle attention');
 }
 
 // Tape-post beacons blink only close to live forklifts, including other players and parked trucks.

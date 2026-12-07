@@ -22,7 +22,7 @@ Audio starts after a user gesture. Page visibility and menus control silencing/s
 - `js/gl/photoview.js` — WebGL photo rendering.
 
 Photo scenes are snapshots. They must not mutate the live game and need not retain the same amount of bot or transient data as a live frame.
-The inspector's head-mounted spotlight points at the stack during its scan and switches off when the photo is taken or the inspection is cancelled. Its light is frozen into real inspection photo scenes, even though the inspector itself is hidden from the camera; synthetic gallery photos have no inspector light.
+The inspector's articulated shoulder spotlight points at the stack during its scan. While idle, its unlit, visual-only aim cycles smoothly between nearby stacks and visible bots, excluding forklifts. Its scan light is frozen into real inspection photo scenes, even though the inspector itself is hidden from the camera; synthetic gallery photos have no inspector light.
 
 ## Visual effects and presentation
 
