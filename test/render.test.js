@@ -31,7 +31,7 @@ import { newGame, bindTrucks, update, addTruck, removeTruck, truckView, isGhost,
 import { capturePhotoScene } from '../js/photo-scene.js';
 import { addParticles, setParticlesEnabled, shouldSpawnSetdownDust } from '../js/gl/particles.js';
 import { Mesh, parseColor } from '../js/gl/mesh.js';
-import { areaMarkKey, BEACON_COLORS, BOT_KEYS, beaconState, cleanBotShape, inspectorBotShape, coneBotShape, tapeBotShape, fixBotShape, sorterBotShape, tapeCorners, makeBot, makePhoto } from '../js/bot.js';
+import { areaMarkKey, BEACON_COLORS, BOT_KEYS, beaconState, cleanBotShape, inspectorBotShape, coneBotShape, tapeBotShape, fixBotShape, sorterBotShape, tapeCorners, stepTapeCollisions, makeBot, makePhoto } from '../js/bot.js';
 import { addBotMeshes } from '../js/bot/render.js';
 import { inspectorFlashlight, inspectorLampPose } from '../js/bot/inspector.js';
 import { addBotShape } from '../js/bot/mesh.js';
@@ -1274,6 +1274,71 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
       setParticlesEnabled(true);
     }
   }
+}
+
+// Broken tape emits along the whole edge, once per event and in each view; post impacts add debris.
+{
+  const host = newGame(1), guest = newGame(1), eye = [8, 3, 4];
+  flatWorld(host);
+  host.tapes = [{ key: 'vfx', x: 7, y: 7, w: 2, h: 2, posts: [true, true, true, true], edges: [true, true, true, true] }];
+  const corners = tapeCorners(host.tapes[0]);
+  applySnapshot(guest, JSON.parse(JSON.stringify(snapshot(host))));
+  for (const g of [host, guest]) addParticles(new Mesh(), new Mesh(), g, eye);
+  stepTapeCollisions(host, [rectPoly(8, corners[0].y, 0.05, 0.05)]);
+  host.clock += 0.02;
+  applySnapshot(guest, JSON.parse(JSON.stringify(snapshot(host))));
+  for (const g of [host, guest]) {
+    const om = new Mesh(), tm = new Mesh();
+    addParticles(om, tm, g, eye);
+    assert.ok(om.count > 0 && tm.count > 0, 'tape flash, ribbon and smoke render');
+    const xs = [];
+    for (let i = 0; i < om.n; i += 10) xs.push(om.a[i]);
+    assert.ok(Math.min(...xs) < corners[0].x + 0.3 && Math.max(...xs) > corners[1].x - 0.3, 'flash covers the broken edge');
+    const second = new Mesh(), secondTrans = new Mesh();
+    addParticles(second, secondTrans, g, eye);
+    assert.equal(second.count, om.count, 'a second view does not spawn duplicates');
+    assert.equal(secondTrans.count, tm.count);
+    g.clock += 0.1;
+    addParticles(new Mesh(), new Mesh(), g, eye);
+    g.clock += 0.1;
+    const later = new Mesh();
+    addParticles(later, new Mesh(), g, eye);
+    assert.equal(later.count, 0, 'flash is brief');
+    for (let i = 0; i < 15; i++) {
+      g.clock += 0.1;
+      addParticles(new Mesh(), new Mesh(), g, eye);
+    }
+    const finished = new Mesh(), finishedTrans = new Mesh();
+    addParticles(finished, finishedTrans, g, eye);
+    assert.equal(finished.count + finishedTrans.count, 0, 'tape particles expire');
+  }
+  const postGame = newGame(1);
+  flatWorld(postGame);
+  postGame.tapes = [{ x: 7, y: 7, w: 2, h: 2, posts: [true, false, false, false], edges: [false, false, false, false] }];
+  addParticles(new Mesh(), new Mesh(), postGame, eye);
+  stepTapeCollisions(postGame, [rectPoly(corners[0].x, corners[0].y, 0.05, 0.05)]);
+  postGame.clock += 0.02;
+  const debris = new Mesh();
+  addParticles(new Mesh(), debris, postGame, eye);
+  assert.equal(debris.count, 13 * 6, 'a broken post emits dust and fragments');
+
+  setParticlesEnabled(false);
+  try {
+    addParticles(new Mesh(), new Mesh(), host, eye);
+    stepTapeCollisions(host, [rectPoly(corners[3].x, corners[3].y, 0.05, 0.05)]);
+    host.clock += 0.02;
+    addParticles(new Mesh(), new Mesh(), host, eye);
+  } finally { setParticlesEnabled(true); }
+  const muted = new Mesh(), mutedTrans = new Mesh();
+  host.clock += 0.02;
+  addParticles(muted, mutedTrans, host, eye);
+  assert.equal(muted.count + mutedTrans.count, 0, 'reduced effects do not replay suppressed breaks');
+  host.tapes[0].posts[1] = true;
+  stepTapeCollisions(host, [rectPoly(corners[1].x, corners[1].y, 0.05, 0.05)]);
+  host.clock += 0.02;
+  const resumed = new Mesh();
+  addParticles(new Mesh(), resumed, host, eye);
+  assert.ok(resumed.count > 0, 'new breaks render after effects are re-enabled');
 }
 
 // A released stack is drawn lowering (dropFrom) until the forks reach the floor.

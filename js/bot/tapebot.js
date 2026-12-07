@@ -152,21 +152,34 @@ function nearestReachable(grid, bot, target) {
 
 // Tape and posts are deliberately breakable rather than solid obstacles.
 export function stepTapeCollisions(g, shapes, sources = []) {
+  if (g.tapeBreaks?.length) g.tapeBreaks = g.tapeBreaks.filter((event) => g.clock - event.t < 1);
+  const record = (kind, a, b) => {
+    const events = g.tapeBreaks ||= [];
+    events.push({ n: g.tapeBreakSeq = (g.tapeBreakSeq || 0) + 1, t: g.clock, kind, a: { ...a }, ...(b && { b: { ...b } }) });
+    if (events.length > 96) events.shift();
+  };
+  const trailing = trailingTape(g);
   for (const t of g.tapes || []) {
     initTape(t, g);
     const corners = tapeCorners(t);
+    const breakEdge = (i) => {
+      if (!t.edges[i]) return;
+      record('tape', corners[i], corners[(i + 1) % 4]);
+      t.edges[i] = false;
+    };
     for (let i = 0; i < 4; i++) {
       const hit = t.posts[i] && shapes.findIndex((shape) => sat(postPoly(corners[i]), shape));
       if (hit !== false && hit >= 0) {
         t.sourceTruck = sources[hit] ?? null;
+        record('post', corners[i]);
         t.posts[i] = false;
-        t.edges[i] = false;
-        t.edges[(i + 3) % 4] = false;
+        breakEdge(i);
+        breakEdge((i + 3) % 4);
       }
     }
     for (let i = 0; i < 4; i++) {
       const hit = t.edges[i] && shapes.findIndex((shape) => sat(tapeSegment(corners[i], corners[(i + 1) % 4]), shape));
-      if (hit !== false && hit >= 0) { t.sourceTruck = sources[hit] ?? null; t.edges[i] = false; }
+      if (hit !== false && hit >= 0) { t.sourceTruck = sources[hit] ?? null; breakEdge(i); }
     }
     t.broken = !tapeComplete(t);
   }
@@ -175,6 +188,7 @@ export function stepTapeCollisions(g, shapes, sources = []) {
   if (job?.phase === 'draw' && t) {
     const end = toWorld(g.tapeBot, -0.25, 0);
     if (!t.posts[job.from] || touching(tapeSegment(tapeCorners(t)[job.from], end), shapes)) {
+      if (trailing) record('tape', trailing[0], trailing[1]);
       job.phase = 'start';
       if (job.edge != null) (g.tapeBot.skip ||= {})[`${job.key}:draw:${job.edge}`] = g.clock + 10;
     }

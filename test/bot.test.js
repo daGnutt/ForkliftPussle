@@ -3412,6 +3412,7 @@ for (const corner of [false, true]) {
   }
   assert.ok(sawPartialRemoval, 'the bot dismantles the outline one pole at a time');
   assert.equal(g.tapes.length, 0, 'the incomplete area is dismantled without an inspector');
+  assert.equal(g.tapeBreaks?.length || 0, 0, 'normal removal does not emit collision effects');
   g.stacks = [stack];
   assert.ok(areaComplete(g, area, () => stack, [z], wonky));
 }
@@ -3450,6 +3451,34 @@ for (const corner of [false, true]) {
   assert.deepEqual(t.edges, [false, false, true, true], 'post impact removes both attached edges');
   for (let i = 0; i < 120 * 60 && t.broken; i++) update(g, NONE, 1 / 120);
   assert.ok(!t.broken, 'bot replaces the post and both edges');
+}
+
+// Impact effects identify every damaged piece, including tape being deployed.
+{
+  const g = newGame(1, 0);
+  flatWorld(g);
+  const t = { key: 'effects', x: 7, y: 7, w: 2, h: 2, posts: [true, true, true, true], edges: [true, true, true, true] };
+  g.tapes = [t];
+  const corners = tapeCorners(t);
+  stepTapeCollisions(g, [rectPoly(corners[0].x, corners[0].y, 0.05, 0.05)]);
+  assert.deepEqual(g.tapeBreaks.map((e) => e.kind), ['post', 'tape', 'tape']);
+  assert.deepEqual(g.tapeBreaks[1].a, corners[0]);
+  assert.deepEqual(g.tapeBreaks[1].b, corners[1]);
+  stepTapeCollisions(g, [rectPoly(corners[0].x, corners[0].y, 0.05, 0.05)]);
+  assert.equal(g.tapeBreaks.length, 3, 'already broken pieces do not emit again');
+  assert.equal(serializeGame(g).state.tapeBreaks, undefined, 'cosmetic events are not saved');
+  const guest = newGame(1, 0);
+  applySnapshot(guest, JSON.parse(JSON.stringify(snapshot(g))));
+  assert.deepEqual(guest.tapeBreaks, g.tapeBreaks, 'collision effects reach party guests');
+  g.clock += 1;
+  stepTapeCollisions(g, []);
+  assert.equal(g.tapeBreaks.length, 0, 'collision events expire');
+
+  t.posts[1] = true;
+  g.tapeBot = { x: 9, y: 6, a: 0, state: 'working', tapeJob: { key: t.key, phase: 'draw', from: 1, edge: 1 } };
+  const line = trailingTape(g), middle = { x: (line[0].x + line[1].x) / 2, y: (line[0].y + line[1].y) / 2 };
+  stepTapeCollisions(g, [rectPoly(middle.x, middle.y, 0.03, 0.03)]);
+  assert.ok(g.tapeBreaks.some((e) => e.kind === 'tape' && e.a.x === line[0].x && e.b.y === line[1].y), 'interrupted trailing tape emits along its actual length');
 }
 
 // A post whose corner is physically blocked is relocated to the nearest reachable point after a bounded wait.

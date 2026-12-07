@@ -31,6 +31,7 @@ The inspector's articulated shoulder spotlight tracks the stack during its scan.
 - `js/disco.js` — disco light preference and generated visual sources.
 - `js/revlight.js` — reverse-light state.
 - `js/gl/particles.js` — sparks, smoke, oil, and decorative particles.
+- Collisions with tape or its posts emit brief tape flashes, falling striped fragments, smoke, and post dust/debris; ordinary bot removal stays clean. Short-lived collision events are sent in party snapshots and are not saved.
 - Bots moving at unloaded forklift top speed emit dust and angry droidspeak; at 1.2 times that speed they also emit track sparks. The particles obey effects reduction.
 - `js/gl/wall-decals.js` — meshes used for wall/floor markings.
 - `js/repairhint.js` — repair notification state and drawing.

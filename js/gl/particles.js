@@ -5,6 +5,7 @@ import { zoneDone, zoneExt, otherTrucks, isGhost } from '../game.js';
 import { parseColor } from './mesh.js';
 import { BOX_H, PAL } from './models.js';
 import { bots, botKey, botSpeedAtLeast } from '../bot/common.js';
+import { LEVEL_H } from '../geom.js';
 
 // Purely visual particles for the GL views (no DOM, nothing here feeds back into the game). The system watches the game
 // state between frames and spawns: sparks (wall bonks, scraping), tyre smoke (`slip`: wheels spinning against something
@@ -22,7 +23,7 @@ export function setParticlesEnabled(on) { particlesEnabled = !!on; }
 
 function stateFor(g) {
   let s = states.get(g.root);
-  if (!s) states.set(g.root, (s = { ps: [], flashes: [], clock: null, bonks: new Map(), carried: new Map(), hitCount: g.root.hitCount || 0, popN: Math.max(0, ...(g.root.pops || []).map((p) => p.n)), zones: null, acc: new Map() }));
+  if (!s) states.set(g.root, (s = { ps: [], flashes: [], clock: null, bonks: new Map(), carried: new Map(), hitCount: g.root.hitCount || 0, popN: Math.max(0, ...(g.root.pops || []).map((p) => p.n)), tapeBreakN: Math.max(0, ...(g.root.tapeBreaks || []).map((p) => p.n)), zones: null, acc: new Map() }));
   return s;
 }
 
@@ -132,6 +133,34 @@ function watchPops(s, g) {
   }
 }
 
+function watchTapeBreaks(s, g) {
+  for (const event of g.tapeBreaks || []) {
+    if (event.n <= s.tapeBreakN) continue;
+    s.tapeBreakN = event.n;
+    if (g.clock - event.t >= 1) continue;
+    const { a, b } = event;
+    if (event.kind === 'tape' && b) {
+      const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy);
+      const count = Math.min(40, Math.max(1, Math.ceil(len / 0.22)));
+      for (let i = 0; i < count; i++) {
+        const u = (i + 0.5) / count, x = a.x + dx * u, y = a.y + dy * u;
+        emit(s, { kind: 'chip', x, y, z: LEVEL_H, vx: 0, vy: 0, vz: 0, life: 0.14, size: 0.07, col: [1, 0.9, 0.45, 1], lit: true });
+        if (i % 2 === 0) {
+          const angle = rnd(0, Math.PI * 2), speed = rnd(0.15, 0.7);
+          emit(s, { kind: 'ribbon', x, y, z: LEVEL_H, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, vz: rnd(0.3, 0.9), life: rnd(0.7, 1.1), size: rnd(0.035, 0.055), grav: 1.5, drag: 0.8, col: i % 4 ? [0.12, 0.13, 0.15] : [0.91, 0.75, 0.15], phase: rnd(0, 6.28) });
+        }
+        if (i % 5 === 0) puff(s, x, y, LEVEL_H, { size: 0.06, grow: 0.2, a0: 0.22, life: 0.6, col: [0.68, 0.67, 0.64] });
+      }
+    } else if (event.kind === 'post') {
+      for (let i = 0; i < 5; i++) puff(s, a.x, a.y, 0.06, { size: 0.08, grow: 0.35, spread: 1.5, a0: 0.35, life: 0.7, col: [0.76, 0.7, 0.62] });
+      for (let i = 0; i < 8; i++) {
+        const angle = rnd(0, Math.PI * 2), speed = rnd(0.4, 1.3);
+        emit(s, { kind: 'chip', x: a.x, y: a.y, z: rnd(0.1, 0.5), vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, vz: rnd(0.8, 2), life: rnd(0.5, 0.9), size: rnd(0.025, 0.05), grav: 7, col: i % 3 ? [0.45, 0.49, 0.5, 1] : [0.47, 0.85, 0.9, 1] });
+      }
+    }
+  }
+}
+
 function watchZones(s, g) {
   const done = g.zones.map((z) => zoneDone(g, z));
   if (s.zones && s.zones.length === done.length) {
@@ -165,6 +194,7 @@ function step(s, g, dt) {
   }
   watchHits(s, g);
   watchPops(s, g.root);
+  watchTapeBreaks(s, root);
   watchZones(s, root);
   for (const p of s.ps) {
     p.age += dt;
@@ -181,7 +211,7 @@ function step(s, g, dt) {
 }
 
 // Camera-facing quad at (x, y, z) with half-size `r` (`stretch` lengthens it along the screen-space direction of motion).
-function billboard(m, p, eye, r, color, emissive, vel) {
+function billboard(m, p, eye, r, color, emissive, vel, ribbonAngle) {
   let vx = eye[0] - p.x, vy = eye[1] - p.y, vz = eye[2] - p.z;
   const l = Math.hypot(vx, vy, vz) || 1;
   vx /= l; vy /= l; vz /= l;
@@ -189,6 +219,12 @@ function billboard(m, p, eye, r, color, emissive, vel) {
   const rl = Math.hypot(rx, ry) || 1;
   rx /= rl; ry /= rl;
   let ux = vy * rz - vz * ry, uy = vz * rx - vx * rz, uz = vx * ry - vy * rx;
+  if (ribbonAngle !== undefined) {
+    const c = Math.cos(ribbonAngle), s = Math.sin(ribbonAngle);
+    const x = rx * c + ux * s, y = ry * c + uy * s, z = rz * c + uz * s;
+    ux = (ux * c - rx * s) * 2.5; uy = (uy * c - ry * s) * 2.5; uz = (uz * c - rz * s) * 2.5;
+    rx = x; ry = y; rz = z;
+  }
   if (vel) { // streak: the quad's long axis follows the velocity
     const sp = Math.hypot(vel[0], vel[1], vel[2]);
     if (sp > 0.01) {
@@ -219,9 +255,10 @@ export function addParticles(om, tm, g, eye) {
     s.flashes.length = 0;
     s.clock = null;
     s.zones = null;
+    s.tapeBreakN = Math.max(s.tapeBreakN, ...(g.root.tapeBreaks || []).map((p) => p.n));
     return [];
   }
-  if (s.clock === null || now < s.clock || now - s.clock > 1) { s.ps.length = 0; s.flashes.length = 0; s.clock = now; if (s.zones === null) watchZones(s, g.root); }
+  if (s.clock === null || now < s.clock || now - s.clock > 1) { s.ps.length = 0; s.flashes.length = 0; s.clock = now; s.tapeBreakN = Math.max(0, ...(g.root.tapeBreaks || []).map((p) => p.n)); if (s.zones === null) watchZones(s, g.root); }
   else if (now > s.clock) { const dt = Math.min(MAX_STEP, now - s.clock); s.clock = now; step(s, g, dt); }
   const dark = theme().dark ? 0.55 : 1;
   for (const p of s.ps) {
@@ -231,8 +268,8 @@ export function addParticles(om, tm, g, eye) {
     if (p.kind === 'spark') {
       const hot = 1 - t;
       billboard(om, p, eye, p.size * Math.max(1, d / 7), [1, 0.4 + 0.55 * hot, 0.1 + 0.5 * hot * hot, 1], true, [p.vx, p.vy, p.vz]);
-    } else if (p.kind === 'chip') {
-      billboard(p.lit ? om : tm, p, eye, p.size, [p.col[0] * dark, p.col[1] * dark, p.col[2] * dark, 1 - Math.max(0, t - 0.7) / 0.3], !!p.lit);
+    } else if (p.kind === 'chip' || p.kind === 'ribbon') {
+      billboard(p.lit ? om : tm, p, eye, p.size, [p.col[0] * dark, p.col[1] * dark, p.col[2] * dark, 1 - Math.max(0, t - 0.7) / 0.3], !!p.lit, null, p.kind === 'ribbon' ? p.phase + p.age * 8 + Math.sin(p.age * 15) * 0.4 : undefined);
     } else {
       const a = p.a0 * (1 - t) * Math.min(1, p.age / 0.08);
       billboard(tm, p, eye, p.size, [p.col[0] * dark, p.col[1] * dark, p.col[2] * dark, a], true);

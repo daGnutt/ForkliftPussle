@@ -36,6 +36,7 @@ export function snapshot(g, withStacks = true, withPhotoScenes = true) {
     skidMarks: r.skidMarks,
     cones: r.cones,
     tapes: r.tapes,
+    tapeBreaks: r.tapeBreaks || [],
     repair: r.repair,
     hatch: r.hatch,
     bot: r.bot,
@@ -85,6 +86,7 @@ export function applySnapshot(g, s) {
   if (s.skidMarks) g.skidMarks = s.skidMarks;
   if (s.cones) g.cones = s.cones;
   if (s.tapes) g.tapes = s.tapes;
+  g.tapeBreaks = s.tapeBreaks || [];
   if (s.repair !== undefined) setStation(g, s.repair);
   if (s.hatch !== undefined) g.hatch = s.hatch;
   if (s.bot !== undefined) g.bot = s.bot;
