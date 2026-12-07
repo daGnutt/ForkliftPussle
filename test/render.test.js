@@ -33,6 +33,7 @@ import { addParticles, setParticlesEnabled, shouldSpawnSetdownDust } from '../js
 import { Mesh, parseColor } from '../js/gl/mesh.js';
 import { areaMarkKey, BEACON_COLORS, BOT_KEYS, beaconState, cleanBotShape, inspectorBotShape, coneBotShape, tapeBotShape, fixBotShape, sorterBotShape, tapeCorners, makePhoto } from '../js/bot.js';
 import { addBotMeshes } from '../js/bot/render.js';
+import { inspectorFlashlight } from '../js/bot/inspector.js';
 import { addBotShape } from '../js/bot/mesh.js';
 import { addBotHatch } from '../js/bot/common.js';
 import { explodeBot, TILE_OPEN_SECS, TILE_SECS } from '../js/bot/recovery.js';
@@ -450,6 +451,10 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
         assert.deepEqual(light.dir, [b.aim.x - light.x, b.aim.y - light.y, b.aim.h * LEVEL_H / 2 - light.z]);
         const lamp = inspectorBotShape(b, LEVEL_H - PAL, PAL).cuboids.find((part) => part[6] === '#fff5ce');
         assert.ok(lamp?.[7], 'the lit flashlight lens is emissive');
+        assert.ok(lamp[0] < 0 && lamp[1] > 0 && lamp[4] >= 0.45, 'the lamp sits at a rear corner on top of the head');
+        assert.ok(Math.abs(light.x - (b.x + (lamp[0] + lamp[2]) * Math.cos(b.a) - lamp[1] * Math.sin(b.a))) < 1e-9);
+        assert.ok(Math.abs(light.y - (b.y + (lamp[0] + lamp[2]) * Math.sin(b.a) + lamp[1] * Math.cos(b.a))) < 1e-9);
+        assert.equal(light.z, (lamp[4] + lamp[5]) / 2, 'spotlight originates at the lamp lens');
         b.shooting = 0;
         assert.equal(dynamicMeshes(g, mode, [10, 5]).lights.length, 0);
       }
@@ -2074,6 +2079,7 @@ console.log('render tests passed');
   g.walls = [{ x: 7, y: 7, w: 1, h: 6 }];
   g.inspector.photos = { old: { scene: { state: { previous: true } } } };
   const scene = capturePhotoScene(g, target, 0, 1.4);
+  assert.equal(scene.state.photoLight, null, 'synthetic photos do not invent an inspector light');
   assert.deepEqual(scene.state.stacks.map((s) => [s.x, s.y]), [[4, 10], [16, 10], [15, 1]], 'moving and partially exposed stacks are retained');
   assert.equal(scene.state.inspector.show, 0, 'the camera does not see its own bot');
   assert.equal(scene.state.inspector.photos, undefined, 'earlier photos are not nested in the scene');
@@ -2088,6 +2094,31 @@ console.log('render tests passed');
   assert.ok(Math.abs(cam.eye[0] - 2.6) < 1e-9 && cam.eye[1] === 10, 'camera uses the saved world position');
   assert.ok(staticMeshes(restored, 'pov').opaque.count > 0);
   assert.ok(dynamicMeshes(restored, 'pov', cam.eye).opaque.count > 0, 'the captured scene can be rebuilt after JSON round-trip');
+}
+
+{ // Captured flashlight remains active in photo rendering without drawing the inspector.
+  const g = newGame(1, 0), target = { x: 8, y: 5, layers: [0], rots: [0], pen: [{}] };
+  g.truck.gone = true; g.stacks = [target]; g.zones = [];
+  for (const key of BOT_KEYS) g[key] = null;
+  g.inspector = { x: 6.6, y: 5, a: 0, show: 1, shooting: 1, aim: { x: 8, y: 5, h: 1 } };
+  const light = inspectorFlashlight(g.inspector);
+  const scene = capturePhotoScene(g, target, 0, 1.1, light);
+  g.inspector.shooting = 0;
+  const restored = JSON.parse(JSON.stringify(scene)).state;
+  bindTrucks(restored);
+  setDiscoEnabled(false);
+  try {
+    for (const theme of ['light', 'dark']) {
+      setThemeMode(theme);
+      assert.equal(restored.inspector.show, 0, 'the camera does not render the inspector');
+      assert.deepEqual(dynamicMeshes(restored, 'pov', [6.9, 5]).lights, [light], `${theme}: the photo retains the spotlight`);
+      restored.photoLight = null;
+      assert.deepEqual(dynamicMeshes(restored, 'pov', [6.9, 5]).lights, [], 'older photos without a light remain unlit');
+      restored.photoLight = light;
+    }
+  } finally {
+    setThemeMode('light'); setDiscoEnabled(true);
+  }
 }
 
 { // damaged boxes carry a warning symbol in the inspector photo

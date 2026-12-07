@@ -525,7 +525,7 @@ export function dynamicMeshes(g, mode, eye, driverCamera = null) {
   const sparkLights = g.photoScene ? [] : addParticles(om, tm, g, eye);
   const disco = discoOn();
   if (disco && mode === 'pov') addDisco(om, g, eye);
-  const flashlight = g.hatch && inspectorFlashlight(g.inspector);
+  const flashlight = g.photoScene ? g.photoLight : g.hatch && inspectorFlashlight(g.inspector);
   const lights = flashlight ? [flashlight] : [];
   if (theme().dark) lights.push(...darkLights(g, eye).slice(0, LIGHT_MAX - lights.length));
   if (!theme().dark) for (const t of [...(!g.truck.gone ? [g] : []), ...otherTrucksShown(g)]) if (crashBlink(t)) truckLights(t, lights, true);

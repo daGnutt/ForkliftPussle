@@ -2329,10 +2329,12 @@ for (const height of [1, 3, 5]) {
   assert.ok(Math.abs(beam.z - height / 2) <= 0.5, 'the beam reaches the middle of the stack halfway through');
   step(BOX_SECS / 2 - 0.01);
   assert.ok(!b.seen.includes(key), 'inspection does not finish early');
-  assert.ok(inspectorFlashlight(b), 'the flashlight stays on until the photo');
+  const light = inspectorFlashlight(b);
+  assert.ok(light, 'the flashlight stays on until the photo');
   step(0.02);
   assert.ok(b.seen.includes(key), 'inspection finishes after the same scan duration');
   assert.equal(inspectorFlashlight(b), null, 'the flashlight turns off when the photo is taken');
+  assert.deepEqual(g.photo.scene.state.photoLight, light, 'the photo freezes the flashlight before it switches off');
   assert.ok(stack.pen.every((p) => p.inspected));
 }
 

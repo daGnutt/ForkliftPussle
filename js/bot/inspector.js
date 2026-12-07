@@ -51,8 +51,8 @@ export function inspectorBotShape(bot, boxH, pal, beacon = null, lit = true) {
     [0.2, 0, 0.05, 0.18, 0.16, 0.4, '#111317'],
   ];
   const lenses = addLightbar(cuboids, { u: -0.08, hl: 0.045, hw: 0.2, midHw: 0.03, z0: 0.45, z1: 0.51, body: '#f6f6f4' }, beacon, lit);
-  cuboids.push([0.255, 0, 0.015, 0.045, 0.365, 0.425, '#343a3e']);
-  cuboids.push([0.271, 0, 0.002, 0.033, 0.375, 0.415, sc ? '#fff5ce' : '#77766b', !!sc]);
+  cuboids.push([-0.19, 0.155, 0.06, 0.045, 0.45, 0.54, '#343a3e']);
+  cuboids.push([-0.128, 0.155, 0.002, 0.033, 0.465, 0.525, sc ? '#fff5ce' : '#77766b', !!sc]);
 
   for (const v of [-0.25, 0.25]) {
     wheels.push([0, v, 0.12, 0.12, 0.05, '#1d2024', 12, spin]);
@@ -132,7 +132,8 @@ export function scanBeam(b) {
 export function inspectorFlashlight(b) {
   const sc = scanBeam(b);
   if (!sc) return null;
-  const x = b.x + Math.cos(b.a) * 0.273, y = b.y + Math.sin(b.a) * 0.273, z = 0.395;
+  const c = Math.cos(b.a), s = Math.sin(b.a);
+  const x = b.x - 0.126 * c - 0.155 * s, y = b.y - 0.126 * s + 0.155 * c, z = 0.495;
   const dir = [sc.aim.x - x, sc.aim.y - y, sc.h * (BOX_H + PAL) / 2 - z];
   return { x, y, z, dir, r: Math.hypot(...dir) + 3, col: [1.4, 1.32, 1.1], cone: 0.35, decay: 1.1, lowShadow: true };
 }
@@ -276,7 +277,7 @@ function stepInspectorWork(g, bot, dt, task, done, stackAt, wonky) {
   );
   if (photo) {
     bot.lastJobTruck = playerOf(stack.pen)?.id ?? null;
-    photo.scene = capturePhotoScene(g, stack, photo.view, photo.dist);
+    photo.scene = capturePhotoScene(g, stack, photo.view, photo.dist, inspectorFlashlight(bot));
     g.photo = photo;
     (bot.sigs ||= {})[key] = stackSig(stack);
     for (const pen of stack.pen || []) pen.inspected = true;
