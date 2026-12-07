@@ -261,12 +261,23 @@ const liftDz = (g) => { const h = liftedHf(g); return h == null ? 0 : h * (BOX_H
 let forkliftGeometry;
 function rigidForklift() {
   if (forkliftGeometry) return forkliftGeometry;
-  const parts = Object.fromEntries(['body', 'counter', 'seat', 'mast0', 'posts0', 'mast1', 'posts1', 'header', 'roof', 'roofDetail'].map(k => [k, new Mesh()]));
+  const parts = Object.fromEntries(['body', 'counter', 'seat', 'mast0', 'posts0', 'mast1', 'posts1', 'roof', 'roofDetail'].map(k => [k, new Mesh()]));
   const W = FL.halfW;
   const box = (part, x0, y0, x1, y1, z0, z1, color = WHITE) =>
     parts[part].cuboid((x0 + x1) / 2, (y0 + y1) / 2, 0, Math.abs(x1 - x0) / 2, Math.abs(y1 - y0) / 2, z0, z1, color);
-  box('body', FL.back, -W, FL.front, W, 0.15, 0.5);
-  box('counter', FL.back, -W, FL.back + 0.55, W, 0.5, 0.85);
+  const prism = (part, points, z0, z1) => {
+    const mesh = parts[part];
+    mesh.poly(points, z1, WHITE);
+    mesh.poly(points, z0, WHITE, false);
+    for (let i = 0; i < points.length; i++) {
+      const [x0, y0] = points[i], [x1, y1] = points[(i + 1) % points.length];
+      const dx = x1 - x0, dy = y1 - y0, len = Math.hypot(dx, dy);
+      mesh.quad([x0, y0, z0], [x1, y1, z0], [x1, y1, z1], [x0, y0, z1], [dy / len, -dx / len, 0], WHITE);
+    }
+  };
+  prism('body', [[FL.back, -0.27], [-1.25, -0.27], [-1.05, -W], [FL.front, -W],
+    [FL.front, W], [-1.05, W], [-1.25, 0.27], [FL.back, 0.27]], 0.15, 0.5);
+  prism('counter', [[FL.back, -0.39], [FL.back + 0.55, -W], [FL.back + 0.55, W], [FL.back, 0.39]], 0.5, 0.85);
   box('seat', -0.9, -0.3, -0.2, 0.3, 0.5, 0.6, '#2b2e33');
   box('seat', -1.0, -0.3, -0.85, 0.3, 0.6, 1.05, '#2b2e33');
   const pw = 0.04, mw = 0.06;
@@ -274,7 +285,6 @@ function rigidForklift() {
     box(`mast${i}`, FL.front - 0.115, s * 0.38 - mw * 0.9, FL.front + 0.015, s * 0.38 + mw * 0.9, 0.5, 1.5, '#555');
     for (const px of [-1.1, -0.05]) box(`posts${i}`, px - pw, s * 0.42 - pw, px + pw, s * 0.42 + pw, 0.5, 1.15 + CAB_RAISE, '#37474f');
   }
-  box('header', FL.front - 0.3, -0.35, FL.front - 0.125, 0.35, 1.31, 1.46, '#555');
   box('roof', -1.2, -0.5, 0.05, 0.5, 1.15 + CAB_RAISE, 1.25 + CAB_RAISE);
   box('roofDetail', -1.0, -0.33, -0.1, 0.33, 1.25 + CAB_RAISE, 1.27 + CAB_RAISE, '#fff3c4');
   parts.roofDetail.tri([-0.1, -0.1, 1.275 + CAB_RAISE], [0.2, 0, 1.275 + CAB_RAISE], [-0.1, 0.1, 1.275 + CAB_RAISE], [0, 0, 1], parseColor('#c62828'));
@@ -309,7 +319,6 @@ export function addForklift(m, g, driverCamera = null, hideDriverHead = false) {
     box(FL.front - 0.1, s * 0.3 - mw * 0.66, FL.front - 0.005, s * 0.3 + mw * 0.66, 0.505, Math.max(1.505, g.hf * (BOX_H + PAL) + 0.9), '#8a8f96'); // inner mast
     append(`posts${i}`);
   }
-  append('header');
   const alert = crashBlink(g);
   const roofLamp = (s, col) => {
     const x0 = ROOF_LAMP_X - 0.11, x1 = ROOF_LAMP_X + 0.07;
@@ -360,7 +369,6 @@ export function addForks(m, g, hideMast = false) {
     cub(x0 + 0.005, s * 0.3 - 0.012, x0 + 0.02, s * 0.3 + 0.012, tz + 0.86, top, chain); // lift chains up to the mast head
   }
   cub(x0 - 0.12, -0.38, x0 + 0.025, 0.38, top - 0.1, top - 0.045, mast); // mast head cross-member
-  cub(x0 - 0.1, -0.04, x0 - 0.04, 0.04, 0.5, tz + 0.82, mast); // lift cylinder rod
 }
 
 export function addCarried(m, tm, g) {

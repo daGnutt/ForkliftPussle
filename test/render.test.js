@@ -1960,7 +1960,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.deepEqual(corners, ['2,3', '2,5', '3,3', '3,5', '7,3', '7,4', '8,3', '8,4']);
 }
 
-// Inner and outer mast pieces do not share their exposed caps or header faces.
+// Inner and outer mast pieces do not share their exposed caps.
 {
   class MastMesh extends Mesh {
     constructor() { super(); this.parts = []; this.inner = []; }
@@ -1988,15 +1988,16 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     assert.equal(mesh.inner.length, 2);
     for (const inner of mesh.inner) {
       assert.ok(inner[5] > outer[0][2][0] && inner[6] > outer[0][2][1], 'mast caps are separated');
-      const header = mesh.parts.find(p => Math.abs(p[2][0] - 1.31) < 1e-6);
-      assert.ok(header && header[0][1] < inner[0] - inner[3], 'header stays behind the inner mast');
     }
+    assert.equal(mesh.parts.length, 2, 'no bar remains between the mast and roof');
   }
   for (const height of [0, 0.99, 1, 1.01, 2, 5]) {
     const g = newGame(1); Object.assign(g.fl, { x: 0, y: 0, a: 0 }); g.hf = height;
     const mesh = new MastMesh(), forks = [];
     addGLForklift(mesh, g);
     addGLForks({ cuboid: (...p) => forks.push(p) }, g);
+    assert.ok(!forks.some(p => p[7] === '#8a8f96' && Math.abs(p[1]) < 1e-6 && p[4] < 0.05 && p[6] - p[5] > 0.2),
+      'no central mast rod hangs below the raised carriage');
     const bounds = ([x, y, , hx, hy, z0, z1]) => [[x - hx, x + hx], [y - hy, y + hy], [z0, z1]];
     const mast = [...mesh.parts, ...mesh.inner.map(bounds)];
     for (const a of forks.map(bounds)) for (const b of mast) for (let axis = 0; axis < 3; axis++) {
@@ -2006,6 +2007,38 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
         assert.ok(Math.abs(a[axis][side] - b[axis][side]) > 1e-6 || overlap(u) <= 1e-6 || overlap(v) <= 1e-6,
           `fork height ${height}: carriage and mast overlap on axis ${axis}`);
     }
+  }
+}
+
+// Rear body clearance accommodates both steering directions and wheel rotation.
+{
+  class WheelMesh extends Mesh {
+    constructor() { super(); this.body = null; this.rearWheels = []; }
+    append(mesh, ...args) {
+      if (!this.body) this.body = mesh;
+      super.append(mesh, ...args);
+    }
+    wheel(...args) {
+      const start = this.n;
+      super.wheel(...args);
+      if (args[4] === 0.17) this.rearWheels.push(this.a.slice(start, this.n));
+    }
+  }
+  const g = newGame(1); Object.assign(g.fl, { x: 0, y: 0, a: 0 });
+  for (const steer of [-FL.maxSteer, -0.6, 0, 0.6, FL.maxSteer]) for (const roll of [0, 0.07, 0.14]) {
+    g.fl.steer = steer; g.fl.roll = roll;
+    const mesh = new WheelMesh(); addGLForklift(mesh, g);
+    const edge = [];
+    for (let i = 0; i < mesh.body.n; i += 10)
+      if (Math.abs(mesh.body.a[i] - FL.back) < 1e-5) edge.push(Math.abs(mesh.body.a[i + 1]));
+    const width = Math.max(...edge);
+    assert.ok(width < FL.halfW, 'rear body is narrower than the front');
+    const narrowedEnd = Math.max(...Array.from({ length: mesh.body.count }, (_, i) => i * 10)
+      .filter(i => Math.abs(Math.abs(mesh.body.a[i + 1]) - width) < 1e-5)
+      .map(i => mesh.body.a[i]));
+    assert.ok(narrowedEnd > -FL.L + Math.hypot(0.17, 0.1), 'narrowing covers the entire turning wheel');
+    for (const wheel of mesh.rearWheels) for (let i = 0; i < wheel.length; i += 10)
+      assert.ok(Math.abs(wheel[i + 1]) > width, 'rear wheel stays outside the chassis');
   }
 }
 
@@ -2199,16 +2232,18 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   for (const yaw of [0, Math.PI / 2, -Math.PI / 2]) {
     const cam = chaseCamera(g, 800, 500, 7, g.fl.a, { yaw, tilt: CHASE_TILT });
     const driverCam = chaseDriverCamera(g, cam);
-    assert.deepEqual(driverCam.pose.f, cam.pose.f, 'driver looks along the centre of the chase view');
+    assert.ok(Math.abs(driverCam.pose.f[2]) < Math.abs(cam.pose.f[2]), 'driver looks more horizontally than the chase camera');
+    assert.ok(Math.abs(Math.atan2(driverCam.pose.f[1], driverCam.pose.f[0]) - Math.atan2(cam.pose.f[1], cam.pose.f[0])) < 1e-6,
+      'driver keeps the chase camera heading');
     assert.deepEqual(driverCam.eye, povCamera(g, 1, 1, null, false).eye, 'driver stays in the cab rather than moving to the chase camera');
     const mesh = dynamicMeshes(g, 'ov', cam.eye, driverCam).opaque, own = face(mesh);
     assert.equal(own.length, 18, 'driver face remains visible');
-    assert.ok(own.every((v) => cam.pose.f.every((component, i) => Math.abs(v[i + 3] - component) < 1e-6)),
-      'rendered face points in the chase camera direction');
+    assert.ok(own.every((v) => driverCam.pose.f.every((component, i) => Math.abs(v[i + 3] - component) < 1e-6)),
+      'rendered face follows the adjusted chase direction');
     assert.deepEqual(face(mesh, true), defaultOther, 'other drivers retain their own pose');
     other.truck.cameraLook = chaseCameraLook(cam);
     const shared = face(dynamicMeshes(g, 'ov', cam.eye).opaque, true);
-    assert.ok(shared.every((v) => cam.pose.f.every((component, i) => Math.abs(v[i + 3] - component) < 1e-6)),
+    assert.ok(shared.every((v) => driverCam.pose.f.every((component, i) => Math.abs(v[i + 3] - component) < 1e-6)),
       'other views render the synchronized chase direction');
     other.truck.cameraLook = null;
     if (first) assert.notDeepEqual(own, first, 'the driver follows camera orbit');

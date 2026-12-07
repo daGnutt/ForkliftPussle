@@ -231,7 +231,15 @@ export function chaseCamera(g, w, h, tiles = CHASE_TILES, heading = g.fl.a, orbi
 }
 
 export function chaseDriverCamera(g, cam) {
-  return { eye: povCamera(g, 1, 1, null, false).eye, pose: cam.pose };
+  const { f, r } = cam.pose;
+  const h = Math.hypot(f[0], f[1]);
+  const yaw = h > 1e-6 ? Math.atan2(f[1], f[0]) : Math.atan2(-r[0], r[1]);
+  const pitch = Math.atan2(f[2], h) * 0.65;
+  const c = Math.cos(yaw), s = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+  return {
+    eye: povCamera(g, 1, 1, null, false).eye,
+    pose: { f: [c * cp, s * cp, sp], r: [-s, c, 0], u: [-c * sp, -s * sp, cp] },
+  };
 }
 
 export function chaseCameraLook(cam) {
