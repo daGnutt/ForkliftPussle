@@ -73,6 +73,7 @@ Use these terms consistently in code, UI, tests, and documentation. Prefer the f
 |---|---|
 | cleaner bot | Removes oil and fresh skid marks. |
 | inspector bot | Checks hard-mode placement and captures photos. |
+| inspector flashlight | The inspector bot's stack-directed light during a scan. |
 | cone bot | Places and manages safety cones. |
 | tape bot | Places perimeter tape and posts. |
 | fix bot | Handles repairable cargo jobs. |

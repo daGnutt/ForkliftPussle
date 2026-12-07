@@ -45,7 +45,7 @@ The warehouse includes:
 
 The sorter bot hunts mixed stacks away from forklifts in easy solo levels, moving them to open floor if needed. In hard mode and endless, place a mixed or crooked stack on a sorter drop-off pad instead; blocked stations wait until cleared, while other available stations can still be serviced. The bot lifts consecutive same-color boxes from the source together, stages colors in a fan and rebuilds one stack with the level's most common colors at the bottom, open-top colors and barrels on top. It leaves an already-correct bottom group in place or starts rebuilding on the staged bottom color before the source is empty. The original bottom box's heading, rounded to the nearest 90°, sets the rebuilt bottom's heading; upper boxes face the nearest of that heading or its opposite. During alignment, boxes above the gripped box move with it. Source groups that can go next on the new stack are placed there directly instead of visiting their color's staging slot. It returns the finished load to its pickup point, resumes after being scared, and abandons a job if its source or staged cargo is taken.
 
-The inspector scans each stack in 1.2 seconds, regardless of its height.
+The inspector shines a flashlight at each stack while scanning it for 1.2 seconds, then turns it off when the photo is taken.
 
 An occupied sorter pad breathes red when its work area is blocked, except when forklifts alone prevent a plan. A brief green glow and chime mean the sorter has been called; it may still be busy with another job.
 Tidy stacks whose colors are already grouped do not call the sorter, regardless of the order of those groups.

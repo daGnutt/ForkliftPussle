@@ -1,4 +1,5 @@
 import { addBotMeshes } from '../bot/render.js';
+import { inspectorFlashlight } from '../bot/inspector.js';
 import { decalsEnabled, floorDecals, floorGrateDecal, overheadDecals, skidMark } from '../decals.js';
 import { BALL_DROP, BALL_R, discoBalls, discoOn, discoSources, discoSpots, SPOT_R } from '../disco.js';
 import { animatedDoors, BOGIE, numberRects, rampDecals, TRUCK_H, truckBays, truckFloorArt, truckGeom, truckPaint, truckRoofs, yardRects } from '../endless.js';
@@ -524,8 +525,11 @@ export function dynamicMeshes(g, mode, eye, driverCamera = null) {
   const sparkLights = g.photoScene ? [] : addParticles(om, tm, g, eye);
   const disco = discoOn();
   if (disco && mode === 'pov') addDisco(om, g, eye);
-  const lights = theme().dark ? darkLights(g, eye) : [];
+  const flashlight = g.hatch && inspectorFlashlight(g.inspector);
+  const lights = flashlight ? [flashlight] : [];
+  if (theme().dark) lights.push(...darkLights(g, eye).slice(0, LIGHT_MAX - lights.length));
   if (!theme().dark) for (const t of [...(!g.truck.gone ? [g] : []), ...otherTrucksShown(g)]) if (crashBlink(t)) truckLights(t, lights, true);
+  lights.length = Math.min(lights.length, LIGHT_MAX);
   lights.push(...sparkLights.slice(0, Math.max(0, LIGHT_MAX - lights.length)));
   if (disco) lights.push(...discoLights(g, eye).slice(0, LIGHT_MAX - lights.length));
   return { opaque: om, trans: tm, lights };

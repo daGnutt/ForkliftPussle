@@ -432,6 +432,35 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.ok(active.trans.count > idle.trans.count, 'scan sheet and tractor beam appear while active');
 }
 
+// The inspector's flashlight lights the stack in both themes and views, only during a visible scan.
+{
+  const g = newGame(1, 0);
+  g.truck.gone = true; g.stacks = []; g.zones = []; g.tapes = []; g.cones = [];
+  for (const key of BOT_KEYS) g[key] = null;
+  const b = g.inspector = { x: 7, y: 5, a: Math.PI / 3, show: 1, shooting: 0, aim: { x: 8.5, y: 6, h: 3 } };
+  setDiscoEnabled(false);
+  try {
+    for (const theme of ['light', 'dark']) {
+      setThemeMode(theme);
+      for (const mode of ['ov', 'pov']) {
+        assert.equal(dynamicMeshes(g, mode, [10, 5]).lights.length, 0);
+        b.shooting = 0.01;
+        const [light] = dynamicMeshes(g, mode, [10, 5]).lights;
+        assert.ok(light && light.cone > 0, `${theme} ${mode}: a spotlight is present`);
+        assert.deepEqual(light.dir, [b.aim.x - light.x, b.aim.y - light.y, b.aim.h * LEVEL_H / 2 - light.z]);
+        const lamp = inspectorBotShape(b, LEVEL_H - PAL, PAL).cuboids.find((part) => part[6] === '#fff5ce');
+        assert.ok(lamp?.[7], 'the lit flashlight lens is emissive');
+        b.shooting = 0;
+        assert.equal(dynamicMeshes(g, mode, [10, 5]).lights.length, 0);
+      }
+    }
+    b.shooting = 0.5; b.show = 0;
+    assert.equal(dynamicMeshes(g, 'ov', [10, 5]).lights.length, 0, 'a hidden inspector casts no light');
+  } finally {
+    setThemeMode('light'); setDiscoEnabled(true);
+  }
+}
+
 // Tape-post beacons blink only close to live forklifts, including other players and parked trucks.
 {
   const g = newGame(1, 0);

@@ -22,6 +22,7 @@ Audio starts after a user gesture. Page visibility and menus control silencing/s
 - `js/gl/photoview.js` — WebGL photo rendering.
 
 Photo scenes are snapshots. They must not mutate the live game and need not retain the same amount of bot or transient data as a live frame.
+The inspector's mounted spotlight points at the stack during its scan and switches off when the photo is taken or the inspection is cancelled.
 
 ## Visual effects and presentation
 
