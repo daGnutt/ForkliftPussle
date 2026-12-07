@@ -13,7 +13,7 @@ import { clearConeSpot, conePlacement, coneDoorsOpen, crashSiteContours } from '
 import { FIX_LEAVE_DIST } from '../js/bot/fixbot.js';
 import { MAX_ROUTE_FAILURES, BOT_OIL_RADIUS, TILE_SECS, hatchBlocked, floorArrivalSpot, routeResult, explodeBot, startBotExplosions, stepBotExplosions, spawnAllBots, setBotCrashHook } from '../js/bot/recovery.js';
 import { stepHead } from '../js/bot/state.js';
-import { goHome, viewingSpot } from '../js/bot/loiter.js';
+import { goHome, sightHits, viewingSpot } from '../js/bot/loiter.js';
 import { stepCompanions, roomAt, markPlayerPens, playerOf } from '../js/bot/companion.js';
 import { BOX_SECS, inspectorFlashlight, scanBeam } from '../js/bot/inspector.js';
 import { snapshot, applySnapshot } from '../js/net/protocol.js';
@@ -2336,6 +2336,64 @@ for (const height of [1, 3, 5]) {
   assert.equal(inspectorFlashlight(b), null, 'the flashlight turns off when the photo is taken');
   assert.deepEqual(g.photo.scene.state.photoLight, light, 'the photo freezes the flashlight before it switches off');
   assert.ok(stack.pen.every((p) => p.inspected));
+}
+
+// Inspect from at least one tile beyond the box footprint when a clear viewpoint is reachable.
+for (const [label, pen, rotation, off] of [
+  ['ordinary', {}, 0, { x: 0, y: 0 }],
+  ['rotated wide', { wide: true }, Math.PI / 4, { x: 0.15, y: -0.1 }],
+]) {
+  const g = solo('inspector'), zone = { x: 12, y: 6, color: 0, count: 1 };
+  const stack = { x: 12, y: 6, layers: [0], rots: [rotation], offs: [off], pen: [{ ...pen, crash: 0, sq: 0 }] };
+  g.zones = [zone]; g.stacks = [stack];
+  const b = out(g.inspector, { x: 8, y: 6, state: 'going-to-work', repath: 0 });
+  for (let i = 0; i < 1600 && !g.photo; i++) {
+    g.clock += 0.05;
+    stepInspector(g, 0.05, [zone], () => stack, () => false);
+  }
+  assert.ok(g.photo, `${label} stack is photographed`);
+  const camera = { x: stack.x - Math.cos(g.photo.view) * g.photo.dist, y: stack.y - Math.sin(g.photo.view) * g.photo.dist };
+  const dx = camera.x - stack.x - off.x, dy = camera.y - stack.y - off.y;
+  const x = dx * Math.cos(rotation) + dy * Math.sin(rotation), y = -dx * Math.sin(rotation) + dy * Math.cos(rotation);
+  const clearance = Math.hypot(Math.max(0, Math.abs(x) - BOX_HALF_X), Math.max(0, Math.abs(y) - halfY(pen)));
+  assert.ok(clearance >= 1, `${label} camera clearance ${clearance} is at least one tile`);
+  assert.equal(b.shooting, 0, 'the scan finished');
+}
+
+// Do not choose a distant viewpoint on the other side of a wall or another stack.
+for (const kind of ['wall', 'stack']) {
+  const g = solo('inspector'), zone = { x: 12, y: 6, color: 0, count: 1 };
+  const stack = { x: 12, y: 6, layers: [0], rots: [0], pen: [{ crash: 0, sq: 0 }] };
+  g.zones = [zone]; g.stacks = [stack];
+  if (kind === 'wall') g.walls.push({ x: 10.25, y: 4.5, w: 0.2, h: 3 });
+  else g.stacks.push({ x: 10.5, y: 6, layers: [1], rots: [0], pen: [{}] });
+  out(g.inspector, { x: 8, y: 6, state: 'going-to-work', repath: 0 });
+  for (let i = 0; i < 1600 && !g.photo; i++) {
+    g.clock += 0.05;
+    stepInspector(g, 0.05, [zone], () => stack, () => false);
+  }
+  assert.ok(g.photo, `the inspector photographs the stack despite the ${kind}`);
+  const camera = { x: stack.x - Math.cos(g.photo.view) * g.photo.dist, y: stack.y - Math.sin(g.photo.view) * g.photo.dist };
+  const obstacle = kind === 'wall' ? [10.35, 6, 0.1, 1.5] : [10.5, 6, 0.5, 0.5];
+  assert.equal(sightHits(camera, stack, ...obstacle), false, `the ${kind} does not block the camera`);
+}
+
+// A confined stack is still inspected when no viewpoint has a full tile of clearance.
+{
+  const g = solo('inspector'), zone = { x: 12, y: 6, color: 0, count: 1 };
+  const stack = { x: 12, y: 6, layers: [0], rots: [0], pen: [{ crash: 0, sq: 0 }] };
+  g.zones = [zone]; g.stacks = [stack];
+  g.walls.push({ x: 10, y: 4, w: 0.15, h: 4 }, { x: 13.85, y: 4, w: 0.15, h: 4 },
+    { x: 10, y: 4, w: 4, h: 0.15 }, { x: 10, y: 7.85, w: 4, h: 0.15 });
+  out(g.inspector, { x: 10.7, y: 6, state: 'going-to-work', repath: 0 });
+  for (let i = 0; i < 1600 && !g.photo; i++) {
+    g.clock += 0.05;
+    stepInspector(g, 0.05, [zone], () => stack, () => false);
+  }
+  assert.ok(g.photo, 'the inspector uses a closer fallback instead of abandoning the job');
+  const x = stack.x - Math.cos(g.photo.view) * g.photo.dist;
+  const y = stack.y - Math.sin(g.photo.view) * g.photo.dist;
+  assert.ok(Math.hypot(Math.max(0, Math.abs(x - stack.x) - 0.5), Math.max(0, Math.abs(y - stack.y) - 0.5)) < 1);
 }
 
 {

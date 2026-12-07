@@ -86,7 +86,7 @@ index.html
 - Tracked bots store visual `trackLeft` and `trackRight` phases derived from travel and turning; these do not affect movement.
 - Whole-stack transport uses an eased pickup from the floor into the travel grip before moving; blocked set-downs hold their current cargo pose rather than resetting it.
 - A zone is complete only for an exact height of one colour, subject to special cargo rules.
-- Inspector scans take 1.2 seconds per stack regardless of height; its head-mounted flashlight points at the stack until the photo or cancellation and illuminates the captured photo. During sorter alignment, all layers above the gripped box rotate and translate rigidly with it.
+- The inspector prefers a clear camera viewpoint at least one tile from the stack's box footprints, falling back to a closer one if needed. Scans take 1.2 seconds per stack regardless of height; its head-mounted flashlight points at the stack until the photo or cancellation and illuminates the captured photo. During sorter alignment, all layers above the gripped box rotate and translate rigidly with it.
 - Hard-mode save/network compatibility is guarded by `HARD_PHYSICS_VERSION`.
 - Do not change serialization, stack indexing, truck-field lists, level generation, or snapshot field lists casually; saves and online parties depend on them.
 

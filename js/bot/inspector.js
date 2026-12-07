@@ -3,10 +3,11 @@ import { FL_SPEED, SPEED, turnTo, botHome, truckCircles, clearOfTrucks, beaconSt
 import { buildGrid, plan, pathLength, REPLAN, KEEP_ROUTE, blockedAhead, followPath, pushOut, watchStuck, skipped, reachableWithoutTrucks, startRouteLoiter, reachableWithoutBots, yieldToBots } from './nav.js';
 import { stepHead, settle, beaconPulse } from './state.js';
 import { capturePhotoScene } from '../photo-scene.js';
-import { BOX_H, PAL } from '../geom.js';
+import { BOX_HALF_X, BOX_H, PAL, halfY, pointRectDist } from '../geom.js';
 import { addBotShape, addLightbar } from './mesh.js';
 import { routeReady, routeResult } from './recovery.js';
 import { playerOf } from './companion.js';
+import { sightHits } from './loiter.js';
 
 // ============================================================================
 // 1. CONSTANTS & FACTORY
@@ -14,8 +15,8 @@ import { playerOf } from './companion.js';
 
 // Extra cost used by job selection to favour approach corners around a target stack.
 export const CORNER_WEIGHT = 12;
-// Preferred distance from a stack while choosing the inspection camera position.
-export const PHOTO_DIST = 1.4;
+// Preferred clearance from the camera to the stack, and maximum range from its centre.
+export const PHOTO_CLEARANCE = 1, PHOTO_MAX_DIST = 3.5;
 // Time, in seconds, to scan a stack from bottom to top.
 export const BOX_SECS = 1.2;
 // Duration of the inspection flash after a photo is taken.
@@ -173,23 +174,43 @@ function findInspectorJobs(g, bot, done, stackAt) {
   return pendingZones(g, done, stackAt)
     .filter((z) => clearOfTrucks(z, trucks))
     .filter((z) => !skipped(g, bot, zoneKey(z)))
-    .map((zone) => ({ key: zoneKey(zone), zone }));
+    .map((zone) => ({ key: zoneKey(zone), zone, stack: stackAt(zone) }));
+}
+
+function cameraClearance(stack, p) {
+  return Math.min(...stack.layers.map((_, i) => {
+    const off = stack.offs?.[i] || { x: 0, y: 0 }, a = stack.rots?.[i] ?? stack.a ?? 0;
+    const dx = p.x - stack.x - off.x, dy = p.y - stack.y - off.y, c = Math.cos(a), s = Math.sin(a);
+    return pointRectDist(dx * c + dy * s, -dx * s + dy * c,
+      { x: -BOX_HALF_X, y: -halfY(stack.pen?.[i]), w: 2 * BOX_HALF_X, h: 2 * halfY(stack.pen?.[i]) });
+  }));
 }
 
 function pickInspectorJob(g, bot, jobs) {
   if (!jobs.length) return { best: null, truckBlocked: false };
   const grid = buildGrid(g, 0.45, false, bot);
   let best = null, truckBlocked = false, botBlocked = null;
-  for (const { zone } of jobs) {
-    const stack = g.stacks.find((s) => Math.hypot(s.x - zone.x, s.y - zone.y) < 0.5);
+  for (const { zone, stack } of jobs) {
+    if (!stack) continue;
     const turn = (stack?.rots?.[0] ?? stack?.a ?? 0) + Math.PI / 4;
     const corner = (x, y) => (stack
       ? Math.abs(Math.atan2(Math.sin(2 * (Math.atan2(y - zone.y, x - zone.x) - turn)),
         Math.cos(2 * (Math.atan2(y - zone.y, x - zone.x) - turn)))) / 2 * CORNER_WEIGHT
       : 0);
-    const score = (x, y, c) => Math.abs(Math.hypot(x - zone.x, y - zone.y) - PHOTO_DIST) * 10
-      + corner(x, y) + c * 0.02;
-    const reached = (p) => Math.hypot(p.x - zone.x, p.y - zone.y) < PHOTO_DIST + 0.45;
+    const reached = (p) => Math.hypot(p.x - zone.x, p.y - zone.y) < PHOTO_MAX_DIST;
+    const score = (x, y, cost) => {
+      if (!reached({ x, y })) return 100000 + Math.hypot(x - zone.x, y - zone.y);
+      const a = Math.atan2(zone.y - y, zone.x - x);
+      const lens = { x: x + Math.cos(a) * 0.3, y: y + Math.sin(a) * 0.3 };
+      const clearance = cameraClearance(stack, lens), preferred = PHOTO_CLEARANCE + 0.05;
+      const blocked = g.walls.some((w) => sightHits(lens, stack, w.x + w.w / 2, w.y + w.h / 2, w.w / 2, w.h / 2))
+        || g.stacks.some((s) => s !== stack && s.layers.some((_, i) => {
+          const off = s.offs?.[i] || { x: 0, y: 0 };
+          return sightHits(lens, stack, s.x + off.x, s.y + off.y, BOX_HALF_X, halfY(s.pen?.[i]), s.rots?.[i] ?? s.a ?? 0);
+        }));
+      return (blocked ? 10000 : 0) + (clearance < preferred ? 1000 + (preferred - clearance) * 100 : (clearance - preferred) * 10)
+        + corner(x, y) + cost * 0.02;
+    };
     const path = plan(grid, bot, 80, score);
     const end = path.at(-1) || bot;
     if (!reached(end)) {
@@ -381,7 +402,7 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
   const target = task.target;
   if (target) {
     const d = Math.hypot(target.x - bot.x, target.y - bot.y);
-    if (!bot.path.length && Math.hypot(task.goal.x - bot.x, task.goal.y - bot.y) < 0.35 && d < PHOTO_DIST + 0.5) {
+    if (!bot.path.length && Math.hypot(task.goal.x - bot.x, task.goal.y - bot.y) < 0.35 && d < PHOTO_MAX_DIST) {
       atJob = true;
       if (!stepInspectorWork(g, bot, dt, task, done, stackAt, wonky)) return;
     }
