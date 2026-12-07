@@ -5,7 +5,7 @@ import { FL, toLocal, toWorld, maxSteerFor, truckColor } from '../js/forklift.js
 import { reverseLight, REV_RADIUS } from '../js/revlight.js';
 import { serializeGame, deserializeGame, encodeState, decodeState, serializeEndless, deserializeEndless } from '../js/savestate.js';
 import { chaseOrbit, lookYawDelta, toggleCabinView, cameraLook } from '../js/gl/camera.js';
-import { chaseDrift, povCamera, overviewCamera, chaseCamera, chaseRig, chaseTiles, chaseZoom, clearChaseTilt, groundFootprint, blendCameras, enterRotatedChase, springRotatedChase, advanceRotatedChase, CHASE_TILT } from '../js/gl/camera.js';
+import { chaseDrift, povCamera, overviewCamera, chaseCamera, chaseDriverCamera, chaseRig, chaseTiles, chaseZoom, clearChaseTilt, groundFootprint, blendCameras, enterRotatedChase, springRotatedChase, advanceRotatedChase, CHASE_TILT } from '../js/gl/camera.js';
 import { staticMeshes, dynamicMeshes, addRepairFilm, wallCaps, ceilingClip, renderMode, CEILING_HIDE_Z, WALL_LIGHT_OCCLUDER_Z } from '../js/gl/scene.js';
 import { createCameraSwoop } from '../js/gl/views.js';
 import { addStack as addGLStack, addForks as addGLForks, addForklift as addGLForklift, addDriver, setBareForks, PAL, PALLET_COLOR, ROOF_LAMP_X, ROOF_LAMP_Z, TAIL_X } from '../js/gl/models.js';
@@ -2174,6 +2174,37 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   setBareForks(true);
   assert.ok(vertices(dynamicMeshes(g, 'pov', cam.eye, cam).opaque, '#e8be43').length, 'bare forks preserves other drivers');
   setBareForks(false);
+}
+
+// A chase-view driver remains seated and faces the active camera direction, without changing other drivers.
+{
+  const g = newGame(1);
+  Object.assign(g.fl, { x: 8, y: 8, a: 0.3 });
+  g.stacks = [];
+  const other = truckView(g, addTruck(g, 'Other', 1));
+  Object.assign(other.fl, { x: 12, y: 8, a: 0 });
+  const face = (mesh, otherTruck = false) => {
+    const color = parseColor('#30211b'), vertices = [];
+    for (let i = 0; i < mesh.n; i += 10)
+      if (color.slice(0, 3).every((v, j) => Math.abs(mesh.a[i + 6 + j] - v) < 1e-6)
+        && (otherTruck ? mesh.a[i] > 10 : mesh.a[i] < 10)) vertices.push(Array.from(mesh.a.slice(i, i + 6)));
+    return vertices;
+  };
+  const defaultOther = face(dynamicMeshes(g, 'ov', [0, 0]).opaque, true);
+  let first = null;
+  for (const yaw of [0, Math.PI / 2, -Math.PI / 2]) {
+    const cam = chaseCamera(g, 800, 500, 7, g.fl.a, { yaw, tilt: CHASE_TILT });
+    const driverCam = chaseDriverCamera(g, cam);
+    assert.deepEqual(driverCam.pose.f, cam.pose.f, 'driver looks along the centre of the chase view');
+    assert.deepEqual(driverCam.eye, povCamera(g, 1, 1, null, false).eye, 'driver stays in the cab rather than moving to the chase camera');
+    const mesh = dynamicMeshes(g, 'ov', cam.eye, driverCam).opaque, own = face(mesh);
+    assert.equal(own.length, 18, 'driver face remains visible');
+    assert.ok(own.every((v) => cam.pose.f.every((component, i) => Math.abs(v[i + 3] - component) < 1e-6)),
+      'rendered face points in the chase camera direction');
+    assert.deepEqual(face(mesh, true), defaultOther, 'other drivers retain their own pose');
+    if (first) assert.notDeepEqual(own, first, 'the driver follows camera orbit');
+    else first = own;
+  }
 }
 
 // The same full forklift, including its roof and white top, is present in cabin and overview.

@@ -3,7 +3,7 @@ import { hitLife, zoneDone, flaggedStacks } from '../game.js';
 import { repairHintOn, drawHintGlow, drawHintArrow, drawRepairEdgeArrow } from '../repairhint.js';
 import { setTruckSpot } from '../photo.js';
 import { label, drawFlag, labelRows, hitRows, honkers, drawHonk, pinHonk, drawBotSpeech } from './overlay.js';
-import { povCamera, overviewCamera, chaseCamera, groundFootprint, blendCameras } from './camera.js';
+import { povCamera, overviewCamera, chaseCamera, chaseDriverCamera, groundFootprint, blendCameras } from './camera.js';
 import { drawGl, glAvailable } from './renderer.js';
 import { BOX_H, PAL } from './models.js';
 import { drawWorldDebug } from '../debug.js';
@@ -129,7 +129,10 @@ export function drawOverview3d(ctx, g, rx, ry, rw, rh, cx, cy, s, dpr, orbit = n
     cam = overviewCamera(cx, cy, rh / s, rw, rh, [si, -co], orbit.tilt);
   } else cam = overviewCamera(cx, cy, rh / s, rw, rh);
   cam = swoopCamera(cam, chase ? 'chase' : 'ov', channel);
-  if (chase) foot = groundFootprint(cam);
+  if (chase) {
+    foot = groundFootprint(cam);
+    if (!g.photoScene) cam.driverCamera = chaseDriverCamera(g, cam);
+  }
   const proj = drawGl(ctx, g, 'ov', cam, rx, ry, dpr);
   if (!proj) return false;
   if (onProject) onProject(proj);

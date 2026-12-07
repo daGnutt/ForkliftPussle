@@ -227,6 +227,10 @@ export function chaseCamera(g, w, h, tiles = CHASE_TILES, heading = g.fl.a, orbi
   return { vp: mul(proj, view), eye: r.eye, w, h, chase: true, pos: r.pos, heading: r.heading, pose: { r: [-uy, ux, 0], u: [ux * ct, uy * ct, st], f: [ux * st, uy * st, -ct], near: r.dist * 0.15, far: r.dist * 3, f2h } };
 }
 
+export function chaseDriverCamera(g, cam) {
+  return { eye: povCamera(g, 1, 1, null, false).eye, pose: cam.pose };
+}
+
 const FOOT_MAX = 40; // tiles from the eye; floor points further away (or above the horizon) are pulled in
 
 // Floor (z = 0) points seen at the screen corners of `cam`, as world [x, y] pairs: top-left, top-right, bottom-right, bottom-left.
