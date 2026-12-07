@@ -4,7 +4,7 @@ export { zoneExt } from './geom.js';
 import { FL, MAX_H, MAX_LAYERS, MAX_PLAYERS, makeForklift, drive, toWorld, toLocal, wheelPoints, maxSteerFor, topSpeed } from './forklift.js';
 import { addDent, dentIndex, toLocalDir } from './dents.js';
 import { BARREL_COLOR, OIL_DRAIN_SIZE, generateLevel } from './level.js';
-import { makeStation, stepRepair, repairable, recordDropAngle } from './repair.js';
+import { makeStation, stepRepair, repairable, recordDropAngle, REPAIR_MAST_H } from './repair.js';
 import { BOT_R, botDrawPos, botHeight, bots, makeHatch, makeBot, makeInspector, makeConeBot, makeTapeBot, makeFixBot, makeSorterBot, makeSorterPads, scaleCleaners, stepBot, stepInspector, stepConeBot, stepTapeBot, stepFixBot, stepSorterBot, stepConeCollisions, stepTapeCollisions, stackSig, makePhoto } from './bot.js';
 import { closingSpeed, contactCorrection, palletSupported, solveContacts, tinesInPallet, supported } from './hard-physics.js';
 import { capturePhotoScene } from './photo-scene.js';
@@ -493,6 +493,14 @@ function hardFallSpot(g, S, from, dx, dy) {
 
 const FALL_TIME = 0.5; // seconds a toppled box takes to tumble to the floor (drawing only; the stack is at its landing spot at once)
 
+function recordLanding(g, x, y, z, barrel, stack) {
+  const events = g.cargoLandings ||= [];
+  const event = { n: g.cargoLandingSeq = (g.cargoLandingSeq || 0) + 1, t: g.clock + FALL_TIME, x, y, z, barrel };
+  Object.defineProperty(event, 'follow', { value: { stack, dx: x - stack.x, dy: y - stack.y } });
+  events.push(event);
+  if (events.length > 96) events.shift();
+}
+
 // The stack as it should be drawn: while boxes are still tumbling off a stack (`s.fall`), they slide in from where they
 // toppled, turn and drop; the logical position, rotations and heights are always the final ones.
 export function fallView(g, s0) {
@@ -608,6 +616,9 @@ function fallOff(g, S, i, dx, dy) {
   const under = under0;
   const fall = (from, z, ox = a.x, oy = a.y, nx2 = nx, ny2 = ny) => ({ t0: g.clock, dx: ox - nx2, dy: oy - ny2, dr: 0.7 * Math.sign(dx * dy || 1), z, from });
   if (under) {
+    for (let j = 0; j < layers.length; j += pen[j].barrelPart === 'base' ? 2 : 1) {
+      recordLanding(g, nx + rel[j].x, ny + rel[j].y, (under.layers.length + j) * LEVEL_H, pen[j].barrelPart === 'base', under);
+    }
     under.fall = fall(under.layers.length, 0);
     under.layers.push(...layers); under.rots.push(...rots); under.pen.push(...pen);
     under.offs.push(...rel.map((o) => ({ x: nx + o.x - under.x, y: ny + o.y - under.y })));
@@ -633,6 +644,7 @@ function fallOff(g, S, i, dx, dy) {
       }
       const st = { x: spot.x, y: spot.y, layers: layers.slice(j, j + n), rots: rots.slice(j, j + n).map(() => ang), pen: ps, a: ang,
         offs: ps.map(() => ({ x: 0, y: 0 })), fall: fall(0, startZ + j, S.x + offs[j].x, S.y + offs[j].y, spot.x, spot.y) };
+      recordLanding(g, spot.x, spot.y, 0, n === 2, st);
       if (rolls) st.roll = { vx: dx * ROLL_SPEED, vy: dy * ROLL_SPEED };
       g.stacks.push(st); fallen.push(st);
     }
@@ -879,9 +891,9 @@ function forkShapes(g) {
   const tx = (FL.tineX0 + FL.tineX1) / 2, thx = (FL.tineX1 - FL.tineX0) / 2;
   if (g.lifting >= 0) { // the truck on the tines is part of this one: walls, trucks and stacks stop it too
     const v = g.root.trucks[g.lifting], p = riderPose(g.truck, v), c = toWorld(p, BODY_MID, 0);
-    shapes.push({ poly: rectPoly(c.x, c.y, (FL.front - FL.back) / 2, FL.halfW, p.a), stackFilter: (s) => s.layers.length > g.H + v.rideLv, targets: (s) => [{ poly: stackPoly(s), from: 0 }] });
+    shapes.push({ poly: rectPoly(c.x, c.y, (FL.front - FL.back) / 2, FL.halfW, p.a), wallLevel: carriedBase(g) + v.rideLv, stackFilter: (s) => s.layers.length > g.H + v.rideLv, targets: (s) => [{ poly: stackPoly(s), from: 0 }] });
     const vc = carriedPoly({ ...v, fl: p });
-    if (vc) shapes.push({ poly: vc, stackFilter: (s) => s.layers.length > g.H + v.rideLv + v.H, targets: (s) => [{ poly: stackPoly(s), from: 0 }] });
+    if (vc) shapes.push({ poly: vc, wallLevel: carriedBase(g) + v.rideLv + v.H, stackFilter: (s) => s.layers.length > g.H + v.rideLv + v.H, targets: (s) => [{ poly: stackPoly(s), from: 0 }] });
   }
   if (g.carried) {
     const level = carriedLevel(g);
@@ -1027,6 +1039,8 @@ function twistCarried(g, da) {
 }
 
 const WALL_GAP = 1e-7;
+const wallAtLevel = (w, level) => !w.mast || level * LEVEL_H < REPAIR_MAST_H - 1e-6;
+const shapeHitsWallHeight = (g, shape, w) => wallAtLevel(w, shape.carried ? carriedBase(g) + (shape.layer || 0) : shape.tine ? (g.hard ? g.hy : g.H) : shape.wallLevel ?? 0);
 
 function recordImpact(g, impact) {
   const prior = g.hard && g.impacts.find((p) => p.nx * impact.nx + p.ny * impact.ny > 0.999 &&
@@ -1062,7 +1076,7 @@ function slideCarried(g, from, m) {
   });
   const world = g.carried.map((_, i) => carriedPoly(g, i));
   const obstacles = world.map((_, i) => {
-    const out = solids(g).map((w) => w.poly);
+    const out = solids(g).filter((w) => wallAtLevel(w, carriedBase(g) + i)).map((w) => w.poly);
     for (const s of g.stacks) {
       const k = carriedLevel(g) + i;
       if (s.ghost?.includes(g.truck.id) || k < 0 || k >= s.layers.length) continue;
@@ -1120,6 +1134,7 @@ function resolveTruckWalls(g, shapes, moveF, effects = true) {
   for (const sh of shapes) {
     if (sh.carried) continue;
     for (const w of solid) {
+      if (!shapeHitsWallHeight(g, sh, w)) continue;
       const m = sat(sh.poly, w.poly);
       if (!m) continue;
       changed = true;
@@ -1135,6 +1150,7 @@ function resolveTruckWalls(g, shapes, moveF, effects = true) {
   }
   for (let i = 0; i < (g.carried?.length || 0); i++) {
     for (const w of solid) {
+      if (!wallAtLevel(w, carriedBase(g) + i)) continue;
       const poly = carriedPoly(g, i), m = sat(poly, w.poly);
       if (!m) continue;
       changed = true;
@@ -1164,7 +1180,7 @@ function resolveStackWalls(g, effects = true) {
     ensure(s);
     for (let i = 0; i < s.layers.length; i++) {
       for (const w of solid) {
-        if (w.of === s) continue;
+        if (w.of === s || !wallAtLevel(w, i)) continue;
         const c = boxPos(s, i), r = Math.hypot(BOX_HALF_X, halfY(s.pen[i]));
         if (c.x + r < w.x || c.x - r > w.x + w.w || c.y + r < w.y || c.y - r > w.y + w.h) continue;
         const poly = boxPoly(c.x, c.y, s.rots[i], s.pen[i]), m = sat(poly, w.poly);
@@ -1227,7 +1243,7 @@ function containStacks(g) {
     if (safe && safe.offs.length === s.layers.length && safe.rots.length === s.rots.length) {
       const tunnelled = s.layers.some((_, i) => {
         const a = { x: safe.x + safe.offs[i].x, y: safe.y + safe.offs[i].y }, b = boxPos(s, i);
-        return g.walls.some((w) => crossesWall(a, b, w));
+        return g.walls.some((w) => wallAtLevel(w, i) && crossesWall(a, b, w));
       });
       if (tunnelled) {
         touchStack(s);
@@ -1340,7 +1356,7 @@ function resolveHard(g, motion) {
   const collect = (iteration) => {
     const contacts = [], shapes = forkShapes(g), solid = solids(g);
     for (let i = 0; i < shapes.length; i++) {
-      for (const w of solid) if (sat(shapes[i].poly, w.poly)) contacts.push({ kind: 'wall', shape: i, wall: w });
+      for (const w of solid) if (shapeHitsWallHeight(g, shapes[i], w) && sat(shapes[i].poly, w.poly)) contacts.push({ kind: 'wall', shape: i, wall: w });
     }
     for (const o of otherTrucks(g)) {
       if (Math.hypot(o.fl.x - f.x, o.fl.y - f.y) > 6 || ghostBetween(g, g.truck.id, o.truck.id) || o.truck.liftedBy === g.truck.id) continue;
@@ -1378,7 +1394,7 @@ function resolveHard(g, motion) {
       for (let i = 0; i < s.layers.length; i++) {
         const c = boxPos(s, i), r = Math.hypot(BOX_HALF_X, halfY(s.pen[i]));
         for (const w of solid) {
-          if (w.of === s) continue;
+          if (w.of === s || !wallAtLevel(w, i)) continue;
           if (c.x + r < w.x || c.x - r > w.x + w.w || c.y + r < w.y || c.y - r > w.y + w.h) continue;
           if (sat(boxAt(s, i), w.poly)) contacts.push({ kind: 'stackWall', stack: s, layer: i, wall: w });
         }
@@ -1798,11 +1814,16 @@ function stepRoll(g, s, dt) {
 function updateStep(g, input, dt) {
   const root = g.root;
   root.clock += dt;
+  if (root.cargoLandings?.length) root.cargoLandings = root.cargoLandings.filter((event) => root.clock - event.t < 1);
   stepBotExplosions(root);
   for (const s of root.stacks) {
     if (s.fall && root.clock - s.fall.t0 >= FALL_TIME) delete s.fall;
     if (s.jolt != null && root.clock - s.jolt >= JOLT_TIME) delete s.jolt;
     if (s.roll) stepRoll(root, s, dt);
+  }
+  for (const event of root.cargoLandings || []) if (root.clock - dt < event.t && event.follow) {
+    event.x = event.follow.stack.x + event.follow.dx;
+    event.y = event.follow.stack.y + event.follow.dy;
   }
   if (root.hits) root.hits = root.hits.filter((h) => root.clock - h.t < hitLife(h));
   root.trucks.forEach((t, i) => { if (!t.gone) stepTruck(truckView(root, i), i === root.self && input != null ? input : t.input, dt); });

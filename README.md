@@ -48,6 +48,8 @@ The sorter bot hunts mixed stacks away from forklifts in easy solo levels, movin
 
 The inspector tries to photograph each stack from at least one tile away, using a closer spot if necessary. Its articulated shoulder light turns with damped, speed-limited motion and shines while scanning for 1.2 seconds; the light appears in the photo. While idle, it points the unlit light at nearby stacks and bots, but not forklifts.
 
+The repair station's red mast is 1.5 box levels high. Forks and loads at level 2 or higher can pass above it; the forklift body and lower loads still collide with it.
+
 An occupied sorter pad breathes red when its work area is blocked, except when forklifts alone prevent a plan. A brief green glow and chime mean the sorter has been called; it may still be busy with another job.
 Tidy stacks whose colors are already grouped do not call the sorter, regardless of the order of those groups.
 

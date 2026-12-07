@@ -3,6 +3,7 @@ import { BOX_H, PAL } from '../geom.js';
 import { liftedHf } from '../game.js';
 import { perspective, viewBasis, mul, projectPoint } from './mat.js';
 import { WALL_H } from './models.js';
+import { REPAIR_MAST_H } from '../repair.js';
 
 // Camera maths for the WebGL renderer (pure, no DOM). A camera is { vp, eye: [x, y, z], w, h } (w, h in css px).
 
@@ -279,7 +280,7 @@ function truckVisibility(g, eye, wallH = WALL_H) {
   let seen = 0;
   for (const [x, y, z] of OCC_PTS) {
     const p = toWorld(g.fl, x, y), q = [p.x, p.y, z];
-    if (!g.walls.some((w) => segHitsWall(eye, q, w, wallH))) seen++;
+    if (!g.walls.some((w) => segHitsWall(eye, q, w, w.mast ? Math.min(wallH, REPAIR_MAST_H) : wallH))) seen++;
   }
   return seen / OCC_PTS.length;
 }

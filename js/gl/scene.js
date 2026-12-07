@@ -6,14 +6,14 @@ import { animatedDoors, BOGIE, numberRects, rampDecals, TRUCK_H, truckBays, truc
 import { FL, toWorld } from '../forklift.js';
 import { crashBlink, dropLift, fallView, isGhost, isParked, isSolved, liftedHf, otherTrucksShown, stackZ, truckPopScale, zoneDone, zoneExt, zoneLabelPos } from '../game.js';
 import { BARREL_COLOR, ZONE_COLORS } from '../level.js';
-import { padPolys } from '../repair.js';
+import { padPolys, REPAIR_MAST_H } from '../repair.js';
 import { reverseLight } from '../revlight.js';
 import { theme } from '../theme.js';
 import { hsl, Mesh, parseColor, shade } from './mesh.js';
 import { shadowsEnabled, shadowQuality } from './shadow.js';
 import { addCarried, addForklift, addForks, addStack, bareForksEnabled, BOX_H, CARRIAGE_LAMP_UP, LAMP_Y, PAL, ROOF_LAMP_X, ROOF_LAMP_Y, ROOF_LAMP_Z, TAIL_X, TAIL_Z, WALL_H } from './models.js';
 import { povCamera } from './camera.js';
-import { addParticles } from './particles.js';
+import { addParticles, effectsEnabled } from './particles.js';
 import { chargerDecal, paintWallDecals } from './wall-decals.js';
 
 // Builds the meshes for the WebGL renderer. `mode` is 'pov' (cabin: ceiling, signs) or 'ov' (overview / third person:
@@ -53,8 +53,8 @@ export function wallCaps(g, [nx, ny, d, z]) {
   const grey = parseColor('#6d737a');
   for (let w of g.walls) {
     if (w.draw) w = { ...w, ...w.draw };
-    if (w.charger || w.hidden || isCab(w)) continue;
-    const col = w.truck ? parseColor(truckPaint(w.truck.color)) : grey;
+    if (w.charger || w.hidden || isCab(w) || (w.mast && z >= REPAIR_MAST_H)) continue;
+    const col = w.mast ? parseColor('#ff2020') : w.truck ? parseColor(truckPaint(w.truck.color)) : grey;
     const pts = [[w.x, w.y], [w.x + w.w, w.y], [w.x + w.w, w.y + w.h], [w.x, w.y + w.h]], out = [];
     for (let i = 0; i < 4; i++) {
       const a = pts[i], b = pts[(i + 1) % 4], da = nx * a[0] + ny * a[1] - d, db = nx * b[0] + ny * b[1] - d;
@@ -148,6 +148,10 @@ function addWall(sm, tm, g, w, mode) {
   if (w.draw) w = { ...w, ...w.draw };
   const top = WALL_H;
   const cx = w.x + w.w / 2, cy = w.y + w.h / 2;
+  if (w.mast) {
+    sm.cuboid(cx, cy, 0, w.w / 2, w.h / 2, 0, REPAIR_MAST_H, '#ff2020', { bottom: false });
+    return;
+  }
   if (w.charger) {
     sm.cuboid(cx, cy, 0, w.w / 2, w.h / 2, 0, CHARGER_H, '#c62828', { bottom: false });
     addChargerSigns(tm, w);
@@ -362,6 +366,29 @@ function addMarks(tm, g, mode) {
   if (g.repair) for (const q of padPolys(g.repair)) tm.poly(q.pts, 0, [...parseColor(q.hex).slice(0, 3), q.alpha]);
 }
 
+export function addRepairFilm(tm, g) {
+  const r = g.repair;
+  if (!r?.on || !r.mast || !effectsEnabled() || g.photoScene) return;
+  const box = g.stacks.find((s) => s.layers.length === 1 && s.pen?.[0] && !s.pen[0].wide && Math.hypot(s.x - r.x, s.y - r.y) < 0.5);
+  if (!box) return;
+  const m = r.mast, mx = m.x + m.w / 2, my = m.y + m.h / 2;
+  const dx = box.x - mx, dy = box.y - my;
+  const edge = Math.min(dx ? m.w / (2 * Math.abs(dx)) : Infinity, dy ? m.h / (2 * Math.abs(dy)) : Infinity);
+  if (!Number.isFinite(edge)) return;
+  const start = { x: mx + dx * edge, y: my + dy * edge };
+  const rot = box.rots?.[0] ?? box.a ?? 0, co = Math.cos(rot), si = Math.sin(rot);
+  const corners = [-0.5, 0.5].flatMap((u) => [-0.5, 0.5].map((v) => ({ x: box.x + u * co - v * si, y: box.y + u * si + v * co })));
+  const end = corners.reduce((a, b) => Math.hypot(b.x - mx, b.y - my) < Math.hypot(a.x - mx, a.y - my) ? b : a);
+  const point = (u, top) => [
+    start.x + (end.x - start.x) * u,
+    start.y + (end.y - start.y) * u,
+    (top ? REPAIR_MAST_H - 0.02 : REPAIR_MAST_H * 0.45) * (1 - u) + (top ? PAL + BOX_H : PAL + BOX_H * 0.12) * u,
+  ];
+  tm.quad(point(0, false), point(1, false), point(1, true), point(0, true), [0, 0, 0], [0.8, 0.92, 1, 0.2]);
+  const u = (((r.ang || 0) / (Math.PI * 2)) % 1 + 1) % 1, lo = Math.max(0, u - 0.06), hi = Math.min(1, u + 0.06);
+  tm.quad(point(lo, false), point(hi, false), point(hi, true), point(lo, true), [0, 0, 0], [1, 1, 1, 0.35]);
+}
+
 function addRevLight(tm, g) {
   const L = theme().dark ? null : reverseLight(g); // dark mode uses real white reverse lights instead
   if (!L) return;
@@ -498,6 +525,7 @@ export function dynamicMeshes(g, mode, eye, driverCamera = null) {
       dropLift(g, st), st.pen);
     tm.alpha = 1;
   }
+  addRepairFilm(tm, g);
   if (!g.truck.gone) addCarried(om, tm, g);
   if (mode === 'pov') for (const { w } of animatedDoors(g)) { if (w.roller) addRollerDoor(om, w, w.lift); else addTruckPart(om, w, w.lift); }
   for (const t of otherTrucksShown(g)) {

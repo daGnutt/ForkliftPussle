@@ -20,10 +20,11 @@ const rnd = (a = 0, b = 1) => a + Math.random() * (b - a);
 const states = new WeakMap();
 let particlesEnabled = true;
 export function setParticlesEnabled(on) { particlesEnabled = !!on; }
+export function effectsEnabled() { return particlesEnabled; }
 
 function stateFor(g) {
   let s = states.get(g.root);
-  if (!s) states.set(g.root, (s = { ps: [], flashes: [], clock: null, bonks: new Map(), carried: new Map(), hitCount: g.root.hitCount || 0, popN: Math.max(0, ...(g.root.pops || []).map((p) => p.n)), tapeBreakN: Math.max(0, ...(g.root.tapeBreaks || []).map((p) => p.n)), zones: null, acc: new Map() }));
+  if (!s) states.set(g.root, (s = { ps: [], flashes: [], clock: null, bonks: new Map(), carried: new Map(), hitCount: g.root.hitCount || 0, popN: Math.max(0, ...(g.root.pops || []).map((p) => p.n)), tapeBreakN: Math.max(0, ...(g.root.tapeBreaks || []).map((p) => p.n)), landingN: Math.max(0, ...(g.root.cargoLandings || []).filter((p) => p.t <= g.root.clock).map((p) => p.n)), zones: null, acc: new Map() }));
   return s;
 }
 
@@ -161,6 +162,19 @@ function watchTapeBreaks(s, g) {
   }
 }
 
+function watchCargoLandings(s, g) {
+  for (const event of g.cargoLandings || []) {
+    if (event.n <= s.landingN || event.t > g.clock) continue;
+    s.landingN = event.n;
+    if (g.clock - event.t >= 1) continue;
+    for (let i = 0; i < 6; i++) puff(s, event.x, event.y, event.z + 0.05, { size: 0.09, grow: 0.4, spread: 2, col: [0.76, 0.7, 0.62], a0: 0.38, life: 0.7 });
+    if (!event.barrel) for (let i = 0; i < 5; i++) {
+      const a = rnd(0, Math.PI * 2), v = rnd(0.35, 1.2);
+      emit(s, { kind: 'chip', x: event.x, y: event.y, z: event.z + 0.1, vx: Math.cos(a) * v, vy: Math.sin(a) * v, vz: rnd(0.6, 1.5), life: rnd(0.45, 0.8), size: rnd(0.025, 0.05), grav: 7, col: [0.72, 0.55, 0.32, 1] });
+    }
+  }
+}
+
 function watchZones(s, g) {
   const done = g.zones.map((z) => zoneDone(g, z));
   if (s.zones && s.zones.length === done.length) {
@@ -195,6 +209,7 @@ function step(s, g, dt) {
   watchHits(s, g);
   watchPops(s, g.root);
   watchTapeBreaks(s, root);
+  watchCargoLandings(s, root);
   watchZones(s, root);
   for (const p of s.ps) {
     p.age += dt;
@@ -256,9 +271,10 @@ export function addParticles(om, tm, g, eye) {
     s.clock = null;
     s.zones = null;
     s.tapeBreakN = Math.max(s.tapeBreakN, ...(g.root.tapeBreaks || []).map((p) => p.n));
+    s.landingN = Math.max(s.landingN, ...(g.root.cargoLandings || []).filter((p) => p.t <= now).map((p) => p.n));
     return [];
   }
-  if (s.clock === null || now < s.clock || now - s.clock > 1) { s.ps.length = 0; s.flashes.length = 0; s.clock = now; s.tapeBreakN = Math.max(0, ...(g.root.tapeBreaks || []).map((p) => p.n)); if (s.zones === null) watchZones(s, g.root); }
+  if (s.clock === null || now < s.clock || now - s.clock > 1) { s.ps.length = 0; s.flashes.length = 0; s.clock = now; s.tapeBreakN = Math.max(0, ...(g.root.tapeBreaks || []).map((p) => p.n)); s.landingN = Math.max(0, ...(g.root.cargoLandings || []).filter((p) => p.t <= now).map((p) => p.n)); if (s.zones === null) watchZones(s, g.root); }
   else if (now > s.clock) { const dt = Math.min(MAX_STEP, now - s.clock); s.clock = now; step(s, g, dt); }
   const dark = theme().dark ? 0.55 : 1;
   for (const p of s.ps) {

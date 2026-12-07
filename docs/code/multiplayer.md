@@ -24,7 +24,7 @@ The relay is required for room creation and signaling. A successful party is not
 
 ## Snapshot boundaries
 
-A snapshot carries truck fields, stacks, oil, skid marks, cones, tape, short-lived tape collision effects, repair station and hatch, bot state, status/time/clock, and mode-specific endless state. Guests rebuild mast collision and invalidate static meshes when the station placement changes. Full stacks are resent after changes and periodically because the fast channel is unreliable. Photo scenes may be recovered separately from compact inspector metadata.
+A snapshot carries truck fields, stacks, oil, skid marks, cones, tape, short-lived tape collision and cargo landing effects, repair station and hatch, bot state, status/time/clock, and mode-specific endless state. Guests rebuild mast collision and invalidate static meshes when the station placement changes. Full stacks are resent after changes and periodically because the fast channel is unreliable. Photo scenes may be recovered separately from compact inspector metadata.
 
 For visual driver poses, guests send optional cabin look yaw, pitch and automatic head-turn settings with their input. The host validates these and includes them with each truck in snapshots; absent or invalid looks fall back to the default pose. These fields do not affect simulation or saves.
 

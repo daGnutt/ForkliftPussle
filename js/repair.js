@@ -1,9 +1,10 @@
-import { pointRectDist, rectPoly } from './geom.js';
+import { LEVEL_H, pointRectDist, rectPoly } from './geom.js';
 import { FL, toLocal, toWorld } from './forklift.js';
 
 // The repair station, a pallet turntable wrapping machine: a round turntable with a film mast (a solid post, `r.mast`) beside it. A turntable is next to the parking spot that holds one single box at a time. A box on it spins and is repaired at
 // RATE crash points per second; while a truck is within PAUSE_DIST of the pad the box stands still and nothing is repaired.
 const PAD_HALF = 0.65, PAUSE_DIST = 1.5, SPIN = 2, RATE = 1, MAX_TAPE = 6, TAPE_EVERY = 8;
+export const REPAIR_MAST_H = 1.5 * LEVEL_H;
 const SIDE = 2.4, MAST_AT = 1.05, MAST_HALF = 0.18;
 const BOX_SWEEP_RADIUS = Math.SQRT1_2;
 const TINE_RECTS = [-1, 1].map((side) => ({ x: FL.tineX0, y: side * FL.tineOff - FL.tineHalf, w: FL.tineX1 - FL.tineX0, h: 2 * FL.tineHalf }));

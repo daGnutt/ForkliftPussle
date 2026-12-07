@@ -6,10 +6,10 @@ import { reverseLight, REV_RADIUS } from '../js/revlight.js';
 import { serializeGame, deserializeGame, encodeState, decodeState, serializeEndless, deserializeEndless } from '../js/savestate.js';
 import { chaseOrbit, lookYawDelta, toggleCabinView } from '../js/gl/camera.js';
 import { chaseDrift, povCamera, overviewCamera, chaseCamera, chaseRig, chaseTiles, chaseZoom, clearChaseTilt, groundFootprint, blendCameras, enterRotatedChase, springRotatedChase, advanceRotatedChase, CHASE_TILT } from '../js/gl/camera.js';
-import { staticMeshes, dynamicMeshes, ceilingClip, renderMode, CEILING_HIDE_Z, WALL_LIGHT_OCCLUDER_Z } from '../js/gl/scene.js';
+import { staticMeshes, dynamicMeshes, addRepairFilm, wallCaps, ceilingClip, renderMode, CEILING_HIDE_Z, WALL_LIGHT_OCCLUDER_Z } from '../js/gl/scene.js';
 import { createCameraSwoop } from '../js/gl/views.js';
 import { addStack as addGLStack, addForks as addGLForks, addForklift as addGLForklift, addDriver, setBareForks, PAL, PALLET_COLOR, ROOF_LAMP_X, ROOF_LAMP_Z, TAIL_X } from '../js/gl/models.js';
-import { tapeShapes, TAPE_FILL } from '../js/repair.js';
+import { tapeShapes, TAPE_FILL, REPAIR_MAST_H } from '../js/repair.js';
 import { popupScale, placePhoto, drawPhoto, damageSpots, boxStatus, issues, stripHeight, scoreText } from '../js/photo.js';
 import { projectPoint } from '../js/gl/mat.js';
 import { photoCamera } from '../js/gl/photoview.js';
@@ -1221,6 +1221,80 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.equal(shouldSpawnSetdownDust({ x: 5.69, y: 6 }, zones), false, 'the enlarged zone boundary counts as inside');
   assert.equal(shouldSpawnSetdownDust({ x: 5.70, y: 6 }, zones), true, 'a landing point outside the zone still gets dust even if the stack overlaps its edge');
   assert.equal(shouldSpawnSetdownDust({ x: 5, y: 6 }, []), true, 'without zones, dust is unchanged');
+}
+
+// The station mast and wrapping film are visual-only and follow the real station state.
+{
+  const g = newGame(1);
+  const m = g.repair.mast;
+  for (const mode of ['ov', 'pov']) {
+    const mesh = staticMeshes(g, mode).opaque, red = parseColor('#ff2020'), heights = [];
+    for (let i = 0; i < mesh.n; i += 10) if (red.slice(0, 3).every((v, j) => Math.abs(mesh.a[i + 6 + j] - v) < 1e-6)
+      && mesh.a[i] >= m.x - 1e-5 && mesh.a[i] <= m.x + m.w + 1e-5 && mesh.a[i + 1] >= m.y - 1e-5 && mesh.a[i + 1] <= m.y + m.h + 1e-5) heights.push(mesh.a[i + 2]);
+    assert.ok(heights.length && Math.abs(Math.max(...heights) - 1.5 * LEVEL_H) < 1e-6, `${mode} draws the short red mast`);
+  }
+  assert.equal(wallCaps({ walls: [m && { ...m, mast: true }] }, [0, 0, -1, REPAIR_MAST_H + 0.1]).count, 0, 'wall clipping does not add a floating mast cap');
+  g.stacks = [wonkyStack({ x: g.repair.x, y: g.repair.y, layers: [0], a: 0 })];
+  g.stacks[0].rots[0] = 0;
+  g.repair.on = true;
+  const first = new Mesh();
+  addRepairFilm(first, g);
+  assert.equal(first.count, 12, 'film and glint render while the station runs');
+  const film = Array.from({ length: 6 }, (_, i) => Array.from(first.a.slice(i * 10, i * 10 + 3)));
+  assert.ok(film.some(([x, y]) => x >= m.x - 1e-5 && x <= m.x + m.w + 1e-5 && y >= m.y - 1e-5 && y <= m.y + m.h + 1e-5), 'film reaches the mast');
+  assert.ok(film.some(([x, y]) => Math.abs(Math.abs(x - g.repair.x) - 0.5) < 1e-5 && Math.abs(Math.abs(y - g.repair.y) - 0.5) < 1e-5), 'film reaches a box corner');
+  g.repair.ang = Math.PI / 2;
+  const turned = new Mesh();
+  addRepairFilm(turned, g);
+  assert.notDeepEqual(Array.from(first.a.slice(first.n - 60, first.n)), Array.from(turned.a.slice(turned.n - 60, turned.n)), 'glint moves with the turntable');
+  g.repair.on = false;
+  const paused = new Mesh();
+  addRepairFilm(paused, g);
+  assert.equal(paused.count, 0, 'paused or idle station has no film');
+  g.repair.on = true;
+  setParticlesEnabled(false);
+  try {
+    const reduced = new Mesh();
+    addRepairFilm(reduced, g);
+    assert.equal(reduced.count, 0, 'reduced effects hide the film');
+  } finally { setParticlesEnabled(true); }
+}
+
+// Falling cargo emits once at landing, including on guests, and respects reduced effects.
+{
+  for (const barrel of [false, true]) {
+    const host = newGame(1), guest = newGame(1), eye = [8, 5, 3];
+    host.cargoLandings = [{ n: 1, t: 0.5, x: 8, y: 8, z: 0.6, barrel }];
+    applySnapshot(guest, JSON.parse(JSON.stringify(snapshot(host))));
+    assert.equal(serializeGame(host).state.cargoLandings, undefined, 'landing events are not saved');
+    for (const g of [host, guest]) {
+      addParticles(new Mesh(), new Mesh(), g, eye);
+      g.clock = 0.49;
+      const before = new Mesh();
+      addParticles(new Mesh(), before, g, eye);
+      assert.equal(before.count, 0, 'no particles before landing');
+      g.clock = 0.51;
+      const landed = new Mesh();
+      addParticles(new Mesh(), landed, g, eye);
+      assert.equal(landed.count, (barrel ? 6 : 11) * 6, 'dust and appropriate debris appear at landing');
+      for (let i = 0; i < landed.n; i += 10) assert.ok(landed.a[i + 2] > 0.5, 'effect is at the elevated landing');
+      const anotherView = new Mesh();
+      addParticles(new Mesh(), anotherView, g, eye);
+      assert.equal(anotherView.count, landed.count, 'another view does not duplicate the event');
+    }
+  }
+  const g = newGame(1), eye = [8, 5, 3];
+  addParticles(new Mesh(), new Mesh(), g, eye);
+  setParticlesEnabled(false);
+  try {
+    g.cargoLandings = [{ n: 1, t: 0.5, x: 8, y: 8, z: 0, barrel: false }];
+    g.clock = 0.6;
+    addParticles(new Mesh(), new Mesh(), g, eye);
+  } finally { setParticlesEnabled(true); }
+  g.clock = 0.61;
+  const muted = new Mesh();
+  addParticles(new Mesh(), muted, g, eye);
+  assert.equal(muted.count, 0, 'suppressed landings do not replay');
 }
 
 // Releasing a stack exercises the particle watcher for both local and other trucks without WebGL.

@@ -223,6 +223,8 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     const b = g.stacks.find((s) => s.layers[0] === BARREL_COLOR);
     if (!b) continue;
     assert.equal(b.layers.length, 2, 'the barrel stays one rigid unit');
+    assert.equal(g.cargoLandings.length, 1, 'a barrel pair creates one landing effect');
+    assert.equal(g.cargoLandings[0].barrel, true, 'barrel landings do not use cardboard');
     if (b.pen.some((q) => q.loose)) loose = true;
     if (b.roll) {
       rolled = g;
@@ -250,6 +252,11 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     fallen = g.stacks.find((s) => s.fall);
   }
   assert.ok(fallen, 'a box toppled');
+  const landing = g.cargoLandings[0];
+  assert.equal(landing.barrel, false);
+  assert.equal(landing.t, fallen.fall.t0 + 0.5, 'landing effect waits for the tumble');
+  assert.equal(landing.x, fallen.x);
+  assert.equal(landing.y, fallen.y);
   const v = fallView(g, fallen);
   assert.ok(v.fallZ > 0 && Math.hypot(v.x - fallen.x, v.y - fallen.y) > 0.1, 'fallen box starts away from its landing spot');
   for (let i = 0; i < 90; i++) update(g, {}, 1 / 120);
@@ -1043,6 +1050,32 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.ok(Math.abs(slick.spin) > Math.abs(clean.spin), 'oil on a rear tire can spin the truck');
   assert.ok(slick.slip > 0, 'oil makes the tyres slip');
   console.log('oil barrels ok');
+}
+
+// The repair mast stops bodies and low forks/loads, but not forks or loads above it.
+{
+  const drive = (hard, height, loaded, mast = true) => {
+    const g = newGame(1, 0, hard);
+    g.walls = [{ x: 8, y: 5.2, w: 0.36, h: 0.2, poly: rectPoly(8.18, 5.3, 0.18, 0.1), ...(mast && { mast: true }) }];
+    g.stacks = []; g.zones = []; g.repair = null;
+    g.H = Math.floor(height); g.hy = height + (hard && loaded ? 0.075 : 0); g.hf = g.hy;
+    if (loaded) {
+      g.carried = [0]; g.carriedRel = 0; g.carriedRots = [0];
+      g.carriedPen = [{ crash: 0, sq: 0 }]; g.carriedOffs = [{ x: 0, y: 0 }];
+    }
+    Object.assign(g.fl, { x: 6, y: 5, a: 0, speed: 0 });
+    run(g, { up: true }, 2);
+    return g.fl.x;
+  };
+  for (const hard of [false, true]) for (const loaded of [false, true]) {
+    const low = drive(hard, 1, loaded), high = drive(hard, 2, loaded), wall = drive(hard, 2, loaded, false);
+    assert.ok(high > low + 0.5, `${hard ? 'hard' : 'easy'} ${loaded ? 'cargo' : 'forks'} clear the mast at level 2`);
+    assert.ok(high < 7.7, 'the truck body still collides with the mast');
+    assert.ok(wall < high - 0.5, 'ordinary walls still block raised forks and cargo');
+  }
+  for (const loaded of [false, true]) {
+    assert.ok(drive(true, 1.5, loaded) > drive(true, 1.49, loaded) + 0.5, 'continuous hard-mode clearance matches the mast top');
+  }
 }
 
 // The repair station next to the parking spot repairs one single box at a time (1 damage point/s), spinning it while no truck is close.

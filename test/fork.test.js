@@ -141,6 +141,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.deepEqual(neighbor.layers, [3, 1, 2]);
   assert.deepEqual(neighbor.pen.slice(1).map((p) => p.deco), [1, 2]);
   assert.equal(g.stacks.length, 2);
+  assert.deepEqual(g.cargoLandings.map((event) => event.z), [0.6, 1.2], 'each box lands at its own height on the neighboring stack');
 }
 
 // Falling boxes cannot land on a taller stack or pass through a wall.
