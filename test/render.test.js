@@ -5,7 +5,7 @@ import { FL, toLocal, toWorld, maxSteerFor, truckColor } from '../js/forklift.js
 import { reverseLight, REV_RADIUS } from '../js/revlight.js';
 import { serializeGame, deserializeGame, encodeState, decodeState, serializeEndless, deserializeEndless } from '../js/savestate.js';
 import { chaseOrbit, lookYawDelta, toggleCabinView, cameraLook } from '../js/gl/camera.js';
-import { chaseDrift, povCamera, overviewCamera, chaseCamera, chaseDriverCamera, chaseCameraLook, chaseRig, chaseTiles, chaseZoom, clearChaseTilt, groundFootprint, blendCameras, enterRotatedChase, springRotatedChase, advanceRotatedChase, CHASE_TILT } from '../js/gl/camera.js';
+import { chaseDrift, povCamera, overviewCamera, chaseCamera, chaseDriverCamera, chaseCameraLook, syncedChaseDriverCamera, chaseRig, chaseTiles, chaseZoom, clearChaseTilt, groundFootprint, blendCameras, enterRotatedChase, springRotatedChase, advanceRotatedChase, CHASE_TILT } from '../js/gl/camera.js';
 import { staticMeshes, dynamicMeshes, addRepairFilm, wallCaps, ceilingClip, renderMode, CEILING_HIDE_Z, WALL_LIGHT_OCCLUDER_Z } from '../js/gl/scene.js';
 import { createCameraSwoop } from '../js/gl/views.js';
 import { addStack as addGLStack, addForks as addGLForks, addForklift as addGLForklift, addDriver, setBareForks, PAL, PALLET_COLOR, ROOF_LAMP_X, ROOF_LAMP_Z, TAIL_X } from '../js/gl/models.js';
@@ -2213,10 +2213,11 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   setBareForks(false);
 }
 
-// A chase-view driver remains seated and faces the active camera direction, without changing other drivers.
+// The viewed driver uses the cabin pose while other views receive the chase pose.
 {
   const g = newGame(1);
-  Object.assign(g.fl, { x: 8, y: 8, a: 0.3 });
+  Object.assign(g.fl, { x: 8, y: 8, a: 0.3, steer: 0.5 });
+  g.ef = 1;
   g.stacks = [];
   const other = truckView(g, addTruck(g, 'Other', 1));
   Object.assign(other.fl, { x: 12, y: 8, a: 0 });
@@ -2228,26 +2229,29 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     return vertices;
   };
   const defaultOther = face(dynamicMeshes(g, 'ov', [0, 0]).opaque, true);
-  let first = null;
+  const cabinCam = povCamera(g, 1, 1);
+  assert.deepEqual(chaseDriverCamera(g), cabinCam, 'local chase driver uses the cabin camera pose');
+  let firstRemote = null;
   for (const yaw of [0, Math.PI / 2, -Math.PI / 2]) {
     const cam = chaseCamera(g, 800, 500, 7, g.fl.a, { yaw, tilt: CHASE_TILT });
-    const driverCam = chaseDriverCamera(g, cam);
+    const driverCam = syncedChaseDriverCamera(g, chaseCameraLook(cam));
     assert.ok(Math.abs(driverCam.pose.f[2]) < Math.abs(cam.pose.f[2]), 'driver looks more horizontally than the chase camera');
     assert.ok(Math.abs(Math.atan2(driverCam.pose.f[1], driverCam.pose.f[0]) - Math.atan2(cam.pose.f[1], cam.pose.f[0])) < 1e-6,
       'driver keeps the chase camera heading');
     assert.deepEqual(driverCam.eye, povCamera(g, 1, 1, null, false).eye, 'driver stays in the cab rather than moving to the chase camera');
-    const mesh = dynamicMeshes(g, 'ov', cam.eye, driverCam).opaque, own = face(mesh);
+    g.truck.cameraLook = chaseCameraLook(cam);
+    const mesh = dynamicMeshes(g, 'ov', cam.eye, chaseDriverCamera(g)).opaque, own = face(mesh);
     assert.equal(own.length, 18, 'driver face remains visible');
-    assert.ok(own.every((v) => driverCam.pose.f.every((component, i) => Math.abs(v[i + 3] - component) < 1e-6)),
-      'rendered face follows the adjusted chase direction');
+    assert.ok(own.every((v) => cabinCam.pose.f.every((component, i) => Math.abs(v[i + 3] - component) < 1e-6)),
+      'viewed driver follows the cabin direction despite the shared chase look');
     assert.deepEqual(face(mesh, true), defaultOther, 'other drivers retain their own pose');
     other.truck.cameraLook = chaseCameraLook(cam);
     const shared = face(dynamicMeshes(g, 'ov', cam.eye).opaque, true);
     assert.ok(shared.every((v) => driverCam.pose.f.every((component, i) => Math.abs(v[i + 3] - component) < 1e-6)),
       'other views render the synchronized chase direction');
     other.truck.cameraLook = null;
-    if (first) assert.notDeepEqual(own, first, 'the driver follows camera orbit');
-    else first = own;
+    if (firstRemote) assert.notDeepEqual(shared, firstRemote, 'other views follow the chase orbit');
+    else firstRemote = shared;
   }
 }
 

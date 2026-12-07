@@ -132,7 +132,7 @@ export function drawOverview3d(ctx, g, rx, ry, rw, rh, cx, cy, s, dpr, orbit = n
   if (chase) {
     foot = groundFootprint(cam);
     if (!g.photoScene) {
-      cam.driverCamera = chaseDriverCamera(g, cam);
+      cam.driverCamera = chaseDriverCamera(g);
       onChaseLook?.(chaseCameraLook(cam));
     }
   }

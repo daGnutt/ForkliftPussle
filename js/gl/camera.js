@@ -230,16 +230,8 @@ export function chaseCamera(g, w, h, tiles = CHASE_TILES, heading = g.fl.a, orbi
   return { vp: mul(proj, view), eye: r.eye, w, h, chase: true, pos: r.pos, heading: r.heading, pose: { r: [-uy, ux, 0], u: [ux * ct, uy * ct, st], f: [ux * st, uy * st, -ct], near: r.dist * 0.15, far: r.dist * 3, f2h } };
 }
 
-export function chaseDriverCamera(g, cam) {
-  const { f, r } = cam.pose;
-  const h = Math.hypot(f[0], f[1]);
-  const yaw = h > 1e-6 ? Math.atan2(f[1], f[0]) : Math.atan2(-r[0], r[1]);
-  const pitch = Math.atan2(f[2], h) * 0.65;
-  const c = Math.cos(yaw), s = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
-  return {
-    eye: povCamera(g, 1, 1, null, false).eye,
-    pose: { f: [c * cp, s * cp, sp], r: [-s, c, 0], u: [-c * sp, -s * sp, cp] },
-  };
+export function chaseDriverCamera(g) {
+  return povCamera(g, 1, 1);
 }
 
 export function chaseCameraLook(cam) {
@@ -248,8 +240,14 @@ export function chaseCameraLook(cam) {
 
 export function syncedChaseDriverCamera(g, look) {
   const f = look.forward, r = look.right;
-  const u = [f[1] * r[2] - f[2] * r[1], f[2] * r[0] - f[0] * r[2], f[0] * r[1] - f[1] * r[0]];
-  return chaseDriverCamera(g, { pose: { f, r, u } });
+  const h = Math.hypot(f[0], f[1]);
+  const yaw = h > 1e-6 ? Math.atan2(f[1], f[0]) : Math.atan2(-r[0], r[1]);
+  const pitch = Math.atan2(f[2], h) * 0.65;
+  const c = Math.cos(yaw), s = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+  return {
+    eye: povCamera(g, 1, 1, null, false).eye,
+    pose: { f: [c * cp, s * cp, sp], r: [-s, c, 0], u: [-c * sp, -s * sp, cp] },
+  };
 }
 
 const FOOT_MAX = 40; // tiles from the eye; floor points further away (or above the horizon) are pulled in
