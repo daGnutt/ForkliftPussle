@@ -348,7 +348,9 @@ export function coneTargets(g, doneZones, stackAt = (z) => g.stacks.find((s) => 
     }
   }
   return [...targets.values()].filter((target) =>
-    !tapedAreas.some((a) => target.x >= a.x0 && target.x <= a.x1 && target.y >= a.y0 && target.y <= a.y1));
+    !tapedAreas.some((a) => target.x >= a.x0 && target.x <= a.x1 && target.y >= a.y0 && target.y <= a.y1)
+    && !g.walls.some((w) => !w.mast && target.x >= w.x && target.x <= w.x + w.w
+      && target.y >= w.y && target.y <= w.y + w.h));
 }
 
 export function coneWorkKey(target) {
@@ -499,7 +501,7 @@ export function coneDebugTargets(g, doneZones, stackAt) {
   const stacks = g.stacks.map((s) => ({ ...s }));
   const copies = new Map(g.stacks.map((s, i) => [s, stacks[i]]));
   const targetWorld = {
-    stacks, zones: g.zones, oil: g.oil, tapes: g.tapes, clock: g.clock,
+    stacks, zones: g.zones, walls: g.walls, oil: g.oil, tapes: g.tapes, clock: g.clock,
     coneBot: { ...bot, crashSites: (bot.crashSites || []).map((s) => ({ ...s })) },
     fixBot: g.fixBot && { ...g.fixBot, carry: g.fixBot.carry && { ...g.fixBot.carry } },
   };

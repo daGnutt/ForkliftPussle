@@ -1,5 +1,5 @@
 // Bump CACHE when shipping changes so clients drop stale files.
-const CACHE = 'forklift-v108';
+const CACHE = 'forklift-v109';
 const CORE = [
   './', 'index.html', 'style.css', 'assets/icons/favicon.svg', 'manifest.webmanifest',
   'assets/icons/icon-192.png', 'assets/icons/icon-512.png', 'assets/icons/maskable-512.png',

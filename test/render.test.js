@@ -1836,6 +1836,20 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   }
   {
     const { g, target, draw } = setup();
+    assert.equal(draw()?.color, '#39d353');
+    g.walls.push({ x: target.x - 0.1, y: target.y - 0.1, w: 0.2, h: 0.2 });
+    g.clock = 0.3;
+    assert.equal(draw()?.color, '#505050', 'a removed wall target remains grey briefly');
+    g.clock = 3.31;
+    assert.equal(draw(), undefined, 'the wall target disappears after the completion display');
+  }
+  {
+    const { g, target, draw } = setup();
+    g.walls.push({ x: target.x - 0.1, y: target.y - 0.1, w: 0.2, h: 0.2 });
+    assert.equal(draw(), undefined, 'a target inside an existing wall is never displayed');
+  }
+  {
+    const { g, target, draw } = setup();
     g.zones = [{ x: target.x, y: target.y, color: 0, count: 1 }];
     assert.equal(draw()?.color, '#505050', 'a target inside a drop point is completed');
     g.stacks = [{ x: 10, y: 8, layers: [0], rots: [0], pen: [{ tip: 1 }] }];

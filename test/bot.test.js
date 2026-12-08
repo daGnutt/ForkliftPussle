@@ -3419,6 +3419,35 @@ for (const corner of [false, true]) {
   assert.ok(placed && Math.hypot(placed.x - target.x, placed.y - target.y) <= 0.25, 'the target is filled after the wall is removed');
 }
 
+// Targets inside permanent walls are omitted, but nearby targets and movable masts remain eligible.
+{
+  const g = solo('coneBot'), b = out(g.coneBot, { x: 4, y: 6, state: 'loiter' });
+  g.zones = []; g.oil = [{ id: 'wall', x: 8, y: 6, r: 0.2 }];
+  const [inside, outside, ...others] = coneTargets(g, []);
+  const wall = { x: inside.x, y: inside.y - 0.1, w: 0.2, h: 0.2 };
+  g.walls.push(wall);
+  assert.ok(!coneTargets(g, []).some((t) => t.id === inside.id), 'a target on a wall edge is removed');
+  assert.deepEqual(coneTargets(g, [], undefined, [], inside.id), [], 'single-target validation also omits it');
+  assert.ok(coneTargets(g, []).some((t) => t.id === outside.id), 'targets outside the wall remain');
+  g.cones = [outside, ...others].map((t) => ({ id: t.id, goalId: t.id, x: t.x, y: t.y }));
+  b.coneStatus = { [inside.id]: { status: 'blocked', x: inside.x, y: inside.y } };
+  stepConeBot(g, 0.05, []);
+  assert.equal(b.task, null, 'the bot does not attempt a wall target');
+  assert.equal(b.coneStatus[inside.id], undefined, 'a previous wall-target status is discarded');
+  wall.mast = true;
+  assert.ok(coneTargets(g, []).some((t) => t.id === inside.id), 'a removable repair mast is not permanent geometry');
+  delete wall.mast;
+  wall.x = inside.x + 0.01;
+  assert.ok(coneTargets(g, []).some((t) => t.id === inside.id), 'a target just outside a wall remains eligible');
+
+  g.oil = [];
+  g.stacks = [{ x: 8, y: 6, a: 0, layers: [6, 6], rots: [0, 0],
+    pen: [{ barrelPart: 'base', barrelId: 'wall', playerTouched: true }, { barrelPart: 'top', barrelId: 'wall' }] }];
+  const barrel = coneTargets(g, [])[0];
+  Object.assign(wall, { x: barrel.x - 0.1, y: barrel.y - 0.1, w: 0.2, h: 0.2 });
+  assert.ok(!coneTargets(g, []).some((t) => t.id === barrel.id), 'barrel targets inside walls are also removed');
+}
+
 // Multiple unreachable markers do not receive distant fallback cones.
 {
   const g = newGame(1, 0);
