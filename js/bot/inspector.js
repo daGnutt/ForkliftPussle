@@ -432,7 +432,7 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
   if (!bot.task && bot.repath <= 0) {
     const { best, truckBlocked, botBlocked, grid } = pickInspectorJob(g, bot, jobs);
     if (!best && botBlocked && yieldToBots(g, bot, botBlocked.score, botBlocked.reached, grid)) return;
-    if (jobs.length) routeResult(g, bot, !!best);
+    if (jobs.length && (best || !truckBlocked)) routeResult(g, bot, !!best);
     if (bot.routeFailed) return;
     if (best) {
       bot.waiting = false;

@@ -775,7 +775,7 @@ for (const kind of [...botKinds, 'fixBot', 'sorterBot']) {
   assert.ok(Math.hypot(b.path.at(-1).x - 1.1, b.path.at(-1).y - 6) < 0.2, 'released hatch ownership resumes the trip home');
 }
 
-// Inspector job selection also preserves failures while moving to a new loiter position.
+// Inspector waits and retries rather than exhausting its replacement budget when forklifts block every inspection route.
 {
   const g = solo('inspector'), mx = g.w / 2, cy = g.h / 2;
   const b = out(g.inspector, { x: mx - 4.5, y: cy, state: 'going-to-work', repath: 0 });
@@ -787,10 +787,12 @@ for (const kind of [...botKinds, 'fixBot', 'sorterBot']) {
   g.zones = [zone]; g.stacks = [stack];
   const tick = () => { g.clock += 1 / 120; stepInspector(g, 1 / 120, [zone], () => stack, () => false); };
   for (let i = 0; i < 120; i++) tick();
-  assert.equal(b.routeFailures, 1);
+  assert.equal(b.routeFailures || 0, 0, 'a forklift-blocked route does not count as a bot route failure');
   assert.ok(b.routeLoiter, 'no task is committed while the inspector relocates');
-  for (let i = 0; i < 120 * 12 && b.routeFailures < 2; i++) tick();
-  assert.equal(b.routeFailures, 2, 'the second blocked inspection increments the failure count');
+  for (let i = 0; i < 120 * 12; i++) tick();
+  assert.equal(b.routeFailures || 0, 0, 'repeated retries do not exhaust the replacement budget');
+  assert.equal(b.routeFailed, undefined);
+  assert.equal(b.generation || 0, 0, 'the inspector is not replaced while waiting for the truck to move');
   Object.assign(g.fl, { x: mx - 5, y: 2, a: 0, speed: 0 });
   for (let i = 0; i < 120 * 30 && !b.seen.length; i++) tick();
   assert.equal(b.seen.length, 1, 'the inspector resumes once the route opens');
