@@ -40,7 +40,7 @@ import { explodeBot, TILE_OPEN_SECS, TILE_SECS } from '../js/bot/recovery.js';
 
 import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
 
-// Touch overview follows farther toward both horizontal edges without changing desktop bounds.
+// Touch overview follows farther toward the sides and bottom without changing its top or desktop bounds.
 {
   const g = newGame(22);
   g.started = true;
@@ -55,20 +55,23 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   globalThis.OffscreenCanvas = class { getContext() { return ctx; } };
   try {
     for (const [width, height] of [[390, 844], [844, 390]]) {
-      const camera = (touch, x) => {
-        g.fl.x = x; g.fl.y = g.h / 2; g.fl.a = 0;
+      const camera = (touch, x, y = g.h / 2) => {
+        g.fl.x = x; g.fl.y = y; g.fl.a = 0;
         rects.length = 0;
         draw(ctx, g, { width, height, dpr: 1, touch, mode: 'overview' });
-        const [left, , w] = rects[0];
+        const [left, top, w, h] = rects[0];
         const s = height >= width ? Math.min(Math.min(220, width - 40) / g.w, 110 / g.h)
           : touch ? Math.min(120 / g.w, 70 / g.h) : Math.min(180 / g.w, 140 / g.h);
-        return { left: left / s, right: (left + w) / s };
+        return { left: left / s, right: (left + w) / s, top: top / s, bottom: (top + h) / s };
       };
       const left = camera(true, 0), right = camera(true, g.w);
       assert.ok(left.left < -1, `touch view extends beyond the left edge (${width}x${height}: ${JSON.stringify(left)})`);
       assert.ok(right.right > g.w + 1, 'touch view extends beyond the right edge');
       assert.ok(Math.abs(camera(false, 0).left) < 1e-8, 'desktop remains clamped at the left edge');
       assert.ok(Math.abs(camera(false, g.w).right - g.w) < 1e-8, 'desktop remains clamped at the right edge');
+      assert.ok(Math.abs(camera(true, g.w / 2, 0).top) < 1e-8, 'touch remains clamped at the top');
+      assert.ok(camera(true, g.w / 2, g.h).bottom > g.h + 1, 'touch view extends beyond the bottom edge');
+      assert.ok(Math.abs(camera(false, g.w / 2, g.h).bottom - g.h) < 1e-8, 'desktop remains clamped at the bottom');
     }
   } finally {
     if (previous === undefined) delete globalThis.OffscreenCanvas;

@@ -18,7 +18,7 @@ WebGL2 is the required world renderer. The game shows an error when context crea
 
 ## View modes
 
-- **Overview** — camera fits the relevant map and can zoom; rotating it enters a temporary chase view. On touch devices the following overview can pan slightly beyond either horizontal map edge.
+- **Overview** — camera fits the relevant map and can zoom; rotating it enters a temporary chase view. On touch devices the following overview can pan slightly beyond the left, right and bottom map edges.
 - **Chase** — follows the active forklift with configurable orbit and tilt.
 - Rotating the overview enters a temporary angled chase view. The selected orbit stays fixed relative to the forklift for three tiles of accumulated travel, then blends back toward overview while the truck moves. Further rotation springs the blend back toward chase and restarts the distance.
 - **Cabin** — driver’s viewpoint; the driver sits upright at the default floor-fork view. Looking away from that view leans the camera forward and down on a bounded seat-mounted arc. Below the default pitch, horizontal lean is halved straight ahead and eases to full reach at either side, staying full toward the rear; upward lean is unchanged. The lean follows the yawed view direction, including when the camera tracks raised forks. Body/mast visibility is controlled by bare-forks mode.
