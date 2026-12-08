@@ -5,7 +5,7 @@ import { FL, toLocal, toWorld, maxSteerFor, truckColor } from '../js/forklift.js
 import { reverseLight, REV_RADIUS } from '../js/revlight.js';
 import { serializeGame, deserializeGame, encodeState, decodeState, serializeEndless, deserializeEndless } from '../js/savestate.js';
 import { chaseOrbit, lookYawDelta, toggleCabinView, cameraLook } from '../js/gl/camera.js';
-import { chaseDrift, povCamera, overviewCamera, chaseCamera, chaseDriverCamera, chaseCameraLook, syncedChaseDriverCamera, chaseRig, chaseTiles, chaseZoom, clearChaseTilt, groundFootprint, blendCameras, enterRotatedChase, springRotatedChase, advanceRotatedChase, CHASE_TILT } from '../js/gl/camera.js';
+import { chaseDrift, povCamera, overviewCamera, chaseCamera, chaseDriverCamera, chaseCameraLook, syncedChaseDriverCamera, chaseRig, chaseTiles, chaseZoom, clearChaseTilt, groundFootprint, blendCameras, enterRotatedChase, springRotatedChase, advanceRotatedChase, CHASE_TILT, OVERVIEW_YAW } from '../js/gl/camera.js';
 import { staticMeshes, dynamicMeshes, addRepairFilm, wallCaps, ceilingClip, renderMode, CEILING_HIDE_Z, WALL_LIGHT_OCCLUDER_Z } from '../js/gl/scene.js';
 import { createCameraSwoop } from '../js/gl/views.js';
 import { addStack as addGLStack, addForks as addGLForks, addForklift as addGLForklift, addDriver, setBareForks, PAL, PALLET_COLOR, ROOF_LAMP_X, ROOF_LAMP_Z, TAIL_X } from '../js/gl/models.js';
@@ -77,6 +77,15 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     if (previous === undefined) delete globalThis.OffscreenCanvas;
     else globalThis.OffscreenCanvas = previous;
   }
+}
+
+// Default overview uses a 15-degree world rotation while explicit view directions remain unchanged.
+{
+  const overview = overviewCamera(5, 5, 15, 800, 600);
+  const angle = Math.atan2(overview.pose.u[0], -overview.pose.u[1]);
+  assert.ok(Math.abs(angle - OVERVIEW_YAW) < 1e-9, 'overview is rotated 15 degrees');
+  const north = overviewCamera(5, 5, 15, 800, 600, [0, -1]);
+  assert.ok(Math.abs(north.pose.u[0]) < 1e-9 && north.pose.u[1] < 0, 'explicit overview north remains north');
 }
 
 // Rotating the overview enters a temporary chase camera, with the selected orbit and automatic-return state.

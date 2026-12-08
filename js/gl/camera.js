@@ -74,11 +74,12 @@ export function povCamera(g, w, h, look = null, autoHead = true) {
 }
 
 const OV_TILT = 0.35; // radians off vertical
+export const OVERVIEW_YAW = 15 * Math.PI / 180;
 const OV_VFOV = (30 * Math.PI) / 180;
 
 // Top-down view: looks at world (cx, cy), `tilesH` tiles visible vertically at that point, `up` = world direction
-// that points up the screen (default: -y). Leans back by OV_TILT so walls and stacks show their sides.
-export function overviewCamera(cx, cy, tilesH, w, h, up = [0, -1], tilt = OV_TILT) {
+// that points up the screen (default: -y rotated 15 degrees). Leans back by OV_TILT so walls and stacks show their sides.
+export function overviewCamera(cx, cy, tilesH, w, h, up = [Math.sin(OVERVIEW_YAW), -Math.cos(OVERVIEW_YAW)], tilt = OV_TILT) {
   const dist = tilesH / 2 / Math.tan(OV_VFOV / 2), st = Math.sin(tilt), ct = Math.cos(tilt);
   const [ux, uy] = up;
   const eye = [cx - ux * st * dist, cy - uy * st * dist, ct * dist];
