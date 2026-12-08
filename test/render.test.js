@@ -1747,10 +1747,10 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.equal(calls.length, 0, 'a cleared site no longer draws');
 }
 
-// Cone target colors reflect reachability and completed targets remain for three seconds.
+// Cone target colors reflect attempted work and completed targets remain for three seconds.
 {
   const { drawWorldDebug } = await import('../js/debug.js');
-  const { coneTargets, coneDebugTargets } = await import('../js/bot/conebot.js');
+  const { coneTargets, coneDebugTargets, stepConeBot } = await import('../js/bot/conebot.js');
   const { readFileSync } = await import('node:fs');
   assert.match(readFileSync(new URL('../index.html', import.meta.url), 'utf8'),
     /data-debug-overlay="coneTargets" checked/, 'the cone-target checkbox uses the persisted debug-overlay controls');
@@ -1778,7 +1778,12 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   };
   {
     const { g, target, draw, marks } = setup();
+    let wallScans = 0;
+    const iterator = g.walls[Symbol.iterator];
+    g.walls[Symbol.iterator] = function () { wallScans++; return iterator.call(this); };
     assert.equal(draw()?.color, '#39d353', 'a reachable target is green');
+    assert.equal(wallScans, 0, 'drawing unattempted targets does not search the navigation grid');
+    delete g.walls[Symbol.iterator];
     draw({ coneTargets: false });
     assert.equal(marks.length, 0, 'the checkbox hides only this overlay');
     g.cones.push({ id: 'nearby', goalId: 'other', x: target.x + 0.25, y: target.y });
@@ -1797,20 +1802,37 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   }
   {
     const { g, target, draw } = setup();
+    const others = coneTargets(g, []).slice(1);
+    g.cones = others.map((t) => ({ id: t.id, goalId: t.id, x: t.x, y: t.y }));
     Object.assign(g.fl, { x: target.x, y: target.y, a: 0 });
-    assert.equal(draw()?.color, '#ffe14a', 'a forklift-blocked target is yellow');
-    Object.assign(g.fl, { x: 1, y: 1 }); g.clock = 0.3;
-    assert.equal(draw()?.color, '#39d353', 'the target becomes green when the forklift moves');
+    assert.equal(draw()?.color, '#39d353', 'an unattempted target starts green');
+    g.clock = 0.05; stepConeBot(g, 0.05, []);
+    g.clock = 0.3;
+    assert.equal(draw()?.color, '#ffe14a', 'a target attempted while forklift-blocked turns yellow');
+    Object.assign(g.fl, { x: 1, y: 1 }); g.clock = 0.6;
+    assert.equal(draw()?.color, '#ffe14a', 'moving the forklift does not change the status before a retry');
+    for (let i = 0; i < 400 && !g.coneBot.task; i++) { g.clock += 0.05; stepConeBot(g, 0.05, []); }
+    assert.equal(g.coneBot.task?.id, target.id, 'the bot retries the target');
+    g.clock += 0.3;
+    assert.equal(draw()?.color, '#39d353', 'a successful retry turns the target green');
   }
   {
     const { g, target, draw } = setup();
+    const others = coneTargets(g, []).slice(1);
+    g.cones = others.map((t) => ({ id: t.id, goalId: t.id, x: t.x, y: t.y }));
     g.walls.push({ x: 6, y: 0, w: 0.5, h: g.h });
-    assert.equal(draw()?.color, '#183a80', 'a geometry-blocked target is dark blue');
-    Object.assign(g.fl, { x: target.x, y: target.y, a: 0 });
+    assert.equal(draw()?.color, '#39d353', 'unattempted geometry-blocked targets start green');
+    g.clock = 0.05; stepConeBot(g, 0.05, []);
     g.clock = 0.3;
-    assert.equal(draw()?.color, '#183a80', 'geometry takes precedence when a forklift also blocks the target');
-    g.walls.pop(); Object.assign(g.fl, { x: 1, y: 1 }); g.clock = 0.6;
-    assert.equal(draw()?.color, '#39d353', 'the target becomes green when the geometry clears');
+    assert.equal(draw()?.color, '#183a80', 'an attempted geometry-blocked target is dark blue');
+    Object.assign(g.fl, { x: target.x, y: target.y, a: 0 });
+    g.clock = 0.6;
+    assert.equal(draw()?.color, '#183a80', 'status remains unchanged until another attempt');
+    g.walls.pop(); Object.assign(g.fl, { x: 1, y: 1 });
+    for (let i = 0; i < 400 && !g.coneBot.task; i++) { g.clock += 0.05; stepConeBot(g, 0.05, []); }
+    assert.equal(g.coneBot.task?.id, target.id, 'the bot retries after the geometry changes');
+    g.clock += 0.3;
+    assert.equal(draw()?.color, '#39d353', 'a successful retry clears the blocked status');
   }
   {
     const { g, target, draw } = setup();

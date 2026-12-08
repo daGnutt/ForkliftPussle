@@ -1,7 +1,7 @@
 import { repairable } from '../repair.js';
 import { BOX_HALF_X, halfY, zoneExt } from '../geom.js';
-import { BOT_R, hash, botHome, place, rectDist, circlesOf, truckCircles, clearOfTrucks, JOB_TRUCK_CLEARANCE, STACK_R, zoneMarkKey, areaMarkKey, zonesInArea, bots, beaconState } from './common.js';
-import { nearBox, buildGrid, plan, routeDistances, waitPlan, SKIP_SECS, REPLAN, preferLive, clearWorkingSpot } from './nav.js';
+import { BOT_R, CELL, hash, botHome, place, rectDist, circlesOf, truckCircles, clearOfTrucks, JOB_TRUCK_CLEARANCE, STACK_R, zoneMarkKey, areaMarkKey, zonesInArea, bots, beaconState } from './common.js';
+import { nearBox, buildGrid, plan, pathLength, waitPlan, SKIP_SECS, REPLAN, preferLive, clearWorkingSpot } from './nav.js';
 import { sightHits } from './loiter.js';
 import { playerOf } from './companion.js';
 import { tapeCorners } from './tapebot.js';
@@ -371,20 +371,31 @@ function validConeTargetSpot(g, bot, target, point, trucks) {
     && !g.walls.some((w) => sightHits(point, target, w.x + w.w / 2, w.y + w.h / 2, w.w / 2 + CONE_R, w.h / 2 + CONE_R));
 }
 
-// The cone is spawned under the bot, so the bot drives to the reachable clear spot closest to the target and the cone appears there.
+// The cone is spawned under the bot at a reachable clear spot within the target.
 export function conePlacement(g, bot, target, areas = [], ignoreTrucks = false) {
+  if (bot.show !== 1) return null;
   const grid = buildGrid(g, 0.45, false, bot, ignoreTrucks);
   const trucks = ignoreTrucks ? [] : truckCircles(g);
-  const path = plan(grid, bot, 80, (x, y, cost, bestScore) => {
-    const distance = Math.hypot(x - target.x, y - target.y);
-    if (distance > TARGET_RADIUS) return Infinity;
-    const score = distance * 10 + cost * 0.02;
-    if (score >= bestScore) return Infinity;
-    return validConeTargetSpot(g, bot, target, { x, y }, trucks) ? score : Infinity;
-  });
-  const end = path.at(-1) || { x: bot.x, y: bot.y };
-  if (bot.show !== 1) return null; // still in the hatch
-  if (!validConeTargetSpot(g, bot, target, end, trucks)) return null;
+  const points = [];
+  const minI = Math.max(0, Math.ceil((target.x - TARGET_RADIUS) / CELL - 0.5));
+  const maxI = Math.min(grid.nx - 1, Math.floor((target.x + TARGET_RADIUS) / CELL - 0.5));
+  const minJ = Math.max(0, Math.ceil((target.y - TARGET_RADIUS) / CELL - 0.5));
+  const maxJ = Math.min(grid.ny - 1, Math.floor((target.y + TARGET_RADIUS) / CELL - 0.5));
+  for (let j = minJ; j <= maxJ; j++) for (let i = minI; i <= maxI; i++) {
+    const point = { x: (i + 0.5) * CELL, y: (j + 0.5) * CELL };
+    if (!grid.blocked[j * grid.nx + i] && validConeTargetSpot(g, bot, target, point, trucks)) points.push(point);
+  }
+  if (validConeTargetSpot(g, bot, target, bot, trucks)) {
+    return { goal: { x: bot.x, y: bot.y }, spot: { x: bot.x, y: bot.y }, misplaced: false };
+  }
+  if (!points.length) return null;
+  const path = plan(grid, bot, 80, () => Infinity, { points, radius: 0.01 });
+  let end = path.at(-1);
+  if (!end) {
+    const i = Math.floor(bot.x / CELL), j = Math.floor(bot.y / CELL);
+    if (!grid.fixed[j * grid.nx + i]) end = points.find((p) => Math.floor(p.x / CELL) === i && Math.floor(p.y / CELL) === j);
+  }
+  if (!end || !points.some((p) => Math.hypot(end.x - p.x, end.y - p.y) < 0.01)) return null;
   return { goal: end, spot: end, misplaced: false };
 }
 
@@ -471,19 +482,12 @@ export function coneDebugTargets(g, doneZones, stackAt) {
   const seen = new Set(g.inspector?.seen || []);
   const targets = coneTargets(targetWorld, doneZones, (z) => copies.get(stackAt(z)),
     doneZones.filter((z) => seen.has(zoneMarkKey(z))));
-  const open = targets.filter((target) => !inDropPoint(g, target)
-    && !(g.cones || []).some((cone) => coneCovers(cone, target)));
-  if (!open.length) return targets.map((target) => ({ ...target, status: 'done' }));
-  const distances = (ignoreTrucks) => {
-    const trucks = ignoreTrucks ? [] : truckCircles(g);
-    const valid = (x, y, i) => validConeTargetSpot(g, bot, open[i], { x, y }, trucks);
-    const result = routeDistances(buildGrid(g, 0.45, false, bot, ignoreTrucks), bot, open, TARGET_RADIUS, 80, valid);
-    return result.map((distance, i) => Number.isFinite(distance) || valid(bot.x, bot.y, i));
-  };
-  const reachable = distances(false), withoutTrucks = reachable.every(Boolean) ? reachable : distances(true);
-  const statuses = new Map(open.map((target, i) => [target.id,
-    reachable[i] ? 'available' : withoutTrucks[i] ? 'forklift' : 'blocked']));
-  return targets.map((target) => ({ ...target, status: statuses.get(target.id) || 'done' }));
+  return targets.map((target) => {
+    const record = bot.coneStatus?.[target.id];
+    const done = inDropPoint(g, target) || (g.cones || []).some((cone) => coneCovers(cone, target));
+    const status = done ? 'done' : record?.x === target.x && record.y === target.y ? record.status : 'available';
+    return { ...target, status };
+  });
 }
 
 function findConeJobs(g, bot, doneZones, stackAt) {
@@ -528,14 +532,9 @@ function pickConeJob(g, bot, jobs) {
     if (lap.length) return lap.reduce((a, b) => a.lapDistance <= b.lapDistance ? a : b);
   }
 
-  const points = pool.map((job) => job.point);
-  const distances = routeDistances(buildGrid(g, 0.45, false, bot), bot, points);
   let selected = pool[0], best = Infinity;
-  pool.forEach((job, i) => {
-    const point = points[i];
-    const distance = Number.isFinite(distances[i])
-      ? distances[i]
-      : Math.hypot(point.x - bot.x, point.y - bot.y);
+  pool.forEach((job) => {
+    const distance = Math.hypot(job.point.x - bot.x, job.point.y - bot.y);
     if (distance < best) { best = distance; selected = job; }
   });
   return selected;
@@ -679,6 +678,7 @@ export function stepConeBot(g, dt, doneZones, stackAt) {
 
     const activeKeys = new Set(jobs.map(coneJobKey));
     for (const key of cache.holds.keys()) if (!activeKeys.has(key)) cache.holds.delete(key);
+    for (const id of Object.keys(bot.coneStatus || {})) if (!activeKeys.has(`place:${id}`)) delete bot.coneStatus[id];
     const signature = cache.holds.size ? blockerSignature(g, bot) : null;
     const candidates = jobs.filter((job) => {
       const hold = cache.holds.get(coneJobKey(job));
@@ -687,25 +687,30 @@ export function stepConeBot(g, dt, doneZones, stackAt) {
       cache.holds.delete(coneJobKey(job));
       return true;
     });
-    let selected = null, placement = null;
-    while (candidates.length) {
-      const job = pickConeJob(g, bot, candidates);
-      candidates.splice(candidates.indexOf(job), 1);
-      if (job.type === 'retrieve') { selected = job; break; }
-      placement = conePlacement(g, bot, job.item);
-      if (placement) { selected = job; break; }
-      if (!conePlacement(g, bot, job.item, [], true)) {
-        cache.holds.set(coneJobKey(job), { signature: signature ?? blockerSignature(g, bot), x: job.item.x, y: job.item.y });
+    const forkliftBlocked = (job) => {
+      const record = job.type !== 'retrieve' && bot.coneStatus?.[job.item.id];
+      return record?.status === 'forklift' && record.x === job.item.x && record.y === job.item.y;
+    };
+    const preferred = candidates.filter((job) => !forkliftBlocked(job));
+    const selected = pickConeJob(g, bot, preferred.length ? preferred : candidates);
+    let placement = null;
+    if (selected && selected.type !== 'retrieve') {
+      placement = conePlacement(g, bot, selected.item);
+      const status = placement ? 'available' : conePlacement(g, bot, selected.item, [], true) ? 'forklift' : 'blocked';
+      (bot.coneStatus ||= {})[selected.item.id] = { status, x: selected.item.x, y: selected.item.y };
+      if (status === 'blocked') {
+        cache.holds.set(coneJobKey(selected), { signature: signature ?? blockerSignature(g, bot), x: selected.item.x, y: selected.item.y });
       }
     }
-    if (!selected) {
-      bot.workKey = null;
+    if (!selected || selected.type !== 'retrieve' && !placement) {
+      const otherWork = candidates.some((job) => job !== selected && !forkliftBlocked(job));
+      if (!otherWork) bot.workKey = null;
       bot.debugTask = null;
       stepWorker(g, bot, dt, false, null, null);
-      if (jobs.length && bot.show === 1 && bot.state === 'loiter') {
+      if (!otherWork && jobs.length && bot.show === 1 && bot.state === 'loiter') {
         cache.idleUntil = g.clock + 1;
         cache.idleLimit = g.clock + 10;
-        bot.path = waitPlan(g, bot, buildGrid(g, 0.45, false, bot), 1);
+        if (pathLength(bot, bot.path) < 1) bot.path = waitPlan(g, bot, buildGrid(g, 0.45, false, bot), 1);
         bot.passing = null; bot.loiter = true; bot.repath = 1;
       }
       return;

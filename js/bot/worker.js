@@ -58,12 +58,13 @@ export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, at
     const score = (x, y, c) => goalRegion
       ? (reachedGoal({ x, y }) ? 0 : 1000 + Math.hypot(x - goal.x, y - goal.y) * 10) + c * 0.02
       : Math.hypot(x - goal.x, y - goal.y) * 10 + c * 0.02;
-    bot.path = plan(grid, bot, 80, score);
+    const directed = bot === g.coneBot && !goalRegion ? { ...goal, radius: 0.2 } : null;
+    bot.path = plan(grid, bot, 80, score, directed);
     if (layingTape) bot.path = simplifyTapePath(grid, bot, bot.path, goal);
     const end = bot.path.at(-1) || bot;
     const reached = reachedGoal(end);
-    if (!reached && yieldToBots(g, bot, score, reachedGoal, grid)) return;
-    const truckBlocked = !reached && reachableWithoutTrucks(g, bot, score, reachedGoal, bot === g.tapeBot);
+    if (!reached && yieldToBots(g, bot, score, reachedGoal, grid, bot === g.tapeBot, directed)) return;
+    const truckBlocked = !reached && reachableWithoutTrucks(g, bot, score, reachedGoal, bot === g.tapeBot, directed);
     if (bot === g.tapeBot && bot.task && !reached) bot.routeRetryAt = g.clock + REPLAN;
     else routeResult(g, bot, reached);
     if (bot.routeFailed) return;

@@ -1049,9 +1049,18 @@ const loiterStep = (g, kind, dt) => stepWorker(g, g[kind], dt, false, null, null
     const end = path.at(-1) || { x: b.x, y: b.y };
     const placement = conePlacement(g, b, target);
     if (Math.hypot(end.x - target.x, end.y - target.y) <= 0.25 && clearConeSpot(g, end, null, trucks)) {
-      assert.deepEqual(placement?.goal, end, 'pruning preserves the reachable destination');
+      assert.ok(placement && Math.hypot(placement.goal.x - target.x, placement.goal.y - target.y) <= 0.25,
+        'a reachable target gets a valid nearby destination');
     } else assert.equal(placement, null, 'blocked targets do not get distant fallback cones');
   }
+}
+
+// The bot can move within its current grid cell to reach a valid placement.
+{
+  const g = solo('coneBot'), b = out(g.coneBot, { x: 4.001, y: 4.001 });
+  const target = { x: 4.25, y: 4.125 };
+  assert.ok(Math.hypot(b.x - target.x, b.y - target.y) > 0.25);
+  assert.deepEqual(conePlacement(g, b, target)?.goal, { x: 4.125, y: 4.125 });
 }
 
 // Multiple hazard targets must not cause route searches every tick while the cone bot emerges.
@@ -3460,6 +3469,8 @@ for (const corner of [false, true]) {
   g.cones = blocked.slice(1).map((t) => ({ id: t.id, goalId: t.id, x: t.x, y: t.y }));
   b.workKey = 'spill:truck-blocked';
   stepConeBot(g, 0.05, []);
+  assert.equal(b.task, null, 'the first attempted target is blocked');
+  stepConeBot(g, 0.05, []);
   assert.ok(b.task?.id.startsWith('spill:free:'), 'other targets are chosen ahead of the blocked current target');
 }
 
@@ -3480,6 +3491,33 @@ for (const corner of [false, true]) {
     'existing cones remain useful rather than being repeatedly misplaced');
   assert.equal(b.state, 'loiter', 'the bot idles once remaining corners are blocked');
   assert.ok((b.routeFailures || 0) < MAX_ROUTE_FAILURES, 'blocked corners do not exhaust the replacement budget');
+}
+
+// Only the selected barrel target is checked and marked on each attempt.
+{
+  const g = newGame(15, 0), b = g.coneBot;
+  flatWorld(g); g.stacks = []; g.oil = []; g.cones = [];
+  g.bot = null; g.inspector = null; g.tapeBot = null; g.fixBot = null; g.sorterBot = null;
+  Object.assign(g.fl, { x: 10, y: 10, a: 0, speed: 0 });
+  for (let i = 0; i < 3; i++) g.stacks.push({
+    x: 8.4, y: 10, a: 0, layers: [6, 6], rots: [0, 0],
+    pen: [{ barrelPart: 'base', barrelId: `batch-${i}`, playerTouched: true },
+      { barrelPart: 'top', barrelId: `batch-${i}` }],
+  });
+  Object.assign(b, { x: 4, y: 10, show: 1, mode: 'out', state: 'loiter', path: [], repath: 0 });
+  stepConeBot(g, 1 / 120, []);
+  assert.equal(b.task, null, 'the nearby forklift blocks the attempted target');
+  assert.equal(Object.keys(b.coneStatus).length, 1, 'only one target was checked');
+  g.clock += 1 / 120;
+  stepConeBot(g, 1 / 120, []);
+  assert.equal(Object.keys(b.coneStatus).length, 2, 'the next update checks one more target');
+  const saveGame = newGame(1, 0);
+  saveGame.coneBot.coneStatus = JSON.parse(JSON.stringify(b.coneStatus));
+  const restored = deserializeGame(JSON.parse(JSON.stringify(serializeGame(saveGame))));
+  assert.deepEqual(restored.coneBot.coneStatus, b.coneStatus, 'attempted statuses survive saving');
+  const guest = newGame(15, 0);
+  applySnapshot(guest, JSON.parse(JSON.stringify(snapshot(g))));
+  assert.deepEqual(guest.coneBot.coneStatus, b.coneStatus, 'attempted statuses synchronize to guests');
 }
 
 // A parked forklift delays placement until it moves away.
