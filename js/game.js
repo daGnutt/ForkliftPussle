@@ -431,7 +431,7 @@ function fallSpot(g, S, dx, dy, a, pen) {
   return { x: S.x + best.ux * best.d, y: S.y + best.uy * best.d };
 }
 
-function hardFallSpot(g, S, from, dx, dy) {
+function hardFallSpot(g, S, from, dx, dy, floorOnly = false) {
   const start = boxPos(S, from);
   const boxes = S.layers.slice(from).map((_, j) => {
     const i = from + j, p = boxPos(S, i);
@@ -454,7 +454,7 @@ function hardFallSpot(g, S, from, dx, dy) {
       const x = S.x + Math.cos(a) * distance, y = S.y + Math.sin(a) * distance;
       const polys = polysAt(x, y);
       if (!wallFree(polys)) continue;
-      const supports = g.stacks.filter((s) => {
+      const supports = floorOnly ? [] : g.stacks.filter((s) => {
         if (s === S || s.leaving || s.layers.length > from || s.layers.length + boxes.length > MAX_LAYERS) return false;
         ensure(s);
         if (blocksStacking(s.pen) || wideBox(s.pen) !== !!boxes[0].pen?.wide) return false;
@@ -594,11 +594,11 @@ function settle(g, S) {
 
 // Boxes `from` and up slide off their stack and tumble to the floor (`from` 0: the whole stack, which then ceases to be one).
 // Returns false when a hard-mode box finds nowhere to land.
-function fallOff(g, S, i, dx, dy) {
+function fallOff(g, S, i, dx, dy, startHeight = null, floorOnly = false) {
   const a = boxPos(S, i);
-  const target = g.hard ? hardFallSpot(g, S, i, dx, dy) : null;
+  const target = g.hard ? hardFallSpot(g, S, i, dx, dy, floorOnly) : null;
   if (g.hard && !target) return false;
-  const startZ = Math.max(i, 1);
+  const startZ = startHeight ?? Math.max(i, 1);
   if (i > 0) addDent(S.pen[i - 1], 't');
   const pen = S.pen.splice(i);
   const offs = S.offs.splice(i);
@@ -608,7 +608,7 @@ function fallOff(g, S, i, dx, dy) {
   const layers = S.layers.splice(i);
   const rel = offs.map((o) => ({ x: o.x - offs[0].x, y: o.y - offs[0].y }));
   // Landing within stackable reach of another stack's top box, the fallen boxes come to rest on it.
-  const under0 = g.hard ? target.under : g.stacks.find((t) => {
+  const under0 = floorOnly ? null : g.hard ? target.under : g.stacks.find((t) => {
     if (t === S || t.layers.length + layers.length > MAX_LAYERS || blocksStacking(t.pen) || wideBox(t.pen) !== wideBox(pen)) return false;
     const c = boxPos(t, t.layers.length - 1);
     return Math.abs(c.x - nx) < 0.55 && Math.abs(c.y - ny) < 0.55;
@@ -655,6 +655,24 @@ function fallOff(g, S, i, dx, dy) {
   }
   if (!S.layers.length) g.stacks.splice(g.stacks.indexOf(S), 1);
   else if (g.hard && S.layers.length > 1) settle(g, S);
+}
+
+export function dropSorterCargo(g, bot) {
+  const cargo = bot.carry;
+  if (!cargo) return;
+  const height = Math.max(0, bot.carryZ || 0) / LEVEL_H;
+  bot.carry = null; bot.carryZ = 0;
+  delete cargo.sorterToken; delete cargo.safe;
+  g.stacks.push(cargo);
+  ensure(cargo);
+  if (fallOff(g, cargo, 0, Math.cos(bot.a), Math.sin(bot.a), height, true) === false) {
+    hurt(g, cargo.pen, CRASH_POINTS, cargo.x, cargo.y, cargo.layers.length);
+    cargo.fall = { t0: g.clock, dx: 0, dy: 0, dr: 0, z: height, from: 0 };
+    for (let i = 0; i < cargo.layers.length; i += cargo.pen[i]?.barrelPart === 'base' ? 2 : 1) {
+      recordLanding(g, cargo.x + cargo.offs[i].x, cargo.y + cargo.offs[i].y, 0,
+        cargo.pen[i]?.barrelPart === 'base', cargo);
+    }
+  }
 }
 
 
