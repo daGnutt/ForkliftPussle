@@ -3839,6 +3839,18 @@ for (const corner of [false, true]) {
   assert.ok(!t.broken, 'bot replaces the post and both edges');
 }
 
+// A detour ending exactly on its moved corner post leaves a zero-length segment that collisions skip.
+{
+  const g = newGame(1, 0);
+  flatWorld(g);
+  const t = { key: 'zero', x: 7, y: 7, w: 2, h: 2, posts: [true, true, true, true], edges: [true, true, true, true],
+    postPoints: [{ x: 6.5, y: 6.5 }, null, null, null],
+    detours: [null, null, null, { from: 3, points: [{ x: 6.5, y: 8 }, { x: 6.5, y: 6.5 }].map((p) => ({ ...p, present: true, link: true })), endLink: true }] };
+  g.tapes = [t];
+  stepTapeCollisions(g, [rectPoly(12, 12, 0.1, 0.1)]);
+  assert.ok(t.detours[3].endLink, 'the zero-length segment is not broken');
+}
+
 // Impact effects identify every damaged piece, including tape being deployed.
 {
   const g = newGame(1, 0);
