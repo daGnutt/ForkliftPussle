@@ -1063,6 +1063,40 @@ const loiterStep = (g, kind, dt) => stepWorker(g, g[kind], dt, false, null, null
   assert.deepEqual(conePlacement(g, b, target)?.goal, { x: 4.125, y: 4.125 });
 }
 
+// Barrel targets can be reached between grid-cell centers.
+for (const { x, y, a, cones } of [
+  { x: 5.951888255914186, y: 9.199122686946454, a: -0.9809465659316725,
+    cones: [[4.875, 9.375], [5.864713375488796, 8.074882412810462], [6.125, 10.375]] },
+  { x: 4.1956720815940916, y: 4.589882334727834, a: -1.2647992800416126,
+    cones: [[3.125, 5.125], [3.625, 3.625], [4.625, 5.625]] },
+]) {
+  const g = solo('coneBot'), b = out(g.coneBot, { x: 3.875, y: 2.375, state: 'loiter' });
+  g.zones = []; g.oil = [];
+  g.stacks = [{ x, y, a, layers: [6, 6], rots: [a, a],
+    pen: [{ barrelPart: 'base', barrelId: 'regression', playerTouched: true }, { barrelPart: 'top', barrelId: 'regression' }] }];
+  const targets = coneTargets(g, []), target = targets[3];
+  g.cones = cones.map(([cx, cy], i) => ({ id: `existing-${i}`, goalId: targets[i].id, x: cx, y: cy }));
+  b.coneStatus = { [target.id]: { status: 'blocked', x: target.x, y: target.y } };
+  let savedApproach = false;
+  for (let i = 0; i < 2400 && !g.cones.some((c) => c.goalId === target.id); i++) {
+    g.clock += 0.05;
+    stepConeBot(g, 0.05, []);
+    if (b.task?.approach && !savedApproach) {
+      const saveGame = newGame(4, 0);
+      saveGame.coneBot.task = b.task;
+      const restored = deserializeGame(JSON.parse(JSON.stringify(serializeGame(saveGame))));
+      assert.deepEqual(restored.coneBot.task.approach, b.task.approach, 'the placement approach survives saving');
+      savedApproach = true;
+    }
+    assert.ok(Math.hypot(b.x - x, b.y - y) >= 1.05 - 1e-8, 'the bot stays clear of the barrel while approaching');
+  }
+  const cone = g.cones.find((c) => c.goalId === target.id);
+  assert.ok(savedApproach, 'the bot uses an intermediate grid-cell approach');
+  assert.ok(cone, 'the bot places a cone for the previously blocked target');
+  assert.ok(Math.hypot(cone.x - target.x, cone.y - target.y) <= 0.25, 'the cone satisfies the target');
+  assert.ok(Math.hypot(cone.x - x, cone.y - y) >= 1.05, 'the bot retains barrel clearance');
+}
+
 // Multiple hazard targets must not cause route searches every tick while the cone bot emerges.
 {
   const g = solo('coneBot'), b = g.coneBot;

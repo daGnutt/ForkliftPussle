@@ -376,27 +376,51 @@ export function conePlacement(g, bot, target, areas = [], ignoreTrucks = false) 
   if (bot.show !== 1) return null;
   const grid = buildGrid(g, 0.45, false, bot, ignoreTrucks);
   const trucks = ignoreTrucks ? [] : truckCircles(g);
-  const points = [];
-  const minI = Math.max(0, Math.ceil((target.x - TARGET_RADIUS) / CELL - 0.5));
-  const maxI = Math.min(grid.nx - 1, Math.floor((target.x + TARGET_RADIUS) / CELL - 0.5));
-  const minJ = Math.max(0, Math.ceil((target.y - TARGET_RADIUS) / CELL - 0.5));
-  const maxJ = Math.min(grid.ny - 1, Math.floor((target.y + TARGET_RADIUS) / CELL - 0.5));
+  const points = [], projected = [], placements = new Map();
+  const reach = TARGET_RADIUS + 0.19;
+  const minI = Math.max(0, Math.ceil((target.x - reach) / CELL - 0.5));
+  const maxI = Math.min(grid.nx - 1, Math.floor((target.x + reach) / CELL - 0.5));
+  const minJ = Math.max(0, Math.ceil((target.y - reach) / CELL - 0.5));
+  const maxJ = Math.min(grid.ny - 1, Math.floor((target.y + reach) / CELL - 0.5));
   for (let j = minJ; j <= maxJ; j++) for (let i = minI; i <= maxI; i++) {
-    const point = { x: (i + 0.5) * CELL, y: (j + 0.5) * CELL };
-    if (!grid.blocked[j * grid.nx + i] && validConeTargetSpot(g, bot, target, point, trucks)) points.push(point);
+    if (grid.blocked[j * grid.nx + i]) continue;
+    const anchor = { x: (i + 0.5) * CELL, y: (j + 0.5) * CELL };
+    const distance = Math.hypot(anchor.x - target.x, anchor.y - target.y);
+    const scale = distance > TARGET_RADIUS ? (TARGET_RADIUS - 0.01) / distance : 1;
+    const point = { x: target.x + (anchor.x - target.x) * scale, y: target.y + (anchor.y - target.y) * scale };
+    if (Math.floor(point.x / CELL) !== i || Math.floor(point.y / CELL) !== j
+        || !validConeTargetSpot(g, bot, target, point, trucks)) continue;
+    const steps = Math.ceil(Math.hypot(point.x - anchor.x, point.y - anchor.y) / 0.025);
+    let clear = true;
+    for (let k = 1; k <= steps; k++) {
+      const p = { x: anchor.x + (point.x - anchor.x) * k / steps, y: anchor.y + (point.y - anchor.y) * k / steps };
+      if (p.x < BOT_R || p.y < BOT_R || p.x > g.w - BOT_R || p.y > g.h - BOT_R
+          || g.walls.some((w) => rectDist(p.x, p.y, w) < BOT_R)
+          || g.stacks.some((s) => Math.hypot(p.x - s.x, p.y - s.y) < STACK_R + BOT_R)
+          || trucks.some((c) => Math.hypot(p.x - c.x, p.y - c.y) < c.r + BOT_R + 0.45)
+          || !clearWorkingSpot(g, bot, p)) { clear = false; break; }
+    }
+    if (clear) {
+      (scale === 1 ? points : projected).push(anchor);
+      placements.set(`${anchor.x},${anchor.y}`, point);
+    }
   }
   if (validConeTargetSpot(g, bot, target, bot, trucks)) {
     return { goal: { x: bot.x, y: bot.y }, spot: { x: bot.x, y: bot.y }, misplaced: false };
   }
-  if (!points.length) return null;
-  const path = plan(grid, bot, 80, () => Infinity, { points, radius: 0.01 });
-  let end = path.at(-1);
-  if (!end) {
-    const i = Math.floor(bot.x / CELL), j = Math.floor(bot.y / CELL);
-    if (!grid.fixed[j * grid.nx + i]) end = points.find((p) => Math.floor(p.x / CELL) === i && Math.floor(p.y / CELL) === j);
+  for (const candidates of [points, projected]) {
+    if (!candidates.length) continue;
+    const path = plan(grid, bot, 80, () => Infinity, { points: candidates, radius: 0.01 });
+    let end = path.at(-1);
+    if (!end) {
+      const i = Math.floor(bot.x / CELL), j = Math.floor(bot.y / CELL);
+      if (!grid.fixed[j * grid.nx + i]) end = candidates.find((p) => Math.floor(p.x / CELL) === i && Math.floor(p.y / CELL) === j);
+    }
+    if (!end || !candidates.some((p) => Math.hypot(end.x - p.x, end.y - p.y) < 0.01)) continue;
+    const spot = placements.get(`${end.x},${end.y}`);
+    return { goal: spot, spot, approach: Math.hypot(spot.x - end.x, spot.y - end.y) > 1e-6 ? end : null, misplaced: false };
   }
-  if (!end || !points.some((p) => Math.hypot(end.x - p.x, end.y - p.y) < 0.01)) return null;
-  return { goal: end, spot: end, misplaced: false };
+  return null;
 }
 
 registerCommit('cone', (g, bot, s, phase) => {
@@ -561,6 +585,7 @@ function startConeJob(g, bot, selected, placement) {
     id: selected.item.id,
     target: { x: selected.item.x, y: selected.item.y },
     goal: { x: goal.x, y: goal.y },
+    approach: placement?.approach || null,
     old: null,
     misplaced: placement?.misplaced,
     sourceTruck: selected.type === 'retrieve' ? selected.item.damageBy ?? null : selected.item.sourceTruck ?? null,

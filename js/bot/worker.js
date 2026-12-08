@@ -1,4 +1,4 @@
-import { BOT_R, FL_SPEED, SPEED, WORK_SPEED, TURN_FIRST, turnAfterPath, botKey, tapeDeploying, truckCircles } from './common.js';
+import { BOT_R, CELL, FL_SPEED, SPEED, WORK_SPEED, TURN_FIRST, turnAfterPath, botKey, tapeDeploying, truckCircles } from './common.js';
 import { buildGrid, plan, simplifyTapePath, REPLAN, KEEP_ROUTE, blockedAhead, moveBot, followPath, pushOut, watchStuck, reachableWithoutTrucks, startRouteLoiter, yieldToBots } from './nav.js';
 import { stepHead, settle, yellIfBlocked } from './state.js';
 import { routeReady, routeResult } from './recovery.js';
@@ -54,12 +54,20 @@ export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, at
   if (bot.repath <= 0 && ready) {
     bot.planKey = goalKey;
     const grid = buildGrid(g, 0.45, bot === g.tapeBot, bot, layingTape, layingTape);
-    const reachedGoal = (p) => goalRegion ? goalRegion(p) : Math.hypot(p.x - goal.x, p.y - goal.y) < 0.5;
+    const approach = bot === g.coneBot && bot.task?.approach;
+    const reachedGoal = (p) => goalRegion ? goalRegion(p) : approach
+      ? Math.hypot(p.x - approach.x, p.y - approach.y) < 0.01 : Math.hypot(p.x - goal.x, p.y - goal.y) < 0.5;
     const score = (x, y, c) => goalRegion
       ? (reachedGoal({ x, y }) ? 0 : 1000 + Math.hypot(x - goal.x, y - goal.y) * 10) + c * 0.02
       : Math.hypot(x - goal.x, y - goal.y) * 10 + c * 0.02;
-    const directed = bot === g.coneBot && !goalRegion ? { ...goal, radius: 0.2 } : null;
+    const directed = bot === g.coneBot && !goalRegion
+      ? { ...(approach || goal), radius: approach ? 0.01 : 0.2 } : null;
     bot.path = plan(grid, bot, 80, score, directed);
+    if (approach && !bot.path.length && Math.floor(bot.x / CELL) === Math.floor(approach.x / CELL)
+        && Math.floor(bot.y / CELL) === Math.floor(approach.y / CELL)
+        && !grid.blocked[Math.floor(approach.y / CELL) * grid.nx + Math.floor(approach.x / CELL)]) {
+      bot.path.push({ ...approach });
+    }
     if (layingTape) bot.path = simplifyTapePath(grid, bot, bot.path, goal);
     const end = bot.path.at(-1) || bot;
     const reached = reachedGoal(end);
