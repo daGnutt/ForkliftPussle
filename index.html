@@ -48,7 +48,9 @@
       <h2>New high score!</h2>
       <p id="recordInfo"></p>
       <label>Name <input id="recordName" type="text" maxlength="24" spellcheck="false"></label>
-      <button type="submit">Save</button>
+      <button type="submit" id="recordSave">Save</button>
+      <button type="submit" id="recordSaveEnd" data-after-save="end" hidden>Save and end</button>
+      <button type="submit" id="recordSaveContinue" data-after-save="continue" hidden>Save and continue</button>
     </form>
   </div>
   <div id="crashPrompt" class="hide" role="dialog" aria-modal="true" aria-labelledby="crashPromptTitle">

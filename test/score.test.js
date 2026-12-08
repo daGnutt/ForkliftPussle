@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 import { generateLevel, parseSeed, isReachable } from '../js/level.js';
 import { pointRectDist } from '../js/geom.js';
 import { FL, toLocal, toWorld, maxSteerFor } from '../js/forklift.js';
@@ -22,6 +24,42 @@ import { TRUCK_BONUS, lorryHonks, newEndless, stepEndless, endEndless, rampDecal
 import { newGame, update, addTruck, removeTruck, truckView, isGhost, ghostBetween, forkUp, forkDown, stackInZone, isParked, isFinished, score, maxScore, lostBreakdown, zoneWonky, zoneDone, zonePoints, zoneLabelPos, stackZ, wonkyStack, fallView } from '../js/game.js';
 
 import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
+
+// Submitting and ending a normal level persists the next level for the splash.
+{
+  const source = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+  const submit = source.match(/document\.getElementById\('recordForm'\)\.addEventListener\('submit', \(e\) => \{[\s\S]*?\n\}\);/)[0];
+  const splash = source.match(/function returnToSplash\(clearLevel = false\) \{[\s\S]*?\n\}/)[0];
+  for (const daily of [false, true]) {
+    const data = new Map([['forklift-level', '4'], ['forklift-state', 'old save']]);
+    const localStorage = { getItem: (key) => data.get(key) ?? null, setItem: (key, value) => data.set(key, value), removeItem: (key) => data.delete(key) };
+    const location = { href: 'https://example.test/?level=4&seed=abc&skip', reload() { this.reloaded = true; } };
+    let submitHandler, nextCalls = 0;
+    const context = {
+      document: { getElementById: () => ({ addEventListener: (_, fn) => { submitHandler = fn; } }) },
+      localStorage, location, URL,
+      history: { replaceState: (_, __, url) => { location.href = url.href; } },
+      game: daily ? { daily: '2026-12-08' } : {}, level: 4, seed: 1,
+      pending: { seed: 1, level: daily ? -1 : 4, result: {} }, recordName: { value: 'Player' },
+      savePlayerName() {}, addTop() {}, saveBest() {}, boardLevel: () => daily ? -1 : 4,
+      getBest() {}, getTop() {}, view: {}, closeRecord() {},
+      syncScores: () => Promise.resolve(), refreshGlobal() {}, refreshDailyPositions() {},
+      nextLevel: () => { nextCalls++; },
+    };
+    runInNewContext(`${splash}\n${submit}`, context);
+    submitHandler({ preventDefault() {}, submitter: { dataset: { afterSave: 'end' } } });
+    const url = new URL(location.href);
+    assert.ok(location.reloaded);
+    assert.equal(url.searchParams.get('seed'), 'abc');
+    assert.equal(url.searchParams.has('skip'), false);
+    assert.equal(data.get('forklift-level'), daily ? '4' : '5');
+    assert.equal(data.has('forklift-state'), daily);
+    assert.equal(url.searchParams.get('level'), daily ? '4' : null);
+    const nextStart = Number(url.searchParams.get('level')) || Number(localStorage.getItem('forklift-level')) || 1;
+    assert.equal(nextStart, daily ? 4 : 5);
+    assert.equal(nextCalls, 0);
+  }
+}
 
 // Observer scores retain the full round roster and use the mode's party board.
 {
