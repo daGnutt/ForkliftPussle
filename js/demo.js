@@ -27,12 +27,12 @@ export function createDemo(random = Math.random) {
   g.repair = null;
   g.areas = [{ x: 22, y: 19, w: 7, h: 2, color: 1 }];
   g.zones = [
-    { ...SOURCE, color: 0, count: 2 },
-    { x: 25, y: 9, color: 2, count: 1 },
-    { x: 25, y: 15, color: 3, count: 3 },
-    { x: 4, y: 3, color: 4, count: 1 },
-    { x: 23, y: 20, color: 1, count: 1 },
-    { x: 27, y: 20, color: 1, count: 1 },
+    { ...SOURCE, color: 0, count: 2, hx: 0.5, hy: 0.5 },
+    { x: 25, y: 9, color: 2, count: 1, hx: 0.5, hy: 0.5 },
+    { x: 25, y: 15, color: 3, count: 3, hx: 0.5, hy: 0.5 },
+    { x: 4, y: 3, color: 4, count: 1, hx: 0.5, hy: 0.5 },
+    { x: 23, y: 20, color: 1, count: 1, hx: 0.5, hy: 0.5 },
+    { x: 27, y: 20, color: 1, count: 1, hx: 0.5, hy: 0.5 },
   ];
   g.stacks = [
     { ...SOURCE, layers: [0, 0] },
