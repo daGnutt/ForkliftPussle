@@ -87,7 +87,7 @@ The start screen labels resumable normal levels and unfinished daily attempts **
 
 Rotating the overview camera enters a temporary, angled chase view. The camera holds that orbit until the truck travels three tiles, then slowly returns to the map overview while the truck moves. Rotating again brings it smoothly back into chase view and restarts the distance.
 
-The main menu's **Overview rotation** slider sets the default map angle from -45° to +45° (default 5°); the setting is saved in the browser.
+The **Menu → Camera → Overview rotation** slider sets the default map angle from -45° to +45° (default 5°); the setting is saved in the browser.
 
 In cabin view, manually looking around keeps that view instead of automatically looking into turns. Reset the camera with V to restore automatic head-turning.
 

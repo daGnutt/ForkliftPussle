@@ -23,8 +23,14 @@ assert.equal(hasGameplayInput({ lookL: true }), false, 'camera input does not re
 assert.equal(hasGameplayInput({ thr: 0.1 }), true, 'driving input resumes a saved game');
 assert.equal(hasGameplayInput({ forkUp: true }), true, 'fork input resumes a saved game');
 
-// Main-menu overview rotation is displayed, persisted, and restored independently of game state.
+// Camera-menu overview rotation is available to observers, persisted, and restored independently of game state.
 {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const mainPage = html.split('<div class="page" data-page="main">')[1].split('<div class="page"')[0];
+  const cameraPage = html.split('<div class="page" data-page="camera" hidden>')[1].split('<div class="page"')[0];
+  assert.ok(!mainPage.includes('id="overviewRotation"'));
+  assert.match(mainPage, /<button[^>]*data-go="camera"[^>]*data-observer/);
+  assert.match(cameraPage, /<label[^>]*data-observer[^>]*>[^<]*<span>Overview rotation<\/span>[\s\S]*?id="overviewRotation"/);
   const source = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
   const setup = source.slice(source.indexOf("const overviewRotationSel ="), source.indexOf("setBareForks(", source.indexOf("const overviewRotationSel =")));
   const data = new Map(), listeners = {};

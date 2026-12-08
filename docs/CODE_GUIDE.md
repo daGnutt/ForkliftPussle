@@ -68,7 +68,7 @@ index.html
 - `js/gl/` owns the gameplay world renderer, cameras, meshes, models, overlays, and photo rendering.
 - Forklift drivers and their animated controls are visual-only; their head and torso follow their cabin camera. In a player's own chase view the driver uses the default cabin pose; other multiplayer views show the driver's synchronized chase heading with a more horizontal gaze. Cabin views use the same forklift model as other views, hiding only the local driver's head unless bare forks is enabled.
 - Local multiplayer keeps independent visual camera state per controller; keyboard and mouse control the keyboard truck's view, and players in overview share one viewport. Manual cabin look disables steering-driven head turns until the camera is reset or the cabin view is re-entered.
-- The warehouse overview defaults to 5 degrees of rotation, adjustable from -45 to +45 degrees in the main menu; manual orbit and explicit look cameras retain their selected direction.
+- The warehouse overview defaults to 5 degrees of rotation, adjustable from -45 to +45 degrees in the camera menu; manual orbit and explicit look cameras retain their selected direction.
 - Rotating the overview enters a chase orbit that holds its position around the forklift for three tiles of travel before returning toward overview.
 - `net/` owns relay, signaling, host/guest simulation, snapshots, prediction, voting, and round transitions.
 
