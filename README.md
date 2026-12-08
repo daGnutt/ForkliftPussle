@@ -29,6 +29,7 @@ The warehouse includes:
 - idle bots stay out and park near walls or cargo, away from forklifts and bot traffic; after your jobs they can follow you from room to room at a distance, retrying interrupted trips;
 - bots without an attributed player choose a random forklift to follow instead;
 - frightened bots try to get out of an approaching forklift's path, using openings when they can; they wait 0.75 seconds after the danger passes before resuming work;
+- tape bots route around obstructions with extra posts at turns; after damage they collect stale posts and redraw the affected edge as tightly as the available route permits;
 - in hard mode, bots can claim right-of-way for up to three seconds at forklift top speed; fast bots kick up dust and babble, with sparks at higher speeds;
 - bots can pass under raised forks and loads when they fit; lowering a load onto one destroys it;
 - in easy mode, bots pass through each other; in hard mode they avoid and yield to one another;

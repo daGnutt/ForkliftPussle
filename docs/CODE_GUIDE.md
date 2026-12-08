@@ -87,6 +87,7 @@ index.html
 - Sorter arm rendering uses padded animated grippers, wrist tilt, articulated joints and load-sensitive flex/sway; these visual poses never move cargo or change sorting rules.
 - Tracked bots store visual `trackLeft` and `trackRight` phases derived from travel and turning; these do not affect movement.
 - Tape and post collisions queue short-lived visual break events for local and party rendering; normal tape-bot removal emits none, and events are not saved.
+- Tape edges may contain saved detour posts at navigation turns. Broken edges are dismantled before rerouting, and broken relocated corner posts are reconsidered at their original positions.
 - Falling cargo queues unsaved, synchronized landing effects at the end of its visual tumble. The repair-station mast is red and 1.5 box levels high; forks and cargo above it clear the mast while lower objects still collide. Its film emerges from a black slot facing the turntable and follows the receding tangent corner of the rotating box, with texture flowing toward it; repaired boxes retain a textured film on their sides.
 - Whole-stack transport uses an eased pickup from the floor into the travel grip before moving; blocked set-downs hold their current cargo pose rather than resetting it.
 - A zone is complete only for an exact height of one colour, subject to special cargo rules.

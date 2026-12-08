@@ -5,7 +5,7 @@ import { tapeDeploying } from './tapebot.js';
 import { routeReady, routeResult } from './recovery.js';
 
 export const AT_JOB = 0.35; // within this of the goal (with the route finished) the bot is at its job
-export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, atJob = null, goalRegion = null) {
+export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, atJob = null, goalRegion = null, onTurn = null) {
   if (!bot || !g.hatch) return;
   bot.goal = null;
   if (stepHead(g, bot, dt, hasWork)) return;
@@ -30,7 +30,7 @@ export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, at
     const reached = reachedGoal(end);
     if (!reached && yieldToBots(g, bot, score, reachedGoal, grid)) return;
     const truckBlocked = !reached && reachableWithoutTrucks(g, bot, score, reachedGoal, bot === g.tapeBot);
-    if (bot === g.tapeBot && bot.task && !reached && !truckBlocked) bot.routeRetryAt = g.clock + REPLAN;
+    if (bot === g.tapeBot && bot.task && !reached) bot.routeRetryAt = g.clock + REPLAN;
     else routeResult(g, bot, reached);
     if (bot.routeFailed) return;
     if (truckBlocked) {
@@ -45,7 +45,7 @@ export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, at
     });
   }
   const start = { x: bot.x, y: bot.y };
-  const left = followPath(g, bot, speed * dt, dt);
+  const left = followPath(g, bot, speed * dt, dt, onTurn, onTurn ? goal : null);
   const recoveryUntil = g.debugBots ? bot.recoveryUntil : null;
   if (!bot.waiting) watchStuck(g, bot, dt, start, speed * dt);
   if (g.debugBots && bot.recoveryUntil !== recoveryUntil) console.debug('[worker bot] stuck recovery', {

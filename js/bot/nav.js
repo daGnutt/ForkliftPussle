@@ -339,6 +339,11 @@ export function yieldToBots(g, bot, score, reached, grid, slim = bot === g.tapeB
   bot.routeRetryAt = g.clock + REPLAN;
   // A persistent blockage still consumes the normal failure budget, but not on every retry.
   if (g.clock - bot.botWaitSince >= BOT_TRAFFIC_SECS) {
+    if (bot === g.tapeBot && bot.task) {
+      (bot.skip ||= {})[bot.task.skipKey ?? bot.task.key] = g.clock + SKIP_SECS;
+      bot.task = null; bot.botWaitSince = null; bot.path = []; bot.planKey = null;
+      return true;
+    }
     routeResult(g, bot, false);
     bot.botWaitSince = g.clock;
   }
@@ -491,9 +496,11 @@ export function watchStuck(g, bot, dt, start, move) {
 
   bot.stuckTime = 0;
   bot.stuckCount = (bot.stuckCount || 0) + 1;
-  bot.stuckFailures = (bot.stuckFailures || 0) + 1;
-  routeResult(g, bot, false);
-  if (bot.stuckFailures >= MAX_ROUTE_FAILURES) bot.routeFailed = true;
+  if (bot !== g.tapeBot || !bot.task) {
+    bot.stuckFailures = (bot.stuckFailures || 0) + 1;
+    routeResult(g, bot, false);
+    if (bot.stuckFailures >= MAX_ROUTE_FAILURES) bot.routeFailed = true;
+  }
   if (bot.routeFailed) { bot.path = []; return; }
   bot.recoveryUntil = g.clock + STUCK_ESCAPE_SECS;
   bot.passing = null;
@@ -516,7 +523,7 @@ export function watchStuck(g, bot, dt, start, move) {
   bot.repath = bot.path.length ? KEEP_ROUTE : REPLAN;
 }
 
-export function followPath(g, bot, move, dt) {
+export function followPath(g, bot, move, dt, onTurn = null, turnGoal = null) {
   let turned = false;
   const start = { x: bot.x, y: bot.y };
   bot.didTurn = false;
@@ -540,6 +547,10 @@ export function followPath(g, bot, move, dt) {
       move -= d;
       if (w === bot.passing) { bot.passing = w.next || null; if (!bot.passing) bot.repath = 0; }
       else bot.path.shift();
+      const next = bot.passing || bot.path[0] || turnGoal;
+      if (onTurn && next && Math.hypot(next.x - bot.x, next.y - bot.y) > 1e-6
+          && Math.abs(angDiff(ang, Math.atan2(next.y - bot.y, next.x - bot.x))) > 0.1
+          && onTurn({ x: bot.x, y: bot.y })) return 0;
       continue;
     }
     move = 0;

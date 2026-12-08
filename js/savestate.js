@@ -103,7 +103,11 @@ function checkState(s) {
     && (t.posts === undefined || arr(t.posts, 4, (v) => typeof v === 'boolean'))
     && (t.edges === undefined || arr(t.edges, 4, (v) => typeof v === 'boolean'))
     && (t.wallSides === undefined || arr(t.wallSides, 4, (v) => v === null || num(v)))
-    && (t.postPoints === undefined || arr(t.postPoints, 4, (p) => p === null || p && num(p.x) && num(p.y)))));
+    && (t.postPoints === undefined || arr(t.postPoints, 4, (p) => p === null || p && num(p.x) && num(p.y)))
+    && (t.recheckPosts === undefined || arr(t.recheckPosts, 4, (v) => typeof v === 'boolean'))
+    && (t.detours === undefined || arr(t.detours, 4, (route, edge) => route === null || route
+      && (route.from === edge || route.from === (edge + 1) % 4) && typeof route.endLink === 'boolean' && Array.isArray(route.points)
+      && route.points.every((p) => p && num(p.x) && num(p.y) && typeof p.present === 'boolean' && typeof p.link === 'boolean')))));
   const okBotArrivalTile = s.botArrivalTile === undefined || okOff(s.botArrivalTile);
   const okExtraCleaners = s.extraCleaners === undefined || Array.isArray(s.extraCleaners) && s.extraCleaners.every((b) =>
     b && okOff(b) && num(b.a) && num(b.show) && b.show >= 0 && b.show <= 1 && typeof b.enabled === 'boolean' && Array.isArray(b.path));

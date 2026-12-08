@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { newGame, update, addTruck, removeTruck, truckView, forkUp, forkDown, zoneDone, zoneWonky, flaggedStacks, flagSymbol, endPhotos, score } from '../js/game.js';
 import { issues } from '../js/photo.js';
 import { buildGrid, plan, fleePlan, pathLength, blockedAhead, routeDistance, routeDistances, moveBot, pushOut, watchStuck, STUCK_SECS, waitPlan, pathDistance, BOT_TRAFFIC_SECS } from '../js/bot/nav.js';
-import { BOT_R, CLEAN_SECS, JOB_TRUCK_CLEARANCE, clearOfTrucks, truckGap, botDrawPos, TURN_RATE, scaleCleaners, stepBot, stepInspector, stepConeBot, stepFixBot, coneTargets, areaComplete, areaMarkKey, stackSig, stepConeCollisions, stepTapeBot, stepTapeCollisions, tapeCorners, trailingTape, stepSeq, startSpawn } from '../js/bot.js';
+import { BOT_R, CLEAN_SECS, JOB_TRUCK_CLEARANCE, clearOfTrucks, truckGap, botDrawPos, TURN_RATE, scaleCleaners, stepBot, stepInspector, stepConeBot, stepFixBot, coneTargets, areaComplete, areaMarkKey, stackSig, stepConeCollisions, stepTapeBot, stepTapeCollisions, tapeCorners, tapeLines, tapeSegment, trailingTape, stepSeq, startSpawn, addTapeBotMeshes } from '../js/bot.js';
 import { serializeGame, deserializeGame } from '../js/savestate.js';
-import { BOX_HALF_X, halfY, zoneExt, rectPoly } from '../js/geom.js';
+import { BOX_HALF_X, halfY, zoneExt, rectPoly, sat } from '../js/geom.js';
 import { FL } from '../js/forklift.js';
 import { run, NONE, flatWorld, driveUntil } from './common.js';
 import { floorDecals } from '../js/decals.js';
@@ -666,6 +666,24 @@ const loiterStep = (g, kind, dt) => stepWorker(g, g[kind], dt, false, null, null
   assert.ok(b.x > mx + 4, 'resumes the original job once the route opens');
   assert.equal(b.routeFailures, 0);
   assert.equal(b.botWaitSince, null);
+}
+
+// Persistent bot traffic defers a tape task instead of exhausting the replacement budget.
+{
+  const g = solo('tapeBot', 'inspector'), mx = g.w / 2, cy = g.h / 2;
+  g.hard = true;
+  const b = out(g.tapeBot, { x: mx - 4.5, y: cy, state: 'going-to-work', repath: 0,
+    task: { key: 'tape-traffic', skipKey: 'tape-edge' } });
+  out(g.inspector, { x: mx, y: cy, state: 'working' });
+  g.walls.push({ x: mx - 0.1, y: 0, w: 0.2, h: cy - 0.8 });
+  g.walls.push({ x: mx - 0.1, y: cy + 0.8, w: 0.2, h: g.h - cy - 0.8 });
+  for (let i = 0; i < 400 && b.task; i++) {
+    g.clock += 0.05;
+    work(g, 'tapeBot', 0.05, { x: mx + 5, y: cy });
+  }
+  assert.equal(b.task, null, 'the obstructed edge is deferred');
+  assert.ok(b.skip['tape-edge'] > g.clock);
+  assert.ok(!b.routeFailed && !(b.routeFailures > 0));
 }
 
 // Waiting locations leave room for the hatch, other bots, and their immediate travel paths.
@@ -3518,6 +3536,27 @@ for (const corner of [false, true]) {
   assert.ok(g.tapeBreaks.some((e) => e.kind === 'tape' && e.a.x === line[0].x && e.b.y === line[1].y), 'interrupted trailing tape emits along its actual length');
 }
 
+// Reverse-drawn detours retain unaffected posts and segments after a tape-only impact.
+{
+  const g = solo('tapeBot');
+  const route = { from: 1, points: [
+    { x: 8.4, y: 6.3, present: true, link: true },
+    { x: 7.4, y: 6.3, present: true, link: true },
+  ], endLink: true };
+  const tape = { key: 'reverse', x: 7, y: 7, w: 2, h: 2, broken: false,
+    posts: [true, true, true, true], edges: [true, true, true, true], detours: [route, null, null, null] };
+  g.tapes = [tape];
+  const posts = [];
+  addTapeBotMeshes({ cuboid() {}, cylinder(x, y) { posts.push({ x, y }); } }, null, g);
+  assert.ok(route.points.every((p) => posts.some((q) => p.x === q.x && p.y === q.y)), 'turn posts are rendered');
+  stepTapeCollisions(g, [rectPoly(7.9, 6.3, 0.03, 0.03)]);
+  assert.equal(tape.edges[0], false);
+  assert.equal(route.points[1].link, false);
+  assert.ok(route.points.every((p) => p.present) && route.points[0].link && route.endLink);
+  assert.deepEqual(g.tapeBreaks.map((e) => e.kind), ['tape']);
+  assert.equal(tapeLines(g).length, 5, 'only the impacted segment disappears');
+}
+
 // A post whose corner is physically blocked is relocated to the nearest reachable point after a bounded wait.
 {
   const g = newGame(1, 0), z = { x: 8, y: 8, color: 0, count: 1 }, area = { x: 7, y: 7, w: 2, h: 2, color: 0 };
@@ -3554,6 +3593,137 @@ for (const corner of [false, true]) {
   assert.ok(deferred, 'the unreachable post is retried later');
   assert.equal(b.generation || 0, 0, 'the tape bot does not explode');
   assert.equal(g.tapes[0].posts[0], true, 'the inaccessible post is not removed remotely');
+}
+
+// A tape bot that cannot move skips the job after its escape attempts, without exploding.
+{
+  const g = solo('tapeBot'), b = out(g.tapeBot, { x: 5, y: 6, state: 'working',
+    goal: { x: 12, y: 6 }, task: { key: 'blocked-tape', skipKey: 'blocked-edge' } });
+  for (let i = 0; i < 200 && b.task; i++) {
+    g.clock += 0.1;
+    b.path = [{ x: 12, y: 6 }];
+    watchStuck(g, b, 0.1, { x: b.x, y: b.y }, 0.3);
+  }
+  assert.equal(b.task, null);
+  assert.ok(b.skip['blocked-edge'] > g.clock);
+  assert.ok(!b.routeFailed && !(b.routeFailures > 0) && !(b.stuckFailures > 0));
+}
+
+// A blocked edge follows navigation turns; broken detours are collected before a tighter redraw.
+{
+  const g = solo('tapeBot'), z = { x: 9, y: 8, color: 0, count: 1 }, area = { x: 7, y: 7, w: 4, h: 2, color: 0 };
+  const stack = { x: 9, y: 8, layers: [0], rots: [0], offs: [{ x: 0, y: 0 }], pen: [{ crash: 0, sq: 0 }] };
+  g.zones = [z]; g.areas = [area]; g.stacks = [stack];
+  const obstacle = { x: 8.3, y: 6.25, w: 0.6, h: 0.8 };
+  g.walls.push(obstacle);
+  scanTapeZone(g, z, stack);
+  const b = out(g.tapeBot, { x: 6, y: 6, state: 'loiter' });
+  const cargo = rectPoly(stack.x, stack.y, 0.5, 0.5);
+  const step = () => {
+    g.clock += 0.05;
+    stepTapeCollisions(g, [cargo]);
+    stepTapeBot(g, 0.05, [z], () => stack, () => false, [cargo]);
+  };
+  let partial = null;
+  for (let i = 0; i < 5000 && (!g.tapes[0] || g.tapes[0].broken || b.seq); i++) {
+    step();
+    if (!partial && g.tapes[0]?.detours?.[0]?.points.length >= 2 && b.tapeJob?.phase === 'draw')
+      partial = JSON.parse(JSON.stringify(snapshot(g)));
+  }
+  const tape = g.tapes[0], route = tape?.detours?.[0];
+  assert.ok(tape && !tape.broken && route?.points.length > 1, 'the bot completes a routed perimeter with turn posts');
+  assert.equal(b.generation || 0, 0, 'the blocked edge does not destroy the bot');
+  const wall = rectPoly(obstacle.x + obstacle.w / 2, obstacle.y + obstacle.h / 2, obstacle.w / 2, obstacle.h / 2);
+  assert.ok(tapeLines(g).every(([a, c]) => !sat(tapeSegment(a, c), wall)), 'the installed tape avoids the obstacle');
+  const oldLength = tapeLines(g).reduce((n, [a, c]) => n + Math.hypot(c.x - a.x, c.y - a.y), 0);
+
+  const saveGame = newGame(1, 0);
+  saveGame.tapes = JSON.parse(JSON.stringify(g.tapes));
+  assert.deepEqual(deserializeGame(JSON.parse(JSON.stringify(serializeGame(saveGame)))).tapes, saveGame.tapes, 'detours survive saves');
+  const guest = newGame(1, 0);
+  applySnapshot(guest, JSON.parse(JSON.stringify(snapshot(g))));
+  assert.deepEqual(guest.tapes, g.tapes, 'detours reach party guests');
+  assert.ok(partial, 'a partly drawn detour can be snapshotted');
+  const resumed = newGame(1, 0);
+  flatWorld(resumed); resumed.zones = [z]; resumed.areas = [area]; resumed.walls.push(obstacle);
+  applySnapshot(resumed, JSON.parse(JSON.stringify(partial)));
+  for (let i = 0; i < 5000 && (resumed.tapes[0].broken || resumed.tapeBot.seq); i++) {
+    resumed.clock += 0.05;
+    stepTapeCollisions(resumed, [cargo]);
+    stepTapeBot(resumed, 0.05, [z], () => resumed.stacks[0], () => false, [cargo]);
+  }
+  assert.equal(resumed.tapes[0].broken, false, 'a partially drawn saved route resumes and completes');
+  assert.equal(resumed.tapeBot.generation || 0, 0);
+
+  const interrupted = newGame(1, 0);
+  flatWorld(interrupted); interrupted.zones = [z]; interrupted.areas = [area]; interrupted.walls.push(obstacle);
+  applySnapshot(interrupted, JSON.parse(JSON.stringify(partial)));
+  const oldRoute = interrupted.tapes[0].detours[0], fleeing = interrupted.tapeBot;
+  Object.assign(interrupted.fl, { x: fleeing.x - 2, y: fleeing.y, a: 0, speed: 3 });
+  interrupted.clock += 0.05;
+  stepTapeBot(interrupted, 0.05, [z], () => interrupted.stacks[0], () => false, [cargo]);
+  assert.equal(fleeing.state, 'flee', 'a scare interrupts the routed edge');
+  Object.assign(interrupted.fl, { x: 1, y: 1, speed: 0 });
+  let restarted = false;
+  for (let i = 0; i < 5000 && (interrupted.tapes[0].broken || fleeing.seq); i++) {
+    interrupted.clock += 0.05;
+    stepTapeCollisions(interrupted, [cargo]);
+    stepTapeBot(interrupted, 0.05, [z], () => interrupted.stacks[0], () => false, [cargo]);
+    if (fleeing.tapeJob?.edge === 0 && fleeing.tapeJob.phase === 'draw') {
+      restarted = true;
+      assert.ok(oldRoute.points.every((p) => !p.present), 'interrupted posts are collected before the new tape');
+    }
+  }
+  assert.ok(restarted && !interrupted.tapes[0].broken, 'an interrupted detour is collected and redrawn');
+
+  const broken = route.points[Math.floor(route.points.length / 2)];
+  stepTapeCollisions(g, [rectPoly(broken.x, broken.y, 0.03, 0.03)]);
+  assert.equal(broken.present, false, 'impact breaks the turn post');
+  assert.equal(tape.edges[0], false, 'the affected edge needs repair');
+  g.walls = g.walls.filter((w) => w !== obstacle);
+  let redrawing = false;
+  for (let i = 0; i < 5000 && (tape.broken || b.seq); i++) {
+    step();
+    if (b.tapeJob?.edge === 0 && b.tapeJob.phase === 'draw') {
+      redrawing = true;
+      assert.ok(route.points.every((p) => !p.present), 'all old turn posts are collected before redrawing');
+    }
+  }
+  assert.ok(redrawing && !tape.broken, 'the bot redraws the edge after cleanup');
+  const newLength = tapeLines(g).reduce((n, [a, c]) => n + Math.hypot(c.x - a.x, c.y - a.y), 0);
+  assert.ok(newLength < oldLength - 0.5, 'the repaired perimeter tightens when the blockage is gone');
+
+  const remainingRoutes = (tape.detours || []).filter(Boolean);
+  g.tapeBreaks = [];
+  for (let i = 0; i < 5000 && g.tapes.length; i++) {
+    g.clock += 0.05;
+    stepTapeBot(g, 0.05, [], () => stack, () => false, [cargo]);
+    if (tape.posts.some((p) => !p)) assert.ok(remainingRoutes.every((r) => r.points.every((p) => !p.present)),
+      'detour posts are retrieved before corner posts');
+  }
+  assert.equal(g.tapes.length, 0, 'removing an invalid perimeter retrieves its turn posts too');
+  assert.equal(g.tapeBreaks.length, 0, 'normal collection does not emit break effects');
+}
+
+// A previously relocated corner is reconsidered when its post is broken.
+{
+  const g = solo('tapeBot'), z = { x: 8, y: 8, color: 0, count: 1 }, area = { x: 7, y: 7, w: 2, h: 2, color: 0 };
+  const stack = { x: 8, y: 8, layers: [0], rots: [0], offs: [{ x: 0, y: 0 }], pen: [{ crash: 0, sq: 0 }] };
+  g.zones = [z]; g.areas = [area]; g.stacks = [stack];
+  scanTapeZone(g, z, stack);
+  const tape = { ...area, key: areaMarkKey(area), sig: '', broken: false, posts: [true, true, true, true],
+    edges: [true, true, true, true], postPoints: [{ x: 6.2, y: 6.7 }, null, null, null] };
+  g.tapes = [tape];
+  out(g.tapeBot, { x: 5, y: 6, state: 'loiter' });
+  stepTapeCollisions(g, [rectPoly(6.2, 6.7, 0.03, 0.03)]);
+  assert.equal(tape.recheckPosts[0], true);
+  for (let i = 0; i < 5000 && tape.broken; i++) {
+    g.clock += 0.05;
+    stepTapeBot(g, 0.05, [z], () => stack, () => false);
+  }
+  assert.equal(tape.broken, false);
+  assert.equal(tape.postPoints[0], null, 'the repaired corner returns to its original position');
+  assert.deepEqual(tapeCorners(tape)[0], { x: 6.7, y: 6.7 });
 }
 
 // Travelling to a post is faster than drawing an edge (normal 0.75 vs work 0.25 of the forklift's speed).
