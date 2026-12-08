@@ -33,6 +33,7 @@ Crash-report downloads may contain a JSON `{ encoding: 'gzip', data: '<base64>' 
 
 Do not persist derived camera or transient frame state into gameplay saves. Visual state should be reconstructed from the saved root state.
 After restoring a saved map, `main.js` holds simulation time, bots, and the start-board timeout until the player drives, uses the forks, or honks.
+Saving a completed normal level's high score and ending records the next level in `forklift-level`, clears the previous snapshot, and removes any `?level=` override before returning to the splash.
 
 ## Settings
 

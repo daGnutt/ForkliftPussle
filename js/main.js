@@ -711,8 +711,12 @@ document.getElementById('recordForm').addEventListener('submit', (e) => {
   closeRecord();
   syncScores(localStorage).then(() => { refreshGlobal(); refreshDailyPositions(); });
   if (action === 'end') {
-    if (!game.daily && !game.endless) localStorage.removeItem('forklift-state');
-    returnToSplash();
+    const normalLevel = !game.daily && !game.endless;
+    if (normalLevel) {
+      localStorage.setItem('forklift-level', String(level + 1));
+      localStorage.removeItem('forklift-state');
+    }
+    returnToSplash(normalLevel);
   } else if (action === 'continue') nextLevel();
 });
 
@@ -1067,9 +1071,10 @@ const leaveParty = () => {
   mp?.host?.close(); mp?.guest?.close(); mp = null;
   returnToSplash();
 };
-function returnToSplash() {
+function returnToSplash(clearLevel = false) {
   const url = new URL(location.href);
   for (const param of ['observer', 'multiplayer', 'skip', 'endless']) url.searchParams.delete(param);
+  if (clearLevel) url.searchParams.delete('level');
   history.replaceState(null, '', url);
   location.reload();
 }
