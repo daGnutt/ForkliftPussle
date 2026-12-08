@@ -1,4 +1,4 @@
-import { BOT_SPACE, BOT_WORK_SPACE, FLEE_SPEED, FLEE_BOT_SPEED, SPEED, SCARE, CALM, HATCH_CLEARANCE, hatchGap, hatchExitPending, truckCircles, approachGap, bots, botKey, botByKey, outranks, emerge, retract } from './common.js';
+import { BOT_SPACE, BOT_WORK_SPACE, FLEE_SPEED, FLEE_BOT_SPEED, SPEED, SCARE, CALM, HATCH_CLEARANCE, hatchGap, hatchExitPending, truckCircles, approachGap, bots, botKey, botByKey, outranks, emerge, retract, tapeDeploying } from './common.js';
 import { followPath, pushOut, fleePlan, pathDistance, botAhead, stepRouteLoiter, buildGrid, waitPlan, blockedAhead, watchStuck } from './nav.js';
 import { SPOOK_SECS } from './cleanbot.js';
 import { stepLoiter } from './loiter.js';
@@ -36,17 +36,18 @@ function enterFlee(g, bot) {
 // What a bot is running from: a moving forklift, a bot in right-of-way (unless this one outranks it or is itself in right-of-way), or a worker it is blocking.
 export function threatOf(g, bot) {
   const was = bot.state === 'flee';
+  const layingTape = bot === g.tapeBot && tapeDeploying(bot);
   const out = { speed: 0, kind: null, keys: [] };
   if (approachGap(g, bot) < (was && bot.fleeKind === 'truck' ? bot.calmDistance ?? CALM : bot.scareDistance ?? SCARE)) {
     out.speed = FLEE_SPEED; out.kind = 'truck'; bot.spookedUntil = g.clock + SPOOK_SECS;
   }
-  if (g.hard) for (const o of bots(g)) {
+  if (g.hard && !layingTape) for (const o of bots(g)) {
     if (o === bot || o.show !== 1 || o.state !== 'right-of-way') continue;
     if (outranks(g, bot, o) && !(bot.state === 'loiter' && (o.blockWait || 0) > 4)) continue; // a higher-priority bot stays, unless it is idle and the requester is stuck
     if (bot.state === 'right-of-way' && !((bot.blockWait || 0) > 4 && outranks(g, o, bot))) continue; // a stuck lower-priority bot makes way
     if (Math.hypot(o.x - bot.x, o.y - bot.y) < ROW_NEAR || pathDistance(bot, o, o.path || []) < BOT_SPACE + 0.4) out.keys.push(botKey(g, o));
   }
-  if (g.hard && bot.yelledUntil > g.clock && botByKey(g, bot.yelledBy)?.show > 0) out.keys.push(bot.yelledBy);
+  if (g.hard && !layingTape && bot.yelledUntil > g.clock && botByKey(g, bot.yelledBy)?.show > 0) out.keys.push(bot.yelledBy);
   if (out.keys.length) {
     out.speed = FLEE_BOT_SPEED; out.kind = out.kind || 'bot';
     bot.fleeUntil = g.clock + FLEE_BOT_HOLD; bot.fleeKeys = out.keys;
@@ -146,11 +147,13 @@ export function stepHead(g, bot, dt, hasWork) {
 // After the job logic: pick going-to-work / right-of-way / working.
 export function settle(g, bot, hasWork, atJob) {
   if (bot.state === 'flee' || bot.show < 1) return;
+  const layingTape = bot === g.tapeBot && tapeDeploying(bot);
   let next = 'going-to-work';
   if (!hasWork) next = 'loiter';
   else if (atJob) next = 'working';
-  else if (g.hard && bot.state === 'right-of-way') next = 'right-of-way';
-  else if (g.hard && bot.state === 'going-to-work' && g.clock >= (bot.rowRetryAt ?? 0) && bot.path.length && botAhead(g, bot, bot.path[0])) next = 'right-of-way';
+  else if (g.hard && layingTape && botAhead(g, bot, bot.path[0])) next = 'right-of-way';
+  else if (g.hard && !layingTape && bot.state === 'right-of-way') next = 'right-of-way';
+  else if (g.hard && !layingTape && bot.state === 'going-to-work' && g.clock >= (bot.rowRetryAt ?? 0) && bot.path.length && botAhead(g, bot, bot.path[0])) next = 'right-of-way';
   if (next === 'right-of-way' && bot.state !== 'right-of-way') {
     bot.rowUntil = g.clock + ROW_SECS;
     speak(g, bot, 'right-of-way');
@@ -162,12 +165,16 @@ export function settle(g, bot, hasWork, atJob) {
   if (next === 'working') yellIfBlocked(g, bot);
 }
 
-// A working bot with another bot in its way yells at it; the blocker then flees. Of two working bots only the higher-priority one yells.
+// Workers yell at blockers; drawing tape takes precedence regardless of bot priority.
 export function yellIfBlocked(g, bot) {
   if (!g.hard) return;
+  const layingTape = bot === g.tapeBot && tapeDeploying(bot);
+  const ahead = layingTape ? botAhead(g, bot, bot.path?.[0]) : null;
   for (const o of bots(g)) {
-    if (o === bot || o.show !== 1 || o.state === 'flee' || Math.hypot(o.x - bot.x, o.y - bot.y) >= BOT_WORK_SPACE) continue;
-    if (o.state === 'working' && outranks(g, o, bot)) continue;
+    if (o === bot || o.show !== 1 || o.state === 'flee') continue;
+    const distance = Math.hypot(o.x - bot.x, o.y - bot.y);
+    if (distance >= BOT_WORK_SPACE && o !== ahead) continue;
+    if (!layingTape && o.state === 'working' && outranks(g, o, bot)) continue;
     o.yelledBy = botKey(g, bot); o.yelledUntil = g.clock + YELL_SECS;
     bot.blockedBy = botKey(g, o);
     if (!(bot.say?.until > g.clock)) speak(g, bot, 'yell');

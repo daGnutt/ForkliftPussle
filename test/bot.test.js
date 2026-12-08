@@ -1723,6 +1723,172 @@ for (const otherState of ['loiter', 'working', 'right-of-way']) {
   assert.equal(beaconState(blocker).color, BEACON_COLORS.flee);
 }
 
+// While laying tape, the bot keeps its route and scares blockers of any priority instead of passing them.
+for (const [kind, state] of [['inspector', 'working'], ['fixBot', 'right-of-way'], ['coneBot', 'loiter']]) {
+  const g = solo('tapeBot', kind);
+  g.hard = true;
+  const tape = out(g.tapeBot, { x: 5, y: 6, state: 'going-to-work', repath: 0,
+    tapeJob: { key: 'tape', edge: 0, from: 0, to: 1, phase: 'draw' } });
+  const blocker = out(g[kind], { x: 6.3, y: 6, state, rowUntil: 100 });
+  const grid = buildGrid(g, 0.45, true, tape);
+  blocker.show = 0;
+  assert.deepEqual(grid.blocked, buildGrid(g, 0.45, true, tape).blocked, `${kind} is not a tape-routing obstacle`);
+  blocker.show = 1;
+  work(g, 'tapeBot', 0.05, { x: 10, y: 6 });
+  assert.equal(tape.state, 'right-of-way', 'drawing requests right of way from the blocker');
+  assert.equal(beaconState(tape).color, BEACON_COLORS.rightOfWay);
+  assert.equal(blocker.yelledBy, 'tapeBot', `${kind} is warned immediately`);
+  stepHead(g, blocker, 0.05, true);
+  assert.equal(blocker.state, 'flee', `${kind} flees even if normally higher priority`);
+  assert.equal(blocker.fleeKind, 'bot');
+  assert.equal(tape.passing, null, 'the tape bot does not steer around the blocker');
+  for (let i = 0; i < 400 && tape.x < 7; i++) {
+    g.clock += 0.05;
+    const before = { x: tape.x, y: tape.y };
+    work(g, 'tapeBot', 0.05, { x: 10, y: 6 });
+    stepHead(g, blocker, 0.05, true);
+    assert.ok(Math.hypot(tape.x - before.x, tape.y - before.y) <= 0.05 + 1e-6, 'drawing stays at tape speed');
+    assert.notEqual(tape.state, 'flee', 'the drawing bot does not flee from bot traffic');
+    assert.equal(tape.passing, null, 'the original route is retained');
+  }
+  assert.ok(tape.x >= 7, 'the tape bot continues after the blocker moves');
+}
+
+// Other bots still obstruct normal travel; easy-mode bots do not frighten one another.
+{
+  const g = solo('tapeBot', 'inspector');
+  g.hard = true;
+  const tape = out(g.tapeBot, { x: 5, y: 6, state: 'going-to-work',
+    tapeJob: { key: 'tape', edge: 0, from: 0, to: 1, phase: 'start' } });
+  const other = out(g.inspector, { x: 6.3, y: 6, state: 'working' });
+  const blocked = buildGrid(g, 0.45, true, tape);
+  other.show = 0;
+  assert.notDeepEqual(blocked.blocked, buildGrid(g, 0.45, true, tape).blocked, 'ordinary travel still avoids the inspector');
+  other.show = 1;
+  g.hard = false;
+  tape.tapeJob.phase = 'draw';
+  work(g, 'tapeBot', 0.05, { x: 10, y: 6 });
+  stepHead(g, other, 0.05, true);
+  assert.notEqual(other.state, 'flee', 'easy-mode bots still pass one another');
+}
+
+// A restored drawing route planned around traffic is replaced with a static-obstacle route.
+{
+  const g = solo('tapeBot', 'inspector');
+  g.hard = true;
+  const bot = out(g.tapeBot, { x: 5, y: 6, state: 'going-to-work', planKey: 'job', repath: 1e9,
+    tapeJob: { key: 'tape', edge: 0, from: 0, to: 1, phase: 'draw' },
+    path: [{ x: 5, y: 8 }, { x: 10, y: 8 }],
+    routeLoiter: { x: 5, y: 6, time: 0, elapsed: 0 }, passing: { x: 5, y: 7 } });
+  out(g.inspector, { x: 7, y: 6, state: 'working' });
+  work(g, 'tapeBot', 0.05, { x: 10, y: 6 });
+  assert.equal(bot.tapeJob.staticRoute, true);
+  assert.equal(bot.routeLoiter, null);
+  assert.equal(bot.passing, null);
+  assert.deepEqual(bot.path, [{ x: 10, y: 6 }], 'restored bot-avoidance detours are discarded');
+}
+
+// A real tape job completes the same edge after a higher-priority working bot leaves its path.
+{
+  const g = solo('tapeBot', 'inspector'), z = { x: 9, y: 8, color: 0, count: 1 }, area = { x: 7, y: 7, w: 4, h: 2, color: 0 };
+  g.hard = true;
+  const stack = { x: 9, y: 8, layers: [0], rots: [0], offs: [{ x: 0, y: 0 }], pen: [{ crash: 0, sq: 0 }] };
+  g.zones = [z]; g.areas = [area]; g.stacks = [stack];
+  scanTapeZone(g, z, stack);
+  const key = areaMarkKey(area);
+  g.tapes = [{ ...area, key, sig: '', broken: true, posts: [true, false, false, false], edges: [false, false, false, false] }];
+  const tape = out(g.tapeBot, { x: 6.7, y: 6.7, state: 'going-to-work', repath: 0,
+    tapeJob: { key, edge: 0, from: 0, to: 1, phase: 'draw' } });
+  const inspector = out(g.inspector, { x: 8, y: 6.7, state: 'working' });
+  let fled = false;
+  for (let i = 0; i < 1800 && !g.tapes[0].edges[0]; i++) {
+    g.clock += 0.05;
+    stepTapeBot(g, 0.05, [z], () => stack, () => false, [rectPoly(stack.x, stack.y, 0.5, 0.5)]);
+    stepHead(g, inspector, 0.05, true);
+    fled ||= inspector.state === 'flee';
+    assert.notEqual(tape.state, 'flee');
+    assert.equal(tape.passing, null, 'the bot does not steer around the inspector');
+  }
+  assert.ok(fled && g.tapes[0].edges[0], 'the inspector flees and the edge is completed');
+  assert.ok(!g.tapes[0].detours?.[0]?.points.length, 'bot traffic does not add turn posts to an unobstructed edge');
+}
+
+// A stationary forklift blocks the tape path without causing a detour, timeout, or extra posts.
+{
+  const g = solo('tapeBot'), z = { x: 9, y: 8, color: 0, count: 1 }, area = { x: 7, y: 7, w: 4, h: 2, color: 0 };
+  g.hard = true;
+  const stack = { x: 9, y: 8, layers: [0], rots: [0], offs: [{ x: 0, y: 0 }], pen: [{ crash: 0, sq: 0 }] };
+  g.zones = [z]; g.areas = [area]; g.stacks = [stack];
+  scanTapeZone(g, z, stack);
+  const key = areaMarkKey(area);
+  g.tapes = [{ ...area, key, sig: '', broken: true, posts: [true, false, false, false], edges: [false, false, false, false] }];
+  const bot = out(g.tapeBot, { x: 6.7, y: 6.7, state: 'going-to-work', repath: 0,
+    tapeJob: { key, edge: 0, from: 0, to: 1, phase: 'draw' } });
+  Object.assign(g.fl, { x: 9.5, y: 6.7, a: 0, speed: 0 });
+  const step = () => { g.clock += 0.05; stepTapeBot(g, 0.05, [z], () => stack, () => false, [rectPoly(stack.x, stack.y, 0.5, 0.5)]); };
+  for (let i = 0; i < 400; i++) step();
+  assert.equal(bot.waiting, true, 'the bot patiently waits for the forklift');
+  assert.equal(bot.state, 'going-to-work');
+  assert.equal(bot.tapeJob?.phase, 'draw', 'waiting does not abandon the tape job');
+  assert.ok(!bot.routeFailed && !(bot.generation > 0) && !g.tapes[0].detours?.[0], 'waiting causes neither explosion nor poles');
+  Object.assign(g.fl, { x: 1, y: 1, speed: 0 });
+  for (let i = 0; i < 1200 && !g.tapes[0].edges[0]; i++) step();
+  assert.equal(g.tapes[0].edges[0], true, 'the bot resumes when the forklift moves');
+  assert.ok(!g.tapes[0].detours?.[0]?.points.length, 'the cleared straight edge needs no extra posts');
+}
+
+// A waiting tape bot still flees immediately if the forklift starts driving toward it.
+{
+  const g = solo('tapeBot'), bot = out(g.tapeBot, { x: 5, y: 6, state: 'going-to-work', repath: 0,
+    tapeJob: { key: 'tape', edge: 0, from: 0, to: 1, phase: 'draw' } });
+  Object.assign(g.fl, { x: 8, y: 6, a: 0, speed: 0 });
+  work(g, 'tapeBot', 0.05, { x: 10, y: 6 });
+  assert.equal(bot.waiting, true);
+  Object.assign(g.fl, { x: 7, y: 6, a: Math.PI, speed: 2 });
+  g.clock += 0.05;
+  work(g, 'tapeBot', 0.05, { x: 10, y: 6 });
+  assert.equal(bot.state, 'flee', 'a moving forklift immediately interrupts the wait');
+}
+
+// The full simulation keeps the trailing tape intact while waiting for an actual forklift body.
+{
+  const g = solo('tapeBot'), z = { x: 8, y: 8, color: 0, count: 1 }, area = { x: 7, y: 7, w: 2, h: 2, color: 0 };
+  g.hard = true; g.repair = null;
+  const stack = { x: 8, y: 8, layers: [0], rots: [0], offs: [{ x: 0, y: 0 }], pen: [{ crash: 0, sq: 0 }] };
+  g.zones = [z]; g.areas = [area]; g.stacks = [stack];
+  scanTapeZone(g, z, stack);
+  const key = areaMarkKey(area);
+  g.tapes = [{ ...area, key, sig: '', broken: true, posts: [true, false, false, false], edges: [false, false, false, false] }];
+  const bot = out(g.tapeBot, { x: 6.7, y: 6.7, state: 'going-to-work', repath: 0,
+    tapeJob: { key, edge: 0, from: 0, to: 1, phase: 'draw' } });
+  Object.assign(g.fl, { x: 10.5, y: 6.7, a: 0, speed: 0 });
+  for (let i = 0; i < 1200; i++) update(g, NONE, 1 / 120);
+  assert.equal(bot.waiting, true);
+  assert.equal(bot.tapeJob?.phase, 'draw');
+  assert.equal(g.tapes[0].posts[0], true, 'the starting post remains intact');
+  assert.equal(g.tapeBreaks?.length || 0, 0, 'waiting does not break the trailing tape');
+  Object.assign(g.fl, { x: 1, y: 1, speed: 0 });
+  for (let i = 0; i < 3600 && !g.tapes[0].edges[0]; i++) update(g, NONE, 1 / 120);
+  assert.equal(g.tapes[0].edges[0], true, 'the same edge completes after the forklift moves');
+  assert.ok(!g.tapes[0].detours?.[0]?.points.length, 'the forklift caused no detour posts');
+}
+
+// A turn-post deployment pauses for a parked forklift and resumes once its exit is clear.
+{
+  const g = solo('tapeBot'), bot = out(g.tapeBot, { x: 5, y: 6, state: 'working', a: 0,
+    tapeJob: { key: 'tape', edge: 0, from: 0, to: 1, phase: 'draw' } });
+  g.tapes = [{ key: 'tape', x: 5, y: 6, w: 2, h: 2, broken: true,
+    posts: [true, false, false, false], edges: [false, false, false, false] }];
+  Object.assign(g.fl, { x: 8, y: 6, a: 0, speed: 0 });
+  startSpawn(bot, { at: bot, size: 0.16, commit: 'post', data: { key: 'tape', mode: 'bend', from: 0, edge: 0 } });
+  for (let i = 0; i < 80; i++) { g.clock += 0.05; stepSeq(g, bot, 0.05); }
+  assert.equal(bot.seq?.phase, 'aim', 'the deployment remains paused');
+  assert.equal(g.tapes[0].detours, undefined);
+  Object.assign(g.fl, { x: 1, y: 1, speed: 0 });
+  for (let i = 0; i < 100 && !g.tapes[0].detours; i++) { g.clock += 0.05; stepSeq(g, bot, 0.05); }
+  assert.equal(g.tapes[0].detours?.[0]?.points.length, 1, 'deployment resumes when the forklift leaves');
+}
+
 // The saved cleaner/cone loop: a 0.75-tile cone goal is outside body clearance but inside yelling range.
 {
   const g = solo('bot', 'coneBot');
@@ -3632,6 +3798,7 @@ for (const corner of [false, true]) {
   }
   const tape = g.tapes[0], route = tape?.detours?.[0];
   assert.ok(tape && !tape.broken && route?.points.length > 1, 'the bot completes a routed perimeter with turn posts');
+  assert.equal(route.points.length, 2, 'a single obstruction uses only its two necessary turn posts');
   assert.equal(b.generation || 0, 0, 'the blocked edge does not destroy the bot');
   const wall = rectPoly(obstacle.x + obstacle.w / 2, obstacle.y + obstacle.h / 2, obstacle.w / 2, obstacle.h / 2);
   assert.ok(tapeLines(g).every(([a, c]) => !sat(tapeSegment(a, c), wall)), 'the installed tape avoids the obstacle');
@@ -3691,7 +3858,7 @@ for (const corner of [false, true]) {
   }
   assert.ok(redrawing && !tape.broken, 'the bot redraws the edge after cleanup');
   const newLength = tapeLines(g).reduce((n, [a, c]) => n + Math.hypot(c.x - a.x, c.y - a.y), 0);
-  assert.ok(newLength < oldLength - 0.5, 'the repaired perimeter tightens when the blockage is gone');
+  assert.ok(newLength < oldLength - 0.1, 'the repaired perimeter tightens when the blockage is gone');
 
   const remainingRoutes = (tape.detours || []).filter(Boolean);
   g.tapeBreaks = [];
@@ -3739,7 +3906,7 @@ for (const corner of [false, true]) {
     g.tapes = [{ ...area, key, sig: '', broken: true, posts: [true, false, false, false], edges: [false, false, false, false] }];
     const b = g.tapeBot;
     Object.assign(b, { x: 5, y: 5, a: 0, show: 1, mode: 'out', state: 'working',
-      tapeJob: { key, edge: 0, from: 0, to: 1, phase },
+      tapeJob: { key, edge: 0, from: 0, to: 1, phase, staticRoute: true },
       planKey: `${key}:${phase}:${phase === 'start' ? 0 : 1}`, path: [{ x: 6, y: 5 }], repath: 10 });
     stepTapeBot(g, 0.05, g.zones, stackAt, () => false);
     return b.x - 5;

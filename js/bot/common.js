@@ -120,7 +120,10 @@ export const botLane = (h) => laneAt(h, 1);
 export const BOT_SPACE = BOT_R * 2 + 0.04;
 export const BOT_WORK_SPACE = BOT_SPACE + 0.12;
 export const HATCH_CLEARANCE = BOT_SPACE + 0.6;
-export const botsCollide = (g, a, b) => g.hard && a.state !== 'right-of-way' && b.state !== 'right-of-way';
+export const tapeDeploying = (bot) => bot?.tapeJob?.phase === 'draw' && bot.state !== 'flee';
+export const botsCollide = (g, a, b) => g.hard
+  && (a.state !== 'right-of-way' || a === g.tapeBot && tapeDeploying(a))
+  && (b.state !== 'right-of-way' || b === g.tapeBot && tapeDeploying(b));
 export const BOT_KEYS = ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot'];
 export const bots = (g) => [...BOT_KEYS.map((k) => g[k]), ...(g.extraCleaners || [])].filter(Boolean);
 export const botKey = (g, bot) => BOT_KEYS.find((key) => g[key] === bot)

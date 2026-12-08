@@ -49,7 +49,7 @@ index.html
 - Bot navigation ignores tines and carried cargo above the bot's height. Lowering a carried box onto an exposed bot explodes it; forklift bodies remain obstacles.
 - In easy mode bots pass through each other; hard mode retains bot collision and yielding.
 - Bot beacons follow their current state; fleeing bots remain red and pause work for 0.75 seconds after the last threat, while responding immediately to renewed threats.
-- Hard-mode right-of-way lasts at most three seconds at unloaded forklift top speed, with a one-second retry cooldown. Actual bot travel speed drives fast bot dust, sparks and angry speech.
+- Hard-mode right-of-way normally lasts at most three seconds at unloaded forklift top speed, with a one-second retry cooldown. A tape bot drawing an edge requests it from blocking bots while retaining tape speed. Actual bot travel speed drives fast bot dust, sparks and angry speech.
 - The wall hatch clears every bot's travel pose. Blocked-hatch arrivals share one reusable floor tile (`botArrivalTile`), opening it for one bot at a time and waiting while it is occupied.
 - The debug menu can bring all existing hidden bots out as companions of the default player truck, using normal hatch and blocked-hatch arrival handling without disturbing active bots.
 - Debug overlay checkboxes default on and persist in browser storage; statistics include the cleaning-job count in gameplay and the splash diorama, doorway outlines show companion crossing regions, and crash-site outlines show the cone bot's intended perimeter.
@@ -87,7 +87,7 @@ index.html
 - Sorter arm rendering uses padded animated grippers, wrist tilt, articulated joints and load-sensitive flex/sway; these visual poses never move cargo or change sorting rules.
 - Tracked bots store visual `trackLeft` and `trackRight` phases derived from travel and turning; these do not affect movement.
 - Tape and post collisions queue short-lived visual break events for local and party rendering; normal tape-bot removal emits none, and events are not saved.
-- Tape edges may contain saved detour posts at navigation turns. Broken edges are dismantled before rerouting, and broken relocated corner posts are reconsidered at their original positions.
+- Tape edges may contain saved detour posts at simplified fixed-obstacle navigation turns. Drawing waits for forklifts and, in hard mode, asks blocking bots to flee; broken edges are dismantled before rerouting, and broken relocated corner posts are reconsidered at their original positions.
 - Falling cargo queues unsaved, synchronized landing effects at the end of its visual tumble. The repair-station mast is red and 1.5 box levels high; forks and cargo above it clear the mast while lower objects still collide. Its film emerges from a black slot facing the turntable and follows the receding tangent corner of the rotating box, with texture flowing toward it; repaired boxes retain a textured film on their sides.
 - Whole-stack transport uses an eased pickup from the floor into the travel grip before moving; blocked set-downs hold their current cargo pose rather than resetting it.
 - A zone is complete only for an exact height of one colour, subject to special cargo rules.

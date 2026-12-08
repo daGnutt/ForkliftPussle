@@ -1,4 +1,4 @@
-import { BOT_R, BOT_SPACE, STACK_R, SPEED, TURN_RATE, turnTo, rectDist, truckCircles, bots, botsCollide } from './common.js';
+import { BOT_R, BOT_SPACE, STACK_R, SPEED, TURN_RATE, turnTo, rectDist, truckCircles, bots, botsCollide, tapeDeploying } from './common.js';
 import { moveBot, nearBox, pushOut } from './nav.js';
 import { stepWorker } from './worker.js';
 import { speak } from './speech.js';
@@ -50,6 +50,7 @@ export function stepSeq(g, bot, dt) {
   if (!s) return false;
   stepWorker(g, bot, dt, true, null, null, SPEED, true);
   if (!bot.seq) return true;
+  if (bot === g.tapeBot && tapeDeploying(bot) && bot.waiting) return true;
   if (bot.show !== 1 || bot.state !== 'working') { drop(bot); return true; }
   if (s.phase === 'aim') {
     if (s.heading != null && !clearHeading(g, bot, s.heading, s.size, [s.size + 0.1])) delete s.heading;

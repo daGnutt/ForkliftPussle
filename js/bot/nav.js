@@ -1,11 +1,11 @@
 import { BOX_HALF_X, halfY } from '../geom.js';
-import { BOT_R, CELL, SPEED, TURN_RATE, TURN_FIRST, FLEE_TURN_RATE, MOVING_SPEED, CALM, botHeight, circlesOf, angDiff, turnTo, BOT_SPACE, BOT_WORK_SPACE, HATCH_CLEARANCE, hatchGap, rectDist, truckCircles, truckGap, STACK_R, bots, botKey, botsCollide, outranks } from './common.js';
+import { BOT_R, CELL, SPEED, TURN_RATE, TURN_FIRST, FLEE_TURN_RATE, MOVING_SPEED, CALM, botHeight, circlesOf, angDiff, turnTo, BOT_SPACE, BOT_WORK_SPACE, HATCH_CLEARANCE, hatchGap, rectDist, truckCircles, truckGap, STACK_R, bots, botKey, botsCollide, outranks, tapeDeploying } from './common.js';
 import { routeResult, MAX_ROUTE_FAILURES } from './recovery.js';
-// A lower-priority bot flees from a bot in right-of-way, so the planner may route through it; higher-priority bots stay put.
-export const canYield = (g, me, other) => other.show === 1 && outranks(g, me, other);
+// Drawing tape also requests passage from higher-priority bots.
+export const canYield = (g, me, other) => other.show === 1 && (me === g.tapeBot && tapeDeploying(me) || outranks(g, me, other));
 
-// Workers yell at any passing bot, including one with right of way. Only a higher-priority worker can displace them.
-const workingClearance = (g, me, other) => g.hard && other.state === 'working'
+// Ordinary workers keep their working clearance unless a higher-priority worker displaces them.
+const workingClearance = (g, me, other) => g.hard && !(me === g.tapeBot && tapeDeploying(me)) && other.state === 'working'
   && !(me.state === 'working' && outranks(g, me, other)) ? BOT_WORK_SPACE + 0.04 : 0;
 const sorterReservations = (g, bot) => bot && bot !== g.sorterBot
   ? (g.sorterBot?.jobs || []).filter((job) => job.plan).map((job) => ({
@@ -255,6 +255,35 @@ export function plan(grid, from, maxCost, score, goal = null) {
   return first ? [first, ...path] : path;
 }
 
+// Collapse grid steps into the longest clear segments while keeping obstacle clearance.
+export function simplifyTapePath(grid, from, path, goal) {
+  const { nx, blocked } = grid;
+  const clear = (a, b) => {
+    const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / (CELL / 4)));
+    let prev = cellOf(grid, a);
+    if (blocked[prev.j * nx + prev.i]) return false;
+    for (let k = 1; k <= steps; k++) {
+      const p = cellOf(grid, { x: a.x + (b.x - a.x) * k / steps, y: a.y + (b.y - a.y) * k / steps });
+      if (blocked[p.j * nx + p.i] || (p.i !== prev.i && p.j !== prev.j
+          && (blocked[prev.j * nx + p.i] || blocked[p.j * nx + prev.i]))) return false;
+      prev = p;
+    }
+    return true;
+  };
+  if (!path.length) return path;
+  const points = [...path];
+  if (goal && Math.hypot(goal.x - points.at(-1).x, goal.y - points.at(-1).y) < 0.5 && clear(points.at(-1), goal)) points.push(goal);
+  const result = [];
+  let start = from, i = 0;
+  while (i < points.length) {
+    let end = points.length - 1;
+    while (end > i && !clear(start, points[end])) end--;
+    result.push(points[end]);
+    start = points[end]; i = end + 1;
+  }
+  return result;
+}
+
 // How far (capped at 8 tiles) a point is from the nearest forklift; bots prefer goals far from the forklifts.
 // ---- Blocked routes ----
 // Targets the bot gave up on for a while (`bot.skip`: key -> g.clock until which it is ignored).
@@ -265,7 +294,7 @@ export function preferLive(g, bot, items, keyOf) {
 }
 
 // Check only the next half tile of the route, so distant obstacles are dealt with when reached.
-export function blockedAhead(g, bot) {
+export function blockedAhead(g, bot, ignoreTrucks = false) {
   if (!bot.path.length) return false;
   const radius = bot.navRadius ?? BOT_R;
   const pts = [], limit = 0.5;
@@ -279,7 +308,7 @@ export function blockedAhead(g, bot) {
     if (left <= 1e-8) break;
     from = w;
   }
-  const trucks = truckCircles(g, false, bot);
+  const trucks = ignoreTrucks ? [] : truckCircles(g, false, bot);
   return pts.some((p) => g.walls.some((w) => rectDist(p.x, p.y, w) < (bot === g.tapeBot ? 0.25 : radius))
     || sorterReservations(g, bot).some((z) => Math.hypot(p.x - z.x, p.y - z.y)
       < Math.min(z.r, Math.hypot(bot.x - z.x, bot.y - z.y)) - 1e-8)
@@ -450,6 +479,12 @@ export function botAhead(g, bot, w, collidableOnly = false) {
 // Keep the route, but steer around a collidable bot in the way on our right (positive world-y when heading east).
 export const ROW_PATIENCE = 2;
 export function passingPoint(g, bot, w) {
+  if (g.hard && bot === g.tapeBot && tapeDeploying(bot)) {
+    bot.passing = null;
+    if (botAhead(g, bot, w)) return bot;
+    bot.blockWait = 0;
+    return w || bot;
+  }
   if (!g.hard || bot.state === 'right-of-way') { bot.passing = null; bot.blockWait = 0; return w || bot; }
   if (bot.passing && clearBotSpot(g, bot, bot.passing)) return bot.passing;
   bot.passing = null;

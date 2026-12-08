@@ -1,6 +1,6 @@
 import { toWorld } from '../forklift.js';
 import { rectPoly, sat } from '../geom.js';
-import { BOT_R, CELL, SPEED, WORK_SPEED, botHome, zoneMarkKey, areaMarkKey, zonesInArea, truckCircles, clearOfTrucks, beaconState, updateTracks } from './common.js';
+import { BOT_R, CELL, SPEED, WORK_SPEED, botHome, zoneMarkKey, areaMarkKey, zonesInArea, truckCircles, clearOfTrucks, beaconState, updateTracks, tapeDeploying } from './common.js';
 import { currentInspection } from './inspector.js';
 import { stepWorker } from './worker.js';
 import { startSpawn, startDespawn, stepSeq, registerCommit } from './spawn.js';
@@ -24,7 +24,7 @@ export function makeTapeBot(g) {
 // 2. SHAPE & MESH
 // ============================================================================
 
-export const tapeDeploying = (bot) => bot?.tapeJob?.phase === 'draw' && bot.state !== 'flee';
+export { tapeDeploying };
 
 export function tapeBotShape(bot, beacon = null, lit = true) {
   if (!bot || bot.show <= 0) return null;
@@ -274,7 +274,7 @@ function findTapeJobs(g, bot, doneZones, stackAt) {
   const trucks = truckCircles(g);
   for (const [key, area] of liveAreas) {
     const point = { x: area.x + area.w / 2, y: area.y + area.h / 2 };
-    if (!clearOfTrucks(point, trucks)) continue;
+    if (!clearOfTrucks(point, trucks) && !(bot.tapeJob?.key === key && tapeDeploying(bot))) continue;
     const tape = g.tapes.find((item) => item.key === key);
     const action = tapeAction(g, area, tape, doneZones, stackAt);
     const stale = tape?.detours?.flatMap((route, edge) => {
@@ -469,10 +469,13 @@ function stepTapeWork(g, bot, dt, doneZones, stackAt, shapes, grid) {
     }
     startSpawn(bot, { at: p, size: POST_R * 2, commit: 'post', speed: WORK_SPEED,
       data: { key: task.areaKey, mode: 'bend', from: task.from, edge: task.edge, sourceTruck: task.sourceTruck } });
+    const next = bot.path[0] || goal;
+    if (Math.hypot(next.x - p.x, next.y - p.y) > 0.5) bot.seq.heading = Math.atan2(next.y - p.y, next.x - p.x);
     return true;
   } : null;
   stepWorker(g, bot, dt, true, goal, task.key, SPEED, null, null, onTurn);
   if (bot.seq) return;
+  if (tapeDeploying(bot) && bot.waiting) { task.blocked = 0; return; }
   if (bot.routeLoiter) return;
   if (bot.task !== task || bot.state === 'flee') {
     if (!bot.task || bot.state === 'flee') abortTapeJob(bot);

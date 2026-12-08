@@ -1,31 +1,65 @@
-import { FL_SPEED, SPEED, WORK_SPEED, TURN_FIRST, turnAfterPath, botKey } from './common.js';
-import { buildGrid, plan, REPLAN, KEEP_ROUTE, blockedAhead, moveBot, followPath, pushOut, watchStuck, reachableWithoutTrucks, startRouteLoiter, yieldToBots } from './nav.js';
-import { stepHead, settle } from './state.js';
-import { tapeDeploying } from './tapebot.js';
+import { BOT_R, FL_SPEED, SPEED, WORK_SPEED, TURN_FIRST, turnAfterPath, botKey, tapeDeploying, truckCircles } from './common.js';
+import { buildGrid, plan, simplifyTapePath, REPLAN, KEEP_ROUTE, blockedAhead, moveBot, followPath, pushOut, watchStuck, reachableWithoutTrucks, startRouteLoiter, yieldToBots } from './nav.js';
+import { stepHead, settle, yellIfBlocked } from './state.js';
 import { routeReady, routeResult } from './recovery.js';
 
 export const AT_JOB = 0.35; // within this of the goal (with the route finished) the bot is at its job
+
+function tapeTruckAhead(g, bot, goal) {
+  const trucks = truckCircles(g, false, bot);
+  let from = bot, left = 1;
+  const heading = bot.seq?.heading ?? bot.a;
+  const fallback = goal || { x: bot.x + Math.cos(heading), y: bot.y + Math.sin(heading) };
+  for (const point of bot.path.length ? bot.path : [fallback]) {
+    const dx = point.x - from.x, dy = point.y - from.y, distance = Math.hypot(dx, dy);
+    if (distance < 1e-8) continue;
+    const length = Math.min(left, distance), x = from.x + dx * length / distance, y = from.y + dy * length / distance;
+    const sx = x - from.x, sy = y - from.y, len2 = sx * sx + sy * sy;
+    if (trucks.some((c) => {
+      const t = Math.max(0, Math.min(1, ((c.x - from.x) * sx + (c.y - from.y) * sy) / len2));
+      return Math.hypot(c.x - from.x - t * sx, c.y - from.y - t * sy) < c.r + (bot.navRadius ?? BOT_R) + 0.1;
+    })) return true;
+    left -= length;
+    if (left <= 1e-8) break;
+    from = point;
+  }
+  return false;
+}
+
 export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, atJob = null, goalRegion = null, onTurn = null) {
   if (!bot || !g.hatch) return;
+  if (bot === g.tapeBot && tapeDeploying(bot) && !bot.tapeJob.staticRoute) {
+    bot.tapeJob.staticRoute = true;
+    bot.path = []; bot.passing = null; bot.routeLoiter = null; bot.waiting = false; bot.planKey = null; bot.repath = 0;
+  }
   bot.goal = null;
   if (stepHead(g, bot, dt, hasWork)) return;
-  if (bot === g.tapeBot) speed = tapeDeploying(bot) ? WORK_SPEED : SPEED;
-  if (bot.state === 'right-of-way') speed = FL_SPEED;
-  if (!goal) { settle(g, bot, hasWork, atJob); return; }
+  const layingTape = bot === g.tapeBot && tapeDeploying(bot);
+  if (bot === g.tapeBot) speed = layingTape ? WORK_SPEED : SPEED;
+  if (bot.state === 'right-of-way' && !layingTape) speed = FL_SPEED;
+  if (!goal) {
+    if (layingTape) {
+      yellIfBlocked(g, bot);
+      bot.waiting = !!bot.seq && tapeTruckAhead(g, bot, null);
+    }
+    settle(g, bot, hasWork, atJob);
+    return;
+  }
   bot.goal = { x: goal.x, y: goal.y };
   const newGoal = bot.planKey !== goalKey;
   if (newGoal) bot.repath = 0;
   const ready = routeReady(g, bot) || (newGoal && !bot.routeFailures && !bot.routeFailed && bot.botWaitSince == null);
-  if (ready && blockedAhead(g, bot)) bot.repath = 0;
+  if (ready && blockedAhead(g, bot, layingTape)) bot.repath = 0;
   if (newGoal && !ready) { bot.path = []; bot.repath = REPLAN + 1; return; }
   if (bot.repath <= 0 && ready) {
     bot.planKey = goalKey;
-    const grid = buildGrid(g, 0.45, bot === g.tapeBot, bot);
+    const grid = buildGrid(g, 0.45, bot === g.tapeBot, bot, layingTape, layingTape);
     const reachedGoal = (p) => goalRegion ? goalRegion(p) : Math.hypot(p.x - goal.x, p.y - goal.y) < 0.5;
     const score = (x, y, c) => goalRegion
       ? (reachedGoal({ x, y }) ? 0 : 1000 + Math.hypot(x - goal.x, y - goal.y) * 10) + c * 0.02
       : Math.hypot(x - goal.x, y - goal.y) * 10 + c * 0.02;
     bot.path = plan(grid, bot, 80, score);
+    if (layingTape) bot.path = simplifyTapePath(grid, bot, bot.path, goal);
     const end = bot.path.at(-1) || bot;
     const reached = reachedGoal(end);
     if (!reached && yieldToBots(g, bot, score, reachedGoal, grid)) return;
@@ -44,6 +78,13 @@ export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, at
       bot: botKey(g, bot), goalKey, goal: { x: goal.x, y: goal.y }, waypoints: bot.path.length,
     });
   }
+  if (layingTape) yellIfBlocked(g, bot);
+  if (layingTape && tapeTruckAhead(g, bot, goal)) {
+    bot.waiting = true;
+    settle(g, bot, hasWork, false);
+    return;
+  }
+  if (layingTape) bot.waiting = false;
   const start = { x: bot.x, y: bot.y };
   const left = followPath(g, bot, speed * dt, dt, onTurn, onTurn ? goal : null);
   const recoveryUntil = g.debugBots ? bot.recoveryUntil : null;
