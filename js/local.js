@@ -92,16 +92,17 @@ export function createLocal(onCab = null) {
           if (!cur[0] || was[0] || players.size >= MAX_LOCAL_PADS) continue;
           const slot = addTruck(g, `Pad ${index + 1}`);
           if (slot < 0) continue;
-          p = { slot, prev: cur, time: now };
+          p = { slot, prev: cur, time: now, joining: true };
           players.set(index, p);
           cameras.set(slot, { mode: 'overview' });
           continue;
         }
+        if (!cur[0]) p.joining = false;
         const t = g.trucks[p.slot];
         const edge = (i) => cur[i] && !p.prev[i];
         if (t && !t.gone) {
           const { thr, str } = padAxes(gp);
-          t.input = { thr, str, up: thr > 0, down: thr < 0, left: str < 0, right: str > 0, horn: cur[2], forkUp: !!(cur[0] || cur[5]), forkDown: !!(cur[1] || cur[4]) };
+          t.input = { thr, str, up: thr > 0, down: thr < 0, left: str < 0, right: str > 0, horn: cur[2], forkUp: !!((cur[0] && !p.joining) || cur[5]), forkDown: !!(cur[1] || cur[4]) };
           const v = truckView(g, p.slot);
           const camera = cameras.get(p.slot), dt = Math.max(0, Math.min(0.1, now - p.time));
           if (edge(3)) { toggleCabinView(camera); resetCamera(camera); onCab?.(p.slot); }

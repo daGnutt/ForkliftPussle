@@ -45,6 +45,8 @@ The warehouse includes:
 - **Online party** — a host runs the authoritative simulation for up to four trucks. Friends join with a five-character code or QR link.
 - **Observer party** — host or join without occupying a driving slot; voting and overview controls remain available where permitted.
 
+Local and online multiplayer start simulation and the level timer immediately, without waiting for a truck to move. Opening the host's menu does not pause other players. The local A-to-join press is consumed; release A before using it to raise the forks.
+
 The sorter bot hunts mixed stacks away from forklifts in easy solo levels, moving them to open floor if needed. In hard mode and endless, place a mixed or crooked stack on a sorter drop-off pad instead; blocked stations wait until cleared, while other available stations can still be serviced. The bot lifts consecutive same-color boxes from the source together, stages colors in a fan and rebuilds one stack with the level's most common colors at the bottom, open-top colors and barrels on top. It leaves an already-correct bottom group in place or starts rebuilding on the staged bottom color before the source is empty. The original bottom box's heading, rounded to the nearest 90°, sets the rebuilt bottom's heading; upper boxes face the nearest of that heading or its opposite. During alignment, boxes above the gripped box move with it. Source groups that can go next on the new stack are placed there directly instead of visiting their color's staging slot. It returns the finished load to its pickup point, resumes after being scared, and abandons a job if its source or staged cargo is taken.
 
 The inspector tries to photograph each stack from at least one tile away, using a closer spot if necessary. Its articulated shoulder light turns with damped, speed-limited motion and shines while scanning for 1.2 seconds; the light appears in the photo. While idle, it points the unlit light at nearby stacks and bots, but not forklifts.
@@ -111,7 +113,7 @@ Controller rumble and supported phone vibration can be configured under **Menu �
 
 ## Saves, scores, and settings
 
-Solo and endless checkpoints are stored in browser storage when a level starts or is loaded and when the pause menu opens. After reloading a saved map, its timer and bots wait until you drive, use the forks, or honk. Import and export tools are available under **Scores & saves**. Scores can be stored locally and synchronized with the configured score service where available.
+Solo and endless checkpoints are stored in browser storage when the pause menu opens, but only after the map timer reaches 10 seconds. Leaving earlier restarts that map from the splash; older checkpoints below 10 seconds are also discarded. Daily challenges save immediately to preserve the single attempt. After reloading a saved solo map, its timer and bots wait until you drive, use the forks, or honk; multiplayer resumes immediately. Import and export tools are available under **Scores & saves**. Scores can be stored locally and synchronized with the configured score service where available.
 
 The score display stays visible in full screen. Desktop keeps the full-size bar; portrait touch shows a compact score and damage breakdown above the minimap. Landscape touch keeps its existing layout.
 

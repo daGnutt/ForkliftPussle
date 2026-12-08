@@ -40,6 +40,7 @@ index.html
 - `hard-physics.js` owns versioned hard-mode contact/support behavior.
 - `geom.js` contains shared collision and spatial helpers.
 - `input.js`, `gamepad.js`, and `local.js` normalize controls and local players.
+- `main.js` starts multiplayer simulation and timekeeping immediately and keeps both running in menus; solo restored maps wait for gameplay input. Normal/endless browser checkpoints require 10 seconds on the map timer, unlike daily saves.
 - `savestate.js` serializes and validates versioned save/import data.
 - Oversized crash-report snapshots use a gzip/base64 JSON envelope; `savestate.js` imports these alongside normal saves.
 - `endless.js` is a mode layered on the same game state.

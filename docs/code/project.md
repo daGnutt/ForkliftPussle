@@ -32,7 +32,8 @@ The service worker is registered by `index.html` on the production host. Testing
 Crash-report downloads may contain a JSON `{ encoding: 'gzip', data: '<base64>' }` envelope for large snapshots. `decodeState` accepts these alongside ordinary JSON saves and the existing deflate-raw exports, so downloaded crash states can be imported directly.
 
 Do not persist derived camera or transient frame state into gameplay saves. Visual state should be reconstructed from the saved root state.
-After restoring a saved map, `main.js` holds simulation time, bots, and the start-board timeout until the player drives, uses the forks, or honks.
+Normal and endless browser checkpoints require at least 10 seconds on the map timer; earlier checkpoints are cleared, and legacy saves below that threshold are ignored on startup. Explicit exports/imports are not restricted. Daily saves bypass this threshold to preserve the single attempt.
+After restoring a saved solo map, `main.js` holds simulation time, bots, and the start-board timeout until the player drives, uses the forks, or honks. Local and online multiplayer bypass that hold and start the level timer immediately.
 Saving a completed normal level's high score and ending records the next level in `forklift-level`, clears the previous snapshot, and removes any `?level=` override before returning to the splash.
 
 ## Settings

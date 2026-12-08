@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 import { generateLevel, parseSeed, isReachable } from '../js/level.js';
 import { pointRectDist } from '../js/geom.js';
 import { FL, toLocal, toWorld, maxSteerFor } from '../js/forklift.js';
@@ -22,6 +24,70 @@ import { TRUCK_BONUS, lorryHonks, newEndless, stepEndless, endEndless, rampDecal
 import { newGame, update, addTruck, removeTruck, truckView, isGhost, ghostBetween, forkUp, forkDown, stackInZone, isParked, isFinished, score, maxScore, lostBreakdown, zoneWonky, zoneDone, zonePoints, zoneLabelPos, stackZ, wonkyStack, fallView } from '../js/game.js';
 
 import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
+
+// Browser checkpoints discard short attempts; daily saves retain their single-attempt protection.
+{
+  const source = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+  const save = source.match(/function saveState\(\) \{[\s\S]*?\n\}/)[0];
+  const load = source.match(/function loadSaved\(\) \{[\s\S]*?\n\}/)[0];
+  const minTime = source.match(/const MIN_SAVE_TIME = \d+;/)[0];
+  for (const endless of [false, true]) {
+    const key = endless ? 'forklift-endless-state' : 'forklift-state';
+    const game = endless ? newEndless(1) : newGame(1, 1);
+    const data = new Map([[key, 'stale checkpoint']]);
+    const context = {
+      game, mp: null, seedText: '', ENDLESS_KEY: 'forklift-endless-state',
+      localStorage: { setItem: (k, v) => data.set(k, v), removeItem: (k) => data.delete(k) },
+      serializeGame, serializeEndless,
+    };
+    runInNewContext(`${minTime}\n${save}`, context);
+    game.time = 9.99;
+    context.saveState();
+    assert.equal(data.has(key), false, 'a short attempt clears the previous checkpoint');
+    game.time = 10;
+    context.saveState();
+    assert.equal(JSON.parse(data.get(key)).state.time, 10, 'exactly ten seconds is saved');
+    game.time = 20;
+    context.mp = { role: 'host' };
+    context.saveState();
+    assert.equal(JSON.parse(data.get(key)).state.time, 10, 'online parties never overwrite solo checkpoints');
+  }
+  let dailySaves = 0;
+  const dailyContext = { game: { daily: '2026-12-08', time: 0 }, mp: null, dailySaveFailed: false, localStorage: {}, saveDaily() { dailySaves++; } };
+  runInNewContext(`${minTime}\n${save}\nsaveState();`, dailyContext);
+  assert.equal(dailySaves, 1, 'daily attempts save immediately');
+
+  for (const time of [0, 9.99, 10, 30]) {
+    let restored = false, removed = false;
+    const context = {
+      game: { time: 0 }, level: 1, seed: 1, hard: false, waitingForInput: false,
+      localStorage: {
+        getItem: () => JSON.stringify({ level: 1, seed: 1, hard: false, state: { time } }),
+        removeItem() { removed = true; },
+      },
+      deserializeGame(data) { restored = true; return { time: data.state.time }; },
+    };
+    runInNewContext(`${minTime}\n${load}\nloadSaved();`, context);
+    assert.equal(restored, time >= 10, 'only established normal checkpoints resume');
+    assert.equal(removed, time < 10, 'legacy short checkpoints are removed');
+    assert.equal(context.waitingForInput, time >= 10, 'restored solo levels still wait for input');
+  }
+  const loadEndless = source.match(/function loadEndless\(fresh = false\) \{[\s\S]*?\n\}/)[0];
+  for (const time of [9.99, 10]) {
+    const context = {
+      game: {}, mp: null, stateHistory: null, hardOpt: { checked: false }, hard: false,
+      recordOpen: false, recorded: false, manualEnd: false, splashOn: true,
+      waitingForInput: false, gameplayInputSeen: false, seed: 1, ENDLESS_KEY: 'forklift-endless-state',
+      localStorage: { getItem: () => JSON.stringify({ seed: 1, hard: false, state: { time } }) },
+      deserializeEndless: (data) => ({ time: data.state.time }), newEndless: () => ({ time: 0 }),
+      partyGameChanged() {}, refreshBest() {}, saveState() {}, doneSet: () => new Set(),
+      doneZones: null, hitCount: 0, bonkCount: 0, otherBonks: new Map(), otherH: new Map(),
+    };
+    runInNewContext(`${minTime}\n${loadEndless}\nloadEndless();`, context);
+    assert.equal(context.game.time, time >= 10 ? time : 0, 'short endless checkpoints start a fresh run');
+    assert.equal(context.waitingForInput, time >= 10);
+  }
+}
 
 // Extra cleaner state survives normal and endless saves and reaches multiplayer guests.
 {

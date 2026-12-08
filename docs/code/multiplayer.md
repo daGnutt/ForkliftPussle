@@ -9,6 +9,8 @@ Truck bodies occupy the floor through 2.5 box levels; carried loads collide with
 
 Local gamepad camera state is held per joined slot by `local.js`, not in the simulation. The keyboard's camera state remains in `main.js`; `render.js` combines cabin and chase views with one shared overview for players in overview mode.
 
+`main.js` starts simulation and the level timer immediately for online parties and when local multiplayer is enabled, including restored maps. Menus do not pause either mode; local gamepad polling continues while the keyboard player's menu is open. `local.js` consumes the joining A press until release so it cannot raise the new truck's forks in hard mode.
+
 ## Transport
 
 - `net/relay.js` — party creation/join, relay events, and public signaling service integration.

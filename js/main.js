@@ -85,11 +85,16 @@ let seedText = (new URLSearchParams(location.search).get('seed') || '').trim().s
 let seed = parseSeed(seedText);
 let hard = localStorage.getItem('forklift-hard') === '1';
 let game = newGame(level, seed, hard);
+const MIN_SAVE_TIME = 10;
 let waitingForInput = false;
 let gameplayInputSeen = false;
 function loadSaved() {
   try {
     const data = JSON.parse(localStorage.getItem('forklift-state'));
+    if (data?.state?.time < MIN_SAVE_TIME) {
+      localStorage.removeItem('forklift-state');
+      return;
+    }
     if (data && data.level === level && data.seed === seed && data.hard === hard) {
       game = deserializeGame(data);
       waitingForInput = true;
@@ -178,6 +183,10 @@ function saveState() {
       window.alert(`Could not save the daily challenge: ${err.message}. The game is paused to protect your attempt.`);
       return false;
     }
+  }
+  if (game.time < MIN_SAVE_TIME) {
+    localStorage.removeItem(game.endless ? ENDLESS_KEY : 'forklift-state');
+    return;
   }
   if (game.endless) {
     if (game.status === 'over') localStorage.removeItem(ENDLESS_KEY);
@@ -379,7 +388,7 @@ function loadEndless(fresh = false) {
   if (!fresh && !mp) {
     try {
       const data = JSON.parse(localStorage.getItem(ENDLESS_KEY));
-      if (data && data.seed === seed && !!data.hard === hard) {
+      if (data && data.seed === seed && !!data.hard === hard && data.state?.time >= MIN_SAVE_TIME) {
         game = deserializeEndless(data);
         waitingForInput = true;
       }
@@ -1500,6 +1509,7 @@ localOpt.addEventListener('change', () => {
     localVote.clear();
     renderVote(null, true);
   }
+  applyPause();
 });
 // ?local turns on local multiplayer for this visit
 if (new URLSearchParams(location.search).has('local')) {
@@ -1923,7 +1933,7 @@ document.getElementById('stateImport').addEventListener('click', async () => {
 });
 const lostFocus = () => document.hidden || !document.hasFocus();
 function applyPause() {
-  const p = dailySaveFailed || ((!!view.menuOpen || crashOpen) && !mp); // the others keep driving, so a party never pauses
+  const p = dailySaveFailed || ((!!view.menuOpen || crashOpen) && !mp && !localOpt.checked); // multiplayer keeps running in menus
   if (!p && view.paused) last = performance.now();
   view.paused = p;
   setSilenced(!!view.menuOpen || splashOn); // the splash diorama stays quiet
@@ -1991,6 +2001,10 @@ function frame(now) {
   if (view.paused) return;
   game.debugBots = !!debug;
   game.debugOverlays = debugOverlays;
+  if (!splashOn && (mp || localOpt.checked)) {
+    waitingForInput = false;
+    if (mp?.role !== 'guest') game.started = true;
+  }
   const dtReal = Math.min(0.1, (now - last) / 1000);
   if (!waitingForInput) acc += dtReal;
   last = now;
@@ -2059,7 +2073,7 @@ function frame(now) {
   }
   watchPops();
   if (mp?.role !== 'guest' && !mp?.observer) watchForkEvents(game.fk.ev);
-  if (!mp && !splashOn && !view.paused && !view.menuOpen && !waitingForInput && localOpt.checked) local.step(game, performance.now() / 1000);
+  if (!mp && !splashOn && !view.paused && !waitingForInput && localOpt.checked) local.step(game, performance.now() / 1000);
   view.shared = !mp && localOpt.checked && local.players > 0;
   while (mp?.role !== 'guest' && !splashOn && !view.paused && acc >= STEP) {
     const inp = input.state();

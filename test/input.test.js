@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 
 // Minimal browser stubs so js/input.js loads in Node
 const stub = () => ({ addEventListener() {}, querySelectorAll: () => [], getElementById: () => null });
@@ -20,6 +22,67 @@ const mkPad = ({ axes = [0, 0, 0, 0], pressed = [] } = {}) => ({
 assert.equal(hasGameplayInput({ lookL: true }), false, 'camera input does not resume a saved game');
 assert.equal(hasGameplayInput({ thr: 0.1 }), true, 'driving input resumes a saved game');
 assert.equal(hasGameplayInput({ forkUp: true }), true, 'fork input resumes a saved game');
+
+// Multiplayer starts without input and keeps simulating while the host's menu is open.
+{
+  const source = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+  const pause = source.match(/function applyPause\(\) \{[\s\S]*?\n\}/)[0];
+  const frameStart = source.match(/function frame\(now\) \{([\s\S]*?)  const t0 =/)[1];
+  const stepping = source.slice(source.indexOf('  if (!mp && !splashOn && !view.paused && !waitingForInput'), source.indexOf('  if (game.daily && !splashOn && now - dailySavedAt'));
+  for (const mode of ['solo', 'local', 'host', 'observer', 'guest']) {
+    for (const menuOpen of [false, true]) {
+      const game = newGame(1, 1);
+      let polls = 0;
+      const context = {
+        game, view: { menuOpen }, localOpt: { checked: mode === 'local' },
+        mp: ['solo', 'local'].includes(mode) ? null : { role: mode === 'guest' ? 'guest' : 'host', observer: mode === 'observer' },
+        dailySaveFailed: false, crashOpen: false, splashOn: false,
+        waitingForInput: true, rafPending: false, debug: null, debugOverlays: {},
+        last: 0, acc: 0, STEP: 1 / 120, START_BOARD_SECS: 10,
+        performance: { now: () => 100 }, setSilenced() {}, scheduleFrame() {},
+        local: { players: 1, step() { polls++; } }, input: { state: () => ({}) },
+        update, stepEndless() {}, stateHistory: null, cameraStep() {}, followStep() {},
+      };
+      runInNewContext(`${pause}\napplyPause();\nfunction step(now) {${frameStart}\nlet steps = 0;\n${stepping}\n}\nstep(100);`, context);
+      assert.equal(context.view.paused, mode === 'solo' && menuOpen, `${mode}: menu pause policy`);
+      assert.equal(game.time > 0, mode !== 'solo' && mode !== 'guest', `${mode}: authoritative timer runs without movement`);
+      assert.equal(game.clock > 0, mode !== 'solo' && mode !== 'guest', `${mode}: authoritative simulation runs without input`);
+      assert.equal(polls, mode === 'local' ? 1 : 0, `${mode}: local controllers keep polling in menus`);
+      assert.equal(context.waitingForInput, mode === 'solo', `${mode}: only solo waits for gameplay input`);
+      if (mode === 'guest') assert.equal(game.started, false, 'guests leave timer authority to host snapshots');
+    }
+  }
+}
+
+// Holding the local join press never raises forks, but a later press still does.
+{
+  for (const hard of [false, true]) {
+    const game = newGame(1, 1, hard);
+    game.stacks = [];
+    const local = createLocal();
+    pad = { ...mkPad({ pressed: [0] }), index: 0 };
+    local.step(game, 0);
+    const truck = game.trucks[1];
+    for (let i = 1; i <= 60; i++) {
+      local.step(game, i / 120);
+      update(game, {}, 1 / 120);
+    }
+    assert.equal(truck.H, 0, 'joining A does not change the logical fork level');
+    assert.equal(truck.hy, 0, 'holding the joining A does not move hard-mode forks');
+    assert.equal(truck.input.forkUp, false);
+    pad = { ...mkPad(), index: 0 };
+    local.step(game, 0.6);
+    update(game, {}, 1 / 120);
+    pad = { ...mkPad({ pressed: [0] }), index: 0 };
+    for (let i = 1; i <= 60; i++) {
+      local.step(game, 0.6 + i / 120);
+      update(game, {}, 1 / 120);
+    }
+    assert.equal(truck.input.forkUp, true, 'a fresh A press raises forks');
+    assert.ok(truck.hy > 0 || truck.H > 0, 'forks work normally after releasing the join press');
+    pad = null;
+  }
+}
 
 // Camera gestures distinguish a tap from a drag, cancellation, and the two-finger horn.
 {
