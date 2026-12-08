@@ -13,7 +13,7 @@ const { createInput, createCameraPointerInput, hasGameplayInput } = await import
 import { drive } from '../js/forklift.js';
 import { newGame, update, forkDown } from '../js/game.js';
 import { createLocal } from '../js/local.js';
-import { CHASE_TILT } from '../js/gl/camera.js';
+import { CHASE_TILT, overviewRotation } from '../js/gl/camera.js';
 const mkPad = ({ axes = [0, 0, 0, 0], pressed = [] } = {}) => ({
   connected: true, mapping: 'standard', axes,
   buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: pressed.includes(i) })),
@@ -22,6 +22,30 @@ const mkPad = ({ axes = [0, 0, 0, 0], pressed = [] } = {}) => ({
 assert.equal(hasGameplayInput({ lookL: true }), false, 'camera input does not resume a saved game');
 assert.equal(hasGameplayInput({ thr: 0.1 }), true, 'driving input resumes a saved game');
 assert.equal(hasGameplayInput({ forkUp: true }), true, 'fork input resumes a saved game');
+
+// Main-menu overview rotation is displayed, persisted, and restored independently of game state.
+{
+  const source = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+  const setup = source.slice(source.indexOf("const overviewRotationSel ="), source.indexOf("setBareForks(", source.indexOf("const overviewRotationSel =")));
+  const data = new Map(), listeners = {};
+  const slider = { addEventListener: (type, fn) => { listeners[type] = fn; } };
+  const output = {};
+  const context = {
+    document: { getElementById: (id) => id === 'overviewRotation' ? slider : output },
+    localStorage: { setItem: (key, value) => data.set(key, value), getItem: (key) => data.get(key) ?? null },
+    view: { overviewYaw: overviewRotation(null) }, overviewRotation,
+  };
+  runInNewContext(setup, context);
+  assert.equal(slider.value, 5);
+  assert.equal(output.textContent, '5°');
+  for (const degrees of [-45, 0, 45]) {
+    slider.value = String(degrees);
+    listeners.input();
+    assert.equal(data.get('forklift-overview-rotation'), String(degrees));
+    assert.equal(context.view.overviewYaw, overviewRotation(data.get('forklift-overview-rotation')));
+    assert.equal(output.textContent, `${degrees}°`);
+  }
+}
 
 // Multiplayer starts without input and keeps simulating while the host's menu is open.
 {

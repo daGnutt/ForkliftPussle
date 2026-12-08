@@ -74,6 +74,7 @@
         <label class="item"><input type="checkbox" id="muteOpt"> <u>M</u>ute all sounds</label>
         <button type="button" id="menuRestart" class="sec" data-hostonly data-observer>Restart level</button>
         <div class="row" id="crashOpt" role="radiogroup" aria-label="Send crash reports" title="Send a report when a bot explodes: ✓ always, ? ask each time, ✗ never"><span>Send crash reports</span> <span class="tri"><button type="button" data-consent="yes" role="radio" aria-label="Always">&#10003;</button><button type="button" data-consent="ask" role="radio" aria-label="Ask">?</button><button type="button" data-consent="no" role="radio" aria-label="Never">&#10007;</button></span></div>
+        <label class="row" data-observer title="Rotate the overview from -45 to +45 degrees"><span>Overview rotation</span> <input type="range" id="overviewRotation" min="-45" max="45" step="1" value="5"> <output id="overviewRotationValue">5&#176;</output></label>
         <hr>
         <button type="button" class="nav" data-go="play" data-observer><span>Play</span><i>&#9656;</i></button>
         <button type="button" class="nav" data-go="sound"><span>Sound</span><i>&#9656;</i></button>

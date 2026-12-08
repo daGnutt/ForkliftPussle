@@ -4,7 +4,7 @@ import { FL, MAX_H, toWorld, truckColor } from './forklift.js';
 import { botDrawPos } from './bot.js';
 import { repairHintOn, repairBlink } from './repairhint.js';
 import { drawFlag } from './gl/overlay.js';
-import { chaseTiles as chaseTilesFor, chaseRig, clearChaseTilt, CHASE_TILT, CHASE_TILES, CHASE_DEFAULT, headTurn, cameraLook, autoCabinHead } from './gl/camera.js';
+import { chaseTiles as chaseTilesFor, chaseRig, clearChaseTilt, CHASE_TILT, CHASE_TILES, CHASE_DEFAULT, OVERVIEW_YAW, headTurn, cameraLook, autoCabinHead } from './gl/camera.js';
 import { beginGlFrame } from './gl/renderer.js';
 import { clearTruckSpot, addHudRect, boxStatus } from './photo.js';
 import { drawPov3d, drawOverview3d, drawLook3d } from './gl/views.js';
@@ -21,9 +21,10 @@ const MIN_FOLLOW_SCALE = 30;
 const GAUGE_W = 90;
 const PAD_H = 144; // landscape touch pad height incl. margin
 const TOUCH_EDGE_PAN = 1.5; // tiles beyond the left, right and bottom map edges
-// Size of the screen-aligned box around the map once the flat overview is rotated by the user's orbit yaw (the chase camera orbits the truck instead).
+const overviewYaw = (view) => !view.fullMap && view.mode !== 'chase' && view.orbit ? view.orbit.yaw : view.overviewYaw ?? OVERVIEW_YAW;
+// Size of the screen-aligned box around the rotated map.
 function rotatedExtent(g, view) {
-  const yaw = view.orbit && view.mode !== 'chase' ? view.orbit.yaw : 0, co = Math.abs(Math.cos(yaw)), si = Math.abs(Math.sin(yaw));
+  const yaw = overviewYaw(view), co = Math.abs(Math.cos(yaw)), si = Math.abs(Math.sin(yaw));
   return { w: co * g.w + si * g.h, h: si * g.w + co * g.h, co, si };
 }
 
@@ -46,7 +47,7 @@ function groupFrame(g, rw, rh, yaw = 0) {
 function drawOverview(ctx, g, view, rx, ry, rw, rh, maxScale, follow = false, panRight = 0, panBottom = 0) {
   const ext = rotatedExtent(g, view);
   const fit = Math.min(maxScale, rw / ext.w, rh / ext.h);
-  const shared = follow && view.shared && view.mode !== 'chase' ? groupFrame(g, rw, rh, view.orbit ? view.orbit.yaw : 0) : null;
+  const shared = follow && view.shared && view.mode !== 'chase' ? groupFrame(g, rw, rh, overviewYaw(view)) : null;
   const sharedS = shared ? Math.min(maxScale, Math.max(fit, Math.min(shared.s, MIN_FOLLOW_SCALE * 1.6))) : 0;
   const userS = !shared && follow && view.mode !== 'chase' && view.zoom != null ? rh / chaseTilesFor(view.zoom) : 0; // slider zoom (software view)
   const zoomed = follow && (shared ? sharedS > fit * 1.001 : userS > 0 || fit < MIN_FOLLOW_SCALE);
@@ -97,20 +98,21 @@ function drawOverview(ctx, g, view, rx, ry, rw, rh, maxScale, follow = false, pa
   } : null;
   const lifted = view.mode === 'chase' && view.chaseLift > 0.001 ? { yaw: view.orbit ? view.orbit.yaw : 0, tilt: Math.max(0.05, (view.orbit ? view.orbit.tilt : CHASE_TILT) - view.chaseLift) } : view.orbit;
   const foot = follow && view.mode === 'chase' && !shared && drawOverview3d(ctx, g, rx, ry, rw, rh, 0, 0, 0, view.dpr, lifted, chaseTiles, view.camA ?? g.fl.a, view.camP, null, returnOverview, view.cameraChannel,
-    (look) => { view.chaseLook = look; g.truck.cameraLook = look; });
+    (look) => { view.chaseLook = look; g.truck.cameraLook = look; }, view.overviewYaw);
   if (foot) {
     if (zoomed) ctx.restore();
     return { x: 0, y: 0, w: g.w, h: g.h, poly: foot }; // chase: the minimap outlines the tilted floor footprint
   }
   if (follow && !shared && view.zoom != null) { // user zoom: centred on the forklift at the slider's zoom
     const c = toWorld(g.fl, (FL.front - FL.back) / 2, 0), s2 = rh / chaseTilesFor(view.zoom);
-    drawOverview3d(ctx, g, rx, ry, rw, rh, c.x, c.y, s2, view.dpr, view.orbit, 0, g.fl.a, null, null, null, view.cameraChannel);
+    drawOverview3d(ctx, g, rx, ry, rw, rh, c.x, c.y, s2, view.dpr, view.orbit, 0, g.fl.a, null, null, null, view.cameraChannel, null, view.overviewYaw);
     if (zoomed) ctx.restore();
-    return { x: c.x - rw / s2 / 2, y: c.y - rh / s2 / 2, w: rw / s2, h: rh / s2 };
+    const hx = (ext.co * rw + ext.si * rh) / 2 / s2, hy = (ext.si * rw + ext.co * rh) / 2 / s2;
+    return { x: c.x - hx, y: c.y - hy, w: 2 * hx, h: 2 * hy };
   }
-  const orbit = view.fullMap ? { yaw: 0, tilt: 0 } : follow ? view.orbit : null;
+  const orbit = view.fullMap ? { yaw: overviewYaw(view), tilt: 0 } : follow ? view.orbit : null;
   drawOverview3d(ctx, g, rx, ry, rw, rh, (rx + rw / 2 - ox) / s, (ry + rh / 2 - oy) / s, s, view.dpr, orbit, 0, g.fl.a, null,
-    view.fullMap ? (proj) => { view.observerProject = (x, y, z = 0) => proj(x, y, z * LEVEL_H); } : null, null, view.cameraChannel);
+    view.fullMap ? (proj) => { view.observerProject = (x, y, z = 0) => proj(x, y, z * LEVEL_H); } : null, null, view.cameraChannel, null, view.overviewYaw);
   if (zoomed) ctx.restore();
   return cam;
 }
@@ -635,7 +637,7 @@ function drawCompass(ctx, g, view, width) {
   let a; // world heading of the screen's "up"
   if (view.mode === 'cabin') a = g.fl.a + (view.look ? view.look.yaw : 0) + (autoCabinHead(view) ? headTurn(g.fl) : 0);
   else if (view.mode === 'chase') a = (view.camA ?? g.fl.a) + (view.orbit ? view.orbit.yaw : 0);
-  else a = view.orbit ? view.orbit.yaw - Math.PI / 2 : -Math.PI / 2;
+  else a = overviewYaw(view) - Math.PI / 2;
   const theta = Math.atan2(-Math.cos(a), -Math.sin(a)), cx = width - 29, cy = 262, r = 18;
   if (view.mode !== 'chase' && Math.abs(wrapAngle(theta)) < 0.02) return; // north is straight up: no need for a compass (the chase camera always shows it)
   addHudRect(cx - r - 4, cy - r - 4, cx + r + 4, cy + r + 4);
@@ -740,7 +742,7 @@ export function draw(ctx, g, view) {
       ry = Math.max(ry, Math.min(view.tutorialBottom + 12, height - bottom - 30));
       rh = height - ry - bottom;
     }
-    const ext = rotatedExtent(g, view.shared ? { mode: 'overview' } : view), zoomedIn = !view.fullMap && Math.min(48, rw / ext.w, rh / ext.h) < MIN_FOLLOW_SCALE;
+    const ext = rotatedExtent(g, view.shared ? { ...view, mode: 'overview', orbit: null } : view), zoomedIn = !view.fullMap && Math.min(48, rw / ext.w, rh / ext.h) < MIN_FOLLOW_SCALE;
     if (!tiles && touchLand && !zoomedIn) { rw = width - rx - GAUGE_W; rh = Math.min(rh, height - ry - PAD_H); }
     let mmX = 13, mmY = 100 + 6;
     if (strip) {
@@ -771,10 +773,10 @@ export function draw(ctx, g, view) {
         if (camera.mode === 'cabin') {
           drawPov3d(ctx, tv, t.x, t.y, t.w, t.h, view.dpr, camera.look, i === g.self && autoCabinHead(view), channel);
         } else {
-          const shared = camera.shared, previousChannel = camera.cameraChannel;
-          camera.shared = false; camera.cameraChannel = channel; camera.dpr = view.dpr;
+          const shared = camera.shared, previousChannel = camera.cameraChannel, previousYaw = camera.overviewYaw;
+          camera.shared = false; camera.cameraChannel = channel; camera.dpr = view.dpr; camera.overviewYaw = view.overviewYaw;
           try { drawOverview(ctx, tv, camera, t.x, t.y, t.w, t.h, 48, true); }
-          finally { camera.shared = shared; camera.cameraChannel = previousChannel; }
+          finally { camera.shared = shared; camera.cameraChannel = previousChannel; camera.overviewYaw = previousYaw; }
         }
         ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
         ctx.strokeStyle = truckColor(g.trucks[i].color).body;

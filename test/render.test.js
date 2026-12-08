@@ -5,7 +5,7 @@ import { FL, toLocal, toWorld, maxSteerFor, truckColor } from '../js/forklift.js
 import { reverseLight, REV_RADIUS } from '../js/revlight.js';
 import { serializeGame, deserializeGame, encodeState, decodeState, serializeEndless, deserializeEndless } from '../js/savestate.js';
 import { chaseOrbit, lookYawDelta, toggleCabinView, cameraLook } from '../js/gl/camera.js';
-import { chaseDrift, povCamera, overviewCamera, chaseCamera, chaseDriverCamera, chaseCameraLook, syncedChaseDriverCamera, chaseRig, chaseTiles, chaseZoom, clearChaseTilt, groundFootprint, blendCameras, enterRotatedChase, springRotatedChase, advanceRotatedChase, CHASE_TILT, OVERVIEW_YAW } from '../js/gl/camera.js';
+import { chaseDrift, povCamera, overviewCamera, overviewRotation, overviewUp, chaseCamera, chaseDriverCamera, chaseCameraLook, syncedChaseDriverCamera, chaseRig, chaseTiles, chaseZoom, clearChaseTilt, groundFootprint, blendCameras, enterRotatedChase, springRotatedChase, advanceRotatedChase, CHASE_TILT } from '../js/gl/camera.js';
 import { staticMeshes, dynamicMeshes, addRepairFilm, wallCaps, ceilingClip, renderMode, CEILING_HIDE_Z, WALL_LIGHT_OCCLUDER_Z } from '../js/gl/scene.js';
 import { createCameraSwoop } from '../js/gl/views.js';
 import { addStack as addGLStack, addForks as addGLForks, addForklift as addGLForklift, addDriver, setBareForks, PAL, PALLET_COLOR, ROOF_LAMP_X, ROOF_LAMP_Z, TAIL_X } from '../js/gl/models.js';
@@ -58,7 +58,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
       const camera = (touch, x, y = g.h / 2) => {
         g.fl.x = x; g.fl.y = y; g.fl.a = 0;
         rects.length = 0;
-        draw(ctx, g, { width, height, dpr: 1, touch, mode: 'overview' });
+        draw(ctx, g, { width, height, dpr: 1, touch, mode: 'overview', overviewYaw: 0 });
         const [left, top, w, h] = rects[0];
         const s = height >= width ? Math.min(Math.min(220, width - 40) / g.w, 110 / g.h)
           : touch ? Math.min(120 / g.w, 70 / g.h) : Math.min(180 / g.w, 140 / g.h);
@@ -79,13 +79,54 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   }
 }
 
-// Default overview uses a 15-degree world rotation while explicit view directions remain unchanged.
+// Overview settings default to 5 degrees and control the actual camera direction.
 {
   const overview = overviewCamera(5, 5, 15, 800, 600);
   const angle = Math.atan2(overview.pose.u[0], -overview.pose.u[1]);
-  assert.ok(Math.abs(angle - OVERVIEW_YAW) < 1e-9, 'overview is rotated 15 degrees');
+  assert.ok(Math.abs(angle - 5 * Math.PI / 180) < 1e-9, 'overview defaults to 5 degrees');
+  for (const degrees of [-45, 0, 45]) {
+    const yaw = overviewRotation(String(degrees));
+    const camera = overviewCamera(5, 5, 15, 800, 600, overviewUp(yaw));
+    assert.ok(Math.abs(Math.atan2(camera.pose.u[0], -camera.pose.u[1]) - degrees * Math.PI / 180) < 1e-9);
+  }
+  assert.equal(overviewRotation('-90'), -Math.PI / 4);
+  assert.equal(overviewRotation('90'), Math.PI / 4);
+  for (const invalid of [null, '', 'not-a-number', 'Infinity']) assert.ok(Math.abs(overviewRotation(invalid) - angle) < 1e-9);
   const north = overviewCamera(5, 5, 15, 800, 600, [0, -1]);
   assert.ok(Math.abs(north.pose.u[0]) < 1e-9 && north.pose.u[1] < 0, 'explicit overview north remains north');
+}
+
+// Zoomed minimap bounds and the compass follow the selected overview rotation.
+{
+  const g = newGame(22);
+  g.started = true;
+  const rects = [], compass = [];
+  let atCompass = false;
+  const ctx = new Proxy({ canvas: { width: 844, height: 390 } }, {
+    get: (t, k) => k in t ? t[k] : k === 'strokeRect' ? (...args) => {
+      if (t.strokeStyle === '#f9a825') rects.push(args);
+    } : k === 'translate' ? (x, y) => { atCompass = x === 844 - 29 && y === 262; }
+      : k === 'rotate' ? (angle) => { if (atCompass) { compass.push(angle); atCompass = false; } }
+      : k === 'measureText' ? (text) => ({ width: text.length * 7 })
+      : k === 'createLinearGradient' || k === 'createRadialGradient' ? () => ({ addColorStop() {} }) : () => {},
+  });
+  const previous = globalThis.OffscreenCanvas;
+  globalThis.OffscreenCanvas = class { getContext() { return ctx; } };
+  try {
+    const sample = (degrees) => {
+      rects.length = 0; compass.length = 0; atCompass = false;
+      draw(ctx, g, { width: 844, height: 390, dpr: 1, mode: 'overview', zoom: 50, overviewYaw: overviewRotation(degrees) });
+      return { bounds: rects[0], compass: compass[0] };
+    };
+    const north = sample(0), left = sample(-45), right = sample(45);
+    assert.ok(left.bounds[2] > north.bounds[2] && left.bounds[3] > north.bounds[3], 'rotated view expands minimap bounds');
+    assert.ok(Math.abs(left.bounds[2] - right.bounds[2]) < 1e-8 && Math.abs(left.bounds[3] - right.bounds[3]) < 1e-8);
+    assert.equal(north.compass, undefined, 'north-up overview hides the compass');
+    assert.ok(Math.abs(left.compass - Math.PI / 4) < 1e-8 && Math.abs(right.compass + Math.PI / 4) < 1e-8);
+  } finally {
+    if (previous === undefined) delete globalThis.OffscreenCanvas;
+    else globalThis.OffscreenCanvas = previous;
+  }
 }
 
 // Rotating the overview enters a temporary chase camera, with the selected orbit and automatic-return state.
