@@ -73,9 +73,10 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   const zones = g.zones.map((z) => ({ ...z }));
   assert.ok(demoBots.every(Boolean), 'demo bots are present');
   for (const bot of demoBots) {
+    const originalShow = bot.show;
     bot.show = 1;
     const withBot = dynamicMeshes(g, 'ov', [9, 5]).opaque.count;
-    bot.show = 0;
+    bot.show = originalShow;
     assert.ok(dynamicMeshes(g, 'ov', [9, 5]).opaque.count < withBot, 'visible bot contributes to the scene');
   }
   let carriedSeen = false, conePlaced = false, coneCollected = false, skidSeen = false, skidCleaned = false, inspected = false, tapeWorking = false, tapeCompleted = false;
@@ -162,7 +163,9 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.ok(skidSeen && skidCleaned, 'forklift leaves skid marks and cleaner removes them');
   assert.ok(fastest > 3.9 && visited.size === 4, 'reckless driving reaches full speed and explores the map');
   assert.ok(movingFrames > 1000 && abruptSpeedChanges < movingFrames / 100, 'speed changes are smooth except for emergency stops');
-  assert.ok(inspected && conePlaced && coneCollected, 'bots inspect stacks and place and collect cones');
+  assert.ok(inspected, 'inspector inspects stacks');
+  assert.ok(conePlaced, 'cone bot places cones');
+  assert.ok(coneCollected, 'cone bot collects cones');
   assert.ok(tapeWorking && tapeCompleted, 'tape bot marks the completed multi-point area');
   assert.ok(movedConed.size > 0, 'forklift moves a coned-off stack');
   assert.ok([2, 3].every((color) => staged.has(color)), 'both additional coned-off stacks reach the central staging area');
