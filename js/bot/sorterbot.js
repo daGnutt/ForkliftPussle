@@ -1,4 +1,4 @@
-import { BOT_R, SPEED, SCARE, CALM, botHome, botHeight, circlesOf, turnTo, angDiff, clearOfTrucks, truckCircles, beaconState, rectDist } from './common.js';
+import { BOT_R, SPEED, SCARE, CALM, botHome, turnTo, angDiff, clearOfTrucks, truckCircles, beaconState, rectDist } from './common.js';
 import { stepWorker } from './worker.js';
 import { playerOf } from './companion.js';
 import { nearBox } from './nav.js';
@@ -6,7 +6,7 @@ import { beaconPulse, threatOf } from './state.js';
 import { addBotShape, addLightbar } from './mesh.js';
 import { BOX_HALF_X, LEVEL_H, halfY, rectPoly, sat } from '../geom.js';
 import { clearSorterPoint, clearSorterSweep, planSorterFan, planSorterAlignment, sorterDistance, SORTER_FAN_RADIUS, SORTER_SLOT_RADIUS } from './sorter-plan.js';
-import { explodeBot, RESPAWN_SECS } from './recovery.js';
+import { RESPAWN_SECS } from './recovery.js';
 import { BARREL_COLOR } from '../level.js';
 import { dropSorterCargo } from '../game.js';
 import { REPAIR_MAST_H } from '../repair.js';
@@ -17,7 +17,6 @@ export const SORTER_CALM_DISTANCE = CALM;
 export const SORTER_WORK_SECS = 0.5;
 export const SORTER_HOVER = 4 * LEVEL_H;
 export const SORTER_RELOCATE_RADIUS = 8;
-export const SORTER_IMPACT_SPEED = 2.6;
 export const SORTER_TRANSPORT_REACH = 0.9;
 const SORTER_TRANSPORT_Z = 0.16;
 const ARM_REST_X = 0.34, ARM_REST_Z = 0.76;
@@ -970,11 +969,6 @@ function sorterStep(g, dt) {
 export function stepSorterBot(g, dt) {
   const bot = g.sorterBot;
   if (!bot) return;
-  if (bot.show === 1 && !bot.floorTile && g.trucks.some((t) => !t.gone && Math.abs(t.fl.speed) > SORTER_IMPACT_SPEED
-    && circlesOf(t, botHeight(g, bot)).some((c) => sorterDistance(bot, c) < c.r + BOT_R))) {
-    explodeBot(g, bot);
-    return;
-  }
   const x = bot.x, y = bot.y, a = bot.a;
   sorterStep(g, dt);
   const travel = (bot.x - x) * Math.cos(bot.a) + (bot.y - y) * Math.sin(bot.a);

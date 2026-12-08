@@ -576,13 +576,48 @@ const loiterStep = (g, kind, dt) => stepWorker(g, g[kind], dt, false, null, null
     assert.equal(g.oil.length, 1);
     assert.equal(g.oil[0].r, BOT_OIL_RADIUS);
     assert.deepEqual({ x: g.oil[0].x, y: g.oil[0].y }, at);
-    for (let i = 0; i < 360 && b.show < 1; i++) {
+    for (let i = 0; i < 360; i++) {
       g.clock += 1 / 120;
       stepHead(g, b, 1 / 120, false);
     }
-    assert.equal(b.show, 1, 'replacement arrives even if no work remains');
+    assert.equal(b.show, 0, 'replacement waits until work is available');
+    for (let i = 0; i < 360 && b.show < 1; i++) {
+      g.clock += 1 / 120;
+      stepHead(g, b, 1 / 120, true);
+    }
+    assert.equal(b.show, 1, 'replacement arrives for a waiting job');
     assert.equal(g.oil.length, 1, 'one stain per explosion');
   }
+}
+
+// Destroyed bots, including legacy replacements, stay hidden until work returns.
+for (const kind of [...botKinds, 'fixBot', 'sorterBot']) {
+  const g = solo(kind), b = out(g[kind], { x: 8, y: 6 });
+  explodeBot(g, b);
+  b.replacement = true;
+  for (let i = 0; i < 360; i++) {
+    g.clock += 1 / 120;
+    stepHead(g, b, 1 / 120, false);
+  }
+  assert.equal(b.show, 0, `${kind} stays hidden without work`);
+  assert.equal(b.replacement, undefined, `${kind} discards legacy forced replacement`);
+  for (let i = 0; i < 360 && b.show < 1; i++) {
+    g.clock += 1 / 120;
+    stepHead(g, b, 1 / 120, true);
+  }
+  assert.equal(b.show, 1, `${kind} emerges for work`);
+}
+
+// The explosion's oil is itself a cleaning job.
+{
+  const g = solo('bot'), b = out(g.bot, { x: 8, y: 6 });
+  explodeBot(g, b);
+  for (let i = 0; i < 360 && b.show < 1; i++) {
+    g.clock += 1 / 120;
+    stepBot(g, 1 / 120, 1.15 ** 2 / 50);
+  }
+  assert.equal(b.show, 1, 'cleaner emerges to clean the explosion');
+  assert.ok(b.task);
 }
 
 // A successful route clears past pathfinding failures.

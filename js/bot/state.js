@@ -60,6 +60,8 @@ export function threatOf(g, bot) {
 // The part of a bot's step that every bot shares: hatch emerging/retracting, fleeing and loitering. Returns 'hatch', 'flee' or 'loiter'
 // when it handled the frame, or false when the caller should run its job logic (and then call `settle`).
 export function stepHead(g, bot, dt, hasWork) {
+  // Keep the flag only on the crash frame, when callers may still hold the old job.
+  delete bot.replacement;
   if (bot.state === 'right-of-way') {
     bot.rowUntil ??= g.clock + ROW_SECS;
     if (g.clock >= bot.rowUntil) {
@@ -69,7 +71,7 @@ export function stepHead(g, bot, dt, hasWork) {
   }
   if (stepRecovery(g, bot, dt)) return 'hatch';
   const pendingWork = hasWork || !!bot.debugSpawn;
-  hasWork ||= !!bot.replacement || !!bot.debugSpawn;
+  hasWork ||= !!bot.debugSpawn;
   if (hasWork || bot.state === 'flee') { bot.companion = null; bot.companionRoute = null; }
   if (!hasWork && bot.planKey === 'home' && bot.show === 1) {
     bot.planKey = null; bot.path = []; bot.passing = null; bot.routeLoiter = null; bot.waiting = false; bot.repath = 0;

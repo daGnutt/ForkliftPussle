@@ -1637,17 +1637,32 @@ for (const hard of [false, true]) {
   assert.equal(game.cargoLandings.length, 1);
 }
 
-// A fast forklift impact also disables the sorter without losing cargo.
-{
-  const game = world();
-  game.stacks = [box(12, 12, [0, 1, 2, 2])];
-  assert.ok(advance(game, () => !!game.sorterBot.carry));
+// A fast forklift pushes the sorter aside instead of destroying it.
+for (const hard of [false, true]) for (const carrying of [false, true]) {
+  const game = world(hard);
+  if (carrying) {
+    if (hard) game.sorterPads = [{ id: 'pad:0', x: 12, y: 12 }];
+    game.stacks = [box(12, 12, hard ? [2, 1, 2, 2] : [0, 1, 2, 2])];
+    assert.ok(advance(game, () => !!game.sorterBot.carry));
+  }
   const bot = game.sorterBot;
+  const before = { x: bot.x, y: bot.y };
   Object.assign(game.fl, { x: bot.x - 1.5, y: bot.y, a: 0, speed: 3 });
   update(game, { up: true }, 1 / 120);
-  assert.equal(bot.generation, 1);
-  assert.equal(total(game), 4);
-  assert.ok(game.stacks.some((s) => s.fall), 'the impact drops rather than restores the load');
+  assert.equal(bot.generation || 0, 0);
+  assert.equal(bot.state, 'flee');
+  assert.ok(Math.hypot(bot.x - before.x, bot.y - before.y) > 0.05, 'the sorter moves out of the forklift');
+  if (carrying) assert.equal(total(game), 4);
+}
+
+// A destroyed sorter stays hidden until a new sorting job appears.
+{
+  const game = world(), bot = game.sorterBot;
+  explodeBot(game, bot);
+  assert.equal(advance(game, () => bot.show > 0, 30), false);
+  game.stacks = [box(12, 12, [0, 1, 0])];
+  assert.ok(advance(game, () => bot.show === 1), 'pending sorting work calls the bot');
+  assert.ok(bot.jobs.length > 0);
 }
 
 // Falling sorter cargo survives saves and party snapshots.

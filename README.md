@@ -52,6 +52,8 @@ The sorter bot hunts mixed stacks away from forklifts in easy solo levels, movin
 
 When its work area is blocked while carrying cargo, the sorter pauses with its load until it can continue or flee.
 Its load springs after it and turns with it during a flight, with the grippers following the boxes; if the load hits a wall or another box, or the sorter is destroyed, it falls from its current position.
+Like other bots, the sorter is pushed aside by forklift contact; lowering cargo onto a bot can still destroy it.
+Destroyed bots return only when they have work; an explosion leaves oil that may call a cleaner.
 
 The inspector tries to photograph each stack from at least one tile away, using a closer spot if necessary. Its articulated shoulder light turns with damped, speed-limited motion and shines while scanning for 1.2 seconds; the light appears in the photo. While idle, it points the unlit light at nearby stacks and bots, but not forklifts.
 
