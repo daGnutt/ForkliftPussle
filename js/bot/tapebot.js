@@ -216,7 +216,8 @@ export function stepTapeCollisions(g, shapes, sources = []) {
       }
     }
     for (let edge = 0; edge < 4; edge++) for (const segment of edgeSegments(t, edge)) {
-      const hit = segment.on && shapes.findIndex((shape) => sat(tapeSegment(segment.a, segment.b), shape));
+      const poly = segment.on && tapeSegment(segment.a, segment.b);
+      const hit = poly ? shapes.findIndex((shape) => sat(poly, shape)) : -1;
       if (hit !== false && hit >= 0) { t.sourceTruck = sources[hit] ?? null; breakSegment(edge, segment); }
     }
     t.broken = !tapeComplete(t);
