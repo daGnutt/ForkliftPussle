@@ -15,7 +15,8 @@ const makeStore = () => ({
 const store = makeStore();
 {
   const prefs = makeStore();
-  const selection = (hard = false, dailyCompleted = false, party = false) => splashMode(prefs, { hard, dailyCompleted, party });
+  const selection = (hard = false, dailyCompleted = false, party = false, continuing = {}) =>
+    splashMode(prefs, { hard, dailyCompleted, party, ...continuing });
   assert.deepEqual(selection(), { mode: 'normal', hardHint: false });
   rememberLevel(prefs, 9);
   assert.equal(selection().hardHint, false);
@@ -37,6 +38,10 @@ const store = makeStore();
   assert.equal(selection(false).mode, 'daily');
   assert.equal(selection(true, true).mode, 'normal');
   assert.equal(selection(true, false, true).mode, 'normal');
+  assert.equal(selection(true, false, false, { normalContinue: true }).mode, 'normal', 'a saved normal level takes priority over recommendations');
+  assert.equal(selection(false, false, false, { dailyContinue: true }).mode, 'daily', 'an unfinished daily attempt is recommended');
+  assert.equal(selection(true, false, false, { normalContinue: true, dailyContinue: true }).mode, 'daily', 'daily takes priority when both modes can continue');
+  assert.equal(selection(true, false, true, { normalContinue: true, dailyContinue: true }).mode, 'normal', 'continuation recommendations are suppressed in a party');
 }
 {
   const prefs = makeStore();

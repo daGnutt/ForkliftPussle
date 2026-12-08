@@ -326,6 +326,15 @@ setBotCrashHook((g, bot, info) => {
 });
 const recordEl = document.getElementById('record');
 const recordName = document.getElementById('recordName');
+const recordSave = document.getElementById('recordSave');
+const recordSaveEnd = document.getElementById('recordSaveEnd');
+const recordSaveContinue = document.getElementById('recordSaveContinue');
+
+function showRecordActions(level) {
+  recordSave.hidden = level;
+  recordSaveEnd.hidden = !level;
+  recordSaveContinue.hidden = !level;
+}
 
 function closeRecord() {
   recordOpen = false;
@@ -689,6 +698,7 @@ const pending = {};
 recordName.addEventListener('keydown', (e) => e.stopPropagation());
 document.getElementById('recordForm').addEventListener('submit', (e) => {
   e.preventDefault();
+  const action = e.submitter?.dataset.afterSave || (game.endless ? 'save' : 'continue');
   const name = recordName.value.trim() || 'Anonymous';
   savePlayerName(name);
   // addTop first: getTop falls back to the saved best, which would duplicate the new entry
@@ -700,6 +710,10 @@ document.getElementById('recordForm').addEventListener('submit', (e) => {
   }
   closeRecord();
   syncScores(localStorage).then(() => { refreshGlobal(); refreshDailyPositions(); });
+  if (action === 'end') {
+    if (!game.daily && !game.endless) localStorage.removeItem('forklift-state');
+    returnToSplash();
+  } else if (action === 'continue') nextLevel();
 });
 
 // Game over in endless mode: the run's points go to the local and global lists (level 0 of the seed).
@@ -714,6 +728,7 @@ function recordEndless(force = false) {
   }
   Object.assign(pending, { seed, level: 0, result });
   document.getElementById('recordInfo').textContent = `Endless: ${game.endless.delivered} trucks, ${game.endless.boxes} boxes, ${result.score} points (${formatTime(result.time)})`;
+  showRecordActions(false);
   recordName.value = localStorage.getItem('forklift-player') || '';
   recordOpen = true;
   recordEl.classList.remove('hide');
@@ -755,6 +770,7 @@ function checkRecord() {
   }
   Object.assign(pending, { seed, level: scoreLevel, result });
   document.getElementById('recordInfo').textContent = `${game.daily ? `Daily ${game.daily}` : `Level ${level}`}: ${score(game)} − ${timePenalty(game.time)} time = ${result.score} points (${formatTime(result.time)})`;
+  showRecordActions(true);
   recordName.value = localStorage.getItem('forklift-player') || '';
   recordOpen = true;
   recordEl.classList.remove('hide');
@@ -934,8 +950,14 @@ function refreshSplashMode() {
   try { attempt = dailyAttempt(localStorage, dailyDate()); } catch { /* Starting reports invalid saves. */ }
   if (attempt?.hard) localStorage.setItem('forklift-hard-played', '1');
   const completed = attempt?.status === 'won';
+  const dailyContinue = !!attempt && !completed;
+  const normalContinue = waitingForInput && !game.daily && !game.endless && game.status === 'play' && game.hard === hardOpt.checked;
+  startBtn.textContent = normalContinue ? 'Continue' : 'Start';
+  modeButtons.daily.textContent = dailyContinue ? 'Continue' : 'Daily challenge';
   modeButtons.daily.disabled = completed;
-  const { mode, hardHint } = splashMode(localStorage, { hard: hardOpt.checked, dailyCompleted: completed, party: !!mp });
+  const { mode, hardHint } = splashMode(localStorage, {
+    hard: hardOpt.checked, dailyCompleted: completed, party: !!mp, normalContinue, dailyContinue,
+  });
   for (const [name, button] of Object.entries(modeButtons)) button.classList.toggle('recommended', name === mode);
   hardOpt.closest('label').classList.toggle('hard-hint', hardHint);
   return modeButtons[mode];

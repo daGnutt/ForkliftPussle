@@ -27,11 +27,13 @@ export function rememberGame(store, game) {
   store.setItem(MODE_KEY, game.daily ? 'daily' : game.endless ? 'endless' : 'normal');
 }
 
-export function splashMode(store, { hard, dailyCompleted, party = false }) {
+export function splashMode(store, { hard, dailyCompleted, party = false, normalContinue = false, dailyContinue = false }) {
   const level = Math.max(Number(store.getItem(LEVEL_KEY)) || 1, Number(store.getItem('forklift-level')) || 1);
   const last = store.getItem(MODE_KEY);
   const fallback = last === 'endless' ? 'endless' : 'normal';
-  const mode = !party && !dailyCompleted && hard && level >= 26 ? 'daily'
-    : last === 'daily' && !party && !dailyCompleted ? 'daily' : fallback;
+  const continuation = !party && dailyContinue && !dailyCompleted ? 'daily'
+    : !party && normalContinue ? 'normal' : null;
+  const mode = continuation || (!party && !dailyCompleted && hard && level >= 26 ? 'daily'
+    : last === 'daily' && !party && !dailyCompleted ? 'daily' : fallback);
   return { mode, hardHint: level >= 10 && store.getItem(HARD_KEY) !== '1' };
 }
