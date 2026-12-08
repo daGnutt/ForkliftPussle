@@ -460,7 +460,7 @@ function alignLayers(stack, i, angle, x, y) {
   if (i === 0) stack.a = angle;
 }
 
-function stepFleeCarry(g, bot, job, dt) {
+function stepFleeCarry(g, bot, job, dt, holdBlocked = false) {
   const clear = jobClear(g, job);
   const returnPiece = clear && !job.fleeDrop && ['piece', 'open', 'restack'].includes(job.carryKind);
   const goal = returnPiece && sorterDistance(bot, job.plan.center) >= 0.35 ? job.plan.center : null;
@@ -477,9 +477,11 @@ function stepFleeCarry(g, bot, job, dt) {
   moveCargo(bot, { x: bot.x + c * dx - s * dy, y: bot.y + s * dx + c * dy }, bot.carryZ);
   bot.arm = 1; bot.armReach = sorterDistance(bot, bot.carry); bot.armZ = bot.carryZ;
   if (bot.state === 'flee') {
+    job.fleeCarry = true;
     if (!wasFleeing) event(g, bot, 'scare-flee', job);
     return;
   }
+  if (holdBlocked) return;
   if (bot.show !== 1 || bot.state !== 'working' || bot.routeLoiter || goal) return;
 
   let target, height = 0;
@@ -539,12 +541,17 @@ function sorterStep(g, dt) {
     scanJobs(g, bot);
   }
   let job = bot.jobs.find((item) => item.id === bot.active), suspended = null;
-  if (job && bot.carry && (job.fleeCarry || threatOf(g, bot).kind)) {
-    job.fleeCarry = true;
-    stepFleeCarry(g, bot, job, dt);
-    return;
-  }
   const traveling = (j) => ['pickup', 'transport-pickup', 'relocate', 'return-carry', 'return-drop', 'recover-return'].includes(j.phase);
+  if (job && bot.carry) {
+    const threatened = !!threatOf(g, bot).kind;
+    const blocked = !traveling(job) && !jobClear(g, job);
+    if (job.fleeCarry || threatened || blocked) {
+      if (threatened) job.fleeCarry = true;
+      if (blocked && !job.fleeCarry) bot.debugTask = 'waiting for a clear sorting station';
+      stepFleeCarry(g, bot, job, dt, blocked && !job.fleeCarry);
+      return;
+    }
+  }
   if (job && !traveling(job) && !jobClear(g, job)) {
     if (job.phase === 'align') job.alignGrip = null;
     if (bot.carry && job.carryKind === 'piece') {

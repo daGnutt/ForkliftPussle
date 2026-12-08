@@ -266,6 +266,69 @@ for (const count of [2, 3]) {
   assert.deepEqual(game.stacks[0].layers, [1, 1, 0, 2]);
 }
 
+// Driving into the work area must not put a carried red pair back before the bot flees.
+{
+  const game = world(), bot = game.sorterBot, stack = box(12, 12, [1, 0, 0]);
+  game.stacks = [stack];
+  assert.ok(advance(game, () => bot.carry?.layers.length === 2));
+  assert.deepEqual(bot.carry.layers, [0, 0]);
+  const held = bot.carry, sourceLayers = [...stack.layers];
+  Object.assign(game.fl, { x: bot.x - 6, y: bot.y, a: 0, speed: 0 });
+  for (let i = 0; i < 900 && bot.state !== 'flee'; i++) {
+    update(game, { up: true }, 1 / 120);
+    assert.equal(bot.carry, held, 'the bot retains the boxes throughout the approach');
+    assert.deepEqual(stack.layers, sourceLayers, 'the boxes do not teleport to the source');
+  }
+  assert.equal(bot.state, 'flee');
+  assert.deepEqual(bot.carry.layers, [0, 0]);
+  for (let i = 0; i < 20; i++) {
+    update(game, { up: true }, 1 / 120);
+    assert.equal(bot.carry, held, 'the bot retains the boxes while fleeing');
+  }
+  Object.assign(game.fl, { x: 1, y: 1, speed: 0 });
+  assert.ok(advance(game, () => bot.event?.type === 'sort-complete'));
+  assert.equal(total(game), 3);
+}
+
+// A stationary obstruction pauses an occupied sorter without releasing its cargo.
+{
+  const game = world(), bot = game.sorterBot, stack = box(12, 12, [1, 0, 0]);
+  game.stacks = [stack];
+  assert.ok(advance(game, () => bot.carry?.layers.length === 2));
+  const held = bot.carry, job = bot.jobs[0], layers = [...stack.layers];
+  Object.assign(game.fl, { x: bot.x - 4, y: bot.y, a: 0, speed: 0 });
+  for (let i = 0; i < 20; i++) {
+    game.clock += 0.1; stepSorterBot(game, 0.1);
+    assert.equal(bot.carry, held);
+    assert.deepEqual(stack.layers, layers);
+    assert.equal(bot.active, job.id);
+  }
+  assert.equal(bot.debugTask, 'waiting for a clear sorting station');
+  assert.notEqual(bot.state, 'flee');
+  Object.assign(game.fl, { x: 1, y: 1 });
+  assert.ok(advance(game, () => bot.event?.type === 'sort-complete'));
+}
+
+// On the level-one layout, an approaching forklift cannot make the held red pair teleport.
+{
+  const game = newGame(1, 0, false), bot = game.sorterBot;
+  const index = game.stacks.findIndex((s) => s.layers.length === 2 && s.layers.every((color) => color === 0));
+  const red = game.stacks[index];
+  game.stacks[index] = wonkyStack({ x: red.x, y: red.y, layers: [1, 0, 0] });
+  assert.ok(advance(game, () => bot.carry?.layers.length === 2 && bot.carry.layers.every((color) => color === 0), 2000));
+  const held = bot.carry;
+  Object.assign(game.fl, { x: bot.x + 4.5, y: bot.y, a: Math.PI, speed: 0 });
+  let blockedBeforeFlee = false;
+  for (let i = 0; i < 900 && bot.state !== 'flee'; i++) {
+    update(game, { up: true }, 1 / 120);
+    blockedBeforeFlee ||= bot.debugTask === 'waiting for a clear sorting station';
+    assert.equal(bot.carry, held, 'the red pair stays held on the real level layout');
+  }
+  assert.ok(blockedBeforeFlee, 'the forklift blocks the work area before frightening the bot');
+  assert.equal(bot.state, 'flee');
+  assert.deepEqual(bot.carry.layers, [0, 0]);
+}
+
 // Correct bottom layers remain on the same pallet, including when that color also occurs higher up.
 {
   const game = world(), stack = box(12, 12, [0, 0, 1, 0, 2]);
