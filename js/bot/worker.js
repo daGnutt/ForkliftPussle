@@ -30,7 +30,8 @@ export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, at
     const reached = reachedGoal(end);
     if (!reached && yieldToBots(g, bot, score, reachedGoal, grid)) return;
     const truckBlocked = !reached && reachableWithoutTrucks(g, bot, score, reachedGoal, bot === g.tapeBot);
-    routeResult(g, bot, reached);
+    if (bot === g.tapeBot && bot.task && !reached && !truckBlocked) bot.routeRetryAt = g.clock + REPLAN;
+    else routeResult(g, bot, reached);
     if (bot.routeFailed) return;
     if (truckBlocked) {
       startRouteLoiter(g, bot, grid);

@@ -12,7 +12,7 @@ export const beaconColor = (color, on) => on ? color === '#ef941f' ? '#ffc45a' :
 export const proximityBeaconOn = (g, p) => beaconPulse(g)
   && truckCircles(g).some((c) => Math.hypot(p.x - c.x, p.y - c.y) < c.r + 3);
 export const ROW_NEAR = BOT_SPACE + 0.6, YELL_SECS = 0.8, FLEE_BOT_HOLD = 0.5;
-const ROW_SECS = 3, ROW_COOLDOWN = 1;
+const ROW_SECS = 3, ROW_COOLDOWN = 1, FLEE_COOLDOWN = 0.75;
 
 // Changing state discards the old route when the bot starts or stops having a job (or stops fleeing).
 export function setState(bot, next) {
@@ -95,6 +95,7 @@ export function stepHead(g, bot, dt, hasWork) {
   const threat = threatOf(g, bot);
   if (threat.kind) {
     if (bot.state !== 'flee') { enterFlee(g, bot); speak(g, bot, threat.kind === 'truck' ? 'flee-truck' : 'flee-bot'); }
+    bot.fleeCalmAt = g.clock + FLEE_COOLDOWN;
     bot.fleeKind = threat.kind;
     bot.goal = null;
     const threats = threat.keys.map((k) => botByKey(g, k)).filter(Boolean);
@@ -104,7 +105,12 @@ export function stepHead(g, bot, dt, hasWork) {
     return 'flee';
   }
   if (bot.state === 'flee') {
+    if (g.clock < (bot.fleeCalmAt ?? 0)) {
+      bot.path = []; bot.fleePath = false;
+      return 'flee';
+    }
     setState(bot, 'loiter'); bot.fleePath = false; bot.fleeKind = null; bot.target = null;
+    delete bot.fleeCalmAt;
     return 'flee';
   }
   if (hatchExitPending(g, bot)) {

@@ -4,7 +4,7 @@ import { BOT_R, CELL, SPEED, WORK_SPEED, botHome, zoneMarkKey, areaMarkKey, zone
 import { currentInspection } from './inspector.js';
 import { stepWorker } from './worker.js';
 import { startSpawn, startDespawn, stepSeq, registerCommit } from './spawn.js';
-import { buildGrid, routeDistance, plan, cellOf, skipped } from './nav.js';
+import { buildGrid, routeDistance, plan, cellOf, skipped, SKIP_SECS } from './nav.js';
 import { LEVEL_H } from '../geom.js';
 import { addBotShape, addLightbar, addTrackTreads } from './mesh.js';
 import { beaconColor, beaconPulse, proximityBeaconOn } from './state.js';
@@ -360,9 +360,9 @@ function stepTapeWork(g, bot, dt, doneZones, stackAt, shapes, grid) {
   const task = bot.task, goal = task.goal;
   if (bot.routeLoiter) { stepWorker(g, bot, dt, true, goal, task.key); return; }
   const distance = Math.hypot(bot.x - goal.x, bot.y - goal.y);
-  if (!task.exists && distance > 0.2 && distance < (task.bestDist ?? Infinity) - 0.02) {
+  if (distance > 0.2 && distance < (task.bestDist ?? Infinity) - 0.02) {
     task.bestDist = distance; task.blocked = 0;
-  } else if (!task.exists && distance > 0.2) task.blocked = (task.blocked || 0) + dt;
+  } else if (distance > 0.2) task.blocked = (task.blocked || 0) + dt;
   else task.blocked = 0;
   stepWorker(g, bot, dt, true, goal, task.key);
   if (bot.routeLoiter) return;
@@ -370,7 +370,13 @@ function stepTapeWork(g, bot, dt, doneZones, stackAt, shapes, grid) {
     if (!bot.task || bot.state === 'flee') abortTapeJob(bot);
     return;
   }
-  if (!task.exists && task.blocked > 3 && !bot.passing && !(bot.blockWait > 0)) {
+  if (task.blocked > 3 && !bot.passing && !(bot.blockWait > 0)) {
+    if (task.exists) {
+      (bot.skip ||= {})[task.skipKey ?? task.key] = g.clock + SKIP_SECS;
+      abortTapeJob(bot);
+      bot.path = []; bot.planKey = null; bot.repath = 0;
+      return;
+    }
     const safe = nearestReachable(grid(), bot, goal);
     const tape = g.tapes.find((t) => t.key === task.areaKey);
     if (safe && tape) {

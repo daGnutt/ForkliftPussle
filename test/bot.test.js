@@ -1431,6 +1431,43 @@ for (const interruption of ['moved', 'flee']) {
   assert.notEqual(b.state, 'flee', 'a forklift driving away is ignored');
 }
 
+// Recovery stays red and suspends work for 0.75 seconds, with new threats taking effect immediately.
+{
+  for (const kind of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot']) {
+    const g = solo(kind), b = out(g[kind], { x: 8, y: 6, state: 'working' });
+    Object.assign(g.fl, { x: 6, y: 6, a: 0, speed: 3 });
+    work(g, kind, 0.05);
+    assert.equal(b.state, 'flee', `${kind} immediately flees`);
+    assert.equal(beaconState(b).color, BEACON_COLORS.flee);
+    if (kind === 'bot') {
+      const saveGame = newGame(1, 0);
+      Object.assign(saveGame.bot, { state: b.state, fleeCalmAt: b.fleeCalmAt });
+      const restored = deserializeGame(JSON.parse(JSON.stringify(serializeGame(saveGame))));
+      assert.equal(restored.bot.fleeCalmAt, 0.75, 'recovery deadline survives saving');
+      const guest = newGame(1, 0);
+      applySnapshot(guest, JSON.parse(JSON.stringify(snapshot(g))));
+      assert.equal(guest.bot.fleeCalmAt, 0.75, 'recovery deadline reaches party guests');
+    }
+    Object.assign(g.fl, { x: 1, y: 1, speed: 0 });
+    g.clock = 0.7;
+    work(g, kind, 0.05);
+    assert.equal(b.state, 'flee', `${kind} stays in recovery`);
+    assert.equal(beaconState(b).color, BEACON_COLORS.flee);
+    Object.assign(g.fl, { x: b.x - 2, y: b.y, a: 0, speed: 3 });
+    work(g, kind, 0.05);
+    assert.equal(b.fleeCalmAt, 1.45, `${kind} restarts recovery when threatened`);
+    Object.assign(g.fl, { x: 1, y: 1, speed: 0 });
+    g.clock = 1.44;
+    work(g, kind, 0.05);
+    assert.equal(b.state, 'flee');
+    g.clock = 1.45;
+    work(g, kind, 0.05);
+    assert.equal(b.state, 'loiter');
+    work(g, kind, 0.05);
+    assert.equal(b.state, 'going-to-work');
+  }
+}
+
 // Fleeing bots leave approaching forklifts' lanes, taking openings or running ahead when confined.
 {
   const scenario = (reverse = false) => {
@@ -1762,7 +1799,7 @@ for (const otherState of ['loiter', 'working', 'right-of-way']) {
   g.clock = 0.3;
   out(g.inspector, { state: 'working' });
   assert.deepEqual(beaconPartStyle(beaconState(g.inspector), beaconPulse(g)), [BEACON_COLORS.off, false], 'the beacon blinks');
-  assert.equal(beaconState({ state: 'working', requestingRightOfWay: true }).color, BEACON_COLORS.rightOfWay);
+  assert.equal(beaconState({ state: 'working', requestingRightOfWay: true }).color, BEACON_COLORS.work);
   assert.equal(beaconState({ state: 'flee', requestingRightOfWay: true }).color, BEACON_COLORS.flee);
   assert.equal(beaconState(null).mode, 'off');
 }
@@ -3498,6 +3535,25 @@ for (const corner of [false, true]) {
   const tape = g.tapes[0], moved = tape?.postPoints?.[0], original = { x: area.x - 0.3, y: area.y - 0.3 };
   assert.ok(moved && Math.hypot(moved.x - original.x, moved.y - original.y) <= 0.75, 'the blocked post moves only as far as needed');
   assert.deepEqual(tapeCorners(tape)[0], moved, 'the visible tape outline follows its relocated post');
+}
+
+// An inaccessible existing post is deferred rather than repeatedly failing the same route.
+{
+  const g = solo('tapeBot'), area = { x: 7, y: 7, w: 2, h: 2, color: 0 };
+  g.areas = [area]; g.zones = [];
+  g.tapes = [{ ...area, key: areaMarkKey(area), sig: '', broken: true,
+    posts: [true, false, false, false], edges: [false, false, false, false] }];
+  g.walls.push({ x: 5.8, y: 5.8, w: 1.8, h: 1.8 });
+  const b = out(g.tapeBot, { x: 4, y: 6.5, state: 'loiter' });
+  let deferred = false;
+  for (let i = 0; i < 200; i++) {
+    g.clock += 0.05;
+    stepTapeBot(g, 0.05, [], () => null, () => false);
+    deferred ||= (b.skip?.[`remove:${areaMarkKey(area)}:0`] || 0) > g.clock;
+  }
+  assert.ok(deferred, 'the unreachable post is retried later');
+  assert.equal(b.generation || 0, 0, 'the tape bot does not explode');
+  assert.equal(g.tapes[0].posts[0], true, 'the inaccessible post is not removed remotely');
 }
 
 // Travelling to a post is faster than drawing an edge (normal 0.75 vs work 0.25 of the forklift's speed).

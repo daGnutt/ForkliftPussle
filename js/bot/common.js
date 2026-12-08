@@ -297,7 +297,7 @@ export function beaconState(bot, hasWork = bot?.state === 'working' || bot?.stat
   if (bot.state === 'flee') {
     return { mode: 'flee', color: BEACON_COLORS.flee, flash: true, emissive: true };
   }
-  if (bot.state === 'right-of-way' || bot.requestingRightOfWay) {
+  if (bot.state === 'right-of-way') {
     return { mode: 'right-of-way', color: BEACON_COLORS.rightOfWay, flash: true, emissive: true };
   }
   if (hasWork) {
