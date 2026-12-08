@@ -40,6 +40,42 @@ import { explodeBot, TILE_OPEN_SECS, TILE_SECS } from '../js/bot/recovery.js';
 
 import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
 
+// Touch overview follows farther toward both horizontal edges without changing desktop bounds.
+{
+  const g = newGame(22);
+  g.started = true;
+  const rects = [];
+  const ctx = new Proxy({ canvas: { width: 844, height: 844 } }, {
+    get: (t, k) => k in t ? t[k] : k === 'strokeRect' ? (...args) => {
+      if (t.strokeStyle === '#f9a825') rects.push(args);
+    } : k === 'measureText' ? (text) => ({ width: text.length * 7 })
+      : k === 'createLinearGradient' || k === 'createRadialGradient' ? () => ({ addColorStop() {} }) : () => {},
+  });
+  const previous = globalThis.OffscreenCanvas;
+  globalThis.OffscreenCanvas = class { getContext() { return ctx; } };
+  try {
+    for (const [width, height] of [[390, 844], [844, 390]]) {
+      const camera = (touch, x) => {
+        g.fl.x = x; g.fl.y = g.h / 2; g.fl.a = 0;
+        rects.length = 0;
+        draw(ctx, g, { width, height, dpr: 1, touch, mode: 'overview' });
+        const [left, , w] = rects[0];
+        const s = height >= width ? Math.min(Math.min(220, width - 40) / g.w, 110 / g.h)
+          : touch ? Math.min(120 / g.w, 70 / g.h) : Math.min(180 / g.w, 140 / g.h);
+        return { left: left / s, right: (left + w) / s };
+      };
+      const left = camera(true, 0), right = camera(true, g.w);
+      assert.ok(left.left < -1, `touch view extends beyond the left edge (${width}x${height}: ${JSON.stringify(left)})`);
+      assert.ok(right.right > g.w + 1, 'touch view extends beyond the right edge');
+      assert.ok(Math.abs(camera(false, 0).left) < 1e-8, 'desktop remains clamped at the left edge');
+      assert.ok(Math.abs(camera(false, g.w).right - g.w) < 1e-8, 'desktop remains clamped at the right edge');
+    }
+  } finally {
+    if (previous === undefined) delete globalThis.OffscreenCanvas;
+    else globalThis.OffscreenCanvas = previous;
+  }
+}
+
 // Rotating the overview enters a temporary chase camera, with the selected orbit and automatic-return state.
 {
   const view = { mode: 'overview', camP: [1, 2], chaseGoal: 3, snap: true };

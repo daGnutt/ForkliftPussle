@@ -20,6 +20,7 @@ import { BOX_HALF_X, halfY, LEVEL_H } from './geom.js';
 const MIN_FOLLOW_SCALE = 30;
 const GAUGE_W = 90;
 const PAD_H = 144; // landscape touch pad height incl. margin
+const TOUCH_EDGE_PAN = 1.5; // tiles beyond each horizontal map edge
 // Size of the screen-aligned box around the map once the flat overview is rotated by the user's orbit yaw (the chase camera orbits the truck instead).
 function rotatedExtent(g, view) {
   const yaw = view.orbit && view.mode !== 'chase' ? view.orbit.yaw : 0, co = Math.abs(Math.cos(yaw)), si = Math.abs(Math.sin(yaw));
@@ -57,8 +58,8 @@ function drawOverview(ctx, g, view, rx, ry, rw, rh, maxScale, follow = false, pa
     // On touch landscape the camera may pan `panRight` px past the right/bottom map edge (shown black) so the fork gauge and pads don't hide map.
     // `half`: half the visible world extent along that axis (the bounding box of the rotated view)
     const hx = (ext.co * rw + ext.si * rh) / 2 / s, hy = (ext.si * rw + ext.co * rh) / 2 / s;
-    const axis = (pos, half, size, len, r0, m = 0) => (len <= 2 * half ? r0 + (size - len * s) / 2 : r0 + size / 2 - Math.min(Math.max(pos, half), len - half + m / s) * s);
-    ox = axis(c.x, hx, rw, g.w, rx, panRight);
+    const axis = (pos, half, size, len, r0, m = 0, edge = 0) => (len <= 2 * half ? r0 + (size - len * s) / 2 : r0 + size / 2 - Math.min(Math.max(pos, half - edge), len - half + edge + m / s) * s);
+    ox = axis(c.x, hx, rw, g.w, rx, panRight, view.touch ? TOUCH_EDGE_PAN : 0);
     oy = axis(c.y, hy, rh, g.h, ry, panBottom);
     const mx = (rx + rw / 2 - ox) / s, my = (ry + rh / 2 - oy) / s;
     cam = { x: mx - hx, y: my - hy, w: 2 * hx, h: 2 * hy };
