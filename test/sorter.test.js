@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { newGame, update, wonkyStack, forkUp } from '../js/game.js';
+import { newGame, update, wonkyStack, forkUp, fallView } from '../js/game.js';
 import { FL } from '../js/forklift.js';
 import { makeSorterPads, sorterPadCount } from '../js/bot/sorter-pad.js';
 import { planSorterFan, SORTER_FAN_RADIUS, SORTER_SLOT_RADIUS } from '../js/bot/sorter-plan.js';
@@ -7,7 +7,7 @@ import { stepSorterBot, sorterBotShape, addSorterBotMeshes, SORTER_TRANSPORT_REA
 import { coneTargets, makeConeBot, stepConeCollisions } from '../js/bot/conebot.js';
 import { buildGrid, cellOf, moveBot, blockedAhead } from '../js/bot/nav.js';
 import { drawBotDebug } from '../js/debug.js';
-import { rectPoly, sat, LEVEL_H } from '../js/geom.js';
+import { rectPoly, sat, LEVEL_H, halfY } from '../js/geom.js';
 import { Mesh } from '../js/gl/mesh.js';
 import { addBotShape } from '../js/bot/mesh.js';
 import { explodeBot } from '../js/bot/recovery.js';
@@ -251,7 +251,8 @@ for (const count of [2, 3]) {
 // A scared sorter restores the entire picked group to its source before resuming.
 {
   const game = world(), bot = game.sorterBot, stack = box(12, 12, [2, 0, 1, 1]);
-  const original = JSON.stringify(['layers', 'rots', 'offs', 'pen'].map((k) => stack[k]));
+  const original = JSON.stringify([stack.layers, stack.pen]);
+  const angleGap = angDiff(stack.rots[2], stack.rots[3]);
   game.stacks = [stack];
   assert.ok(advance(game, () => bot.carry?.layers.length === 2));
   Object.assign(game.fl, { x: bot.x - 3, y: bot.y, a: 0, speed: 2 });
@@ -261,9 +262,64 @@ for (const count of [2, 3]) {
   assert.equal(total(game), 4);
   Object.assign(game.fl, { x: 1, y: 1, speed: 0 });
   assert.ok(advance(game, () => !bot.carry));
-  assert.equal(JSON.stringify(['layers', 'rots', 'offs', 'pen'].map((k) => stack[k])), original);
+  assert.equal(JSON.stringify([stack.layers, stack.pen]), original);
+  assert.ok(Math.abs(angDiff(stack.rots[2], stack.rots[3]) - angleGap) < 1e-8);
   assert.ok(advance(game, () => bot.event?.type === 'sort-complete'));
   assert.deepEqual(game.stacks[0].layers, [1, 1, 0, 2]);
+}
+
+// A fast fleeing turn should pull the held boxes smoothly rather than rotating them rigidly.
+{
+  const game = world(), bot = game.sorterBot;
+  game.stacks = [box(12, 12, [1, 0, 0])];
+  assert.ok(advance(game, () => bot.carry?.layers.length === 2));
+  Object.assign(game.fl, { x: bot.x - 3, y: bot.y, a: 0, speed: 2 });
+  const boxAngle = bot.carry.rots[0], relativeAngle = angDiff(bot.carry.rots[0], bot.carry.rots[1]);
+  const ox = bot.carry.offs[1].x - bot.carry.offs[0].x, oy = bot.carry.offs[1].y - bot.carry.offs[0].y;
+  const offsetDistance = Math.hypot(ox, oy), offsetAngle = angDiff(boxAngle, Math.atan2(oy, ox));
+  let fleeing = 0, turned = false, rotated = false;
+  for (let i = 0; i < 120; i++) {
+    const before = { x: bot.carry.x, y: bot.carry.y, a: bot.a };
+    update(game, { up: true }, 1 / 120);
+    assert.ok(bot.carry);
+    if (bot.state !== 'flee') continue;
+    fleeing++;
+    turned ||= Math.abs(angDiff(before.a, bot.a)) > 0.05;
+    rotated ||= Math.abs(angDiff(boxAngle, bot.carry.rots[0])) > 0.1;
+    assert.ok(Math.abs(angDiff(bot.jobs[0].fleeSpring.a, angDiff(bot.a, bot.carry.rots[0]))) < 1e-8,
+      'cargo keeps its grip rotation as the bot turns');
+    assert.ok(Math.abs(angDiff(bot.carry.rots[0], bot.carry.rots[1]) - relativeAngle) < 1e-8,
+      'the carried boxes retain their relative rotations');
+    const dx = bot.carry.offs[1].x - bot.carry.offs[0].x, dy = bot.carry.offs[1].y - bot.carry.offs[0].y;
+    assert.ok(Math.abs(Math.hypot(dx, dy) - offsetDistance) < 1e-8);
+    assert.ok(Math.abs(angDiff(bot.carry.rots[0], Math.atan2(dy, dx)) - offsetAngle) < 1e-8,
+      'layer offsets rotate with the cargo');
+    assert.ok(Math.hypot(bot.carry.x - before.x, bot.carry.y - before.y) < 0.1,
+      'cargo follows a rapid turn without a large per-frame jump');
+    const shape = sorterBotShape(bot, game), tips = [shape.links[36][1], shape.links[86][1]];
+    const c = Math.cos(bot.a), s = Math.sin(bot.a), angle = bot.carry.rots[0];
+    const worldTips = tips.map(([x, y, z]) => [bot.x + c * x - s * y, bot.y + s * x + c * y, z]);
+    const center = { x: bot.carry.x + bot.carry.offs[0].x, y: bot.carry.y + bot.carry.offs[0].y };
+    for (const [j, tip] of worldTips.entries()) {
+      const side = j ? 1 : -1, width = halfY(bot.carry.pen[0]);
+      assert.ok(Math.hypot(tip[0] - (center.x - 0.07 * Math.cos(angle) - side * width * Math.sin(angle)),
+        tip[1] - (center.y - 0.07 * Math.sin(angle) + side * width * Math.cos(angle))) < 1e-8,
+      'both hands remain attached to the sprung box during turns');
+      assert.ok(Math.abs(tip[2] - Math.max(0.14, bot.carryZ)) < 1e-8);
+    }
+  }
+  assert.ok(fleeing && turned && rotated, 'the box turns along with the fleeing bot');
+  const error = () => {
+    const spring = bot.jobs[0].fleeSpring, c = Math.cos(bot.a), s = Math.sin(bot.a);
+    return Math.hypot(bot.carry.x - bot.x - c * spring.x + s * spring.y,
+      bot.carry.y - bot.y - s * spring.x - c * spring.y);
+  };
+  const initialError = error();
+  assert.ok(initialError > 0.1, 'cargo lags behind a fast turn');
+  Object.assign(game.fl, { x: 1, y: 1, speed: 0 });
+  for (let i = 0; i < 60; i++) { game.clock += 1 / 120; stepSorterBot(game, 1 / 120); }
+  assert.ok(error() < initialError * 0.1, 'cargo springs back to its grip position');
+  assert.ok(Math.abs(angDiff(bot.jobs[0].fleeSpring.a, angDiff(bot.a, bot.carry.rots[0]))) < 1e-8);
 }
 
 // Driving into the work area must not put a carried red pair back before the bot flees.
@@ -307,6 +363,79 @@ for (const count of [2, 3]) {
   assert.notEqual(bot.state, 'flee');
   Object.assign(game.fl, { x: 1, y: 1 });
   assert.ok(advance(game, () => bot.event?.type === 'sort-complete'));
+}
+
+// A fleeing load falls at the impact, including upper offset layers, not at its source.
+for (const hard of [false, true]) for (const obstacle of ['wall', 'mast-hit', 'mast-below', 'box', 'upper-box', 'below']) {
+  const game = world(hard), bot = game.sorterBot, source = box(12, 12, hard ? [1, 0, 0, 1, 1] : [1, 0, 0]);
+  if (hard) game.sorterPads = [{ id: 'pad:0', x: 12, y: 12 }];
+  game.stacks = [source];
+  assert.ok(advance(game, () => bot.carry?.layers.length === 2));
+  Object.assign(game.fl, { x: bot.x - 3, y: bot.y, a: 0, speed: 2 });
+  for (let i = 0; i < 30 && bot.state !== 'flee'; i++) update(game, { up: true }, 1 / 120);
+  assert.equal(bot.state, 'flee');
+  const job = bot.jobs[0], cargo = bot.carry, start = { x: 19, y: 15 };
+  Object.assign(bot, { x: start.x - 1, y: start.y, a: 0 });
+  Object.assign(game.fl, { x: bot.x - 3, y: bot.y, a: 0, speed: 2 });
+  Object.assign(cargo, { ...start, a: 0, rots: [0, 0], offs: [{ x: 0, y: 0 }, { x: 0, y: obstacle === 'upper-box' ? 2 : 0 }] });
+  const offsets = cargo.offs.map((off) => ({ ...off }));
+  cargo.pen.forEach((p, i) => { p.testId = `impact-${i}`; });
+  bot.carryZ = obstacle === 'mast-hit' ? LEVEL_H : 2 * LEVEL_H;
+  const startHeight = bot.carryZ / LEVEL_H;
+  const c = Math.cos(bot.a), s = Math.sin(bot.a), dx = start.x - bot.x, dy = start.y - bot.y;
+  Object.assign(job.fleeSpring, { x: c * dx + s * dy, y: -s * dx + c * dy, vx: 80, vy: 0, a: -bot.a });
+  if (obstacle === 'wall' || obstacle.startsWith('mast')) {
+    const w = { x: start.x + 0.7, y: start.y - 0.6, w: 0.2, h: 1.2 };
+    if (obstacle.startsWith('mast')) w.mast = true;
+    w.poly = rectPoly(w.x + w.w / 2, w.y + w.h / 2, w.w / 2, w.h / 2);
+    game.walls.push(w);
+  } else {
+    game.stacks.push(box(start.x + 1.2, start.y + (obstacle === 'upper-box' ? 2 : 0),
+      Array(obstacle === 'below' ? 2 : obstacle === 'upper-box' ? 4 : 3).fill(2)));
+  }
+  const count = total(game), sourceLayers = [...source.layers];
+  game.clock += 0.1; stepSorterBot(game, 0.1);
+  assert.equal(total(game), count);
+  assert.deepEqual(source.layers, sourceLayers, 'no boxes return to the source');
+  if (obstacle === 'below' || obstacle === 'mast-below') {
+    assert.equal(bot.carry, cargo, 'an obstacle below the held boxes does not collide');
+  } else {
+    assert.equal(bot.carry, null, `${obstacle} drops the held cargo`);
+    const fallen = game.stacks.filter((stack) => stack.pen.some((p) => p.testId?.startsWith('impact-')));
+    assert.equal(fallen.reduce((n, stack) => n + stack.layers.length, 0), 2);
+    for (const stack of fallen) {
+      const view = fallView(game, stack), index = Number(stack.pen[0].testId.at(-1));
+      assert.ok(Math.hypot(view.x - start.x, view.y - start.y - offsets[index].y) < 0.7,
+        'the tumble starts at the collision rather than the source');
+      assert.ok(Math.abs(view.fallZ - (startHeight + index)) < 1e-8);
+    }
+  }
+}
+
+// Pickup overlaps are not new impacts; invalidating a fleeing job drops at its current pose.
+{
+  const game = world(), bot = game.sorterBot, source = box(12, 12, [1, 0, 0]);
+  game.stacks = [source];
+  assert.ok(advance(game, () => bot.carry?.layers.length === 2));
+  bot.carryZ = LEVEL_H - 0.05;
+  Object.assign(game.fl, { x: bot.x - 3, y: bot.y, a: 0, speed: 2 });
+  game.clock += 1 / 120; stepSorterBot(game, 1 / 120);
+  assert.equal(bot.state, 'flee');
+  assert.ok(bot.carry, 'existing contact with the source does not drop a freshly picked group');
+  const cargo = bot.carry;
+  Object.assign(cargo, { x: 18, y: 16 });
+  cargo.pen.forEach((p) => { p.testId = 'invalidated'; });
+  const count = total(game);
+  source.x += 0.3;
+  game.clock += 1 / 120; stepSorterBot(game, 1 / 120);
+  assert.equal(bot.carry, null);
+  assert.equal(total(game), count);
+  const fallen = game.stacks.filter((stack) => stack.pen.some((p) => p.testId === 'invalidated'));
+  assert.equal(fallen.reduce((n, stack) => n + stack.layers.length, 0), 2);
+  for (const stack of fallen) {
+    const view = fallView(game, stack);
+    assert.ok(Math.hypot(view.x - 18, view.y - 16) < 0.5, 'invalidation falls from the current pose');
+  }
 }
 
 // On the level-one layout, an approaching forklift cannot make the held red pair teleport.
@@ -429,14 +558,25 @@ for (const hz of [60, 120]) {
   assert.equal(total(interrupted), before);
   const savedFlee = deserializeGame(serializeGame(interrupted)), guestFlee = newGame(27, 0, false);
   applySnapshot(guestFlee, JSON.parse(JSON.stringify(snapshot(interrupted))));
+  const legacyData = serializeGame(interrupted);
+  delete legacyData.state.sorterBot.jobs[0].fleeSpring.a;
+  delete legacyData.state.sorterBot.carry.rots;
+  delete legacyData.state.sorterBot.carry.offs;
+  const legacyFlee = deserializeGame(legacyData);
+  legacyFlee.clock += 0.1; stepSorterBot(legacyFlee, 0.1);
+  assert.ok(Number.isFinite(legacyFlee.sorterBot.jobs[0].fleeSpring.a));
+  assert.equal(legacyFlee.sorterBot.carry.rots.length, legacyFlee.sorterBot.carry.layers.length);
+  assert.equal(legacyFlee.sorterBot.carry.offs.length, legacyFlee.sorterBot.carry.layers.length);
+  let continuedPose;
   for (const resumed of [savedFlee, guestFlee]) {
     const fleeing = resumed.sorterBot;
     assert.ok(fleeing.jobs[0].fleeCarry && fleeing.carry);
-    const reach = Math.hypot(fleeing.carry.x - fleeing.x, fleeing.carry.y - fleeing.y);
+    assert.deepEqual(fleeing.jobs[0].fleeSpring, b.jobs[0].fleeSpring);
     resumed.clock += 0.1; stepSorterBot(resumed, 0.1);
     assert.ok(fleeing.carry);
-    assert.ok(Math.abs(Math.hypot(fleeing.carry.x - fleeing.x, fleeing.carry.y - fleeing.y) - reach) < 1e-8,
-      'the held load follows the fleeing bot');
+    const pose = { x: fleeing.carry.x, y: fleeing.carry.y, spring: { ...fleeing.jobs[0].fleeSpring } };
+    if (continuedPose) assert.deepEqual(pose, continuedPose, 'save and snapshot continue the same spring motion');
+    else continuedPose = pose;
     Object.assign(resumed.fl, { x: resumed.start.x, y: resumed.start.y, speed: 0 });
     assert.ok(advance(resumed, () => fleeing.event?.type === 'sort-complete' && fleeing.event.job === job.id));
     assert.equal(total(resumed), before);
@@ -450,6 +590,11 @@ for (const hz of [60, 120]) {
   const corruptFlee = serializeGame(game);
   corruptFlee.state.sorterBot.jobs[0].fleeCarry = 'yes';
   assert.throws(() => deserializeGame(corruptFlee), /Corrupt state/);
+  const corruptSpring = serializeGame(game);
+  corruptSpring.state.sorterBot.jobs[0].fleeSpring = { x: 0, y: 0, vx: 'bad', vy: 0 };
+  assert.throws(() => deserializeGame(corruptSpring), /Corrupt state/);
+  corruptSpring.state.sorterBot.jobs[0].fleeSpring = { x: 0, y: 0, vx: 0, vy: 0, a: 'bad' };
+  assert.throws(() => deserializeGame(corruptSpring), /Corrupt state/);
 }
 
 // If the original station remains blocked, the held piece is gently abandoned on clear floor.
@@ -1432,15 +1577,64 @@ for (const alignOnly of [false, true]) {
   assert.ok(game.sorterBot.events.some((e) => e.type === 'cargo-stolen'));
 }
 
-// Destruction while a group is held must leave every box in the world.
-{
-  const game = world();
-  game.stacks = [box(12, 12, [0, 1, 2, 2])];
-  assert.ok(advance(game, () => !!game.sorterBot.carry));
+// Destruction drops the held boxes from their actual positions and heights.
+for (const hard of [false, true]) {
+  const game = world(hard);
+  if (hard) game.sorterPads = [{ id: 'pad:0', x: 12, y: 12 }];
+  game.stacks = [box(12, 12, hard ? [2, 1, 2, 2] : [0, 1, 2, 2])];
+  assert.ok(advance(game, () => game.sorterBot.carry?.layers.length === 2 && game.sorterBot.carryZ >= LEVEL_H));
+  const cargo = game.sorterBot.carry, z = game.sorterBot.carryZ / LEVEL_H;
+  const starts = cargo.offs.map((off) => ({ x: cargo.x + off.x, y: cargo.y + off.y }));
   assert.deepEqual(game.sorterBot.carry.layers, [2, 2]);
   explodeBot(game, game.sorterBot);
   assert.equal(total(game), 4);
   assert.equal(game.sorterBot.jobs.length, 0);
+  const fallen = game.stacks.filter((s) => s.fall);
+  assert.equal(fallen.length, 2);
+  for (let i = 0; i < 2; i++) {
+    const view = fallView(game, fallen[i]);
+    assert.ok(Math.hypot(view.x - starts[i].x, view.y - starts[i].y) < 1e-8);
+    assert.ok(Math.abs(view.fallZ - (z + i)) < 1e-8);
+  }
+  assert.equal(game.cargoLandings.length, 2);
+  assert.ok(game.cargoLandings.every((landing) => landing.t === game.clock + 0.5));
+  game.clock += 0.4;
+  assert.ok(fallView(game, fallen[0]).fallZ < z, 'the cargo falls toward the floor');
+}
+
+// Destroying a fleeing sorter starts the tumble at the springing, rotated cargo pose.
+{
+  const game = world(), bot = game.sorterBot;
+  game.stacks = [box(12, 12, [1, 0, 0])];
+  assert.ok(advance(game, () => bot.carry?.layers.length === 2));
+  Object.assign(game.fl, { x: bot.x - 3, y: bot.y, a: 0, speed: 2 });
+  for (let i = 0; i < 50; i++) update(game, { up: true }, 1 / 120);
+  assert.equal(bot.state, 'flee');
+  const cargo = bot.carry, z = bot.carryZ / LEVEL_H;
+  const starts = cargo.offs.map((off, i) => ({ x: cargo.x + off.x, y: cargo.y + off.y, a: cargo.rots[i] }));
+  explodeBot(game, bot);
+  const fallen = game.stacks.filter((s) => s.fall);
+  assert.equal(fallen.length, 2);
+  for (let i = 0; i < 2; i++) {
+    const view = fallView(game, fallen[i]);
+    assert.ok(Math.hypot(view.x - starts[i].x, view.y - starts[i].y) < 1e-8);
+    assert.ok(Math.abs(angDiff(view.rots[0], starts[i].a)) < 1e-8);
+    assert.ok(Math.abs(view.fallZ - z - i) < 1e-8);
+  }
+}
+
+// A constrained hard-mode landing still retains the complete falling load.
+{
+  const game = world(true), bot = game.sorterBot;
+  const cargo = wonkyStack({ x: 12, y: 12, layers: [6, 6], barrelAt: 0 });
+  Object.assign(bot, { carry: cargo, carryZ: 1.2 });
+  game.walls = [{ x: 0, y: 0, w: 32, h: 24, poly: rectPoly(16, 12, 16, 12, 0) }];
+  explodeBot(game, bot);
+  assert.equal(total(game), 2);
+  assert.equal(game.stacks.length, 1);
+  assert.deepEqual(game.stacks[0].pen.map((p) => p.barrelPart), ['base', 'top']);
+  assert.equal(fallView(game, game.stacks[0]).fallZ, 1.2 / LEVEL_H);
+  assert.equal(game.cargoLandings.length, 1);
 }
 
 // A fast forklift impact also disables the sorter without losing cargo.
@@ -1453,6 +1647,21 @@ for (const alignOnly of [false, true]) {
   update(game, { up: true }, 1 / 120);
   assert.equal(bot.generation, 1);
   assert.equal(total(game), 4);
+  assert.ok(game.stacks.some((s) => s.fall), 'the impact drops rather than restores the load');
+}
+
+// Falling sorter cargo survives saves and party snapshots.
+{
+  const game = newGame(27, 0, false), bot = game.sorterBot;
+  assert.ok(advance(game, () => !!bot.carry && bot.carryZ > 0));
+  const count = total(game);
+  explodeBot(game, bot);
+  const saved = deserializeGame(serializeGame(game)), guest = newGame(27, 0, false);
+  applySnapshot(guest, JSON.parse(JSON.stringify(snapshot(game))));
+  for (const restored of [saved, guest]) {
+    assert.equal(total(restored), count);
+    assert.ok(restored.stacks.some((s) => s.fall));
+  }
 }
 
 // Both save files and party snapshots retain an in-flight box.

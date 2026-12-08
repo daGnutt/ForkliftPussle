@@ -4,10 +4,12 @@ import { playerOf } from './companion.js';
 import { nearBox } from './nav.js';
 import { beaconPulse, threatOf } from './state.js';
 import { addBotShape, addLightbar } from './mesh.js';
-import { LEVEL_H } from '../geom.js';
+import { BOX_HALF_X, LEVEL_H, halfY, rectPoly, sat } from '../geom.js';
 import { clearSorterPoint, clearSorterSweep, planSorterFan, planSorterAlignment, sorterDistance, SORTER_FAN_RADIUS, SORTER_SLOT_RADIUS } from './sorter-plan.js';
 import { explodeBot, RESPAWN_SECS } from './recovery.js';
 import { BARREL_COLOR } from '../level.js';
+import { dropSorterCargo } from '../game.js';
+import { REPAIR_MAST_H } from '../repair.js';
 
 export const SORTER_SCAN_SECS = 1;
 export const SORTER_SCARE_DISTANCE = SCARE;
@@ -212,7 +214,8 @@ function putWholeBack(g, bot, job) {
 export function abortSorterJob(g, bot, job, reason = 'cargo-stolen') {
   if (!job) return;
   if (bot.carry && bot.active === job.id) {
-    if (job.carryKind === 'piece' || job.carryKind === 'open') putPieceBack(g, bot, job);
+    if (job.fleeCarry || job.fleeSpring || bot.state === 'flee' || threatOf(g, bot).kind) dropSorterCargo(g, bot);
+    else if (job.carryKind === 'piece' || job.carryKind === 'open') putPieceBack(g, bot, job);
     else putWholeBack(g, bot, job);
   }
   releaseTokens(g, job);
@@ -460,11 +463,63 @@ function alignLayers(stack, i, angle, x, y) {
   if (i === 0) stack.a = angle;
 }
 
+function fleeCargoImpact(g, bot, job, before) {
+  const cargo = bot.carry, da = angDiff(before.rots[0], cargo.rots[0]);
+  const distance = Math.hypot(cargo.x - before.x, cargo.y - before.y);
+  const radius = Math.max(...before.offs.map((o, i) => Math.hypot(o.x, o.y) + Math.hypot(BOX_HALF_X, halfY(cargo.pen?.[i]))));
+  const steps = Math.max(1, Math.ceil((distance + Math.abs(da) * radius) / 0.05));
+  const obstacles = [];
+  for (const w of g.walls) {
+    const poly = w.poly || rectPoly(w.x + w.w / 2, w.y + w.h / 2, w.w / 2, w.h / 2);
+    obstacles.push({ poly, low: 0, high: w.mast ? REPAIR_MAST_H : Infinity });
+  }
+  for (const stack of g.stacks) {
+    if (stack.leaving) continue;
+    for (let i = 0; i < stack.layers.length; i++) {
+      const off = stack.offs?.[i] || { x: 0, y: 0 };
+      obstacles.push({ poly: rectPoly(stack.x + off.x, stack.y + off.y, BOX_HALF_X, halfY(stack.pen?.[i]),
+        stack.rots?.[i] ?? stack.a ?? 0), low: i * LEVEL_H, high: (i + 1) * LEVEL_H,
+      pickup: !!stack.sorterToken && (stack.sorterToken === job.source || stack.sorterToken === job.assembled
+        || job.slots.some((slot) => slot.token === stack.sorterToken)) });
+    }
+  }
+  const contacts = (t) => {
+    const c = Math.cos(da * t), s = Math.sin(da * t), found = new Set();
+    for (let i = 0; i < cargo.layers.length; i++) {
+      const off = before.offs[i], x = before.x + (cargo.x - before.x) * t + c * off.x - s * off.y;
+      const y = before.y + (cargo.y - before.y) * t + s * off.x + c * off.y;
+      const poly = rectPoly(x, y, BOX_HALF_X, halfY(cargo.pen?.[i]), before.rots[i] + da * t);
+      const low = bot.carryZ + i * LEVEL_H, high = low + LEVEL_H;
+      obstacles.forEach((o, j) => {
+        if (low < o.high - 1e-8 && high > o.low + 1e-8 && sat(poly, o.poly)) found.add(`${i}:${j}`);
+      });
+    }
+    return found;
+  };
+  // Existing pickup contacts are allowed until the boxes separate from them.
+  const existing = contacts(0);
+  if ([...existing].some((key) => !obstacles[Number(key.split(':')[1])].pickup)) return 0;
+  for (let n = 1; n <= steps; n++) {
+    const t = n / steps, current = contacts(t);
+    for (const key of existing) if (!current.has(key)) existing.delete(key);
+    if ([...current].some((key) => !existing.has(key))) return (n - 1) / steps;
+  }
+  return null;
+}
+
 function stepFleeCarry(g, bot, job, dt, holdBlocked = false) {
   const clear = jobClear(g, job);
   const returnPiece = clear && !job.fleeDrop && ['piece', 'open', 'restack'].includes(job.carryKind);
   const goal = returnPiece && sorterDistance(bot, job.plan.center) >= 0.35 ? job.plan.center : null;
-  const before = { x: bot.x, y: bot.y, a: bot.a }, wasFleeing = bot.state === 'flee';
+  const dx = bot.carry.x - bot.x, dy = bot.carry.y - bot.y, c = Math.cos(bot.a), s = Math.sin(bot.a);
+  // Keep the intended grip in bot-local coordinates while the load catches up to turns.
+  const spring = job.fleeSpring ||= { x: c * dx + s * dy, y: -s * dx + c * dy, vx: 0, vy: 0 };
+  spring.a ??= angDiff(bot.a, bot.carry.rots?.[0] ?? bot.carry.a ?? 0);
+  bot.carry.rots ||= bot.carry.layers.map(() => bot.carry.a || 0);
+  bot.carry.offs ||= bot.carry.layers.map(() => ({ x: 0, y: 0 }));
+  const before = { x: bot.carry.x, y: bot.carry.y, a: bot.carry.a || 0,
+    rots: [...bot.carry.rots], offs: bot.carry.offs.map((o) => ({ ...o })) };
+  const wasFleeing = bot.state === 'flee';
   const routeFailures = bot.routeFailures || 0, stuckFailures = bot.stuckFailures || 0, routeFailed = bot.routeFailed;
   stepWorker(g, bot, dt, true, goal, `${job.id}:flee-carry`, SPEED, goal ? null : true);
   if (!bot.carry || !bot.jobs.includes(job)) return;
@@ -472,9 +527,41 @@ function stepFleeCarry(g, bot, job, dt, holdBlocked = false) {
     bot.routeFailures = routeFailures; bot.stuckFailures = stuckFailures; bot.routeFailed = false;
     job.fleeDrop = true;
   }
-  const da = angDiff(before.a, bot.a), c = Math.cos(da), s = Math.sin(da);
-  const dx = bot.carry.x - before.x, dy = bot.carry.y - before.y;
-  moveCargo(bot, { x: bot.x + c * dx - s * dy, y: bot.y + s * dx + c * dy }, bot.carryZ);
+  if (bot.state !== 'working' || bot.routeLoiter || goal || holdBlocked) {
+    const c = Math.cos(bot.a), s = Math.sin(bot.a), omega = 12, decay = Math.exp(-omega * dt);
+    const target = { x: bot.x + c * spring.x - s * spring.y, y: bot.y + s * spring.x + c * spring.y };
+    for (const axis of ['x', 'y']) {
+      const velocity = `v${axis}`, offset = bot.carry[axis] - target[axis];
+      const term = spring[velocity] + omega * offset;
+      bot.carry[axis] = target[axis] + (offset + term * dt) * decay;
+      spring[velocity] = (spring[velocity] - omega * term * dt) * decay;
+    }
+    const angle = bot.carry.rots?.[0] ?? bot.carry.a ?? 0, targetAngle = bot.a + spring.a;
+    const da = angDiff(angle, targetAngle);
+    bot.carry.a = (bot.carry.a || 0) + da;
+    for (let i = 0; i < bot.carry.layers.length; i++) {
+      bot.carry.rots[i] += da;
+      const off = bot.carry.offs[i], x = off.x, y = off.y;
+      off.x = Math.cos(da) * x - Math.sin(da) * y;
+      off.y = Math.sin(da) * x + Math.cos(da) * y;
+    }
+  } else delete job.fleeSpring;
+  if (bot.state === 'flee') {
+    const impact = fleeCargoImpact(g, bot, job, before);
+    if (impact !== null) {
+      const cargo = bot.carry, da = angDiff(before.rots[0], cargo.rots[0]) * impact, c = Math.cos(da), s = Math.sin(da);
+      cargo.x = before.x + (cargo.x - before.x) * impact;
+      cargo.y = before.y + (cargo.y - before.y) * impact;
+      cargo.a = before.a + da;
+      for (let i = 0; i < cargo.layers.length; i++) {
+        cargo.rots[i] = before.rots[i] + da;
+        cargo.offs[i] = { x: c * before.offs[i].x - s * before.offs[i].y, y: s * before.offs[i].x + c * before.offs[i].y };
+      }
+      dropSorterCargo(g, bot);
+      abortSorterJob(g, bot, job, 'obstructed');
+      return;
+    }
+  }
   bot.arm = 1; bot.armReach = sorterDistance(bot, bot.carry); bot.armZ = bot.carryZ;
   if (bot.state === 'flee') {
     job.fleeCarry = true;
@@ -551,6 +638,7 @@ function sorterStep(g, dt) {
       stepFleeCarry(g, bot, job, dt, blocked && !job.fleeCarry);
       return;
     }
+    delete job.fleeSpring;
   }
   if (job && !traveling(job) && !jobClear(g, job)) {
     if (job.phase === 'align') job.alignGrip = null;
@@ -613,16 +701,8 @@ function sorterStep(g, dt) {
   stepWorker(g, bot, dt, true, goal, `${job.id}:${job.phase}`, SPEED, goal ? null : true, goalRegion);
   if (bot.state === 'flee') {
     if (job.phase === 'align') job.alignGrip = null;
-    if (bot.carry) {
-      if (job.carryKind === 'piece') {
-        if (putPieceBack(g, bot, job)) job.phase = 'face';
-        else abortSorterJob(g, bot, job, 'obstructed');
-      } else if (job.carryKind === 'open') {
-        if (!putOpenBack(g, bot, job)) abortSorterJob(g, bot, job, 'obstructed');
-      }
-      else putWholeBack(g, bot, job);
-    }
-    bot.arm = 0; bot.navRadius = BOT_R;
+    if (bot.carry) job.fleeCarry = true;
+    else { bot.arm = 0; bot.navRadius = BOT_R; }
     if (!wasFleeing) event(g, bot, 'scare-flee', job);
     return;
   }
@@ -950,16 +1030,27 @@ export function sorterBotShape(bot, g) {
   ];
   const lenses = addLightbar(parts, { u: 0.02, hl: 0.06, hw: 0.19, midHw: 0.03, z0: 0.78, z1: 0.85, body: '#ef922b' }, beaconState(bot), beaconPulse(g));
   const links = [];
-  const grip = pose.grip || 0, load = pose.load || 0;
+  const job = bot.jobs?.find((item) => item.id === bot.active);
+  const cargo = bot.carry && (job?.fleeCarry || job?.fleeSpring) ? bot.carry : null;
+  const off = cargo?.offs?.[0] || { x: 0, y: 0 };
+  const dx = (cargo?.x ?? bot.x) + off.x - bot.x, dy = (cargo?.y ?? bot.y) + off.y - bot.y;
+  const c = Math.cos(bot.a), s = Math.sin(bot.a);
+  const center = { x: c * dx + s * dy, y: -s * dx + c * dy };
+  const yaw = cargo ? angDiff(bot.a, cargo.rots?.[0] ?? cargo.a ?? 0) : 0;
+  const cy = Math.cos(yaw), sy = Math.sin(yaw);
+  const grip = cargo ? 1 : pose.grip || 0, load = pose.load || 0;
   const wrist = pose.wrist || 0;
   for (const side of [-1, 1]) {
     const start = -0.38, extension = Math.max(0, Math.min(1, (pose.x - ARM_REST_X) / (SORTER_FAN_RADIUS - ARM_REST_X)));
     const wave = Math.min(0.035, Math.abs(pose.vy || 0) * 0.025);
     const spread = 0.25 + extension * (0.37 - 0.12 * grip);
-    const point = (t) => [start + (pose.x - 0.12 * extension - start) * t,
-      side * (0.25 + (spread - 0.25) * t + 0.06 * extension * Math.sin(Math.PI * t)) + pose.y * t
+    const tip = cargo ? { x: center.x - 0.07 * cy - side * halfY(cargo.pen?.[0]) * sy,
+      y: center.y - 0.07 * sy + side * halfY(cargo.pen?.[0]) * cy, z: Math.max(0.14, bot.carryZ || 0) }
+      : { x: pose.x - 0.12 * extension, y: side * spread + pose.y, z: pose.z };
+    const point = (t) => [start + (tip.x - start) * t,
+      side * 0.25 + (tip.y - side * 0.25) * t + side * 0.06 * extension * Math.sin(Math.PI * t)
         + wave * Math.sin((g.clock || 0) * 8 - t * 5) * Math.sin(Math.PI * t),
-      0.23 + (pose.z - 0.23) * t + (0.38 + 0.27 * extension - load * 0.16) * Math.sin(Math.PI * t)];
+      0.23 + (tip.z - 0.23) * t + (0.38 + 0.27 * extension - load * 0.16) * Math.sin(Math.PI * t)];
     for (let i = 0; i < 10; i++) {
       const from = point(i / 10), to = point((i + 1) / 10);
       links.push([from, to, i % 2 ? 0.039 : 0.047, i % 2 ? '#768286' : '#bbc5c6']);
@@ -970,9 +1061,12 @@ export function sorterBotShape(bot, g) {
     }
     links.push([point(0), point(0.18), 0.055, '#414d53']);
     links.push([point(0.18), point(0.32), 0.025, '#d6dfe0']);
-    const tip = point(1);
-    const hand = (x, y, z) => [tip[0] + x * Math.cos(wrist) - z * Math.sin(wrist),
-      tip[1] + y, tip[2] + x * Math.sin(wrist) + z * Math.cos(wrist)];
+    const end = point(1);
+    const hand = (x, y, z) => {
+      const u = x * Math.cos(wrist) - z * Math.sin(wrist);
+      return [end[0] + u * cy - y * sy, end[1] + u * sy + y * cy,
+        end[2] + x * Math.sin(wrist) + z * Math.cos(wrist)];
+    };
     links.push([hand(-0.04, 0, 0), hand(0.06, 0, 0), 0.075, '#e47a1d']);
     links.push([hand(0, -0.11, 0), hand(0, 0.11, 0), 0.043, '#39464b']);
     for (const finger of [-1, 1]) {
