@@ -1,9 +1,9 @@
-import { BOT_SPACE, BOT_WORK_SPACE, FLEE_SPEED, FLEE_BOT_SPEED, SPEED, SCARE, CALM, HATCH_CLEARANCE, hatchGap, hatchExitPending, truckCircles, approachGap, bots, botKey, botByKey, outranks, emerge, retract, tapeDeploying } from './common.js';
-import { followPath, pushOut, fleePlan, pathDistance, botAhead, stepRouteLoiter, buildGrid, waitPlan, blockedAhead, watchStuck } from './nav.js';
+import { BOT_SPACE, BOT_WORK_SPACE, FLEE_SPEED, FLEE_BOT_SPEED, SPEED, SCARE, CALM, hatchExitPending, botLane, requestHatch, truckCircles, approachGap, bots, botKey, botByKey, outranks, emerge, retract, tapeDeploying } from './common.js';
+import { followPath, pushOut, fleePlan, pathDistance, botAhead, stepRouteLoiter, buildGrid, hatchExitPlan, blockedAhead, watchStuck, REPLAN } from './nav.js';
 import { SPOOK_SECS } from './cleanbot.js';
 import { stepLoiter } from './loiter.js';
 import { speak } from './speech.js';
-import { stepRecovery, hatchBlocked, startFloorArrival, routeReady, routeResult } from './recovery.js';
+import { stepRecovery, hatchBlocked, startFloorArrival, routeReady } from './recovery.js';
 
 export { bots, botKey, outranks };
 
@@ -89,6 +89,13 @@ export function stepHead(g, bot, dt, hasWork) {
     else if (hatchBlocked(g, bot)) {
       if (pendingWork) startFloorArrival(g, bot);
     } else {
+      if (bot.show === 0 && requestHatch(g, bot)) {
+        const grid = buildGrid(g, 0.45, bot === g.tapeBot, bot, false, true);
+        if (!hatchExitPlan(g, bot, grid, botLane(g.hatch)).length) {
+          if (pendingWork) startFloorArrival(g, bot);
+          return 'hatch';
+        }
+      }
       emerge(g, bot, dt);
       if (bot.show === 1) { delete bot.replacement; delete bot.debugSpawn; }
     }
@@ -118,11 +125,12 @@ export function stepHead(g, bot, dt, hasWork) {
   }
   if (hatchExitPending(g, bot)) {
     if (!bot.path.length || blockedAhead(g, bot)) {
-      bot.path = waitPlan(g, bot, buildGrid(g, 0.45, bot === g.tapeBot, bot));
+      bot.path = [];
+      if (!routeReady(g, bot)) return 'hatch';
+      bot.path = hatchExitPlan(g, bot, buildGrid(g, 0.45, bot === g.tapeBot, bot));
       bot.passing = null;
-      if (hatchGap(g, bot.path.at(-1) || bot) < HATCH_CLEARANCE && routeReady(g, bot)) routeResult(g, bot, false);
+      if (!bot.path.length) { bot.routeRetryAt = g.clock + REPLAN; return 'hatch'; }
     }
-    if (bot.routeFailed) return 'hatch';
     const start = { x: bot.x, y: bot.y };
     bot.goal = bot.path.at(-1) || null;
     followPath(g, bot, SPEED * dt, dt);

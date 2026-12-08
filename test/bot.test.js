@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { newGame, update, addTruck, removeTruck, truckView, forkUp, forkDown, zoneDone, zoneWonky, flaggedStacks, flagSymbol, endPhotos, score } from '../js/game.js';
 import { issues } from '../js/photo.js';
-import { buildGrid, plan, fleePlan, pathLength, blockedAhead, routeDistance, routeDistances, moveBot, pushOut, watchStuck, STUCK_SECS, waitPlan, pathDistance, BOT_TRAFFIC_SECS } from '../js/bot/nav.js';
+import { buildGrid, plan, fleePlan, pathLength, blockedAhead, routeDistance, routeDistances, moveBot, pushOut, watchStuck, STUCK_SECS, waitPlan, hatchExitPlan, pathDistance, BOT_TRAFFIC_SECS } from '../js/bot/nav.js';
 import { BOT_R, CLEAN_SECS, JOB_TRUCK_CLEARANCE, clearOfTrucks, truckGap, botDrawPos, TURN_RATE, scaleCleaners, stepBot, stepInspector, stepConeBot, stepFixBot, coneTargets, areaComplete, areaMarkKey, stackSig, stepConeCollisions, stepTapeBot, stepTapeCollisions, tapeCorners, tapeLines, tapeSegment, trailingTape, stepSeq, startSpawn, addTapeBotMeshes } from '../js/bot.js';
 import { serializeGame, deserializeGame } from '../js/savestate.js';
 import { BOX_HALF_X, halfY, zoneExt, rectPoly, sat } from '../js/geom.js';
@@ -823,6 +823,69 @@ for (const kind of [...botKinds, 'fixBot', 'sorterBot']) {
   }
 }
 
+// Hatch departures must actually clear the lane, even when a closer waiting spot almost does.
+{
+  const g = solo('coneBot'), b = g.coneBot;
+  g.w = 42; g.h = 31;
+  g.hatch = { x: 30.408499301284063, y: 0, nx: 0, ny: 1, a: Math.PI / 2 };
+  clearOf(g, g.hatch);
+  for (let i = 0; i < 120 * 5 && b.show < 1; i++) { g.clock += 1 / 120; stepHead(g, b, 1 / 120, true); }
+  assert.equal(b.show, 1);
+  Object.assign(b, { x: 31.625, y: 2.125, path: [] });
+  assert.ok(hatchGap(g, b) < HATCH_CLEARANCE);
+  for (let i = 0; i < 120 * 8 && hatchGap(g, b) < HATCH_CLEARANCE; i++) {
+    g.clock += 1 / 120; stepHead(g, b, 1 / 120, true);
+  }
+  assert.ok(hatchGap(g, b) >= HATCH_CLEARANCE, 'the bot leaves the hatch clearance zone');
+  assert.equal(b.generation || 0, 0, 'the bot is not repeatedly replaced');
+}
+
+// A cell center beyond the clearance does not mean a bot inside the same cell has cleared it.
+{
+  const g = solo('coneBot'), b = out(g.coneBot, { x: 5.3, y: 1.9 });
+  g.hatch = { x: 4.1, y: 0, nx: 0, ny: 1, a: Math.PI / 2 };
+  assert.ok(hatchGap(g, b) < HATCH_CLEARANCE);
+  const path = hatchExitPlan(g, b, buildGrid(g, 0.45, false, b));
+  assert.ok(path.length && hatchGap(g, path.at(-1)) >= HATCH_CLEARANCE, 'the bot moves beyond its current cell');
+}
+
+// An inaccessible exit uses a floor tile; a newly obstructed exit waits without exploding.
+{
+  const g = solo('coneBot'), b = g.coneBot;
+  g.hatch = { x: 4, y: 0, nx: 0, ny: 1, a: Math.PI / 2 };
+  const enclosure = [
+    { x: 3, y: 0, w: 0.2, h: 2.3 },
+    { x: 5, y: 0, w: 0.2, h: 2.3 },
+    { x: 3, y: 2.1, w: 2.2, h: 0.2 },
+  ];
+  g.walls.push(...enclosure);
+  assert.equal(hatchBlocked(g, b), false, 'the slide itself is clear');
+  stepHead(g, b, 1 / 120, true);
+  assert.ok(b.floorTile, 'an unreachable exit uses a floor arrival');
+
+  const truckBlocked = solo('coneBot'), tb = truckBlocked.coneBot;
+  truckBlocked.hatch = { ...g.hatch };
+  truckBlocked.walls.push({ ...enclosure[0], h: 6 }, { ...enclosure[1], h: 6 });
+  Object.assign(truckBlocked.fl, { x: 4, y: 4, a: Math.PI / 2, speed: 0 });
+  assert.equal(hatchBlocked(truckBlocked, tb), false, 'the forklift is beyond the slide');
+  stepHead(truckBlocked, tb, 1 / 120, true);
+  assert.ok(tb.floorTile, 'a forklift blocking the exit route triggers a floor arrival');
+
+  const h = solo('coneBot'), c = h.coneBot;
+  h.hatch = { ...g.hatch };
+  for (let i = 0; i < 120 * 5 && c.show < 1; i++) { h.clock += 1 / 120; stepHead(h, c, 1 / 120, true); }
+  assert.equal(c.show, 1);
+  h.walls.push(...enclosure);
+  for (let i = 0; i < 120 * 5; i++) { h.clock += 1 / 120; stepHead(h, c, 1 / 120, true); }
+  assert.equal(c.generation || 0, 0, 'a blocked exit does not replace the bot');
+  assert.equal(c.routeFailures || 0, 0, 'waiting does not count as a failed route');
+  h.walls.splice(-enclosure.length);
+  for (let i = 0; i < 120 * 8 && hatchGap(h, c) < HATCH_CLEARANCE; i++) {
+    h.clock += 1 / 120; stepHead(h, c, 1 / 120, true);
+  }
+  assert.ok(hatchGap(h, c) >= HATCH_CLEARANCE, 'the bot leaves once the exit opens');
+}
+
 // All bot kinds queue for one floor lid and reuse it once the preceding bot moves away.
 {
   const kinds = [...botKinds, 'fixBot'], g = solo(...kinds);
@@ -1147,7 +1210,7 @@ for (const { x, y, a, cones } of [
     stepConeBot(g, 1 / 120, []);
   }
   assert.equal(b.show, 1, 'the cone bot emerges for the toppled box');
-  assert.equal(gridReads, 0, 'no navigation grid is built during emergence');
+  assert.equal(gridReads, 1, 'only the exit check builds a grid before emergence');
   stepConeBot(g, 1 / 120, []);
   assert.ok(gridReads > 0 && b.task, 'navigation and job commitment start once fully outside');
 }

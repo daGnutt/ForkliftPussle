@@ -329,6 +329,15 @@ export function waitingPenalty(g, bot, p) {
   return penalty;
 }
 
+export function hatchExitPlan(g, bot, grid, from = bot) {
+  const start = cellOf(grid, from), inside = hatchGap(g, from) < HATCH_CLEARANCE;
+  return plan(grid, from, 6, (x, y, cost) => {
+    const p = { x, y };
+    if (inside && Math.floor(x / CELL) === start.i && Math.floor(y / CELL) === start.j) return Infinity;
+    return hatchGap(g, p) >= HATCH_CLEARANCE ? cost + waitingPenalty(g, bot, p) : Infinity;
+  });
+}
+
 // Spacing is a preference, not a hard obstacle: cramped rooms must still offer a waiting spot.
 export function waitPlan(g, bot, grid, minTravel = 0) {
   const trucks = truckCircles(g, false, bot);
