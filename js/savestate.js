@@ -121,6 +121,8 @@ function checkState(s) {
     && Number.isInteger(job.orderIndex) && job.orderIndex >= 0 && job.orderIndex <= job.order.length
     && (job.keepBottom === undefined || Number.isInteger(job.keepBottom) && job.keepBottom >= 0 && job.keepBottom <= 5)
     && (job.alignOnly === undefined || typeof job.alignOnly === 'boolean')
+    && (job.fleeCarry === undefined || typeof job.fleeCarry === 'boolean')
+    && (job.fleeDrop === undefined || typeof job.fleeDrop === 'boolean')
     && (job.baseAngle === undefined || num(job.baseAngle))
     && (job.dropProgress === undefined || num(job.dropProgress) && job.dropProgress >= 0 && job.dropProgress <= 1)
     && (job.alignNext === undefined || ['face', 'restack-select', 'complete'].includes(job.alignNext))

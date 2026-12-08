@@ -15,6 +15,7 @@ import { serializeGame, deserializeGame } from '../js/savestate.js';
 import { snapshot, applySnapshot } from '../js/net/protocol.js';
 import { newEndless } from '../js/endless.js';
 import { floorDecals } from '../js/decals.js';
+import { angDiff, beaconState } from '../js/bot/common.js';
 
 const source = { x: 10, y: 10, layers: [1, 2, 1, 3, 4], rots: [0, 0, 0, 0, 0], pen: [{}, {}, {}, {}, {}] };
 const g = { w: 20, h: 20, walls: [], stacks: [source], zones: [], trucks: [] };
@@ -256,10 +257,11 @@ for (const count of [2, 3]) {
   Object.assign(game.fl, { x: bot.x - 3, y: bot.y, a: 0, speed: 2 });
   for (let i = 0; i < 30 && bot.state !== 'flee'; i++) update(game, { up: true }, 1 / 120);
   assert.equal(bot.state, 'flee');
-  assert.equal(bot.carry, null);
-  assert.equal(JSON.stringify(['layers', 'rots', 'offs', 'pen'].map((k) => stack[k])), original);
+  assert.ok(bot.carry);
   assert.equal(total(game), 4);
   Object.assign(game.fl, { x: 1, y: 1, speed: 0 });
+  assert.ok(advance(game, () => !bot.carry));
+  assert.equal(JSON.stringify(['layers', 'rots', 'offs', 'pen'].map((k) => stack[k])), original);
   assert.ok(advance(game, () => bot.event?.type === 'sort-complete'));
   assert.deepEqual(game.stacks[0].layers, [1, 1, 0, 2]);
 }
@@ -360,14 +362,75 @@ for (const hz of [60, 120]) {
   Object.assign(interrupted.fl, { x: b.x - 3, y: b.y, a: 0, speed: 2 });
   for (let i = 0; i < 30 && b.state !== 'flee'; i++) update(interrupted, { up: true }, 1 / 120);
   assert.equal(b.state, 'flee');
-  assert.equal(b.carry, null);
+  assert.ok(b.carry);
   assert.equal(total(interrupted), before);
+  const savedFlee = deserializeGame(serializeGame(interrupted)), guestFlee = newGame(27, 0, false);
+  applySnapshot(guestFlee, JSON.parse(JSON.stringify(snapshot(interrupted))));
+  for (const resumed of [savedFlee, guestFlee]) {
+    const fleeing = resumed.sorterBot;
+    assert.ok(fleeing.jobs[0].fleeCarry && fleeing.carry);
+    const reach = Math.hypot(fleeing.carry.x - fleeing.x, fleeing.carry.y - fleeing.y);
+    resumed.clock += 0.1; stepSorterBot(resumed, 0.1);
+    assert.ok(fleeing.carry);
+    assert.ok(Math.abs(Math.hypot(fleeing.carry.x - fleeing.x, fleeing.carry.y - fleeing.y) - reach) < 1e-8,
+      'the held load follows the fleeing bot');
+    Object.assign(resumed.fl, { x: resumed.start.x, y: resumed.start.y, speed: 0 });
+    assert.ok(advance(resumed, () => fleeing.event?.type === 'sort-complete' && fleeing.event.job === job.id));
+    assert.equal(total(resumed), before);
+  }
   Object.assign(interrupted.fl, { x: interrupted.start.x, y: interrupted.start.y, speed: 0 });
   assert.ok(advance(interrupted, () => b.event?.type === 'sort-complete' && b.event.job === job.id));
   assert.equal(total(interrupted), before);
   const corrupt = serializeGame(game);
   corrupt.state.sorterBot.jobs[0].dropProgress = 1.5;
   assert.throws(() => deserializeGame(corrupt), /Corrupt state/);
+  const corruptFlee = serializeGame(game);
+  corruptFlee.state.sorterBot.jobs[0].fleeCarry = 'yes';
+  assert.throws(() => deserializeGame(corruptFlee), /Corrupt state/);
+}
+
+// If the original station remains blocked, the held piece is gently abandoned on clear floor.
+{
+  const game = world(), bot = game.sorterBot;
+  game.stacks = [box(12, 12, [2, 0, 1, 1])];
+  assert.ok(advance(game, () => bot.carry && bot.carryZ > 0.3));
+  const job = bot.jobs[0];
+  Object.assign(game.fl, { x: bot.x - 3, y: bot.y, a: 0, speed: 2 });
+  assert.ok(advance(game, () => bot.state === 'flee'));
+  game.walls.push({ x: job.plan.center.x - 0.2, y: job.plan.center.y - 0.2, w: 0.4, h: 0.4 });
+  Object.assign(game.fl, { x: 1, y: 1, speed: 0 });
+  assert.ok(advance(game, () => bot.state !== 'flee'));
+  let lowered = false;
+  for (let i = 0; i < 100 && bot.carry; i++) {
+    const before = { x: bot.carry.x, y: bot.carry.y, z: bot.carryZ };
+    game.clock += 0.1; stepSorterBot(game, 0.1);
+    if (bot.carry) {
+      assert.ok(Math.hypot(bot.carry.x - before.x, bot.carry.y - before.y) < 1e-8);
+      assert.ok(bot.carryZ <= before.z && before.z - bot.carryZ <= 0.2 + 1e-8);
+      lowered ||= bot.carryZ < before.z;
+    }
+  }
+  assert.ok(lowered && !bot.carry);
+  assert.ok(!bot.jobs.includes(job));
+  assert.equal(total(game), 4);
+}
+
+// A return route cut off after fleeing falls back to a safe set-down instead of replacing the bot.
+{
+  const game = world(), bot = game.sorterBot;
+  game.stacks = [box(12, 12, [2, 0, 1, 1])];
+  assert.ok(advance(game, () => bot.carry && bot.carryZ > 0.3));
+  const job = bot.jobs[0];
+  Object.assign(game.fl, { x: bot.x - 3, y: bot.y, a: 0, speed: 2 });
+  assert.ok(advance(game, () => bot.state === 'flee'));
+  Object.assign(game.fl, { x: 1, y: 1, speed: 0 });
+  Object.assign(bot, { x: 4, y: 12, a: 0, path: [], repath: 0 });
+  Object.assign(bot.carry, { x: 5.2, y: 12 });
+  game.walls.push({ x: 7, y: 0, w: 0.3, h: 24 });
+  assert.ok(advance(game, () => job.fleeDrop, 500));
+  assert.ok(advance(game, () => !bot.carry, 500));
+  assert.ok(!bot.burst && !bot.jobs.includes(job));
+  assert.equal(total(game), 4);
 }
 
 // A blocked set-down freezes the partially lowered load rather than snapping it back into travel pose.
@@ -472,12 +535,12 @@ for (const mode of ['easy', 'hard', 'endless']) {
   Object.assign(game.fl, { x: bot.x - 3, y: bot.y, a: 0, speed: 2 });
   for (let i = 0; i < 30 && bot.state !== 'flee'; i++) update(game, { up: true }, 1 / 120);
   assert.equal(bot.state, 'flee');
-  assert.equal(bot.carry, null);
-  assert.equal(job.sourceGone, false);
+  assert.ok(bot.carry);
+  assert.equal(job.sourceGone, true);
   assert.deepEqual(base.layers, [0, 0, 1, 1]);
   assert.equal(total(game), 5);
   Object.assign(game.fl, { x: 1, y: 1, speed: 0 });
-  assert.ok(advance(game, () => job.phase === 'lower' && bot.carry));
+  assert.ok(advance(game, () => !job.fleeCarry && job.phase === 'lower' && bot.carry));
   assert.deepEqual({ x: bot.carry.x, y: bot.carry.y }, job.assembledAt);
   assert.ok(advance(game, () => bot.event?.type === 'sort-complete'));
   assert.deepEqual(game.stacks[0].layers, [0, 0, 1, 1, 2]);
@@ -632,7 +695,8 @@ for (const mode of ['easy', 'hard', 'endless']) {
   Object.assign(game.fl, { x: bot.x - 3, y: bot.y, a: 0, speed: 2 });
   for (let i = 0; i < 30 && bot.state !== 'flee'; i++) update(game, { up: true }, 1 / 120);
   assert.equal(bot.state, 'flee');
-  assert.equal(slot.height, 2);
+  assert.equal(slot.height, 1);
+  assert.ok(bot.carry);
   assert.equal(total(game), 5);
   Object.assign(game.fl, { x: 1, y: 1, speed: 0 });
   assert.ok(advance(game, () => bot.event?.type === 'sort-complete'));
@@ -703,8 +767,8 @@ for (const mode of ['easy', 'hard', 'endless']) {
   Object.assign(game.fl, { x: bot.x - 3, y: bot.y, a: 0, speed: 2 });
   for (let i = 0; i < 30 && bot.state !== 'flee'; i++) update(game, { up: true }, 1 / 120);
   assert.equal(bot.state, 'flee');
-  assert.equal(bot.jobs[0].sourceGone, false);
-  assert.equal(bot.jobs[0].assembled, null);
+  assert.equal(bot.jobs[0].sourceGone, true);
+  assert.ok(bot.carry);
   assert.equal(total(game), 5);
   Object.assign(game.fl, { x: 1, y: 1, speed: 0 });
   assert.ok(advance(game, () => bot.event?.type === 'sort-complete'));
@@ -883,7 +947,7 @@ for (const mode of ['easy', 'hard', 'endless']) {
   Object.assign(game.fl, { x: bot.x - 3, y: bot.y, a: 0, speed: 2 });
   for (let i = 0; i < 30 && bot.state !== 'flee'; i++) update(game, { up: true }, 1 / 120);
   assert.equal(bot.state, 'flee');
-  assert.equal(bot.carry, null);
+  assert.ok(bot.carry);
   assert.equal(total(game), 5);
   Object.assign(game.fl, { x: 30, y: 22, speed: 0 });
   assert.ok(advance(game, () => bot.event?.type === 'sort-complete'));
@@ -1090,9 +1154,9 @@ for (const lateWall of [false, true]) {
   Object.assign(game.fl, { x: bot.x - 3, y: bot.y, a: 0, speed: 2 });
   for (let i = 0; i < 30 && bot.state !== 'flee'; i++) update(game, { up: true }, 1 / 120);
   assert.equal(bot.state, 'flee');
-  assert.equal(bot.jobs[0].phase, 'recover-return');
+  assert.ok(bot.carry);
   Object.assign(game.fl, { x: 30, y: 22, speed: 0 });
-  assert.ok(advance(game, () => bot.state !== 'flee'));
+  assert.ok(advance(game, () => bot.jobs[0]?.phase === 'recover-return' && !bot.carry));
   const target = game.stacks.find((s) => s.sorterToken === bot.jobs[0].assembled);
   Object.assign(target, { x: 16, y: 12 });
   bot.jobs[0].assembledAt = { x: target.x, y: target.y };
@@ -1178,6 +1242,67 @@ for (const kind of ['source', 'assembled']) {
   assert.ok(advance(game, () => game.sorterBot.event?.type === 'sort-complete' && game.sorterBot.event.pad === 'pad:0'));
 }
 
+// A forklift that blocks an accepted job gets the sorter's attention until it moves.
+for (const alignOnly of [false, true]) {
+  const game = world(true), stack = box(12, 12, alignOnly ? [0, 0] : [1, 0, 1]);
+  if (alignOnly) stack.rots[1] = 0.3;
+  game.sorterPads = [{ id: 'pad:0', x: 12, y: 12 }];
+  game.stacks = [stack];
+  assert.ok(advance(game, () => !!game.sorterPads[0].call));
+  const bot = game.sorterBot, job = bot.jobs[0];
+  const a = Math.atan2(job.plan.center.y - stack.y, job.plan.center.x - stack.x);
+  const ux = Math.cos(a), uy = Math.sin(a);
+  Object.assign(game.fl, { x: stack.x + 2.5 * ux, y: stack.y + 2.5 * uy, a: a + Math.PI / 2, speed: 0 });
+  assert.ok(advance(game, () => bot.state === 'working'
+    && (bot.x - stack.x) * ux + (bot.y - stack.y) * uy > 0.8
+    && (bot.x - stack.x) * ux + (bot.y - stack.y) * uy < 2.5
+    && Math.abs((bot.y - stack.y) * ux - (bot.x - stack.x) * uy) < 0.4
+    && Math.abs(angDiff(bot.a, Math.atan2(game.fl.y - bot.y, game.fl.x - bot.x))) < 0.05),
+  `alignOnly=${alignOnly} bot=${JSON.stringify({ x: bot.x, y: bot.y, a: bot.a, state: bot.state, active: bot.active, goal: bot.goal, routeLoiter: bot.routeLoiter })}`);
+  assert.equal(bot.active, null);
+  assert.equal(beaconState(bot).mode, 'work');
+  assert.equal(beaconState(bot).flash, true);
+  assert.ok(bot.jobs.includes(job));
+  game.fl.a = Math.atan2(bot.y - game.fl.y, bot.x - game.fl.x);
+  game.fl.speed = 2;
+  assert.ok(advance(game, () => bot.state === 'flee', 20), 'an approaching forklift still scares the waiting bot');
+  Object.assign(game.fl, { x: 1, y: 1 });
+  game.fl.speed = 0;
+  assert.ok(advance(game, () => bot.event?.type === 'sort-complete'));
+}
+
+// If the forklift leaves no space between it and the source, the bot waits safely instead.
+{
+  const game = world(true), stack = box(12, 12, [1, 0, 1]);
+  game.sorterPads = [{ id: 'pad:0', x: 12, y: 12 }];
+  game.stacks = [stack];
+  assert.ok(advance(game, () => !!game.sorterPads[0].call));
+  Object.assign(game.fl, { x: 12, y: 12, a: 0, speed: 0 });
+  const bot = game.sorterBot;
+  assert.ok(advance(game, () => bot.state === 'working'
+    && Math.abs(angDiff(bot.a, Math.atan2(game.fl.y - bot.y, game.fl.x - bot.x))) < 0.05));
+  assert.equal(beaconState(bot).mode, 'work');
+  Object.assign(game.fl, { x: 1, y: 1 });
+  assert.ok(advance(game, () => bot.event?.type === 'sort-complete'));
+}
+
+// An unreachable waiting position must not destroy the sorter or abandon its real job.
+{
+  const game = world(true), stack = box(12, 12, [1, 0, 1]);
+  game.sorterPads = [{ id: 'pad:0', x: 12, y: 12 }];
+  game.stacks = [stack];
+  assert.ok(advance(game, () => !!game.sorterPads[0].call));
+  const bot = game.sorterBot, job = bot.jobs[0];
+  const a = Math.atan2(job.plan.center.y - stack.y, job.plan.center.x - stack.x);
+  Object.assign(game.fl, { x: stack.x + 4 * Math.cos(a), y: stack.y + 4 * Math.sin(a), a, speed: 0 });
+  for (let i = 0; i < 500; i++) {
+    game.clock += 0.1; stepSorterBot(game, 0.1);
+    assert.ok(!bot.burst && bot.jobs.includes(job));
+  }
+  Object.assign(game.fl, { x: 1, y: 1 });
+  assert.ok(advance(game, () => bot.event?.type === 'sort-complete'));
+}
+
 // Blocked straightening work waits while another pad is serviced.
 {
   const game = world(true);
@@ -1202,8 +1327,8 @@ for (const kind of ['source', 'assembled']) {
   Object.assign(game.fl, { x: bot.x - 3, y: bot.y, a: 0, speed: 2 });
   for (let i = 0; i < 30 && bot.state !== 'flee'; i++) update(game, { up: true }, 1 / 120);
   assert.equal(bot.state, 'flee');
-  assert.equal(bot.arm, 0);
-  assert.equal(bot.carry, null);
+  assert.equal(bot.arm, 1);
+  assert.ok(bot.carry);
   assert.equal(total(game), 5);
   assert.ok(bot.events.some((e) => e.type === 'scare-flee'));
   Object.assign(game.fl, { x: 1, y: 1, speed: 0 });

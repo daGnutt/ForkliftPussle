@@ -2,7 +2,7 @@ import { BOT_R, SPEED, SCARE, CALM, botHome, botHeight, circlesOf, turnTo, angDi
 import { stepWorker } from './worker.js';
 import { playerOf } from './companion.js';
 import { nearBox } from './nav.js';
-import { beaconPulse } from './state.js';
+import { beaconPulse, threatOf } from './state.js';
 import { addBotShape, addLightbar } from './mesh.js';
 import { LEVEL_H } from '../geom.js';
 import { clearSorterPoint, clearSorterSweep, planSorterFan, planSorterAlignment, sorterDistance, SORTER_FAN_RADIUS, SORTER_SLOT_RADIUS } from './sorter-plan.js';
@@ -255,6 +255,22 @@ function jobClear(g, job) {
     && (job.alignOnly || clearSorterSweep(g, job.plan.center, job.plan.anchor, owned));
 }
 
+function forkliftWait(g, job) {
+  if (!job.plan || job.phase === 'plan' || !g.trucks.some((t) => !t.gone)
+    || !jobClear({ ...g, trucks: [] }, job)) return null;
+  const source = tagged(g, job.source) || tagged(g, job.assembled) || job.sourceAt;
+  const truck = g.trucks.filter((t) => !t.gone && !jobClear({ ...g, trucks: [t] }, job))
+    .sort((a, b) => sorterDistance(source, a.fl) - sorterDistance(source, b.fl))[0];
+  if (!truck) return null;
+  const dx = truck.fl.x - source.x, dy = truck.fl.y - source.y, distance = Math.hypot(dx, dy);
+  let goal = null;
+  for (let d = 1.25; d < distance; d += 0.1) {
+    const p = { x: source.x + dx * d / distance, y: source.y + dy * d / distance };
+    if (clearSorterPoint(g, p, BOT_R + 0.15)) { goal = p; break; }
+  }
+  return { truck, goal };
+}
+
 function relocationPlan(g, source) {
   for (let r = 2; r <= SORTER_RELOCATE_RADIUS; r += 1) for (let i = 0; i < 16; i++) {
     const a = i * Math.PI / 8, anchor = { x: source.x + Math.cos(a) * r, y: source.y + Math.sin(a) * r };
@@ -444,6 +460,65 @@ function alignLayers(stack, i, angle, x, y) {
   if (i === 0) stack.a = angle;
 }
 
+function stepFleeCarry(g, bot, job, dt) {
+  const clear = jobClear(g, job);
+  const returnPiece = clear && !job.fleeDrop && ['piece', 'open', 'restack'].includes(job.carryKind);
+  const goal = returnPiece && sorterDistance(bot, job.plan.center) >= 0.35 ? job.plan.center : null;
+  const before = { x: bot.x, y: bot.y, a: bot.a }, wasFleeing = bot.state === 'flee';
+  const routeFailures = bot.routeFailures || 0, stuckFailures = bot.stuckFailures || 0, routeFailed = bot.routeFailed;
+  stepWorker(g, bot, dt, true, goal, `${job.id}:flee-carry`, SPEED, goal ? null : true);
+  if (!bot.carry || !bot.jobs.includes(job)) return;
+  if (goal && !routeFailed && ((bot.routeFailures || 0) > routeFailures || (bot.stuckFailures || 0) > stuckFailures)) {
+    bot.routeFailures = routeFailures; bot.stuckFailures = stuckFailures; bot.routeFailed = false;
+    job.fleeDrop = true;
+  }
+  const da = angDiff(before.a, bot.a), c = Math.cos(da), s = Math.sin(da);
+  const dx = bot.carry.x - before.x, dy = bot.carry.y - before.y;
+  moveCargo(bot, { x: bot.x + c * dx - s * dy, y: bot.y + s * dx + c * dy }, bot.carryZ);
+  bot.arm = 1; bot.armReach = sorterDistance(bot, bot.carry); bot.armZ = bot.carryZ;
+  if (bot.state === 'flee') {
+    if (!wasFleeing) event(g, bot, 'scare-flee', job);
+    return;
+  }
+  if (bot.show !== 1 || bot.state !== 'working' || bot.routeLoiter || goal) return;
+
+  let target, height = 0;
+  if (returnPiece) {
+    const slot = job.carryKind === 'open' ? job.slots[job.openSlot]
+      : job.carryKind === 'restack' ? job.slots[job.returnSlot] : null;
+    const stack = slot ? tagged(g, slot.token) : tagged(g, job.source);
+    target = stack || slot || job.sourceAt;
+    height = (stack?.layers.length || 0) * LEVEL_H;
+  } else {
+    target = bot.carry;
+    if (!clearSorterPoint(g, target, SORTER_SLOT_RADIUS)) return;
+  }
+  const desired = Math.atan2(target.y - bot.y, target.x - bot.x);
+  if (Math.abs(turnTo(bot, desired, dt)) >= 0.05) return;
+  const distance = sorterDistance(bot.carry, target);
+  const fraction = bot.carryZ + 1e-8 < height ? 0 : distance ? Math.min(1, dt * 2 / distance) : 1;
+  const z = fraction === 1 || bot.carryZ < height
+    ? bot.carryZ + Math.max(-dt * 2, Math.min(dt * 2, height - bot.carryZ)) : bot.carryZ;
+  moveCargo(bot, { x: bot.carry.x + (target.x - bot.carry.x) * fraction,
+    y: bot.carry.y + (target.y - bot.carry.y) * fraction }, z);
+  bot.armReach = sorterDistance(bot, bot.carry); bot.armZ = bot.carryZ;
+  if (fraction < 1 || Math.abs(bot.carryZ - height) > 1e-8) return;
+  delete job.fleeCarry;
+  if (returnPiece && job.carryKind === 'piece') {
+    if (putPieceBack(g, bot, job)) job.phase = 'face';
+    else abortSorterJob(g, bot, job, 'obstructed');
+  } else if (returnPiece && job.carryKind === 'open') {
+    if (!putOpenBack(g, bot, job)) abortSorterJob(g, bot, job, 'obstructed');
+  } else if ((returnPiece && job.carryKind === 'restack') || job.carryKind === 'return' || job.carryKind === 'relocate') {
+    putWholeBack(g, bot, job);
+  } else {
+    delete bot.carry.sorterToken;
+    placeCargo(g, bot.carry);
+    bot.carry = null; bot.carryZ = 0;
+    abortSorterJob(g, bot, job, 'obstructed');
+  }
+}
+
 function sorterStep(g, dt) {
   const bot = g.sorterBot;
   if (!bot) return;
@@ -464,6 +539,11 @@ function sorterStep(g, dt) {
     scanJobs(g, bot);
   }
   let job = bot.jobs.find((item) => item.id === bot.active), suspended = null;
+  if (job && bot.carry && (job.fleeCarry || threatOf(g, bot).kind)) {
+    job.fleeCarry = true;
+    stepFleeCarry(g, bot, job, dt);
+    return;
+  }
   const traveling = (j) => ['pickup', 'transport-pickup', 'relocate', 'return-carry', 'return-drop', 'recover-return'].includes(j.phase);
   if (job && !traveling(job) && !jobClear(g, job)) {
     if (job.phase === 'align') job.alignGrip = null;
@@ -481,9 +561,20 @@ function sorterStep(g, dt) {
     if (job) bot.active = job.id;
   }
   if (!job) {
+    const waiting = bot.jobs.map((item) => forkliftWait(g, item)).find(Boolean);
     bot.debugTask = bot.jobs.length ? 'waiting for a clear sorting station' : null;
     const wasFleeing = bot.state === 'flee';
-    stepWorker(g, bot, dt, false, null, null);
+    const goal = waiting?.goal && sorterDistance(bot, waiting.goal) >= 0.35 ? waiting.goal : null;
+    const routeFailures = bot.routeFailures || 0, stuckFailures = bot.stuckFailures || 0, routeFailed = bot.routeFailed;
+    stepWorker(g, bot, dt, !!waiting, goal, waiting ? 'sorter-forklift-wait' : null, SPEED, goal ? null : true);
+    if (waiting && bot.planKey === 'sorter-forklift-wait' && !routeFailed) {
+      if ((bot.routeFailures || 0) > routeFailures) bot.routeFailures = routeFailures;
+      if ((bot.stuckFailures || 0) > stuckFailures) bot.stuckFailures = stuckFailures;
+      bot.routeFailed = false;
+    }
+    if (waiting && !goal && bot.show === 1 && bot.state === 'working' && !bot.routeLoiter) {
+      turnTo(bot, Math.atan2(waiting.truck.fl.y - bot.y, waiting.truck.fl.x - bot.x), dt);
+    }
     if (!wasFleeing && bot.state === 'flee') event(g, bot, 'scare-flee', suspended);
     return;
   }
