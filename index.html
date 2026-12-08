@@ -78,7 +78,7 @@
         <button type="button" class="nav" data-go="play" data-observer><span>Play</span><i>&#9656;</i></button>
         <button type="button" class="nav" data-go="sound"><span>Sound</span><i>&#9656;</i></button>
         <button type="button" class="nav" data-go="graphics" data-observer><span>Graphics</span><i>&#9656;</i></button>
-        <button type="button" class="nav" data-go="camera"><span>Camera</span><i>&#9656;</i></button>
+        <button type="button" class="nav" data-go="camera" data-observer><span>Camera</span><i>&#9656;</i></button>
         <button type="button" class="nav" data-go="controls"><span>Controls</span><i>&#9656;</i></button>
         <button type="button" id="menuParty" class="nav" data-go="party" data-observer><span>Multiplayer</span><i>&#9656;</i></button>
         <button type="button" class="nav" data-go="scores"><span>Scores &amp; saves</span><i>&#9656;</i></button>
@@ -147,6 +147,7 @@
         <h3>Camera</h3>
         <label title="Overview (3D graphics): camera behind and above the forklift, which always points up the screen while the world rotates (C in the game toggles it)"><input type="checkbox" id="chaseOpt"> Third-person camera <small>(overview)</small></label>
         <label class="row" title="Camera zoom (3D overview, top-down and third-person): right = fully zoomed in, left = zoomed out 80%. Until moved the top-down view fits the map and the third-person camera matches that zoom"><span>Camera zoom</span> <input type="range" id="chaseZoom" min="0" max="100" step="1"> <button type="button" id="chaseZoomReset" class="sec" title="Back to the default zoom">Reset</button></label>
+        <label class="row" data-observer title="Rotate the overview from -45 to +45 degrees"><span>Overview rotation</span> <input type="range" id="overviewRotation" min="-45" max="45" step="1" value="5"> <output id="overviewRotationValue">5&#176;</output></label>
         <label id="autoFsLabel" title="Enter full screen when starting and when leaving this menu"><input type="checkbox" id="autoFsOpt"> Auto full-screen</label>
         <button type="button" id="menuFullscreen" class="sec">Toggle full screen</button>
         <button type="button" class="back" data-go="main">&#9666; Back</button>

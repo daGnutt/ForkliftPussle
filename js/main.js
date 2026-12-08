@@ -29,7 +29,7 @@ import { glAvailable, attachGlCanvas, onGlLost } from './gl/renderer.js';
 import { themeMode, setThemeMode, theme } from './theme.js';
 import { shadowQuality, setShadowQuality } from './gl/shadow.js';
 import { setDiscoEnabled } from './disco.js';
-import { chaseDrift, chaseOrbit, lookYawDelta, toggleCabinView, enterRotatedChase, springRotatedChase, holdingRotatedChase, advanceRotatedChase, CHASE_TILES, CHASE_DEFAULT, CHASE_TILT, chaseZoom as chaseZoomOf, cameraLook } from './gl/camera.js';
+import { chaseDrift, chaseOrbit, lookYawDelta, toggleCabinView, enterRotatedChase, springRotatedChase, holdingRotatedChase, advanceRotatedChase, overviewRotation, CHASE_TILES, CHASE_DEFAULT, CHASE_TILT, chaseZoom as chaseZoomOf, cameraLook } from './gl/camera.js';
 import { initTestingBanner, isTesting } from './testing.js';
 import { startSplash3d } from './splash3d.js';
 import { repairHintWanted, setRepairHint, REPAIRED_KEY } from './repairhint.js';
@@ -61,7 +61,7 @@ function scheduleFrame() {
 }
 const savedCabin = !isTouch && localStorage.getItem('forklift-cab-view') === '1';
 const savedChase = localStorage.getItem('forklift-chase-cam') === '1';
-const view = { width: 0, height: 0, dpr: 1, mode: savedCabin ? 'cabin' : savedChase ? 'chase' : 'overview', cabReturnMode: savedCabin && savedChase ? 'chase' : null, chaseZoom: localStorage.getItem('forklift-chase-zoom') === null ? null : Number(localStorage.getItem('forklift-chase-zoom')), zoom: localStorage.getItem('forklift-ov-zoom') === null ? null : Number(localStorage.getItem('forklift-ov-zoom')), touch: isTouch };
+const view = { width: 0, height: 0, dpr: 1, mode: savedCabin ? 'cabin' : savedChase ? 'chase' : 'overview', cabReturnMode: savedCabin && savedChase ? 'chase' : null, chaseZoom: localStorage.getItem('forklift-chase-zoom') === null ? null : Number(localStorage.getItem('forklift-chase-zoom')), zoom: localStorage.getItem('forklift-ov-zoom') === null ? null : Number(localStorage.getItem('forklift-ov-zoom')), overviewYaw: overviewRotation(localStorage.getItem('forklift-overview-rotation')), touch: isTouch };
 
 function resize() {
   view.width = canvas.clientWidth;
@@ -1484,6 +1484,19 @@ function showRumbleSupport() {
 }
 setInterval(() => { if (view.menuOpen && menuEl.dataset.page === 'rumble') showRumbleSupport(); }, 1000); // the game loop is paused in the menu
 const chaseZoomSel = document.getElementById('chaseZoom');
+const overviewRotationSel = document.getElementById('overviewRotation');
+const overviewRotationValue = document.getElementById('overviewRotationValue');
+function syncOverviewRotation() {
+  const degrees = Math.round(view.overviewYaw * 180 / Math.PI);
+  overviewRotationSel.value = degrees;
+  overviewRotationValue.textContent = `${degrees}°`;
+}
+syncOverviewRotation();
+overviewRotationSel.addEventListener('input', () => {
+  view.overviewYaw = overviewRotation(overviewRotationSel.value);
+  localStorage.setItem('forklift-overview-rotation', String(Math.round(view.overviewYaw * 180 / Math.PI)));
+  syncOverviewRotation();
+});
 setBareForks(localStorage.getItem('forklift-bare-forks') === '1');
 const discoOpt = document.getElementById('discoOpt');
 let discoPreference = localStorage.getItem('forklift-disco') === '1';
