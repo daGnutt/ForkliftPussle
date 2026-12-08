@@ -25,7 +25,8 @@ Use these terms consistently in code, UI, tests, and documentation. Prefer the f
 | open-top box | A box that blocks further stacking. |
 | pallet | Geometry/runners under a box or stack. |
 | barrel | Two-level special cargo that can leak oil. |
-| drop zone / zone | Marked destination with colour and required count. |
+| drop zone | Coloured area containing one or more drop points. |
+| drop point / zone | Marked destination for one stack, with colour and required count. |
 | parking space | Marked finish area for the forklift. |
 | bay | Endless-mode loading or unloading area. |
 | hatch | Bot entry/exit structure and home route; arrivals and returns queue while keeping its approach clear. |

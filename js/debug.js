@@ -1,8 +1,8 @@
-import { zoneDone, score, maxScore, crashProbes, crashAlert, alertTriggers } from './game.js';
+import { zoneDone, stackForZone, score, maxScore, crashProbes, crashAlert, alertTriggers } from './game.js';
 import { unloadRate, interval, DOCKS } from './endless.js';
 
 import { truckCircles, BOT_R, cleaningJobCount } from './bot.js';
-import { crashSiteContours } from './bot/conebot.js';
+import { crashSiteContours, coneDebugTargets } from './bot/conebot.js';
 import { COLORS } from './level.js';
 
 function botTask(b, name) {
@@ -138,9 +138,50 @@ export function drawCrashSites(ctx, g, proj, unit = 1) {
   ctx.restore();
 }
 
+const coneOverlays = new WeakMap();
+const CONE_TARGET_COLORS = { available: '#39d353', forklift: '#ffe14a', blocked: '#183a80', done: '#505050' };
+export function drawConeTargets(ctx, g, proj, unit = 1) {
+  const key = g.root || g, now = g.clock || 0;
+  let overlay = coneOverlays.get(key);
+  if (!overlay || now < overlay.clock) {
+    overlay = { clock: now, next: now, targets: new Map() };
+    coneOverlays.set(key, overlay);
+  }
+  overlay.clock = now;
+  if (now >= overlay.next) {
+    const doneZones = g.zones.filter((z) => zoneDone(g, z));
+    const current = coneDebugTargets(g, doneZones, (z) => stackForZone(g, z));
+    const live = new Set(current.map((target) => target.id));
+    for (const target of current) {
+      const old = overlay.targets.get(target.id);
+      const doneAt = target.status === 'done' ? old?.doneAt ?? now : null;
+      overlay.targets.set(target.id, { ...target, doneAt });
+    }
+    for (const [id, target] of overlay.targets) {
+      if (!live.has(id)) {
+        target.status = 'done'; target.doneAt ??= now;
+        if (now - target.doneAt >= 3) overlay.targets.delete(id);
+      }
+    }
+    overlay.next = now + 0.25;
+  }
+  const visible = [...overlay.targets.values()].filter((target) => target.status !== 'done' || now - target.doneAt < 3);
+  if (!visible.length) return;
+  ctx.save();
+  for (const target of visible) {
+    const center = proj(target.x, target.y), edge = proj(target.x + 0.25, target.y);
+    if (!center || !edge) continue;
+    ctx.fillStyle = CONE_TARGET_COLORS[target.status]; ctx.strokeStyle = '#111'; ctx.lineWidth = unit;
+    ctx.beginPath(); ctx.arc(center[0], center[1], Math.max(3 * unit, Math.hypot(edge[0] - center[0], edge[1] - center[1])), 0, Math.PI * 2);
+    ctx.fill(); ctx.stroke();
+  }
+  ctx.restore();
+}
+
 export function drawWorldDebug(ctx, g, proj, options = {}) {
   if (options.doors !== false) drawDoors(ctx, g, proj);
   if (options.crashSites !== false) drawCrashSites(ctx, g, proj);
+  if (options.coneTargets !== false) drawConeTargets(ctx, g, proj);
   drawBotDebug(ctx, g, proj, 1, options);
 }
 

@@ -146,9 +146,9 @@ export function routeDistance(grid, bot, point, radius = 1.5, maxCost = 80) {
 }
 
 // Search once for many targets instead of repeating Dijkstra for each one.
-export function routeDistances(grid, bot, points, radius = 1.5, maxCost = 80) {
+export function routeDistances(grid, bot, points, radius = 1.5, maxCost = 80, accept = null) {
   if (!points.length) return [];
-  if (points.length === 1) return [routeDistance(grid, bot, points[0], radius, maxCost)];
+  if (points.length === 1 && !accept) return [routeDistance(grid, bot, points[0], radius, maxCost)];
   const { nx, ny, blocked } = grid, targets = new Map(), distances = points.map(() => Infinity);
   let remaining = 0;
   for (const [index, point] of points.entries()) {
@@ -159,7 +159,8 @@ export function routeDistances(grid, bot, points, radius = 1.5, maxCost = 80) {
     const maxJ = Math.min(ny - 1, Math.floor((point.y + radius) / CELL - 0.5));
     for (let j = minJ; j <= maxJ; j++) for (let i = minI; i <= maxI; i++) {
       const id = j * nx + i;
-      if (blocked[id] || Math.hypot((i + 0.5) * CELL - point.x, (j + 0.5) * CELL - point.y) > radius) continue;
+      const x = (i + 0.5) * CELL, y = (j + 0.5) * CELL;
+      if (blocked[id] || Math.hypot(x - point.x, y - point.y) > radius || accept && !accept(x, y, index)) continue;
       if (!targets.has(id)) targets.set(id, []);
       targets.get(id).push(index);
       hasCell = true;

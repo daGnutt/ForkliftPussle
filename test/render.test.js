@@ -1707,7 +1707,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     get: (t, k) => k in t ? t[k] : (...args) => calls.push([k, ...args]),
     set: (t, k, v) => { t[k] = v; return true; },
   });
-  const options = { doors: false, bots: false, probes: false, marks: false };
+  const options = { doors: false, bots: false, probes: false, marks: false, coneTargets: false };
   const before = JSON.stringify(g.coneBot);
   drawWorldDebug(ctx, g, (x, y) => [x * 10, y * 10], options);
   assert.deepEqual(calls.filter(([op]) => op === 'moveTo' || op === 'lineTo').slice(0, contour.length),
@@ -1745,6 +1745,82 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   coneTargets(g, []);
   drawWorldDebug(ctx, g, (x, y) => [x, y], options);
   assert.equal(calls.length, 0, 'a cleared site no longer draws');
+}
+
+// Cone target colors reflect reachability and completed targets remain for three seconds.
+{
+  const { drawWorldDebug } = await import('../js/debug.js');
+  const { coneTargets, coneDebugTargets } = await import('../js/bot/conebot.js');
+  const { readFileSync } = await import('node:fs');
+  assert.match(readFileSync(new URL('../index.html', import.meta.url), 'utf8'),
+    /data-debug-overlay="coneTargets" checked/, 'the cone-target checkbox uses the persisted debug-overlay controls');
+  const setup = () => {
+    const g = newGame(1, 0);
+    flatWorld(g); g.stacks = []; g.areas = []; g.tapes = []; g.cones = [];
+    g.oil = [{ id: 'overlay', x: 8, y: 6, r: 0.2 }];
+    g.bot = null; g.inspector = null; g.tapeBot = null; g.fixBot = null; g.sorterBot = null;
+    Object.assign(g.fl, { x: 1, y: 1, speed: 0 });
+    Object.assign(g.coneBot, { x: 3, y: 6, show: 1, mode: 'out', state: 'loiter', path: [] });
+    const target = coneTargets(g, [])[0];
+    const marks = [], ctx = new Proxy({}, {
+      get: (t, k) => k === 'arc' ? (x, y) => { t.point = [x, y]; }
+        : k === 'fill' ? () => marks.push({ point: t.point, color: t.fillStyle })
+          : k in t ? t[k] : () => {},
+      set: (t, k, v) => { t[k] = v; return true; },
+    });
+    const options = { doors: false, crashSites: false, bots: false, probes: false, marks: false, coneTargets: true };
+    const draw = (extra = {}) => {
+      marks.length = 0;
+      drawWorldDebug(ctx, g, (x, y) => [x * 10, y * 10], { ...options, ...extra });
+      return marks.find((m) => Math.abs(m.point[0] - target.x * 10) < 1e-8 && Math.abs(m.point[1] - target.y * 10) < 1e-8);
+    };
+    return { g, target, draw, marks };
+  };
+  {
+    const { g, target, draw, marks } = setup();
+    assert.equal(draw()?.color, '#39d353', 'a reachable target is green');
+    draw({ coneTargets: false });
+    assert.equal(marks.length, 0, 'the checkbox hides only this overlay');
+    g.cones.push({ id: 'nearby', goalId: 'other', x: target.x + 0.25, y: target.y });
+    g.clock = 0.3;
+    assert.equal(draw()?.color, '#505050', 'a nearby cone turns the target dark grey');
+    g.clock = 3.29;
+    assert.equal(draw()?.color, '#505050', 'the completed target remains visible for three seconds');
+    g.clock = 3.31;
+    assert.equal(draw(), undefined, 'the completed target disappears after three seconds');
+    g.cones = []; g.clock = 3.6;
+    assert.equal(draw()?.color, '#39d353', 'an unsatisfied target reappears');
+    g.oil = []; g.clock = 3.9;
+    assert.equal(draw()?.color, '#505050', 'a removed target is also shown as completed');
+    g.clock = 6.91;
+    assert.equal(draw(), undefined, 'removed targets expire after three seconds');
+  }
+  {
+    const { g, target, draw } = setup();
+    Object.assign(g.fl, { x: target.x, y: target.y, a: 0 });
+    assert.equal(draw()?.color, '#ffe14a', 'a forklift-blocked target is yellow');
+    Object.assign(g.fl, { x: 1, y: 1 }); g.clock = 0.3;
+    assert.equal(draw()?.color, '#39d353', 'the target becomes green when the forklift moves');
+  }
+  {
+    const { g, target, draw } = setup();
+    g.walls.push({ x: 6, y: 0, w: 0.5, h: g.h });
+    assert.equal(draw()?.color, '#183a80', 'a geometry-blocked target is dark blue');
+    Object.assign(g.fl, { x: target.x, y: target.y, a: 0 });
+    g.clock = 0.3;
+    assert.equal(draw()?.color, '#183a80', 'geometry takes precedence when a forklift also blocks the target');
+    g.walls.pop(); Object.assign(g.fl, { x: 1, y: 1 }); g.clock = 0.6;
+    assert.equal(draw()?.color, '#39d353', 'the target becomes green when the geometry clears');
+  }
+  {
+    const { g, target, draw } = setup();
+    g.zones = [{ x: target.x, y: target.y, color: 0, count: 1 }];
+    assert.equal(draw()?.color, '#505050', 'a target inside a drop point is completed');
+    g.stacks = [{ x: 10, y: 8, layers: [0], rots: [0], pen: [{ tip: 1 }] }];
+    const before = JSON.stringify({ stacks: g.stacks, bot: g.coneBot });
+    coneDebugTargets(g, [], () => null);
+    assert.equal(JSON.stringify({ stacks: g.stacks, bot: g.coneBot }), before, 'debug discovery does not mutate crash-site bookkeeping');
+  }
 }
 
 // Reversing light: only when reversing, and never reaches past a wall.

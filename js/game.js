@@ -2725,7 +2725,7 @@ const stackFillsZone = (s, z) => {
     (!z.wide || Math.abs(Math.sin((s.a || 0) - (z.a || 0))) < 0.4);
 };
 
-const stackForZone = (g, z) => g.stacks.find((s) => stackFillsZone(s, z));
+export const stackForZone = (g, z) => g.stacks.find((s) => stackFillsZone(s, z));
 
 // A completed drop point holds a stack with placement points lost.
 export function zoneWonky(g, z) {
