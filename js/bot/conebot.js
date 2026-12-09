@@ -14,10 +14,15 @@ import { beaconColor, beaconPulse, proximityBeaconOn } from './state.js';
 // 1. CONSTANTS & FACTORY
 // ============================================================================
 
-export const CONE_RETRY_SECS = 10, CONE_PLAN_SECS = 3, CONE_R = 0.13;
+export const CONE_RETRY_SECS = 10, CONE_FORKLIFT_RETRY_SECS = 5, CONE_PLAN_SECS = 3, CONE_R = 0.13;
 export const CONE_TRUCK_CLEARANCE = JOB_TRUCK_CLEARANCE;
 const TARGET_RADIUS = 0.25;
 const deferred = new WeakMap();
+
+function cleanerAtSpill(g, spill) {
+  return [g.bot, ...(g.extraCleaners || [])].some((cleaner) => cleaner?.cleaning
+    && cleaner.task?.type === 'spill' && cleaner.task.id === spill.id);
+}
 
 export function makeConeBot(g) {
   if (!g.hatch) return null;
@@ -300,10 +305,17 @@ export function coneTargets(g, doneZones, stackAt = (z) => g.stacks.find((s) => 
   });
   for (const spill of g.oil || []) {
     if (onlyId && !onlyId.startsWith(`spill:${spill.id}:`)) continue;
+    const activeCleaner = cleanerAtSpill(g, spill);
+    const placedRadii = activeCleaner ? (g.cones || [])
+      .filter((cone) => cone.goalId?.startsWith(`spill:${spill.id}:`))
+      .map((cone) => Math.hypot((cone.placedX ?? cone.x) - spill.x, (cone.placedY ?? cone.y) - spill.y) - 0.35) : [];
+    const radius = activeCleaner
+      ? Math.max(spill.r, g.coneBot?.spillRadii?.[spill.id] ?? spill.r, ...placedRadii)
+      : spill.r;
     for (let i = 0; i < 4; i++) {
       const a = i * Math.PI / 2;
       const id = `spill:${spill.id}:${i}`;
-      addTarget(id, { id, x: spill.x + Math.cos(a) * (spill.r + 0.35), y: spill.y + Math.sin(a) * (spill.r + 0.35), sourceTruck: spill.sourceTruck ?? null });
+      addTarget(id, { id, x: spill.x + Math.cos(a) * (radius + 0.35), y: spill.y + Math.sin(a) * (radius + 0.35), sourceTruck: spill.sourceTruck ?? null });
     }
   }
   for (const z of markedZones) {
@@ -655,9 +667,28 @@ function blockerSignature(g, bot) {
   ]);
 }
 
+function updateSpillConeRadii(g, bot) {
+  if (bot.task) return;
+  const radii = bot.spillRadii ||= {};
+  const spills = new Map((g.oil || []).map((spill) => [spill.id, spill]));
+  for (const id of Object.keys(radii)) if (!spills.has(id)) delete radii[id];
+  for (const spill of spills.values()) {
+    const cleaning = cleanerAtSpill(g, spill);
+    if (!cleaning) {
+      radii[spill.id] = spill.r;
+      continue;
+    }
+    const placedRadii = (g.cones || [])
+      .filter((cone) => cone.goalId?.startsWith(`spill:${spill.id}:`))
+      .map((cone) => Math.hypot((cone.placedX ?? cone.x) - spill.x, (cone.placedY ?? cone.y) - spill.y) - 0.35);
+    radii[spill.id] = Math.max(radii[spill.id] ?? spill.r, spill.r, ...placedRadii);
+  }
+}
+
 export function stepConeBot(g, dt, doneZones, stackAt) {
   const bot = g.coneBot;
   if (!bot) return;
+  updateSpillConeRadii(g, bot);
   if (bot.carried) bot.carried = null;
   const seq = bot.seq;
   if (seq?.commit === 'cone' && (seq.kind === 'spawn' && ['aim', 'wait', 'free'].includes(seq.phase)
@@ -692,7 +723,7 @@ export function stepConeBot(g, dt, doneZones, stackAt) {
   }
   if (!bot.task) {
     let cache = deferred.get(bot);
-    if (!cache) { cache = { holds: new Map(), idleUntil: 0, idleLimit: 0 }; deferred.set(bot, cache); }
+    if (!cache) { cache = { holds: new Map(), forkliftCooldowns: new Map(), idleUntil: 0, idleLimit: 0 }; deferred.set(bot, cache); }
     if (g.clock < cache.idleUntil || g.clock < cache.idleLimit && bot.state === 'loiter' && bot.path.length) {
       stepWorker(g, bot, dt, false, null, null);
       return;
@@ -705,13 +736,17 @@ export function stepConeBot(g, dt, doneZones, stackAt) {
 
     const activeKeys = new Set(jobs.map(coneJobKey));
     for (const key of cache.holds.keys()) if (!activeKeys.has(key)) cache.holds.delete(key);
+    for (const key of cache.forkliftCooldowns.keys()) if (!activeKeys.has(key)) cache.forkliftCooldowns.delete(key);
     for (const id of Object.keys(bot.coneStatus || {})) if (!activeKeys.has(`place:${id}`)) delete bot.coneStatus[id];
     const signature = cache.holds.size ? blockerSignature(g, bot) : null;
     const candidates = jobs.filter((job) => {
-      const hold = cache.holds.get(coneJobKey(job));
+      const key = coneJobKey(job), retryAt = cache.forkliftCooldowns.get(key);
+      if (retryAt > g.clock) return false;
+      if (retryAt != null) cache.forkliftCooldowns.delete(key);
+      const hold = cache.holds.get(key);
       if (!hold) return true;
       if (hold.signature === signature && hold.x === job.item.x && hold.y === job.item.y) return false;
-      cache.holds.delete(coneJobKey(job));
+      cache.holds.delete(key);
       return true;
     });
     const forkliftBlocked = (job) => {
@@ -725,7 +760,9 @@ export function stepConeBot(g, dt, doneZones, stackAt) {
       placement = conePlacement(g, bot, selected.item);
       const status = placement ? 'available' : conePlacement(g, bot, selected.item, [], true) ? 'forklift' : 'blocked';
       (bot.coneStatus ||= {})[selected.item.id] = { status, x: selected.item.x, y: selected.item.y };
-      if (status === 'blocked') {
+      if (status === 'forklift') {
+        cache.forkliftCooldowns.set(coneJobKey(selected), g.clock + CONE_FORKLIFT_RETRY_SECS);
+      } else if (status === 'blocked') {
         cache.holds.set(coneJobKey(selected), { signature: signature ?? blockerSignature(g, bot), x: selected.item.x, y: selected.item.y });
       }
     }
