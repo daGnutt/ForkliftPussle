@@ -8,11 +8,11 @@ import { BOX_HALF_X, halfY, zoneExt, rectPoly, sat } from '../js/geom.js';
 import { FL } from '../js/forklift.js';
 import { run, NONE, flatWorld, driveUntil } from './common.js';
 import { floorDecals } from '../js/decals.js';
-import { BOT_WORK_SPACE, FLEE_TURN_RATE, botSpeedAtLeast, botKey, botByKey, outranks, laneAt, makeHatch, rectDist, truckCircles, hatchGap, HATCH_CLEARANCE, requestHatch } from '../js/bot/common.js';
+import { BOT_WORK_SPACE, FLEE_TURN_RATE, SCARE, CALM, approachGap, botSpeedAtLeast, botKey, botByKey, outranks, laneAt, makeHatch, rectDist, truckCircles, hatchGap, HATCH_CLEARANCE, requestHatch } from '../js/bot/common.js';
 import { clearConeSpot, conePlacement, coneDoorsOpen, crashSiteContours } from '../js/bot/conebot.js';
 import { FIX_LEAVE_DIST } from '../js/bot/fixbot.js';
 import { MAX_ROUTE_FAILURES, BOT_OIL_RADIUS, TILE_SECS, hatchBlocked, floorArrivalSpot, routeResult, explodeBot, startBotExplosions, stepBotExplosions, spawnAllBots, setBotCrashHook } from '../js/bot/recovery.js';
-import { stepHead } from '../js/bot/state.js';
+import { stepHead, threatOf } from '../js/bot/state.js';
 import { goHome, sightHits, viewingSpot } from '../js/bot/loiter.js';
 import { stepCompanions, roomAt, markPlayerPens, playerOf } from '../js/bot/companion.js';
 import { BOX_SECS, LAMP_MAX_SPEED, inspectorFlashlight, inspectorLampPose, scanBeam } from '../js/bot/inspector.js';
@@ -1621,6 +1621,53 @@ for (const interruption of ['moved', 'flee']) {
     work(g, kind, 0.05);
     assert.equal(b.state, 'going-to-work');
   }
+}
+
+// A fleeing bot stops at the calm distance and only restarts at the nearer scare distance.
+{
+  const g = solo('bot');
+  g.walls.push({ x: 0, y: 4.7, w: 18, h: 0.5 }, { x: 0, y: 6.8, w: 18, h: 0.5 });
+  const b = out(g.bot, { x: 8, y: 6, state: 'loiter' });
+  Object.assign(g.fl, { x: 6, y: 6, a: 0, speed: 2 });
+  const dt = 0.05;
+  let runningWhileSlowing = 0;
+  for (let i = 0; i < 30 && (b.state !== 'flee' || b.fleePath); i++) {
+    g.fl.speed = Math.max(0.5, 2 - i * 0.05);
+    g.clock += dt; g.fl.x += g.fl.speed * dt;
+    const before = { x: b.x, y: b.y };
+    stepHead(g, b, dt, false);
+    if (i >= 5 && b.fleePath) {
+      assert.ok(Math.hypot(b.x - before.x, b.y - before.y) > FL_SPEED * 1.15 * dt, 'the bot runs at flee speed while the truck slows');
+      runningWhileSlowing++;
+    }
+  }
+  assert.ok(runningWhileSlowing >= 3);
+  assert.equal(b.state, 'flee');
+  assert.equal(b.fleePath, false, 'the bot stops fleeing after opening the calm gap');
+  assert.ok(approachGap(g, b) >= CALM);
+
+  g.fl.x += approachGap(g, b) - (SCARE + CALM) / 2;
+  const stopped = { x: b.x, y: b.y }, deadline = b.fleeCalmAt;
+  g.clock += dt;
+  stepHead(g, b, dt, false);
+  assert.deepEqual({ x: b.x, y: b.y }, stopped, 'the bot stays stopped while the truck is between the thresholds');
+  assert.equal(b.fleeCalmAt, deadline, 'the cooldown is not restarted at the calm threshold');
+
+  const saveGame = newGame(1, 0);
+  Object.assign(saveGame.bot, b);
+  Object.assign(saveGame.fl, g.fl);
+  saveGame.clock = g.clock;
+  const restored = deserializeGame(JSON.parse(JSON.stringify(serializeGame(saveGame))));
+  assert.equal(threatOf(restored, restored.bot).kind, null, 'the stopped phase survives saving');
+  const guest = newGame(1, 0);
+  applySnapshot(guest, JSON.parse(JSON.stringify(snapshot(g))));
+  assert.equal(threatOf(guest, guest.bot).kind, null, 'the stopped phase survives a party snapshot');
+
+  g.fl.x += approachGap(g, b) - (SCARE - 0.1);
+  g.clock += dt;
+  stepHead(g, b, dt, false);
+  assert.equal(b.fleePath, true, 'the bot resumes fleeing at the scare threshold');
+  assert.ok(Math.hypot(b.x - stopped.x, b.y - stopped.y) > 0, 'the bot moves again');
 }
 
 // Fleeing bots leave approaching forklifts' lanes, taking openings or running ahead when confined.

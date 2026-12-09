@@ -38,7 +38,7 @@ export function threatOf(g, bot) {
   const was = bot.state === 'flee';
   const layingTape = bot === g.tapeBot && tapeDeploying(bot);
   const out = { speed: 0, kind: null, keys: [] };
-  if (approachGap(g, bot) < (was && bot.fleeKind === 'truck' ? bot.calmDistance ?? CALM : bot.scareDistance ?? SCARE)) {
+  if (approachGap(g, bot) < (was && bot.fleePath && bot.fleeKind === 'truck' ? bot.calmDistance ?? CALM : bot.scareDistance ?? SCARE)) {
     out.speed = FLEE_SPEED; out.kind = 'truck'; bot.spookedUntil = g.clock + SPOOK_SECS;
   }
   if (g.hard && !layingTape) for (const o of bots(g)) {

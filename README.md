@@ -29,7 +29,7 @@ The warehouse includes:
 - extra cleaners come out for every additional 400 outstanding oil spills and skid marks, and return to the hatch when their threshold falls by more than 200;
 - idle bots stay out and park near walls or cargo, away from forklifts and bot traffic; after your jobs they can follow you from room to room at a distance, retrying interrupted trips;
 - bots without an attributed player choose a random forklift to follow instead;
-- frightened bots try to get out of an approaching forklift's path, using openings when they can; they wait 0.75 seconds after the danger passes before resuming work;
+- frightened bots try to get out of an approaching forklift's path, using openings when they can; after reaching a safer distance they stop, fleeing again if the forklift comes close, and wait 0.75 seconds after danger passes before resuming work;
 - tape bots route around fixed obstructions with as few turn posts as practical; while drawing they request right of way from bots in hard mode and wait for forklifts. After damage they collect stale posts and redraw the affected edge as tightly as the available route permits;
 - in hard mode, bots can claim right-of-way for up to three seconds at forklift top speed; fast bots kick up dust and babble, with sparks at higher speeds;
 - bots can pass under raised forks and loads when they fit; lowering a load onto one destroys it;
