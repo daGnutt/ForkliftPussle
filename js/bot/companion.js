@@ -1,7 +1,9 @@
 import { bots } from './common.js';
+import { FL, toWorld } from '../forklift.js';
 
 const crossings = new WeakMap();
 const nextAttempt = new WeakMap();
+const nextCatchup = new WeakMap();
 const inside = (p, r) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
 
 export const roomAt = (g, p) => (g.rooms || []).findIndex((room) => inside(p, room));
@@ -54,6 +56,62 @@ export function reserveCompanionAttempt(g) {
   return null;
 }
 
+function roomLinks(g) {
+  const links = g.rooms.map(() => []);
+  for (const [door, d] of g.doors.entries()) {
+    const vertical = d.w < d.h, x = d.x + d.w / 2, y = d.y + d.h / 2;
+    const a = roomAt(g, vertical ? { x: d.x - 0.01, y } : { x, y: d.y - 0.01 });
+    const b = roomAt(g, vertical ? { x: d.x + d.w + 0.01, y } : { x, y: d.y + d.h + 0.01 });
+    if (a < 0 || b < 0 || a === b) continue;
+    links[a].push({ room: b, door }); links[b].push({ room: a, door });
+  }
+  return links;
+}
+
+function catchUp(g, observed) {
+  if (g.clock < (nextCatchup.get(g) ?? 0)) return;
+  nextCatchup.set(g, g.clock + 1);
+  const links = roomLinks(g), routes = new Map();
+  for (const truck of g.trucks) {
+    if (truck.gone) continue;
+    const seen = observed.get(truck.id);
+    const current = roomAt(g, truck.fl);
+    const room = current >= 0 ? current : seen?.room >= 0 ? seen.room
+      : roomAt(g, toWorld(truck.fl, (FL.back + FL.front) / 2, 0));
+    if (room < 0) continue;
+    const parent = new Map([[room, null]]), queue = [room];
+    for (let i = 0; i < queue.length; i++) for (const link of links[queue[i]]) {
+      if (parent.has(link.room)) continue;
+      parent.set(link.room, { room: queue[i], door: link.door }); queue.push(link.room);
+    }
+    routes.set(truck.id, { room, parent, previous: seen?.previous });
+  }
+  for (const bot of bots(g)) {
+    if (bot.show !== 1 || bot.state !== 'loiter' || bot.seq || bot.routeLoiter) continue;
+    const route = routes.get(bot.lastJobTruck ?? bot.fallbackTruck), room = roomAt(g, bot);
+    if (!route || room < 0) continue;
+    if (room === route.room) {
+      if (bot.companionRoute) { bot.path = []; bot.passing = null; bot.loiter = null; bot.repath = 0; }
+      if (bot.companion || bot.companionRoute) { bot.companion = null; bot.companionRoute = null; }
+      continue;
+    }
+    if (bot.companion || bot.companionRoute || g.clock < (bot.companionNext || 0)) continue;
+    let behind = route.previous;
+    if (!behind) {
+      let next = room;
+      if (!route.parent.has(next)) continue;
+      while (route.parent.get(next)?.room !== route.room) {
+        next = route.parent.get(next)?.room;
+        if (next == null) break;
+      }
+      if (next == null || next === room) continue;
+      behind = { room: next, door: route.parent.get(next).door };
+    }
+    if (behind.room === room) continue;
+    bot.companion = { ...behind, at: g.clock + 1 };
+  }
+}
+
 // Door crossings are tracked independently for each truck; restoring a save starts a fresh observation.
 export function stepCompanions(g) {
   if (!g.rooms?.length || !g.doors?.length) return;
@@ -68,14 +126,26 @@ export function stepCompanions(g) {
     if (truck.gone) { trucks.delete(truck.id); continue; }
     const p = truck.fl, room = roomAt(g, p);
     let seen = trucks.get(truck.id);
-    if (!seen) { trucks.set(truck.id, { room, door: -1 }); continue; }
+    if (!seen) {
+      const bodyRoom = roomAt(g, toWorld(p, (FL.back + FL.front) / 2, 0));
+      trucks.set(truck.id, { room: room >= 0 ? room : bodyRoom, door: g.doors.findIndex((d) => inside(p, d)) });
+      continue;
+    }
     const door = g.doors.findIndex((d) => inside(p, d));
     if (door >= 0) seen.door = door;
     if (room < 0) continue;
     if (seen.room >= 0 && room !== seen.room && seen.door >= 0) {
+      seen.previous = { room: seen.room, door: seen.door };
       for (const bot of bots(g)) {
-        if (bot.show !== 1 || bot.state !== 'loiter' || bot.seq || bot.routeLoiter
+        if (bot.show !== 1 || bot.state !== 'loiter' || bot.seq
           || (bot.lastJobTruck ?? bot.fallbackTruck) !== truck.id) continue;
+        if (roomAt(g, bot) === room) {
+          if (bot.companionRoute) { bot.path = []; bot.passing = null; bot.loiter = null; bot.repath = 0; }
+          bot.companion = null; bot.companionRoute = null;
+          continue;
+        }
+        if (bot.routeLoiter) continue;
+        if (bot.companionRoute) { bot.path = []; bot.passing = null; bot.loiter = null; bot.repath = 0; }
         bot.companion = { room: seen.room, door: seen.door, at: Math.max(g.clock + 1, bot.companionNext || 0) };
         bot.companionRoute = null;
       }
@@ -83,4 +153,5 @@ export function stepCompanions(g) {
     if (room !== seen.room || door < 0) seen.door = -1;
     seen.room = room;
   }
+  catchUp(g, trucks);
 }

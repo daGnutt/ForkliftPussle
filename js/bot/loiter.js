@@ -94,12 +94,21 @@ export function stepLoiter(g, bot, dt) {
     }
   }
   if (bot.repath <= 0) {
+    const room = roomAt(g, bot);
     if (bot.path.length && ((!bot.loiter && pathLength(bot, bot.path) > 3.5)
+      || !bot.companionRoute && room >= 0 && roomAt(g, bot.path.at(-1)) !== room
       || blockedAhead(g, bot) || !parkingSpot(g, bot, bot.path.at(-1)))) {
       bot.path = []; bot.passing = null; bot.loiter = null;
     }
     if (!bot.path.length && !bot.passing && !bot.companionRoute && (!bot.loiter || !parkingSpot(g, bot, bot))) {
       const grid = buildGrid(g, 0.45, bot === g.tapeBot, bot);
+      if (room >= 0) {
+        const r = g.rooms[room];
+        for (let j = 0; j < grid.ny; j++) for (let i = 0; i < grid.nx; i++) {
+          const x = (i + 0.5) * CELL, y = (j + 0.5) * CELL;
+          if (x < r.x || x > r.x + r.w || y < r.y || y > r.y + r.h) grid.blocked[j * grid.nx + i] = 1;
+        }
+      }
       bot.path = plan(grid, bot, 3, (x, y, cost, best) => {
         if (cost * 0.4 >= best) return Infinity;
         const p = { x, y };
