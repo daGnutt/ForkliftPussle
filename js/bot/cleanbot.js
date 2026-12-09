@@ -52,7 +52,7 @@ export function farFromTrucks(g, p) {
   return Math.max(0, d);
 }
 
-export const spillDrops = (sp, dropArea) => sp.drops ?? sp.r * sp.r / dropArea;
+export const spillDrops = (sp, dropArea) => sp.drops ?? (Number.isFinite(sp.r) ? sp.r * sp.r / dropArea : 1);
 
 export function pickSpill(g, bot, dropArea) {
   const claimed = new Set([g.bot, ...(g.extraCleaners || [])].filter((b) => b && b !== bot && b.task?.type === 'spill').map((b) => b.task.id));

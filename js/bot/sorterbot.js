@@ -527,13 +527,19 @@ function stepFleeCarry(g, bot, job, dt, holdBlocked = false) {
     job.fleeDrop = true;
   }
   if (bot.state !== 'working' || bot.routeLoiter || goal || holdBlocked) {
-    const c = Math.cos(bot.a), s = Math.sin(bot.a), omega = 12, decay = Math.exp(-omega * dt);
+    const c = Math.cos(bot.a), s = Math.sin(bot.a), omega = bot.state === 'flee' ? 10 : 60, decay = Math.exp(-omega * dt);
     const target = { x: bot.x + c * spring.x - s * spring.y, y: bot.y + s * spring.x + c * spring.y };
-    for (const axis of ['x', 'y']) {
-      const velocity = `v${axis}`, offset = bot.carry[axis] - target[axis];
-      const term = spring[velocity] + omega * offset;
-      bot.carry[axis] = target[axis] + (offset + term * dt) * decay;
-      spring[velocity] = (spring[velocity] - omega * term * dt) * decay;
+    if (bot.state === 'flee') {
+      for (const axis of ['x', 'y']) {
+        const velocity = `v${axis}`, offset = bot.carry[axis] - target[axis];
+        const term = spring[velocity] + omega * offset;
+        bot.carry[axis] = target[axis] + (offset + term * dt) * decay;
+        spring[velocity] = (spring[velocity] - omega * term * dt) * decay;
+      }
+    } else {
+      bot.carry.x = target.x;
+      bot.carry.y = target.y;
+      spring.vx = spring.vy = 0;
     }
     const angle = bot.carry.rots?.[0] ?? bot.carry.a ?? 0, targetAngle = bot.a + spring.a;
     const da = angDiff(angle, targetAngle);
