@@ -9,8 +9,25 @@ export { bots, botKey, outranks };
 
 export const beaconPulse = (g) => Math.floor((g.clock || 0) * 4) % 2 === 0;
 export const beaconColor = (color, on) => on ? color === '#ef941f' ? '#ffc45a' : '#c7fbff' : color;
-export const proximityBeaconOn = (g, p) => beaconPulse(g)
-  && truckCircles(g).some((c) => Math.hypot(p.x - c.x, p.y - c.y) < c.r + 3);
+const beaconStarts = new WeakMap();
+export function pruneProximityBeacons(g, seen) {
+  const starts = beaconStarts.get(g.root || g);
+  if (starts) for (const key of starts.keys()) if (!seen.has(key)) starts.delete(key);
+}
+export function proximityBeaconOn(g, p, key, seen) {
+  seen.add(key);
+  const root = g.root || g;
+  let starts = beaconStarts.get(root);
+  if (!truckCircles(g).some((c) => Math.hypot(p.x - c.x, p.y - c.y) < c.r + 3)) {
+    starts?.delete(key);
+    return false;
+  }
+  if (!starts) beaconStarts.set(root, (starts = new Map()));
+  const now = g.clock || 0;
+  let start = starts.get(key);
+  if (start === undefined || now < start) starts.set(key, (start = now));
+  return Math.floor((now - start) * 4) % 2 === 0;
+}
 export const ROW_NEAR = BOT_SPACE + 0.6, YELL_SECS = 0.8, FLEE_BOT_HOLD = 0.5;
 const ROW_SECS = 3, ROW_COOLDOWN = 1, FLEE_COOLDOWN = 0.75;
 

@@ -685,6 +685,49 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.equal(flashing(), false, 'broken posts have no beacon');
 }
 
+// Cone and tape-post blink cycles start independently as forklifts enter their range.
+{
+  const g = newGame(1, 0);
+  g.walls = []; g.pillars = []; g.stacks = [];
+  for (const key of BOT_KEYS) g[key] = null;
+  const points = [{ x: 6, y: 5 }, { x: 14, y: 5 }];
+  g.cones = points.map((p, i) => ({ ...p, id: `blink-${i}`, a: 0 }));
+  const tape = { x: 6, y: 5, w: 8, h: 1, postPoints: points, posts: [true, true, false, false], edges: [false, false, false, false] };
+  g.tapes = [tape];
+  const other = g.trucks[addTruck(g, 'Other', 1)];
+  Object.assign(g.fl, { x: 6, y: 5, a: 0, speed: 0 });
+  Object.assign(other.fl, { x: 24, y: 5, a: 0, speed: 0 });
+  const lights = () => {
+    const mesh = dynamicMeshes(g, 'ov', [10, 5]).opaque;
+    return points.map((p) => ['#ffc45a', '#c7fbff'].map((color) => {
+      const rgb = parseColor(color);
+      for (let i = 0; i < mesh.n; i += 10) {
+        if (Math.abs(mesh.a[i] - p.x) < 0.1 && Math.abs(mesh.a[i + 1] - p.y) < 0.1
+          && rgb.slice(0, 3).every((v, j) => Math.abs(mesh.a[i + 6 + j] - v) < 1e-6)
+          && mesh.a[i + 3] === 0 && mesh.a[i + 4] === 0 && mesh.a[i + 5] === 0) return true;
+      }
+      return false;
+    }));
+  };
+  g.clock = 0.36;
+  assert.deepEqual(lights(), [[true, true], [false, false]], 'nearby lights start on');
+  g.clock = 0.62; other.fl.x = 14;
+  assert.deepEqual(lights(), [[false, false], [true, true]], 'later arrivals start their own cycles');
+  g.cones = structuredClone(g.cones); g.tapes = structuredClone(g.tapes);
+  g.clock = 0.74;
+  assert.deepEqual(lights(), [[false, false], [true, true]], 'replacement snapshot objects retain their cycles');
+  g.clock = 0.88;
+  assert.deepEqual(lights(), [[true, true], [false, false]], 'cycles keep their separate start times');
+  g.fl.x = -4; g.clock = 1;
+  assert.deepEqual(lights(), [[false, false], [false, false]], 'leaving proximity switches lights off');
+  g.fl.x = 6; g.clock = 1.1;
+  assert.deepEqual(lights(), [[true, true], [false, false]], 'returning restarts the cycle on');
+  g.cones[0].tipped = true; g.tapes[0].posts[0] = false; g.clock = 1.2;
+  assert.deepEqual(lights(), [[false, false], [true, true]], 'removed lights switch off');
+  g.cones[0].tipped = false; g.tapes[0].posts[0] = true; g.clock = 1.21;
+  assert.deepEqual(lights(), [[true, true], [true, true]], 'restored lights start fresh');
+}
+
 // Upright cone beacons share the posts' proximity trigger in all views and both themes.
 {
   const g = newGame(1, 0), c = { x: 7, y: 5, a: 0, tipped: false, squished: false };

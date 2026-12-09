@@ -51,6 +51,7 @@ index.html
 - Destroyed bots remain hidden after their explosion until work is available for them; the explosion itself creates oil that can call a cleaner.
 - In easy mode bots pass through each other; hard mode retains bot collision and yielding.
 - Bot beacons follow their current state; fleeing bots remain red and pause work for 0.75 seconds after the last threat. Forklift fleeing stops at the calm distance and only restarts within the closer scare distance.
+- Cone and tape-post lights start their own visual blink cycle when a forklift comes close and reset when it leaves; timing is not saved.
 - Hard-mode right-of-way normally lasts at most three seconds at unloaded forklift top speed, with a one-second retry cooldown. A tape bot drawing an edge requests it from blocking bots while retaining tape speed. Actual bot travel speed drives fast bot dust, sparks and angry speech.
 - The wall hatch clears every bot's travel pose. Blocked-hatch arrivals share one reusable floor tile (`botArrivalTile`), opening it for one bot at a time and waiting while it is occupied.
 - The debug menu can bring all existing hidden bots out as companions of the default player truck, using normal hatch and blocked-hatch arrival handling without disturbing active bots.

@@ -84,14 +84,14 @@ export function coneBotShape(bot, beacon = null, lit = true) {
   return { cuboids, wheels, lenses };
 }
 
-export function addConeBotMeshes(om, tm, g) {
-  for (const c of g.cones || []) {
+export function addConeBotMeshes(om, tm, g, beaconKeys) {
+  for (const [i, c] of (g.cones || []).entries()) {
     if (c.squished) om.cuboid(c.x, c.y, c.a || 0, 0.15, 0.1, 0.01, 0.04, '#874a27');
     else if (c.tipped) om.cuboid(c.x, c.y, c.a || 0, 0.16, 0.06, 0.02, 0.12, '#f07822');
     else om.cylinder(c.x, c.y, 0.01, 0.27, 0.12, '#f07822', 8);
     om.cylinder(c.x, c.y, c.tipped || c.squished ? 0.11 : 0.25, c.tipped || c.squished ? 0.13 : 0.27, 0.06, '#fff0d0', 8);
     if (!c.tipped && !c.squished) {
-      const on = proximityBeaconOn(g, c);
+      const on = proximityBeaconOn(g, c, JSON.stringify(['cone', c.id ?? i]), beaconKeys);
       om.cylinder(c.x, c.y, 0.27, 0.33, 0.035, beaconColor('#ef941f', on), 8, 0, { emissive: on });
     }
   }

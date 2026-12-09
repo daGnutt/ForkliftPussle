@@ -7,6 +7,7 @@ import { addSorterBotMeshes } from './sorterbot.js';
 import { addBotHatch, bots } from './common.js';
 import { tileOpening, RESPAWN_SECS } from './recovery.js';
 import { addPallet, addStack } from '../gl/models.js';
+import { pruneProximityBeacons } from './state.js';
 
 export function addBotMeshes(om, tm, g) {
   for (const bot of bots(g)) {
@@ -28,8 +29,10 @@ export function addBotMeshes(om, tm, g) {
         0.07 * (1 - age), 0.04, z, z + 0.08, i % 2 ? '#ffc844' : '#f06b22', { emissive: true });
     }
   }
-  addTapeBotMeshes(om, tm, g);
-  addConeBotMeshes(om, tm, g);
+  const beaconKeys = new Set();
+  addTapeBotMeshes(om, tm, g, beaconKeys);
+  addConeBotMeshes(om, tm, g, beaconKeys);
+  pruneProximityBeacons(g, beaconKeys);
   addBotHatch(om, g);
   addInspectorMeshes(om, tm, g);
   addCleanBotMeshes(om, tm, g);
