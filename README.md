@@ -26,13 +26,13 @@ The warehouse includes:
 - damage, cosmetic dents, repairable placement penalties, and hard-mode inspections;
 - bots that clean, inspect, place cones and tape, handle repairs, and sort mixed stacks; easy levels include a sorting spot as an alignment aid, while hard and endless modes place drop-off pads; crash sites get rounded, clockwise cone perimeters that shrink as forklifts handle the repaired boxes, nearby cones can share targets, drop points need no cones, and cleaning waits until sorting work areas are free;
 - debug mode can show cone targets and whether they are reachable, blocked or recently completed;
-- extra cleaners come out for every additional 400 outstanding oil spills and skid marks, and return to the hatch when their threshold falls by more than 200;
+- extra cleaners come out for every additional 400 outstanding oil drops and skid marks, and return to the hatch when their threshold falls by more than 200;
 - idle bots stay out and park near walls or cargo, away from forklifts and bot traffic; after your jobs they can follow you from room to room at a distance, retrying interrupted trips;
 - bots without an attributed player choose a random forklift to follow instead;
 - frightened bots try to get out of an approaching forklift's path, using openings when they can; after reaching a safer distance they stop, fleeing again if the forklift comes close, and wait 0.75 seconds after danger passes before resuming work;
 - tape bots route around fixed obstructions with as few turn posts as practical; while drawing they request right of way from bots in hard mode and wait for forklifts. After damage they collect stale posts and redraw the affected edge as tightly as the available route permits;
 - in hard mode, bots can claim right-of-way for up to three seconds at forklift top speed; fast bots kick up dust and babble, with sparks at higher speeds;
-- bots can pass under raised forks and loads when they fit; lowering a load onto one destroys it;
+- bots can pass under raised forks and loads when they fit; a fast forklift impact or lowering a load onto one destroys it and leaves oil;
 - in easy mode, bots pass through each other; in hard mode they avoid and yield to one another;
 - a hatch tall enough for every bot; arrivals and returns take turns, and waiting bots keep the approach clear. If its exit is blocked, bots share one reusable floor hatch;
 - delivery trucks, gates, docks, and cargo handling in endless mode.
@@ -52,7 +52,7 @@ The sorter bot hunts mixed stacks away from forklifts in easy solo levels, movin
 
 When its work area is blocked while carrying cargo, the sorter pauses with its load until it can continue or flee.
 Its load springs after it and turns with it during a flight, with the grippers following the boxes; if the load hits a wall or another box, or the sorter is destroyed, it falls from its current position.
-Like other bots, the sorter is pushed aside by forklift contact; lowering cargo onto a bot can still destroy it.
+Like other bots, the sorter is pushed aside by slow forklift contact but explodes on a fast impact; lowering cargo onto a bot also destroys it.
 Destroyed bots return only when they have work; an explosion leaves oil that may call a cleaner.
 
 The inspector tries to photograph each stack from at least one tile away, using a closer spot if necessary. Its articulated shoulder light turns with damped, speed-limited motion and shines while scanning for 1.2 seconds; the light appears in the photo. While idle, it points the unlit light at nearby stacks and bots, but not forklifts.

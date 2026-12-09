@@ -1754,10 +1754,10 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.ok(lines[2].includes('update   3%') && lines[2].includes('draw   6%') && lines[2].includes('debug   3%') && lines[2].includes('idle  88%'), lines[2]);
   assert.ok(lines[4].includes('boxes in place 0/'), lines[4]);
   assert.ok(lines.includes('cleaning jobs 0'));
-  g.oil = [{}, {}]; g.skidMarks = [{}, {}, {}];
-  assert.ok(d.lines(g, view).includes('cleaning jobs 5'), 'statistics count spills and skid marks');
+  g.oil = [{ drops: 2 }, { drops: 1 }]; g.skidMarks = [{}, {}, {}];
+  assert.ok(d.lines(g, view).includes('cleaning jobs 6'), 'statistics count oil drops and skid marks');
   g.skidMarks.pop();
-  assert.ok(d.lines(g, view).includes('cleaning jobs 4'), 'the count updates as jobs disappear');
+  assert.ok(d.lines(g, view).includes('cleaning jobs 5'), 'the count updates as jobs disappear');
 }
 
 // All active bots show their route, goal and state in the shared debug overlay.

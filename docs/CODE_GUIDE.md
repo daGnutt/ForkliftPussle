@@ -47,7 +47,7 @@ index.html
 - `bot.js` is the public bot barrel; concrete behavior lives under `js/bot/`.
 - `bot/companion.js` tracks doorway crossings and player attribution for completed bot jobs.
 - `bot/sorterbot.js`, `bot/sorter-plan.js`, and `bot/sorter-pad.js` own the sorting bot, reserved fan jobs, and drop-off pads; see [modes and bots](code/modules-modes.md).
-- Bot navigation ignores tines and carried cargo above the bot's height. Forklifts push bots aside on contact; lowering a carried box onto an exposed bot explodes it.
+- Bot navigation ignores tines and carried cargo above the bot's height. Slow forklift contact pushes bots aside; fast contact or lowering a carried box onto an exposed bot explodes it.
 - Destroyed bots remain hidden after their explosion until work is available for them; the explosion itself creates oil that can call a cleaner.
 - In easy mode bots pass through each other; hard mode retains bot collision and yielding.
 - Bot beacons follow their current state; fleeing bots remain red and pause work for 0.75 seconds after the last threat. Forklift fleeing stops at the calm distance and only restarts within the closer scare distance.
@@ -61,7 +61,7 @@ index.html
 - Idle bots search locally for parking near walls or cargo, clear of forklifts, bot routes, sorter work areas and the hatch; they keep suitable spots without requiring a sightline.
 - Idle bots stay out indefinitely. They follow the player attributed to their last job, or a randomly chosen live truck if none is attributed. A doorway crossing can send the bot to a safe spot in the room that player left; destinations are reserved, disrupted routes retry for a bounded time, and real work takes priority.
 - The cleaner defers targets inside active sorter work areas, refreshes whether cargo covers its current target, and temporarily skips inaccessible cleaning jobs without counting them as navigation failures.
-- Extra cleaners join when outstanding oil spills and skid marks exceed successive multiples of 400, and return to the hatch below the corresponding 200-job lower thresholds. Their state is saved and synchronized.
+- Extra cleaners join when outstanding oil drops and skid marks exceed successive multiples of 400, and return to the hatch below the corresponding 200-job lower thresholds. Their state is saved and synchronized.
 - The cone bot places a clockwise, roughly one-tile-spaced perimeter around merged crash-debris clearance circles. A target is satisfied by any upright cone within 0.25 tiles or by lying inside a drop point; targets inside permanent walls are omitted. Targets start available and are checked only when selected; the bot can approach a clear placement between grid centers. Blocked targets wait for obstacle changes, forklift-blocked targets lose priority, and unavailable work triggers an idle move. Fixed or upright crash boxes remain marked until a forklift bumps or picks them up; warnings for still-toppled boxes persist through repair.
 - `demo.js` controls the splash forklift's random roaming and pallet jobs through the normal fixed-step hard-mode simulation and supplies its dedicated warehouse layout.
 - `splash-mode.js` tracks played modes and highest level for splash recommendations; `main.js` connects these to daily saves and controls.

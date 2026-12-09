@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { newGame, update, addTruck, removeTruck, truckView, forkUp, forkDown, zoneDone, zoneWonky, flaggedStacks, flagSymbol, endPhotos, score } from '../js/game.js';
+import { newGame, update, addTruck, removeTruck, truckView, forkUp, forkDown, zoneDone, zoneWonky, flaggedStacks, flagSymbol, endPhotos, score, OIL_DROP_AREA } from '../js/game.js';
 import { issues } from '../js/photo.js';
 import { buildGrid, plan, fleePlan, pathLength, blockedAhead, routeDistance, routeDistances, moveBot, pushOut, watchStuck, STUCK_SECS, waitPlan, hatchExitPlan, pathDistance, BOT_TRAFFIC_SECS } from '../js/bot/nav.js';
 import { BOT_R, CLEAN_SECS, JOB_TRUCK_CLEARANCE, clearOfTrucks, truckGap, botDrawPos, TURN_RATE, scaleCleaners, stepBot, stepInspector, stepConeBot, stepFixBot, coneTargets, areaComplete, areaMarkKey, stackSig, stepConeCollisions, stepTapeBot, stepTapeCollisions, tapeCorners, tapeLines, tapeSegment, trailingTape, stepSeq, startSpawn, addTapeBotMeshes } from '../js/bot.js';
@@ -11,7 +11,7 @@ import { floorDecals } from '../js/decals.js';
 import { BOT_WORK_SPACE, FLEE_TURN_RATE, SCARE, CALM, approachGap, botSpeedAtLeast, botKey, botByKey, outranks, laneAt, makeHatch, rectDist, truckCircles, hatchGap, HATCH_CLEARANCE, requestHatch } from '../js/bot/common.js';
 import { clearConeSpot, conePlacement, coneDoorsOpen, crashSiteContours } from '../js/bot/conebot.js';
 import { FIX_LEAVE_DIST } from '../js/bot/fixbot.js';
-import { MAX_ROUTE_FAILURES, BOT_OIL_RADIUS, TILE_SECS, hatchBlocked, floorArrivalSpot, routeResult, explodeBot, startBotExplosions, stepBotExplosions, spawnAllBots, setBotCrashHook } from '../js/bot/recovery.js';
+import { MAX_ROUTE_FAILURES, BOT_OIL_RADIUS, TILE_SECS, hatchBlocked, floorArrivalSpot, routeResult, explodeBot, stepBotImpacts, startBotExplosions, stepBotExplosions, spawnAllBots, setBotCrashHook } from '../js/bot/recovery.js';
 import { stepHead, threatOf } from '../js/bot/state.js';
 import { goHome, sightHits, viewingSpot } from '../js/bot/loiter.js';
 import { stepCompanions, roomAt, markPlayerPens, playerOf } from '../js/bot/companion.js';
@@ -53,7 +53,7 @@ assert.deepEqual(newGame(4, 0).hatch, newGame(4, 0).hatch, 'the hatch is determi
 {
   const g = botGame();
   const setJobs = (n) => {
-    g.oil = Array.from({ length: Math.min(n, 2) }, (_, i) => ({ id: `oil${i}`, x: 5, y: 5, r: 0.1 }));
+    g.oil = Array.from({ length: Math.min(n, 2) }, (_, i) => ({ id: `oil${i}`, x: 5, y: 5, r: 0.1, drops: 1 }));
     g.skidMarks = Array.from({ length: Math.max(0, n - 2) }, (_, i) => ({ id: `skid${i}`, x: 6, y: 6, a: 0, left: 1 }));
     scaleCleaners(g);
     return g.extraCleaners.map((b) => b.enabled);
@@ -70,6 +70,63 @@ assert.deepEqual(newGame(4, 0).hatch, newGame(4, 0).hatch, 'the hatch is determi
   assert.deepEqual(setJobs(200), [true, false, false]);
   assert.deepEqual(setJobs(199), [false, false, false]);
   assert.deepEqual(setJobs(801), [true, true, false], 'hidden cleaners are reused when demand returns');
+}
+
+// Merged spills count their remaining drops, including legacy spills without an explicit drop count.
+{
+  const g = botGame();
+  g.oil = [{ id: 'merged', x: 5, y: 5, r: Math.sqrt(399 * OIL_DROP_AREA), drops: 399 },
+    { id: 'legacy', x: 8, y: 5, r: Math.sqrt(2 * OIL_DROP_AREA) }];
+  scaleCleaners(g);
+  assert.deepEqual(g.extraCleaners.map((b) => b.enabled), [true]);
+  g.oil[0].drops = 197.5;
+  scaleCleaners(g);
+  assert.equal(g.extraCleaners[0].enabled, true, 'partially cleaned drops still count');
+  g.oil[0].drops = 196;
+  scaleCleaners(g);
+  assert.equal(g.extraCleaners[0].enabled, false, 'cleaners return below the lower threshold');
+}
+
+// Fast forklift impacts destroy every exposed bot, while slow contacts and arrivals remain safe.
+for (const kind of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot', 'extraCleaners']) {
+  for (const hard of [false, true]) {
+    const g = botGame();
+    flatWorld(g); g.stacks = []; g.oil = []; g.skidMarks = [];
+    if (kind === 'extraCleaners') {
+      g.skidMarks = Array.from({ length: 401 }, (_, i) => ({ id: `m${i}`, x: 1, y: 1, a: 0, left: 1 }));
+      scaleCleaners(g);
+    }
+    const bot = kind === 'extraCleaners' ? g.extraCleaners[0] : g[kind];
+    g.hard = hard;
+    Object.assign(bot, { x: 10, y: 8, show: 1, mode: 'out', state: 'loiter', path: [] });
+    Object.assign(g.fl, { x: 8.5, y: 8, a: 0, speed: 3 });
+    update(g, { up: true }, 1 / 120);
+    assert.equal(bot.generation, 1, `${kind} explodes on impact in ${hard ? 'hard' : 'easy'} mode`);
+    assert.ok(bot.burst && g.oil.some((o) => o.id.startsWith(`bot:${kind === 'extraCleaners' ? 'extraCleaners.0' : kind}:`)), `${kind} leaves oil`);
+  }
+}
+
+{
+  const g = botGame(), bot = g.bot;
+  Object.assign(bot, { x: 10, y: 8, show: 1, mode: 'out' });
+  Object.assign(g.fl, { x: 8.5, y: 8, a: 0, speed: 2.6 });
+  stepBotImpacts(g);
+  assert.equal(bot.generation || 0, 0, 'slow contact is not destructive');
+  g.fl.speed = 3;
+  bot.show = 0.5;
+  stepBotImpacts(g);
+  bot.show = 1; bot.floorTile = { x: 10, y: 8, t: 1 };
+  stepBotImpacts(g);
+  assert.equal(bot.generation || 0, 0, 'hatch and floor arrivals are protected');
+  delete bot.floorTile;
+  Object.assign(g.fl, { x: 8.6, y: 8 });
+  Object.assign(g.truck, { H: 3, hy: 3, hf: 3 });
+  stepBotImpacts(g);
+  assert.equal(bot.generation || 0, 0, 'raised forks pass above the bot');
+  const other = g.trucks[addTruck(g, 'other')];
+  Object.assign(other.fl, { x: 11.5, y: 8, a: 0, speed: -3 });
+  stepBotImpacts(g);
+  assert.equal(bot.generation, 1, 'another forklift can run the bot over in reverse');
 }
 
 // Extra cleaners choose separate work and return through the normal hatch when demand falls.
@@ -451,14 +508,17 @@ assert.deepEqual(newGame(4, 0).hatch, newGame(4, 0).hatch, 'the hatch is determi
   run(g, NONE, 0.2);
   assert.ok(g.bot.state !== 'flee' && g.bot.cleaning, 'a standing forklift does not scare the bot');
   g.fl.x = g.bot.x - 1.5;
-  g.fl.speed = 3;
+  g.fl.speed = 1;
   run(g, { up: true }, 0.2);
   assert.ok(g.bot.state === 'flee' && !g.bot.cleaning, 'a close moving forklift scares the bot off the spill');
   g.fl.x += 0.8;
-  run(g, { up: true }, 1);
   let min = Infinity;
-  for (let i = 0; i < 240; i++) { update(g, { up: true }, 1 / 120); min = Math.min(min, truckGap(g, g.bot)); }
-  assert.ok(min > -BOT_R * 0.5, `the bot is not run over (${min.toFixed(2)})`);
+  for (let i = 0; i < 360; i++) {
+    g.fl.speed = 1;
+    update(g, { up: true }, 1 / 120);
+    min = Math.min(min, truckGap(g, g.bot));
+  }
+  assert.ok(min > -BOT_R * 0.5 && !g.bot.burst, `slow contact pushes the bot aside (${min.toFixed(2)})`);
 }
 
 // Open spills come first (small ones before big puddles); oil under a barrel is reached from beside it once the rest is done.

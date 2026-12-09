@@ -4,6 +4,7 @@ import { stepHead, settle, beaconPulse } from './state.js';
 import { addBotShape, addLightbar, addTrackTreads } from './mesh.js';
 import { routeReady } from './recovery.js';
 import { goHome } from './loiter.js';
+import { OIL_DROP_AREA } from '../game.js';
 
 export const CLEAN_SECS = 5; // seconds per oil drop
 export const SKID_CLEAN_SECS = 0.3;
@@ -87,7 +88,7 @@ export function stepBot(g, dt, dropArea, bot = g.bot) {
   updateTracks(bot, start, 0.25);
 }
 
-export const cleaningJobCount = (g) => (g.oil?.length || 0) + (g.skidMarks?.length || 0);
+export const cleaningJobCount = (g) => Math.ceil((g.oil || []).reduce((sum, sp) => sum + spillDrops(sp, OIL_DROP_AREA), 0) - 1e-9) + (g.skidMarks?.length || 0);
 
 export function scaleCleaners(g) {
   if (!g.bot || !g.hatch) return;
