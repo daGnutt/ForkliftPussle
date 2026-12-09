@@ -5,7 +5,7 @@ import { FL, toLocal, toWorld, maxSteerFor, truckColor } from '../js/forklift.js
 import { reverseLight, REV_RADIUS } from '../js/revlight.js';
 import { serializeGame, deserializeGame, encodeState, decodeState, serializeEndless, deserializeEndless } from '../js/savestate.js';
 import { chaseOrbit, lookYawDelta, toggleCabinView, cameraLook } from '../js/gl/camera.js';
-import { chaseDrift, povCamera, overviewCamera, overviewRotation, overviewUp, chaseCamera, chaseDriverCamera, chaseCameraLook, syncedChaseDriverCamera, chaseRig, chaseTiles, chaseZoom, clearChaseTilt, groundFootprint, blendCameras, enterRotatedChase, springRotatedChase, advanceRotatedChase, CHASE_TILT } from '../js/gl/camera.js';
+import { chaseDrift, povCamera, overviewCamera, overviewFitScale, overviewRotation, overviewUp, chaseCamera, chaseDriverCamera, chaseCameraLook, syncedChaseDriverCamera, chaseRig, chaseTiles, chaseZoom, clearChaseTilt, groundFootprint, blendCameras, enterRotatedChase, springRotatedChase, advanceRotatedChase, CHASE_TILT } from '../js/gl/camera.js';
 import { staticMeshes, dynamicMeshes, addRepairFilm, wallCaps, ceilingClip, renderMode, CEILING_HIDE_Z, WALL_LIGHT_OCCLUDER_Z } from '../js/gl/scene.js';
 import { createCameraSwoop } from '../js/gl/views.js';
 import { addStack as addGLStack, addForks as addGLForks, addForklift as addGLForklift, addDriver, setBareForks, PAL, PALLET_COLOR, ROOF_LAMP_X, ROOF_LAMP_Z, TAIL_X } from '../js/gl/models.js';
@@ -132,6 +132,35 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   for (const invalid of [null, '', 'not-a-number', 'Infinity']) assert.ok(Math.abs(overviewRotation(invalid) - angle) < 1e-9);
   const north = overviewCamera(5, 5, 15, 800, 600, [0, -1]);
   assert.ok(Math.abs(north.pose.u[0]) < 1e-9 && north.pose.u[1] < 0, 'explicit overview north remains north');
+}
+
+// Whole-map framing keeps all four floor corners, with space beyond each outer wall.
+{
+  const checkCorners = (mapW, mapH, w, h, yaw, tilesH, tilt) => {
+    const cam = overviewCamera(mapW / 2, mapH / 2, tilesH, w, h, overviewUp(yaw), tilt);
+    for (const x of [-0.2, mapW + 0.2]) for (const y of [-0.2, mapH + 0.2]) {
+      const p = projectPoint(cam.vp, x, y, 0, w, h);
+      assert.ok(p && p[0] > 0 && p[0] < w && p[1] > 0 && p[1] < h,
+        `corner ${x},${y} outside ${w}x${h} at ${yaw}: ${p}`);
+    }
+  };
+  for (const [mapW, mapH] of [[15, 11], [44, 31], [20, 40]]) {
+    for (const [w, h] of [[1920, 1010], [800, 800], [400, 900]]) {
+      for (const degrees of [-45, -5, 0, 5, 45]) for (const tilt of [0, 0.35]) {
+        const yaw = overviewRotation(degrees), scale = overviewFitScale(mapW, mapH, w, h, yaw, tilt);
+        checkCorners(mapW, mapH, w, h, yaw, h / scale, tilt);
+      }
+    }
+  }
+  const g = newGame(22);
+  g.started = true;
+  const view = { width: 2560, height: 1440, dpr: 1, mode: 'overview' };
+  const ctx = new Proxy({ canvas: { width: view.width, height: view.height } }, {
+    get: (t, k) => k in t ? t[k] : k === 'measureText' ? (text) => ({ width: text.length * 7 })
+      : k === 'createLinearGradient' || k === 'createRadialGradient' ? () => ({ addColorStop() {} }) : () => {},
+  });
+  draw(ctx, g, view);
+  checkCorners(g.w, g.h, view.width - 40, view.height - 70, overviewRotation(null), view.ovTiles, 0.35);
 }
 
 // Zoomed minimap bounds and the compass follow the selected overview rotation.

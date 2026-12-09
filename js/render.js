@@ -4,7 +4,7 @@ import { FL, MAX_H, toWorld, truckColor } from './forklift.js';
 import { botDrawPos } from './bot.js';
 import { repairHintOn, repairBlink } from './repairhint.js';
 import { drawFlag } from './gl/overlay.js';
-import { chaseTiles as chaseTilesFor, chaseRig, clearChaseTilt, CHASE_TILT, CHASE_TILES, CHASE_DEFAULT, OVERVIEW_YAW, headTurn, cameraLook, autoCabinHead } from './gl/camera.js';
+import { chaseTiles as chaseTilesFor, chaseRig, clearChaseTilt, overviewFitScale, CHASE_TILT, CHASE_TILES, CHASE_DEFAULT, OVERVIEW_YAW, headTurn, cameraLook, autoCabinHead } from './gl/camera.js';
 import { beginGlFrame } from './gl/renderer.js';
 import { clearTruckSpot, addHudRect, boxStatus } from './photo.js';
 import { drawPov3d, drawOverview3d, drawLook3d } from './gl/views.js';
@@ -28,6 +28,8 @@ function rotatedExtent(g, view) {
   const yaw = overviewYaw(view), co = Math.abs(Math.cos(yaw)), si = Math.abs(Math.sin(yaw));
   return { w: co * g.w + si * g.h, h: si * g.w + co * g.h, co, si };
 }
+const overviewFit = (g, view, rw, rh, maxScale) => Math.min(maxScale,
+  overviewFitScale(g.w, g.h, rw, rh, overviewYaw(view), view.fullMap ? 0 : view.mode !== 'chase' ? view.orbit?.tilt : undefined));
 
 // Local multiplayer (view.shared): the flat overview shows every live truck, centred on their bounding box and as close as they allow.
 const GROUP_MARGIN = 5; // tiles around the outermost trucks
@@ -47,7 +49,7 @@ function groupFrame(g, rw, rh, yaw = 0) {
 
 function drawOverview(ctx, g, view, rx, ry, rw, rh, maxScale, follow = false, panRight = 0, panBottom = 0) {
   const ext = rotatedExtent(g, view);
-  const fit = Math.min(maxScale, rw / ext.w, rh / ext.h);
+  const fit = overviewFit(g, view, rw, rh, maxScale);
   const shared = follow && view.shared && view.mode !== 'chase' ? groupFrame(g, rw, rh, overviewYaw(view)) : null;
   const sharedS = shared ? Math.min(maxScale, Math.max(fit, Math.min(shared.s, MIN_FOLLOW_SCALE * 1.6))) : 0;
   const userS = !shared && follow && view.mode !== 'chase' && view.zoom != null ? rh / chaseTilesFor(view.zoom) : 0; // slider zoom (software view)
@@ -748,7 +750,7 @@ export function draw(ctx, g, view) {
       ry = Math.max(ry, Math.min(view.tutorialBottom + 12, height - bottom - 30));
       rh = height - ry - bottom;
     }
-    const ext = rotatedExtent(g, view.shared ? { ...view, mode: 'overview', orbit: null } : view), zoomedIn = !view.fullMap && Math.min(48, rw / ext.w, rh / ext.h) < MIN_FOLLOW_SCALE;
+    const zoomedIn = !view.fullMap && overviewFit(g, view.shared ? { ...view, mode: 'overview', orbit: null } : view, rw, rh, 48) < MIN_FOLLOW_SCALE;
     if (!tiles && touchLand && !zoomedIn) { rw = width - rx - GAUGE_W; rh = Math.min(rh, height - ry - PAD_H); }
     let mmX = 13, mmY = 100 + 6;
     if (strip) {
