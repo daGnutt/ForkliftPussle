@@ -26,7 +26,7 @@ function tapeTruckAhead(g, bot, goal) {
   return false;
 }
 
-export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, atJob = null, goalRegion = null, onTurn = null) {
+export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, atJob = null, goalRegion = null, onTurn = null, preplanned = null) {
   if (!bot || !g.hatch) return;
   if (bot === g.tapeBot && tapeDeploying(bot) && !bot.tapeJob.staticRoute) {
     bot.tapeJob.staticRoute = true;
@@ -53,7 +53,6 @@ export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, at
   if (newGoal && !ready) { bot.path = []; bot.repath = REPLAN + 1; return; }
   if (bot.repath <= 0 && ready) {
     bot.planKey = goalKey;
-    const grid = buildGrid(g, 0.45, bot === g.tapeBot, bot, layingTape, layingTape);
     const approach = bot === g.coneBot && bot.task?.approach;
     const reachedGoal = (p) => goalRegion ? goalRegion(p) : approach
       ? Math.hypot(p.x - approach.x, p.y - approach.y) < 0.01 : Math.hypot(p.x - goal.x, p.y - goal.y) < 0.5;
@@ -62,7 +61,11 @@ export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, at
       : Math.hypot(x - goal.x, y - goal.y) * 10 + c * 0.02;
     const directed = bot === g.coneBot && !goalRegion
       ? { ...(approach || goal), radius: approach ? 0.01 : 0.2 } : null;
-    bot.path = plan(grid, bot, 80, score, directed);
+    const reuse = preplanned && newGoal && preplanned.x === bot.x && preplanned.y === bot.y
+      && (preplanned.state === bot.state || preplanned.state === 'loiter' && bot.state === 'going-to-work')
+      && reachedGoal(preplanned.path.at(-1));
+    const grid = reuse ? null : buildGrid(g, 0.45, bot === g.tapeBot, bot, layingTape, layingTape);
+    bot.path = reuse ? preplanned.path : plan(grid, bot, 80, score, directed);
     if (approach && !bot.path.length && Math.floor(bot.x / CELL) === Math.floor(approach.x / CELL)
         && Math.floor(bot.y / CELL) === Math.floor(approach.y / CELL)
         && !grid.blocked[Math.floor(approach.y / CELL) * grid.nx + Math.floor(approach.x / CELL)]) {

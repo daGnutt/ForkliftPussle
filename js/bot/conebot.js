@@ -1,7 +1,7 @@
 import { repairable } from '../repair.js';
 import { BOX_HALF_X, halfY, zoneExt } from '../geom.js';
-import { BOT_R, CELL, hash, botHome, place, rectDist, circlesOf, truckCircles, clearOfTrucks, JOB_TRUCK_CLEARANCE, STACK_R, zoneMarkKey, areaMarkKey, zonesInArea, bots, beaconState } from './common.js';
-import { nearBox, buildGrid, plan, pathLength, waitPlan, SKIP_SECS, REPLAN, preferLive, clearWorkingSpot } from './nav.js';
+import { BOT_R, CELL, hash, botHome, place, rectDist, circlesOf, truckCircles, clearOfTrucks, JOB_TRUCK_CLEARANCE, STACK_R, zoneMarkKey, areaMarkKey, zonesInArea, bots, botKey, beaconState } from './common.js';
+import { nearBox, buildGrid, plan, reachableCells, pathLength, waitPlan, SKIP_SECS, REPLAN, preferLive, clearWorkingSpot } from './nav.js';
 import { sightHits } from './loiter.js';
 import { playerOf } from './companion.js';
 import { tapeCorners } from './tapebot.js';
@@ -17,7 +17,9 @@ import { beaconColor, beaconPulse, proximityBeaconOn } from './state.js';
 export const CONE_RETRY_SECS = 10, CONE_FORKLIFT_RETRY_SECS = 5, CONE_PLAN_SECS = 3, CONE_R = 0.13;
 export const CONE_TRUCK_CLEARANCE = JOB_TRUCK_CLEARANCE;
 const TARGET_RADIUS = 0.25;
+const CONE_ATTEMPT_INTERVAL = 0.1, CONE_HOLD_RETRY = 5;
 const deferred = new WeakMap();
+const navigation = new WeakMap();
 
 function cleanerAtSpill(g, spill) {
   return [g.bot, ...(g.extraCleaners || [])].some((cleaner) => cleaner?.cleaning
@@ -385,10 +387,27 @@ function validConeTargetSpot(g, bot, target, point, trucks) {
     && !g.walls.some((w) => sightHits(point, target, w.x + w.w / 2, w.y + w.h / 2, w.w / 2 + CONE_R, w.h / 2 + CONE_R));
 }
 
+function coneGrid(g, bot, ignoreTrucks) {
+  const signature = JSON.stringify([
+    g.w, g.h, g.hard, bot.state, bot.navRadius,
+    Math.floor(bot.x / CELL), Math.floor(bot.y / CELL),
+    g.walls.map((w) => [w.x, w.y, w.w, w.h]),
+    g.stacks.map((s) => [s.x, s.y]),
+    g.sorterBot?.jobs?.map((job) => job.plan),
+    bots(g).filter((b) => b !== bot && b.show > 0).map((b) => [botKey(g, b), b.x, b.y, b.show, b.state, b.tapeJob?.phase]),
+    ignoreTrucks ? null : truckCircles(g, false, bot),
+  ]);
+  let cache = navigation.get(bot);
+  if (!cache) { cache = {}; navigation.set(bot, cache); }
+  const key = ignoreTrucks ? 'open' : 'live';
+  if (cache[key]?.signature !== signature) cache[key] = { signature, grid: buildGrid(g, 0.45, false, bot, ignoreTrucks) };
+  return cache[key];
+}
+
 // The cone is spawned under the bot at a reachable clear spot within the target.
 export function conePlacement(g, bot, target, areas = [], ignoreTrucks = false) {
   if (bot.show !== 1) return null;
-  const grid = buildGrid(g, 0.45, false, bot, ignoreTrucks);
+  const nav = coneGrid(g, bot, ignoreTrucks), grid = nav.grid;
   const trucks = ignoreTrucks ? [] : truckCircles(g);
   const points = [], projected = [], placements = new Map();
   const reach = TARGET_RADIUS + 0.19;
@@ -423,16 +442,20 @@ export function conePlacement(g, bot, target, areas = [], ignoreTrucks = false) 
     return { goal: { x: bot.x, y: bot.y }, spot: { x: bot.x, y: bot.y }, misplaced: false };
   }
   for (const candidates of [points, projected]) {
-    if (!candidates.length) continue;
-    const path = plan(grid, bot, 80, () => Infinity, { points: candidates, radius: 0.01 });
+    const reachable = nav.reachable ? candidates.filter((p) => nav.reachable[Math.floor(p.y / CELL) * grid.nx + Math.floor(p.x / CELL)]) : candidates;
+    if (!reachable.length) continue;
+    const path = plan(grid, bot, 80, () => Infinity, { points: reachable, radius: 0.01 });
     let end = path.at(-1);
     if (!end) {
       const i = Math.floor(bot.x / CELL), j = Math.floor(bot.y / CELL);
       if (!grid.fixed[j * grid.nx + i]) end = candidates.find((p) => Math.floor(p.x / CELL) === i && Math.floor(p.y / CELL) === j);
     }
-    if (!end || !candidates.some((p) => Math.hypot(end.x - p.x, end.y - p.y) < 0.01)) continue;
+    if (!end || !reachable.some((p) => Math.hypot(end.x - p.x, end.y - p.y) < 0.01)) {
+      nav.reachable ||= reachableCells(grid, bot);
+      continue;
+    }
     const spot = placements.get(`${end.x},${end.y}`);
-    return { goal: spot, spot, approach: Math.hypot(spot.x - end.x, spot.y - end.y) > 1e-6 ? end : null, misplaced: false };
+    return { goal: spot, spot, approach: Math.hypot(spot.x - end.x, spot.y - end.y) > 1e-6 ? end : null, misplaced: false, path };
   }
   return null;
 }
@@ -657,13 +680,20 @@ function stepConeWork(g, bot, doneZones, stackAt, task) {
 // 5. MAIN LOOP
 // ============================================================================
 
-function blockerSignature(g, bot) {
+function blockerGeometry(g) {
   return JSON.stringify([
     g.w, g.h, g.walls.map((w) => [w.x, w.y, w.w, w.h]),
     g.stacks.map((s) => [s.x, s.y, s.a, s.layers.length, s.rots, s.offs, s.pen?.map((p) => p?.wide)]),
-    (g.cones || []).map((c) => [c.x, c.y]),
-    bots(g).filter((b) => b !== bot && b.show > 0).map((b) => [b.x, b.y, b.show, b.state]),
     g.sorterBot?.jobs?.map((job) => job.plan),
+  ]);
+}
+
+function blockerSignature(g, bot, target, geometry) {
+  return JSON.stringify([
+    geometry,
+    (g.cones || []).filter((c) => Math.hypot(c.x - target.x, c.y - target.y) < 2).map((c) => [c.x, c.y]),
+    bots(g).filter((b) => b !== bot && b.show > 0 && Math.hypot(b.x - target.x, b.y - target.y) < 3)
+      .map((b) => [b.x, b.y, b.show, b.state]),
   ]);
 }
 
@@ -728,6 +758,10 @@ export function stepConeBot(g, dt, doneZones, stackAt) {
       stepWorker(g, bot, dt, false, null, null);
       return;
     }
+    if (cache.nextAttempt > g.clock) {
+      stepWorker(g, bot, dt, false, null, null);
+      return;
+    }
     const jobs = findConeJobs(g, bot, doneZones, stackAt);
     if (jobs.length && bot.show !== 1) {
       stepWorker(g, bot, dt, true, null, null);
@@ -735,25 +769,27 @@ export function stepConeBot(g, dt, doneZones, stackAt) {
     }
 
     const activeKeys = new Set(jobs.map(coneJobKey));
+    let geometry;
+    const signatureFor = (target) => blockerSignature(g, bot, target, geometry ??= blockerGeometry(g));
     for (const key of cache.holds.keys()) if (!activeKeys.has(key)) cache.holds.delete(key);
     for (const key of cache.forkliftCooldowns.keys()) if (!activeKeys.has(key)) cache.forkliftCooldowns.delete(key);
     for (const id of Object.keys(bot.coneStatus || {})) if (!activeKeys.has(`place:${id}`)) delete bot.coneStatus[id];
     for (const [id, record] of Object.entries(bot.coneStatus || {})) {
       const key = `place:${id}`;
       if (record?.status === 'blocked' && !cache.holds.has(key)) {
-        cache.holds.set(key, { signature: blockerSignature(g, bot), x: record.x, y: record.y, until: g.clock + 1 });
+        cache.holds.set(key, { signature: signatureFor(record), x: record.x, y: record.y, until: g.clock + 1 });
       }
       if (record?.status === 'forklift' && !cache.forkliftCooldowns.has(key)) {
         cache.forkliftCooldowns.set(key, g.clock + CONE_FORKLIFT_RETRY_SECS);
       }
     }
-    const signature = cache.holds.size ? blockerSignature(g, bot) : null;
     const candidates = jobs.filter((job) => {
       const key = coneJobKey(job), retryAt = cache.forkliftCooldowns.get(key);
       if (retryAt > g.clock) return false;
       if (retryAt != null) cache.forkliftCooldowns.delete(key);
       const hold = cache.holds.get(key);
       if (!hold) return true;
+      const signature = signatureFor(job.item);
       if (hold.until > g.clock && hold.signature === signature && hold.x === job.item.x && hold.y === job.item.y) return false;
       if (hold.until != null && hold.until <= g.clock) cache.holds.delete(key);
       else if (hold.signature === signature && hold.x === job.item.x && hold.y === job.item.y) return false;
@@ -774,8 +810,9 @@ export function stepConeBot(g, dt, doneZones, stackAt) {
       if (status === 'forklift') {
         cache.forkliftCooldowns.set(coneJobKey(selected), g.clock + CONE_FORKLIFT_RETRY_SECS);
       } else if (status === 'blocked') {
-        cache.holds.set(coneJobKey(selected), { signature: signature ?? blockerSignature(g, bot), x: selected.item.x, y: selected.item.y });
+        cache.holds.set(coneJobKey(selected), { signature: signatureFor(selected.item), x: selected.item.x, y: selected.item.y, until: g.clock + CONE_HOLD_RETRY });
       }
+      if (!placement) cache.nextAttempt = g.clock + CONE_ATTEMPT_INTERVAL;
     }
     if (!selected || selected.type !== 'retrieve' && !placement) {
       const otherWork = candidates.some((job) => job !== selected && !forkliftBlocked(job));
@@ -791,10 +828,13 @@ export function stepConeBot(g, dt, doneZones, stackAt) {
       return;
     }
     startConeJob(g, bot, selected, placement);
+    if (placement?.path?.length) cache.preplanned = { path: placement.path, x: bot.x, y: bot.y, state: bot.state };
   }
 
   const task = bot.task;
+  const cache = deferred.get(bot), preplanned = cache?.preplanned;
+  if (cache) cache.preplanned = null;
   bot.debugTask = task.type === 'retrieve' ? 'retrieving cone' : 'placing cone';
-  stepWorker(g, bot, dt, true, task.goal, task.key);
+  stepWorker(g, bot, dt, true, task.goal, task.key, undefined, null, null, null, preplanned);
   stepConeWork(g, bot, doneZones, stackAt, task);
 }
