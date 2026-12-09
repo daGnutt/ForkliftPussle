@@ -15,6 +15,7 @@ export function pruneProximityBeacons(g, seen) {
   if (starts) for (const key of starts.keys()) if (!seen.has(key)) starts.delete(key);
 }
 export function proximityBeaconOn(g, p, key, seen) {
+  seen ||= new Set();
   seen.add(key);
   const root = g.root || g;
   let starts = beaconStarts.get(root);
