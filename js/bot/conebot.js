@@ -738,6 +738,15 @@ export function stepConeBot(g, dt, doneZones, stackAt) {
     for (const key of cache.holds.keys()) if (!activeKeys.has(key)) cache.holds.delete(key);
     for (const key of cache.forkliftCooldowns.keys()) if (!activeKeys.has(key)) cache.forkliftCooldowns.delete(key);
     for (const id of Object.keys(bot.coneStatus || {})) if (!activeKeys.has(`place:${id}`)) delete bot.coneStatus[id];
+    for (const [id, record] of Object.entries(bot.coneStatus || {})) {
+      const key = `place:${id}`;
+      if (record?.status === 'blocked' && !cache.holds.has(key)) {
+        cache.holds.set(key, { signature: blockerSignature(g, bot), x: record.x, y: record.y, until: g.clock + 1 });
+      }
+      if (record?.status === 'forklift' && !cache.forkliftCooldowns.has(key)) {
+        cache.forkliftCooldowns.set(key, g.clock + CONE_FORKLIFT_RETRY_SECS);
+      }
+    }
     const signature = cache.holds.size ? blockerSignature(g, bot) : null;
     const candidates = jobs.filter((job) => {
       const key = coneJobKey(job), retryAt = cache.forkliftCooldowns.get(key);
@@ -745,7 +754,9 @@ export function stepConeBot(g, dt, doneZones, stackAt) {
       if (retryAt != null) cache.forkliftCooldowns.delete(key);
       const hold = cache.holds.get(key);
       if (!hold) return true;
-      if (hold.signature === signature && hold.x === job.item.x && hold.y === job.item.y) return false;
+      if (hold.until > g.clock && hold.signature === signature && hold.x === job.item.x && hold.y === job.item.y) return false;
+      if (hold.until != null && hold.until <= g.clock) cache.holds.delete(key);
+      else if (hold.signature === signature && hold.x === job.item.x && hold.y === job.item.y) return false;
       cache.holds.delete(key);
       return true;
     });
