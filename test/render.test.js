@@ -40,38 +40,76 @@ import { explodeBot, TILE_OPEN_SECS, TILE_SECS } from '../js/bot/recovery.js';
 
 import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
 
-// Touch overview follows farther toward the sides and bottom without changing its top or desktop bounds.
+// Touch overview shows at least a quarter of the viewport outside each edge, including when rotated.
 {
   const g = newGame(22);
   g.started = true;
-  const rects = [];
+  const rects = [], clips = [];
   const ctx = new Proxy({ canvas: { width: 844, height: 844 } }, {
     get: (t, k) => k in t ? t[k] : k === 'strokeRect' ? (...args) => {
       if (t.strokeStyle === '#f9a825') rects.push(args);
-    } : k === 'measureText' ? (text) => ({ width: text.length * 7 })
+    } : k === 'rect' ? (...args) => clips.push(args)
+      : k === 'measureText' ? (text) => ({ width: text.length * 7 })
       : k === 'createLinearGradient' || k === 'createRadialGradient' ? () => ({ addColorStop() {} }) : () => {},
   });
   const previous = globalThis.OffscreenCanvas;
   globalThis.OffscreenCanvas = class { getContext() { return ctx; } };
   try {
     for (const [width, height] of [[390, 844], [844, 390]]) {
-      const camera = (touch, x, y = g.h / 2) => {
+      const camera = (touch, x, y = g.h / 2, degrees = 0) => {
         g.fl.x = x; g.fl.y = y; g.fl.a = 0;
-        rects.length = 0;
-        draw(ctx, g, { width, height, dpr: 1, touch, mode: 'overview', overviewYaw: 0 });
+        rects.length = 0; clips.length = 0;
+        draw(ctx, g, { width, height, dpr: 1, touch, mode: 'overview', overviewYaw: overviewRotation(degrees) });
         const [left, top, w, h] = rects[0];
         const s = height >= width ? Math.min(Math.min(220, width - 40) / g.w, 110 / g.h)
           : touch ? Math.min(120 / g.w, 70 / g.h) : Math.min(180 / g.w, 140 / g.h);
-        return { left: left / s, right: (left + w) / s, top: top / s, bottom: (top + h) / s };
+        return { left: left / s, right: (left + w) / s, top: top / s, bottom: (top + h) / s, clip: clips[0] };
+      };
+      const outsideFraction = (bounds, degrees, axis, edge, direction) => {
+        const [, , rw, rh] = bounds.clip;
+        const cx = (bounds.left + bounds.right) / 2, cy = (bounds.top + bounds.bottom) / 2;
+        const cam = overviewCamera(cx, cy, rh / 30, rw, rh, overviewUp(overviewRotation(degrees)));
+        const point = (a, b) => projectPoint(cam.vp, a, b, 0, rw, rh);
+        const a = axis === 'x' ? point(edge, cy - 1) : point(cx - 1, edge);
+        const b = axis === 'x' ? point(edge, cy + 1) : point(cx + 1, edge);
+        const outside = axis === 'x' ? point(edge + direction, cy) : point(cx, edge + direction);
+        const line = p => (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+        const sign = Math.sign(line(outside));
+        const polygon = [[0, 0], [rw, 0], [rw, rh], [0, rh]];
+        const clipped = [];
+        for (let i = 0; i < polygon.length; i++) {
+          const p = polygon[i], q = polygon[(i + 1) % polygon.length];
+          const dp = sign * line(p), dq = sign * line(q);
+          if (dp >= 0) clipped.push(p);
+          if ((dp < 0) !== (dq < 0)) {
+            const t = dp / (dp - dq);
+            clipped.push([p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])]);
+          }
+        }
+        const area = clipped.reduce((sum, p, i) => {
+          const q = clipped[(i + 1) % clipped.length];
+          return sum + p[0] * q[1] - q[0] * p[1];
+        }, 0);
+        return Math.abs(area) / (2 * rw * rh);
       };
       const left = camera(true, 0), right = camera(true, g.w);
       assert.ok(left.left < -1, `touch view extends beyond the left edge (${width}x${height}: ${JSON.stringify(left)})`);
       assert.ok(right.right > g.w + 1, 'touch view extends beyond the right edge');
       assert.ok(Math.abs(camera(false, 0).left) < 1e-8, 'desktop remains clamped at the left edge');
       assert.ok(Math.abs(camera(false, g.w).right - g.w) < 1e-8, 'desktop remains clamped at the right edge');
-      assert.ok(Math.abs(camera(true, g.w / 2, 0).top) < 1e-8, 'touch remains clamped at the top');
+      assert.ok(camera(true, g.w / 2, 0).top < -1, 'touch view extends beyond the top edge');
       assert.ok(camera(true, g.w / 2, g.h).bottom > g.h + 1, 'touch view extends beyond the bottom edge');
       assert.ok(Math.abs(camera(false, g.w / 2, g.h).bottom - g.h) < 1e-8, 'desktop remains clamped at the bottom');
+      assert.equal(camera(true, -100).left, camera(true, -200).left, 'touch camera still clamps beyond the edge');
+      for (const degrees of [-45, -5, 0, 5, 45]) {
+        for (const [axis, edge, direction, x, y] of [
+          ['x', 0, -1, 0, g.h / 2], ['x', g.w, 1, g.w, g.h / 2],
+          ['y', 0, -1, g.w / 2, 0], ['y', g.h, 1, g.w / 2, g.h],
+        ]) {
+          const fraction = outsideFraction(camera(true, x, y, degrees), degrees, axis, edge, direction);
+          assert.ok(fraction >= 0.25, `${width}x${height}, ${degrees}°, ${axis}=${edge}: ${fraction}`);
+        }
+      }
     }
   } finally {
     if (previous === undefined) delete globalThis.OffscreenCanvas;

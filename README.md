@@ -103,7 +103,7 @@ Lowering carried cargo into another truck is softly blocked without damaging the
 
 ### Touch
 
-Choose buttons, rotated buttons, or joystick plus fork buttons in **Menu → Controls**. Drag to rotate, tap to reset the active camera, double-tap to change camera, and hold two fingers on the game area to honk. The overview follows slightly farther toward the left, right and bottom edges. The completion panel can be tapped to advance.
+Choose buttons, rotated buttons, or joystick plus fork buttons in **Menu → Controls**. Drag to rotate, tap to reset the active camera, double-tap to change camera, and hold two fingers on the game area to honk. The overview follows beyond all map edges. The completion panel can be tapped to advance.
 
 ### Standard gamepad
 

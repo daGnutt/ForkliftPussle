@@ -20,7 +20,8 @@ import { BOX_HALF_X, halfY, LEVEL_H } from './geom.js';
 const MIN_FOLLOW_SCALE = 30;
 const GAUGE_W = 90;
 const PAD_H = 144; // landscape touch pad height incl. margin
-const TOUCH_EDGE_PAN = 1.5; // tiles beyond the left, right and bottom map edges
+// Leave room for rotation and perspective when keeping at least a quarter of the viewport outside an edge.
+const TOUCH_EDGE_INSET = 0.15; // maximum centre inset as a fraction of the shorter viewport side
 const overviewYaw = (view) => !view.fullMap && view.mode !== 'chase' && view.orbit ? view.orbit.yaw : view.overviewYaw ?? OVERVIEW_YAW;
 // Size of the screen-aligned box around the rotated map.
 function rotatedExtent(g, view) {
@@ -59,9 +60,14 @@ function drawOverview(ctx, g, view, rx, ry, rw, rh, maxScale, follow = false, pa
     // On touch landscape the camera may pan `panRight` px past the right/bottom map edge (shown black) so the fork gauge and pads don't hide map.
     // `half`: half the visible world extent along that axis (the bounding box of the rotated view)
     const hx = (ext.co * rw + ext.si * rh) / 2 / s, hy = (ext.si * rw + ext.co * rh) / 2 / s;
-    const axis = (pos, half, size, len, r0, m = 0, edge = 0) => (len <= 2 * half ? r0 + (size - len * s) / 2 : r0 + size / 2 - Math.min(Math.max(pos, half - edge), len - half + edge + m / s) * s);
-    ox = axis(c.x, hx, rw, g.w, rx, panRight, view.touch ? TOUCH_EDGE_PAN : 0);
-    oy = axis(c.y, hy, rh, g.h, ry, panBottom + (view.touch ? TOUCH_EDGE_PAN * s : 0));
+    const inset = view.touch ? TOUCH_EDGE_INSET * Math.min(rw, rh) / s : Infinity;
+    const axis = (pos, half, size, len, r0, m = 0) => {
+      const bound = Math.min(half, inset);
+      return len <= 2 * bound ? r0 + (size - len * s) / 2
+        : r0 + size / 2 - Math.min(Math.max(pos, bound), len - bound + m / s) * s;
+    };
+    ox = axis(c.x, hx, rw, g.w, rx, panRight);
+    oy = axis(c.y, hy, rh, g.h, ry, panBottom);
     const mx = (rx + rw / 2 - ox) / s, my = (ry + rh / 2 - oy) / s;
     cam = { x: mx - hx, y: my - hy, w: 2 * hx, h: 2 * hy };
     ctx.save();
