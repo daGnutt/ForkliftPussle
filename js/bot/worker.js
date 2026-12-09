@@ -1,5 +1,5 @@
 import { BOT_R, CELL, FL_SPEED, SPEED, WORK_SPEED, TURN_FIRST, turnAfterPath, botKey, tapeDeploying, truckCircles } from './common.js';
-import { buildGrid, plan, simplifyTapePath, REPLAN, KEEP_ROUTE, blockedAhead, moveBot, followPath, pushOut, watchStuck, reachableWithoutTrucks, startRouteLoiter, yieldToBots } from './nav.js';
+import { buildGrid, plan, simplifyTapePath, REPLAN, KEEP_ROUTE, blockedAhead, moveBot, followPath, pushOut, watchStuck, reachableWithoutTrucks, startTruckWait, yieldToBots } from './nav.js';
 import { stepHead, settle, yellIfBlocked } from './state.js';
 import { routeReady, routeResult } from './recovery.js';
 
@@ -73,16 +73,16 @@ export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, at
     const reached = reachedGoal(end);
     if (!reached && yieldToBots(g, bot, score, reachedGoal, grid, bot === g.tapeBot, directed)) return;
     const truckBlocked = !reached && reachableWithoutTrucks(g, bot, score, reachedGoal, bot === g.tapeBot, directed);
+    if (truckBlocked) {
+      if (bot === g.tapeBot && bot.task) bot.routeRetryAt = g.clock + REPLAN;
+      startTruckWait(g, bot, grid, score, bot === g.tapeBot, directed);
+      return;
+    }
     if (bot === g.tapeBot && bot.task && !reached) bot.routeRetryAt = g.clock + REPLAN;
     else routeResult(g, bot, reached);
     if (bot.routeFailed) return;
-    if (truckBlocked) {
-      startRouteLoiter(g, bot, grid);
-      return;
-    } else {
-      bot.waiting = false;
-      bot.repath = bot.path.length ? KEEP_ROUTE : REPLAN;
-    }
+    bot.waiting = false;
+    bot.repath = bot.path.length ? KEEP_ROUTE : REPLAN;
     if (g.debugBots && newGoal) console.debug('[worker bot] route planned', {
       bot: botKey(g, bot), goalKey, goal: { x: goal.x, y: goal.y }, waypoints: bot.path.length,
     });

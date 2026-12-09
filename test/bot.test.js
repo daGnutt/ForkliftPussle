@@ -727,7 +727,7 @@ for (const kind of [...botKinds, 'fixBot', 'sorterBot']) {
   assert.ok(b.path.length);
 }
 
-// Forklift-blocked routes count failures, with a completed loiter move between retries.
+// Forklift-blocked routes approach the blocker, then wait for it to move one tile without consuming failures.
 {
   const g = solo('coneBot'), mx = g.w / 2, cy = g.h / 2, gap = 1.6;
   const b = out(g.coneBot, { x: mx - 4.5, y: cy, state: 'going-to-work', repath: 0 });
@@ -735,21 +735,24 @@ for (const kind of [...botKinds, 'fixBot', 'sorterBot']) {
   wall(0, cy - gap / 2);
   wall(cy + gap / 2, g.h - (cy + gap / 2));
   Object.assign(g.fl, { x: mx - 1, y: cy, a: 0, speed: 0 });
-  const start = { x: b.x, y: b.y }, dt = 1 / 120;
+  const dt = 1 / 120;
   for (let i = 0; i < 120; i++) {
     g.clock += dt;
     work(g, 'coneBot', dt, { x: mx + 5, y: cy });
   }
-  assert.equal(b.routeFailures, 1, 'loitering does not retry or clear the first failure');
-  assert.ok(b.routeLoiter, 'the recovery movement is still in progress');
-  assert.ok(Math.hypot(b.x - start.x, b.y - start.y) > 0.1, 'the bot moves to a new loiter position');
-  for (let i = 0; i < 120 * 12 && b.routeFailures < 2; i++) {
+  assert.equal(b.routeFailures || 0, 0, 'a forklift blockage does not count as a route failure');
+  assert.ok(b.routeLoiter?.truckWait, 'the bot waits for the blocking forklift');
+  assert.ok(Math.hypot(b.x - g.fl.x, b.y - g.fl.y) < 4, 'the bot approaches the forklift before waiting');
+  assert.ok(truckGap(g, b) >= 0, 'the bot waits outside forklift clearance');
+
+  const wait = b.routeLoiter, blockedAt = { x: g.fl.x, y: g.fl.y };
+  Object.assign(g.fl, { x: blockedAt.x + 0.99, y: blockedAt.y });
+  for (let i = 0; i < 12; i++) {
     g.clock += dt;
     work(g, 'coneBot', dt, { x: mx + 5, y: cy });
   }
-  assert.equal(b.routeFailures, 2, 'the next failed route increments the existing count');
-  assert.equal(b.routeFailed, undefined);
-  assert.ok(truckGap(g, b) >= 0, 'the bot waits clear of the forklift');
+  assert.equal(b.routeLoiter, wait, 'movement under one tile does not trigger a retry');
+  assert.equal(b.routeFailures || 0, 0);
 
   Object.assign(g.fl, { x: mx - 5, y: 2, a: 0, speed: 0 });
   for (let i = 0; i < 120 * 25 && b.x < mx + 4; i++) {
@@ -3213,8 +3216,7 @@ for (const kind of ['wall', 'stack']) {
   assert.ok(i4.state !== 'flee', 'a stationary forklift is ignored');
 }
 
-// A wall splits the room: with a forklift in the only gap the bot loiters between failures and eventually gets replaced;
-// with a second gap it takes the detour.
+// A wall splits the room: with a forklift in the only gap the bot waits safely until it moves; with a second gap it takes the detour.
 {
   const room = (gapsOf) => {
     const g = botGame();
@@ -3242,7 +3244,10 @@ for (const kind of ['wall', 'stack']) {
       if (g.bot.waiting) waited = true;
     }
     assert.ok(waited && !crossed && g.oil.length, 'the bot waits while the only way is blocked');
-    assert.ok(g.bot.generation > 0, 'repeated failed routes eventually replace the bot');
+    assert.equal(g.bot.generation || 0, 0, 'a forklift blockage does not replace the cleaner');
+    assert.equal(g.bot.routeFailures || 0, 0, 'waiting does not consume route failures');
+    assert.ok(g.bot.routeLoiter?.truckWait, 'the cleaner waits for forklift movement instead of retrying');
+    assert.ok(Math.hypot(g.bot.x - g.fl.x, g.bot.y - g.fl.y) < 4, 'the cleaner waits close to the blocking forklift');
     assert.ok(truckGap(g, g.bot) > -BOT_R * 0.5, 'and is not run over');
     g.fl.x = mx; g.fl.y = 1;
     let t = 0;

@@ -43,9 +43,11 @@ export function setState(bot, next) {
 }
 
 function enterFlee(g, bot) {
+  const truckWait = bot.routeLoiter?.truckWait;
   setState(bot, 'flee');
   bot.path = []; bot.repath = 0; bot.fleePath = false; bot.target = null; bot.shooting = 0; bot.passing = null;
-  bot.routeLoiter = null; bot.waiting = false;
+  bot.routeLoiter = truckWait ? { x: bot.x, y: bot.y, time: 0, elapsed: 0, truckWait } : null;
+  bot.waiting = !!truckWait;
   bot.seq = null; bot.ghost = null;
   if (bot === g.tapeBot) bot.tapeJob = null;
 }
@@ -156,7 +158,7 @@ export function stepHead(g, bot, dt, hasWork) {
     return 'hatch';
   }
   if (bot.routeLoiter) {
-    if (hasWork || bot.planKey === 'home') {
+    if (hasWork || bot.planKey === 'home' || bot.routeLoiter.truckWait) {
       stepRouteLoiter(g, bot, dt);
       return 'loiter';
     }
