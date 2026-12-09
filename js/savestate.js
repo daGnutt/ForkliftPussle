@@ -34,6 +34,11 @@ function migrateBots(g) {
     if (!b) continue;
     for (const f of OLD_BOT_FIELDS) delete b[f];
     if (!b.state) b.state = 'loiter';
+    const end = Array.isArray(b.path) ? b.path.at(-1) : null;
+    if (b.state === 'going-to-work' && b.stuckCount > 0 && b.recoveryUntil != null && b.goal && end && !b.routeLoiter
+      && Math.hypot(end.x - b.goal.x, end.y - b.goal.y) > Math.hypot(b.x - b.goal.x, b.y - b.goal.y) + 0.5) {
+      b.path = []; b.passing = null; b.repath = 0;
+    }
   }
 }
 

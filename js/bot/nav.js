@@ -521,6 +521,7 @@ export function passingPoint(g, bot, w) {
 
 // Moves along bot.path by `move` tiles, turning towards each waypoint; returns the unused distance.
 export const STUCK_SECS = 3, STUCK_ESCAPE_SECS = 2;
+const STUCK_ESCAPE_DISTANCE = 3;
 
 // Detect a route that can no longer make progress. The first two failures create a
 // short escape route away from the goal; a persistent third failure temporarily
@@ -564,8 +565,8 @@ export function watchStuck(g, bot, dt, start, move) {
 
   const away = goal || { x: bot.x, y: bot.y };
   const grid = buildGrid(g, 0.45, bot === g.tapeBot, bot);
-  bot.path = plan(grid, bot, 80, (x, y, c) => c * 0.02 - Math.hypot(x - away.x, y - away.y) * 8);
-  bot.repath = bot.path.length ? KEEP_ROUTE : REPLAN;
+  bot.path = plan(grid, bot, STUCK_ESCAPE_DISTANCE, (x, y, c) => c * 0.02 - Math.hypot(x - away.x, y - away.y) * 8);
+  bot.repath = bot.path.length ? STUCK_ESCAPE_SECS : REPLAN;
 }
 
 export function followPath(g, bot, move, dt, onTurn = null, turnGoal = null) {

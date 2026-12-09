@@ -8,7 +8,7 @@ import { makeStation, stepRepair, repairable, recordDropAngle, REPAIR_MAST_H } f
 import { BOT_R, botDrawPos, botHeight, bots, makeHatch, makeBot, makeInspector, makeConeBot, makeTapeBot, makeFixBot, makeSorterBot, makeSorterPads, scaleCleaners, stepBot, stepInspector, stepConeBot, stepTapeBot, stepFixBot, stepSorterBot, stepConeCollisions, stepTapeCollisions, stackSig, makePhoto } from './bot.js';
 import { closingSpeed, contactCorrection, palletSupported, solveContacts, tinesInPallet, supported } from './hard-physics.js';
 import { capturePhotoScene } from './photo-scene.js';
-import { explodeBot, stepBotExplosions } from './bot/recovery.js';
+import { explodeBot, stepBotExplosions, stepBotImpacts } from './bot/recovery.js';
 import { stepCompanions, markPlayerPens, playerOf, forgetTruck } from './bot/companion.js';
 
 const FORKLIFT_MASS = 6;
@@ -1854,6 +1854,7 @@ function updateStep(g, input, dt) {
   stepOil(root, dt);
   if (!root.truck.gone) watchForkedStack(root);
   stepRepair(root, dt, root.trucks.flatMap((t, i) => (t.gone ? [] : [truckView(root, i).fl])));
+  stepBotImpacts(root);
   scaleCleaners(root);
   const botStarts = new Map(bots(root).map((b) => [b, { x: b.x, y: b.y, show: b.show }]));
   stepBot(root, dt, OIL_DROP_AREA);

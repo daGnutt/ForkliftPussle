@@ -5,7 +5,7 @@ import { FL, toLocal, toWorld, maxSteerFor, truckColor } from '../js/forklift.js
 import { reverseLight, REV_RADIUS } from '../js/revlight.js';
 import { serializeGame, deserializeGame, encodeState, decodeState, serializeEndless, deserializeEndless } from '../js/savestate.js';
 import { chaseOrbit, lookYawDelta, toggleCabinView, cameraLook } from '../js/gl/camera.js';
-import { chaseDrift, povCamera, overviewCamera, overviewRotation, overviewUp, chaseCamera, chaseDriverCamera, chaseCameraLook, syncedChaseDriverCamera, chaseRig, chaseTiles, chaseZoom, clearChaseTilt, groundFootprint, blendCameras, enterRotatedChase, springRotatedChase, advanceRotatedChase, CHASE_TILT } from '../js/gl/camera.js';
+import { chaseDrift, povCamera, overviewCamera, overviewFitScale, overviewRotation, overviewUp, chaseCamera, chaseDriverCamera, chaseCameraLook, syncedChaseDriverCamera, chaseRig, chaseTiles, chaseZoom, clearChaseTilt, groundFootprint, blendCameras, enterRotatedChase, springRotatedChase, advanceRotatedChase, CHASE_TILT } from '../js/gl/camera.js';
 import { staticMeshes, dynamicMeshes, addRepairFilm, wallCaps, ceilingClip, renderMode, CEILING_HIDE_Z, WALL_LIGHT_OCCLUDER_Z } from '../js/gl/scene.js';
 import { createCameraSwoop } from '../js/gl/views.js';
 import { addStack as addGLStack, addForks as addGLForks, addForklift as addGLForklift, addDriver, setBareForks, PAL, PALLET_COLOR, ROOF_LAMP_X, ROOF_LAMP_Z, TAIL_X } from '../js/gl/models.js';
@@ -132,6 +132,35 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   for (const invalid of [null, '', 'not-a-number', 'Infinity']) assert.ok(Math.abs(overviewRotation(invalid) - angle) < 1e-9);
   const north = overviewCamera(5, 5, 15, 800, 600, [0, -1]);
   assert.ok(Math.abs(north.pose.u[0]) < 1e-9 && north.pose.u[1] < 0, 'explicit overview north remains north');
+}
+
+// Whole-map framing keeps all four floor corners, with space beyond each outer wall.
+{
+  const checkCorners = (mapW, mapH, w, h, yaw, tilesH, tilt) => {
+    const cam = overviewCamera(mapW / 2, mapH / 2, tilesH, w, h, overviewUp(yaw), tilt);
+    for (const x of [-0.2, mapW + 0.2]) for (const y of [-0.2, mapH + 0.2]) {
+      const p = projectPoint(cam.vp, x, y, 0, w, h);
+      assert.ok(p && p[0] > 0 && p[0] < w && p[1] > 0 && p[1] < h,
+        `corner ${x},${y} outside ${w}x${h} at ${yaw}: ${p}`);
+    }
+  };
+  for (const [mapW, mapH] of [[15, 11], [44, 31], [20, 40]]) {
+    for (const [w, h] of [[1920, 1010], [800, 800], [400, 900]]) {
+      for (const degrees of [-45, -5, 0, 5, 45]) for (const tilt of [0, 0.35]) {
+        const yaw = overviewRotation(degrees), scale = overviewFitScale(mapW, mapH, w, h, yaw, tilt);
+        checkCorners(mapW, mapH, w, h, yaw, h / scale, tilt);
+      }
+    }
+  }
+  const g = newGame(22);
+  g.started = true;
+  const view = { width: 2560, height: 1440, dpr: 1, mode: 'overview' };
+  const ctx = new Proxy({ canvas: { width: view.width, height: view.height } }, {
+    get: (t, k) => k in t ? t[k] : k === 'measureText' ? (text) => ({ width: text.length * 7 })
+      : k === 'createLinearGradient' || k === 'createRadialGradient' ? () => ({ addColorStop() {} }) : () => {},
+  });
+  draw(ctx, g, view);
+  checkCorners(g.w, g.h, view.width - 40, view.height - 70, overviewRotation(null), view.ovTiles, 0.35);
 }
 
 // Zoomed minimap bounds and the compass follow the selected overview rotation.
@@ -683,6 +712,49 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.equal(flashing(), false, 'departed trucks do not activate posts');
   g.fl.x = p.x + 2; tape.posts[0] = false;
   assert.equal(flashing(), false, 'broken posts have no beacon');
+}
+
+// Cone and tape-post blink cycles start independently as forklifts enter their range.
+{
+  const g = newGame(1, 0);
+  g.walls = []; g.pillars = []; g.stacks = [];
+  for (const key of BOT_KEYS) g[key] = null;
+  const points = [{ x: 6, y: 5 }, { x: 14, y: 5 }];
+  g.cones = points.map((p, i) => ({ ...p, id: `blink-${i}`, a: 0 }));
+  const tape = { x: 6, y: 5, w: 8, h: 1, postPoints: points, posts: [true, true, false, false], edges: [false, false, false, false] };
+  g.tapes = [tape];
+  const other = g.trucks[addTruck(g, 'Other', 1)];
+  Object.assign(g.fl, { x: 6, y: 5, a: 0, speed: 0 });
+  Object.assign(other.fl, { x: 24, y: 5, a: 0, speed: 0 });
+  const lights = () => {
+    const mesh = dynamicMeshes(g, 'ov', [10, 5]).opaque;
+    return points.map((p) => ['#ffc45a', '#c7fbff'].map((color) => {
+      const rgb = parseColor(color);
+      for (let i = 0; i < mesh.n; i += 10) {
+        if (Math.abs(mesh.a[i] - p.x) < 0.1 && Math.abs(mesh.a[i + 1] - p.y) < 0.1
+          && rgb.slice(0, 3).every((v, j) => Math.abs(mesh.a[i + 6 + j] - v) < 1e-6)
+          && mesh.a[i + 3] === 0 && mesh.a[i + 4] === 0 && mesh.a[i + 5] === 0) return true;
+      }
+      return false;
+    }));
+  };
+  g.clock = 0.36;
+  assert.deepEqual(lights(), [[true, true], [false, false]], 'nearby lights start on');
+  g.clock = 0.62; other.fl.x = 14;
+  assert.deepEqual(lights(), [[false, false], [true, true]], 'later arrivals start their own cycles');
+  g.cones = structuredClone(g.cones); g.tapes = structuredClone(g.tapes);
+  g.clock = 0.74;
+  assert.deepEqual(lights(), [[false, false], [true, true]], 'replacement snapshot objects retain their cycles');
+  g.clock = 0.88;
+  assert.deepEqual(lights(), [[true, true], [false, false]], 'cycles keep their separate start times');
+  g.fl.x = -4; g.clock = 1;
+  assert.deepEqual(lights(), [[false, false], [false, false]], 'leaving proximity switches lights off');
+  g.fl.x = 6; g.clock = 1.1;
+  assert.deepEqual(lights(), [[true, true], [false, false]], 'returning restarts the cycle on');
+  g.cones[0].tipped = true; g.tapes[0].posts[0] = false; g.clock = 1.2;
+  assert.deepEqual(lights(), [[false, false], [true, true]], 'removed lights switch off');
+  g.cones[0].tipped = false; g.tapes[0].posts[0] = true; g.clock = 1.21;
+  assert.deepEqual(lights(), [[true, true], [true, true]], 'restored lights start fresh');
 }
 
 // Upright cone beacons share the posts' proximity trigger in all views and both themes.
@@ -1682,10 +1754,10 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.ok(lines[2].includes('update   3%') && lines[2].includes('draw   6%') && lines[2].includes('debug   3%') && lines[2].includes('idle  88%'), lines[2]);
   assert.ok(lines[4].includes('boxes in place 0/'), lines[4]);
   assert.ok(lines.includes('cleaning jobs 0'));
-  g.oil = [{}, {}]; g.skidMarks = [{}, {}, {}];
-  assert.ok(d.lines(g, view).includes('cleaning jobs 5'), 'statistics count spills and skid marks');
+  g.oil = [{ drops: 2 }, { drops: 1 }]; g.skidMarks = [{}, {}, {}];
+  assert.ok(d.lines(g, view).includes('cleaning jobs 6'), 'statistics count oil drops and skid marks');
   g.skidMarks.pop();
-  assert.ok(d.lines(g, view).includes('cleaning jobs 4'), 'the count updates as jobs disappear');
+  assert.ok(d.lines(g, view).includes('cleaning jobs 5'), 'the count updates as jobs disappear');
 }
 
 // All active bots show their route, goal and state in the shared debug overlay.

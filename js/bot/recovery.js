@@ -1,4 +1,4 @@
-import { BOT_R, BOT_SPACE, bots, botKey, laneAt, rectDist, truckCircles } from './common.js';
+import { BOT_R, BOT_SPACE, bots, botKey, botHeight, circlesOf, laneAt, rectDist, truckCircles } from './common.js';
 import { nearBox, REPLAN } from './nav.js';
 import { viewingSpot } from './loiter.js';
 import { makeBot } from './cleanbot.js';
@@ -10,6 +10,7 @@ import { makeSorterBot, abortSorterBot } from './sorterbot.js';
 import { dropSorterCargo } from '../game.js';
 
 export const MAX_ROUTE_FAILURES = 5, BOT_OIL_RADIUS = 0.65, RESPAWN_SECS = 1;
+const BOT_IMPACT_SPEED = 2.6;
 export const TILE_OPEN_SECS = 0.4, TILE_RISE_SECS = 0.8, TILE_SECS = TILE_OPEN_SECS * 2 + TILE_RISE_SECS;
 const factories = { bot: makeBot, inspector: makeInspector, coneBot: makeConeBot, tapeBot: makeTapeBot, fixBot: makeFixBot, sorterBot: makeSorterBot };
 const explosionQueues = new WeakMap();
@@ -95,6 +96,16 @@ export function explodeBot(g, bot) {
   const fresh = (extra ? makeBot : factories[key])(g);
   for (const key of Object.keys(bot)) delete bot[key];
   Object.assign(bot, fresh, { burst, generation, respawnAt: g.clock + RESPAWN_SECS, replacement: true }, extra ? { enabled } : {});
+}
+
+export function stepBotImpacts(g) {
+  for (const bot of bots(g)) {
+    if (bot.show !== 1 || bot.floorTile) continue;
+    if (g.trucks.some((t) => !t.gone && Math.abs(t.fl.speed) > BOT_IMPACT_SPEED &&
+      circlesOf(t, botHeight(g, bot)).some((c) => Math.hypot(bot.x - c.x, bot.y - c.y) < c.r + BOT_R))) {
+      explodeBot(g, bot);
+    }
+  }
 }
 
 let crashHook = null;

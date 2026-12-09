@@ -1,18 +1,18 @@
 import assert from 'node:assert/strict';
-import { newGame, update, addTruck, removeTruck, truckView, forkUp, forkDown, zoneDone, zoneWonky, flaggedStacks, flagSymbol, endPhotos, score } from '../js/game.js';
+import { newGame, update, addTruck, removeTruck, truckView, forkUp, forkDown, zoneDone, zoneWonky, flaggedStacks, flagSymbol, endPhotos, score, OIL_DROP_AREA } from '../js/game.js';
 import { issues } from '../js/photo.js';
-import { buildGrid, plan, fleePlan, pathLength, blockedAhead, routeDistance, routeDistances, moveBot, pushOut, watchStuck, STUCK_SECS, waitPlan, hatchExitPlan, pathDistance, BOT_TRAFFIC_SECS } from '../js/bot/nav.js';
+import { buildGrid, plan, fleePlan, pathLength, blockedAhead, routeDistance, routeDistances, moveBot, followPath, pushOut, watchStuck, STUCK_SECS, waitPlan, hatchExitPlan, pathDistance, BOT_TRAFFIC_SECS } from '../js/bot/nav.js';
 import { BOT_R, CLEAN_SECS, JOB_TRUCK_CLEARANCE, clearOfTrucks, truckGap, botDrawPos, TURN_RATE, scaleCleaners, stepBot, stepInspector, stepConeBot, stepFixBot, coneTargets, areaComplete, areaMarkKey, stackSig, stepConeCollisions, stepTapeBot, stepTapeCollisions, tapeCorners, tapeLines, tapeSegment, trailingTape, stepSeq, startSpawn, addTapeBotMeshes } from '../js/bot.js';
 import { serializeGame, deserializeGame } from '../js/savestate.js';
 import { BOX_HALF_X, halfY, zoneExt, rectPoly, sat } from '../js/geom.js';
 import { FL } from '../js/forklift.js';
 import { run, NONE, flatWorld, driveUntil } from './common.js';
 import { floorDecals } from '../js/decals.js';
-import { BOT_WORK_SPACE, FLEE_TURN_RATE, botSpeedAtLeast, botKey, botByKey, outranks, laneAt, makeHatch, rectDist, truckCircles, hatchGap, HATCH_CLEARANCE, requestHatch } from '../js/bot/common.js';
+import { BOT_WORK_SPACE, FLEE_TURN_RATE, SCARE, CALM, approachGap, botSpeedAtLeast, botKey, botByKey, outranks, laneAt, makeHatch, rectDist, truckCircles, hatchGap, HATCH_CLEARANCE, requestHatch } from '../js/bot/common.js';
 import { clearConeSpot, conePlacement, coneDoorsOpen, crashSiteContours } from '../js/bot/conebot.js';
 import { FIX_LEAVE_DIST } from '../js/bot/fixbot.js';
-import { MAX_ROUTE_FAILURES, BOT_OIL_RADIUS, TILE_SECS, hatchBlocked, floorArrivalSpot, routeResult, explodeBot, startBotExplosions, stepBotExplosions, spawnAllBots, setBotCrashHook } from '../js/bot/recovery.js';
-import { stepHead } from '../js/bot/state.js';
+import { MAX_ROUTE_FAILURES, BOT_OIL_RADIUS, TILE_SECS, hatchBlocked, floorArrivalSpot, routeResult, explodeBot, stepBotImpacts, startBotExplosions, stepBotExplosions, spawnAllBots, setBotCrashHook } from '../js/bot/recovery.js';
+import { stepHead, threatOf } from '../js/bot/state.js';
 import { goHome, sightHits, viewingSpot } from '../js/bot/loiter.js';
 import { stepCompanions, roomAt, markPlayerPens, playerOf } from '../js/bot/companion.js';
 import { BOX_SECS, LAMP_MAX_SPEED, inspectorFlashlight, inspectorLampPose, scanBeam } from '../js/bot/inspector.js';
@@ -46,6 +46,43 @@ const idleStep = (g, kind, dt) => {
   else stepTapeBot(g, dt, [], () => null, () => false);
 };
 
+// Stuck recovery stays local instead of sending a bot to the opposite map corner.
+{
+  const g = newGame(22);
+  flatWorld(g); g.stacks = [];
+  Object.assign(g.fl, { x: 40, y: 28, speed: 0 });
+  const bot = g.bot, start = { x: 12.125, y: 9.125 }, goal = { x: 40, y: 28 };
+  Object.assign(bot, start, { show: 1, mode: 'out', state: 'going-to-work', path: [],
+    goal, planKey: 'job', stuckTime: STUCK_SECS, a: -Math.PI * 0.75 });
+  watchStuck(g, bot, 1 / 120, start, 0.1);
+  assert.ok(bot.path.length && pathLength(bot, bot.path) <= 3 + 1e-8, 'escape is a short navigable route');
+  const end = bot.path.at(-1);
+  assert.ok(Math.hypot(end.x - goal.x, end.y - goal.y) > Math.hypot(start.x - goal.x, start.y - goal.y),
+    'escape moves away from the blocked goal');
+  for (let i = 0; i < 200 && bot.path.length; i++) followPath(g, bot, 0.05, 0.05);
+  assert.ok(!bot.path.length && Math.hypot(bot.x - start.x, bot.y - start.y) <= 3 + 1e-8,
+    'the bot follows the local escape without travelling to the corner');
+}
+
+// A cleaner retries its original job after escaping rather than parking at the escape endpoint.
+{
+  const g = newGame(22);
+  flatWorld(g); g.stacks = []; g.repair = null;
+  g.inspector = g.coneBot = g.tapeBot = g.fixBot = g.sorterBot = null;
+  Object.assign(g.fl, { x: 41, y: 29, speed: 0 });
+  const bot = g.bot, start = { x: 12.125, y: 9.125 }, goal = { x: 35, y: 24 };
+  g.skidMarks = [{ id: 'target', ...goal, a: 0, left: 1 }];
+  Object.assign(bot, start, { show: 1, mode: 'out', state: 'going-to-work', path: [],
+    task: { type: 'skid', key: 'target', id: 'target', goal: { ...goal, r: 0.35 }, covered: false },
+    goal, planKey: 'target', stuckTime: STUCK_SECS, a: -Math.PI * 0.75 });
+  watchStuck(g, bot, 1 / 120, start, 0.1);
+  for (let i = 0; i < 600 && (!bot.path.length || Math.hypot(bot.path.at(-1).x - goal.x, bot.path.at(-1).y - goal.y) > 1); i++) {
+    update(g, NONE, 1 / 120);
+  }
+  assert.ok(bot.path.length && Math.hypot(bot.path.at(-1).x - goal.x, bot.path.at(-1).y - goal.y) < 1,
+    'the original job is replanned after the short escape');
+}
+
 assert.ok(newGame(1, 0).hatch && newGame(1, 0).bot && newGame(1, 0).inspector, 'levels without barrels also have a cleaning bot');
 assert.deepEqual(newGame(4, 0).hatch, newGame(4, 0).hatch, 'the hatch is deterministic');
 
@@ -53,7 +90,7 @@ assert.deepEqual(newGame(4, 0).hatch, newGame(4, 0).hatch, 'the hatch is determi
 {
   const g = botGame();
   const setJobs = (n) => {
-    g.oil = Array.from({ length: Math.min(n, 2) }, (_, i) => ({ id: `oil${i}`, x: 5, y: 5, r: 0.1 }));
+    g.oil = Array.from({ length: Math.min(n, 2) }, (_, i) => ({ id: `oil${i}`, x: 5, y: 5, r: 0.1, drops: 1 }));
     g.skidMarks = Array.from({ length: Math.max(0, n - 2) }, (_, i) => ({ id: `skid${i}`, x: 6, y: 6, a: 0, left: 1 }));
     scaleCleaners(g);
     return g.extraCleaners.map((b) => b.enabled);
@@ -70,6 +107,63 @@ assert.deepEqual(newGame(4, 0).hatch, newGame(4, 0).hatch, 'the hatch is determi
   assert.deepEqual(setJobs(200), [true, false, false]);
   assert.deepEqual(setJobs(199), [false, false, false]);
   assert.deepEqual(setJobs(801), [true, true, false], 'hidden cleaners are reused when demand returns');
+}
+
+// Merged spills count their remaining drops, including legacy spills without an explicit drop count.
+{
+  const g = botGame();
+  g.oil = [{ id: 'merged', x: 5, y: 5, r: Math.sqrt(399 * OIL_DROP_AREA), drops: 399 },
+    { id: 'legacy', x: 8, y: 5, r: Math.sqrt(2 * OIL_DROP_AREA) }];
+  scaleCleaners(g);
+  assert.deepEqual(g.extraCleaners.map((b) => b.enabled), [true]);
+  g.oil[0].drops = 197.5;
+  scaleCleaners(g);
+  assert.equal(g.extraCleaners[0].enabled, true, 'partially cleaned drops still count');
+  g.oil[0].drops = 196;
+  scaleCleaners(g);
+  assert.equal(g.extraCleaners[0].enabled, false, 'cleaners return below the lower threshold');
+}
+
+// Fast forklift impacts destroy every exposed bot, while slow contacts and arrivals remain safe.
+for (const kind of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot', 'extraCleaners']) {
+  for (const hard of [false, true]) {
+    const g = botGame();
+    flatWorld(g); g.stacks = []; g.oil = []; g.skidMarks = [];
+    if (kind === 'extraCleaners') {
+      g.skidMarks = Array.from({ length: 401 }, (_, i) => ({ id: `m${i}`, x: 1, y: 1, a: 0, left: 1 }));
+      scaleCleaners(g);
+    }
+    const bot = kind === 'extraCleaners' ? g.extraCleaners[0] : g[kind];
+    g.hard = hard;
+    Object.assign(bot, { x: 10, y: 8, show: 1, mode: 'out', state: 'loiter', path: [] });
+    Object.assign(g.fl, { x: 8.5, y: 8, a: 0, speed: 3 });
+    update(g, { up: true }, 1 / 120);
+    assert.equal(bot.generation, 1, `${kind} explodes on impact in ${hard ? 'hard' : 'easy'} mode`);
+    assert.ok(bot.burst && g.oil.some((o) => o.id.startsWith(`bot:${kind === 'extraCleaners' ? 'extraCleaners.0' : kind}:`)), `${kind} leaves oil`);
+  }
+}
+
+{
+  const g = botGame(), bot = g.bot;
+  Object.assign(bot, { x: 10, y: 8, show: 1, mode: 'out' });
+  Object.assign(g.fl, { x: 8.5, y: 8, a: 0, speed: 2.6 });
+  stepBotImpacts(g);
+  assert.equal(bot.generation || 0, 0, 'slow contact is not destructive');
+  g.fl.speed = 3;
+  bot.show = 0.5;
+  stepBotImpacts(g);
+  bot.show = 1; bot.floorTile = { x: 10, y: 8, t: 1 };
+  stepBotImpacts(g);
+  assert.equal(bot.generation || 0, 0, 'hatch and floor arrivals are protected');
+  delete bot.floorTile;
+  Object.assign(g.fl, { x: 8.6, y: 8 });
+  Object.assign(g.truck, { H: 3, hy: 3, hf: 3 });
+  stepBotImpacts(g);
+  assert.equal(bot.generation || 0, 0, 'raised forks pass above the bot');
+  const other = g.trucks[addTruck(g, 'other')];
+  Object.assign(other.fl, { x: 11.5, y: 8, a: 0, speed: -3 });
+  stepBotImpacts(g);
+  assert.equal(bot.generation, 1, 'another forklift can run the bot over in reverse');
 }
 
 // Extra cleaners choose separate work and return through the normal hatch when demand falls.
@@ -451,14 +545,17 @@ assert.deepEqual(newGame(4, 0).hatch, newGame(4, 0).hatch, 'the hatch is determi
   run(g, NONE, 0.2);
   assert.ok(g.bot.state !== 'flee' && g.bot.cleaning, 'a standing forklift does not scare the bot');
   g.fl.x = g.bot.x - 1.5;
-  g.fl.speed = 3;
+  g.fl.speed = 1;
   run(g, { up: true }, 0.2);
   assert.ok(g.bot.state === 'flee' && !g.bot.cleaning, 'a close moving forklift scares the bot off the spill');
   g.fl.x += 0.8;
-  run(g, { up: true }, 1);
   let min = Infinity;
-  for (let i = 0; i < 240; i++) { update(g, { up: true }, 1 / 120); min = Math.min(min, truckGap(g, g.bot)); }
-  assert.ok(min > -BOT_R * 0.5, `the bot is not run over (${min.toFixed(2)})`);
+  for (let i = 0; i < 360; i++) {
+    g.fl.speed = 1;
+    update(g, { up: true }, 1 / 120);
+    min = Math.min(min, truckGap(g, g.bot));
+  }
+  assert.ok(min > -BOT_R * 0.5 && !g.bot.burst, `slow contact pushes the bot aside (${min.toFixed(2)})`);
 }
 
 // Open spills come first (small ones before big puddles); oil under a barrel is reached from beside it once the rest is done.
@@ -1033,7 +1130,7 @@ for (const kind of [...botKinds, 'fixBot', 'sorterBot']) {
   spawnAllBots(g);
   assert.equal(b.lastJobTruck, 0);
   g.self = 0;
-  out(b, { x: 15, y: 3, state: 'loiter' });
+  out(b, { x: 5, y: 3, state: 'loiter' });
   g.rooms = [{ x: 0, y: 0, w: 9, h: 12 }, { x: 10, y: 0, w: g.w - 10, h: 12 }];
   g.doors = [{ x: 9, y: 4.2, w: 1, h: 3.6 }];
   Object.assign(g.trucks[0].fl, { x: 8, y: 6 });
@@ -1621,6 +1718,53 @@ for (const interruption of ['moved', 'flee']) {
     work(g, kind, 0.05);
     assert.equal(b.state, 'going-to-work');
   }
+}
+
+// A fleeing bot stops at the calm distance and only restarts at the nearer scare distance.
+{
+  const g = solo('bot');
+  g.walls.push({ x: 0, y: 4.7, w: 18, h: 0.5 }, { x: 0, y: 6.8, w: 18, h: 0.5 });
+  const b = out(g.bot, { x: 8, y: 6, state: 'loiter' });
+  Object.assign(g.fl, { x: 6, y: 6, a: 0, speed: 2 });
+  const dt = 0.05;
+  let runningWhileSlowing = 0;
+  for (let i = 0; i < 30 && (b.state !== 'flee' || b.fleePath); i++) {
+    g.fl.speed = Math.max(0.5, 2 - i * 0.05);
+    g.clock += dt; g.fl.x += g.fl.speed * dt;
+    const before = { x: b.x, y: b.y };
+    stepHead(g, b, dt, false);
+    if (i >= 5 && b.fleePath) {
+      assert.ok(Math.hypot(b.x - before.x, b.y - before.y) > FL_SPEED * 1.15 * dt, 'the bot runs at flee speed while the truck slows');
+      runningWhileSlowing++;
+    }
+  }
+  assert.ok(runningWhileSlowing >= 3);
+  assert.equal(b.state, 'flee');
+  assert.equal(b.fleePath, false, 'the bot stops fleeing after opening the calm gap');
+  assert.ok(approachGap(g, b) >= CALM);
+
+  g.fl.x += approachGap(g, b) - (SCARE + CALM) / 2;
+  const stopped = { x: b.x, y: b.y }, deadline = b.fleeCalmAt;
+  g.clock += dt;
+  stepHead(g, b, dt, false);
+  assert.deepEqual({ x: b.x, y: b.y }, stopped, 'the bot stays stopped while the truck is between the thresholds');
+  assert.equal(b.fleeCalmAt, deadline, 'the cooldown is not restarted at the calm threshold');
+
+  const saveGame = newGame(1, 0);
+  Object.assign(saveGame.bot, b);
+  Object.assign(saveGame.fl, g.fl);
+  saveGame.clock = g.clock;
+  const restored = deserializeGame(JSON.parse(JSON.stringify(serializeGame(saveGame))));
+  assert.equal(threatOf(restored, restored.bot).kind, null, 'the stopped phase survives saving');
+  const guest = newGame(1, 0);
+  applySnapshot(guest, JSON.parse(JSON.stringify(snapshot(g))));
+  assert.equal(threatOf(guest, guest.bot).kind, null, 'the stopped phase survives a party snapshot');
+
+  g.fl.x += approachGap(g, b) - (SCARE - 0.1);
+  g.clock += dt;
+  stepHead(g, b, dt, false);
+  assert.equal(b.fleePath, true, 'the bot resumes fleeing at the scare threshold');
+  assert.ok(Math.hypot(b.x - stopped.x, b.y - stopped.y) > 0, 'the bot moves again');
 }
 
 // Fleeing bots leave approaching forklifts' lanes, taking openings or running ahead when confined.
@@ -2373,15 +2517,16 @@ for (const [kind, state] of [['inspector', 'working'], ['fixBot', 'right-of-way'
   }
 }
 
-// Doorway crossings invite only the player responsible for a bot's last job, and are coalesced.
+// Doorway crossings keep bots behind their player and are coalesced.
 {
   const g = solo('coneBot', 'inspector');
-  g.rooms = [{ x: 0, y: 0, w: 9, h: 12 }, { x: 10, y: 0, w: g.w - 10, h: 12 }];
-  g.doors = [{ x: 9, y: 4.2, w: 1, h: 3.6 }];
-  g.walls.push({ x: 9, y: 0, w: 1, h: 4.2 }, { x: 9, y: 7.8, w: 1, h: g.h - 7.8 });
+  g.w = 32; g.h = 12;
+  g.rooms = [{ x: 0, y: 0, w: 9, h: 12 }, { x: 10, y: 0, w: 9, h: 12 }, { x: 20, y: 0, w: 12, h: 12 }];
+  g.doors = [{ x: 9, y: 4.2, w: 1, h: 3.6 }, { x: 19, y: 4.2, w: 1, h: 3.6 }];
+  g.walls = [9, 19].flatMap((x) => [{ x, y: 0, w: 1, h: 4.2 }, { x, y: 7.8, w: 1, h: 4.2 }]);
   g.hatch = { x: 0, y: 2, nx: 1, ny: 0, a: 0 };
   Object.assign(g.fl, { x: 8, y: 6, a: 0, speed: 0 });
-  const friend = out(g.coneBot, { x: 15, y: 3, state: 'loiter', lastJobTruck: 0 });
+  const friend = out(g.coneBot, { x: 3, y: 3, state: 'loiter', lastJobTruck: 0 });
   const other = out(g.inspector, { x: 16, y: 9, state: 'loiter', lastJobTruck: 1 });
   stepCompanions(g);
   g.fl.x = 9.5; stepCompanions(g);
@@ -2395,21 +2540,80 @@ for (const [kind, state] of [['inspector', 'working'], ['fixBot', 'right-of-way'
   assert.equal(friend.companion.at, 1, 'crossings settle before triggering a search');
   g.fl.x = 9.5; stepCompanions(g);
   g.fl.x = 8; stepCompanions(g);
-  assert.equal(friend.companion.room, 1, 'a newer crossing replaces the pending destination');
+  assert.equal(friend.companion, null, 'entering the bot’s room cancels the invitation');
   g.fl.x = 9.5; stepCompanions(g);
   g.fl.x = 10.1; stepCompanions(g);
-  assert.equal(friend.companion.room, 0, 'rapid crossings are coalesced to the latest room');
-  Object.assign(g.fl, { x: 15, y: 10 });
-  for (let i = 0; i < 1200 && roomAt(g, friend) !== 0; i++) {
+  g.fl.x = 19.5; stepCompanions(g);
+  g.fl.x = 20.1; stepCompanions(g);
+  assert.equal(friend.companion.room, 1, 'the latest crossing targets the previous room');
+  Object.assign(g.fl, { x: 28, y: 10 });
+  for (let i = 0; i < 2400 && roomAt(g, friend) !== 1; i++) {
     g.clock += 0.025;
     loiterStep(g, 'coneBot', 0.025);
   }
-  assert.equal(roomAt(g, friend), 0, 'friend travels to the room the player left');
+  assert.equal(roomAt(g, friend), 1, 'friend travels from A to B after the player moves to C');
   for (let i = 0; i < 200; i++) { g.clock += 0.025; loiterStep(g, 'coneBot', 0.025); }
-  assert.ok(Math.hypot(friend.x - 9.5, friend.y - 6) > 2, 'parks clear of the doorway');
+  assert.ok(Math.hypot(friend.x - 19.5, friend.y - 6) > 2, 'parks clear of the doorway');
   const parked = { x: friend.x, y: friend.y };
   for (let i = 0; i < 200; i++) { g.clock += 0.025; loiterStep(g, 'coneBot', 0.025); }
   assert.ok(Math.hypot(friend.x - parked.x, friend.y - parked.y) < 0.01, 'stays at a suitable spot');
+}
+
+// A restored bot catches up without requiring another doorway crossing.
+{
+  const g = solo('inspector');
+  Object.assign(g, {
+    w: 42, h: 12,
+    rooms: [0, 10, 20, 30].map((x) => ({ x, y: 0, w: x === 30 ? 12 : 9, h: 12 })),
+    doors: [9, 19, 29].map((x) => ({ x, y: 4.2, w: 1, h: 3.6 })),
+    walls: [9, 19, 29].flatMap((x) => [{ x, y: 0, w: 1, h: 4.2 }, { x, y: 7.8, w: 1, h: 4.2 }]),
+  });
+  g.hatch = { x: 0, y: 2, nx: 1, ny: 0, a: 0 };
+  out(g.inspector, { x: 3, y: 3, state: 'loiter', lastJobTruck: 0 });
+  Object.assign(g.fl, { x: 38, y: 6, a: 0, speed: 0 });
+  const saved = serializeGame(g);
+  saved.state.stacks = newGame(g.level, g.seed, g.hard).stacks;
+  const restored = deserializeGame(JSON.parse(JSON.stringify(saved))), b = restored.inspector;
+  Object.assign(restored, { w: g.w, h: g.h, rooms: g.rooms, doors: g.doors, walls: g.walls, hatch: g.hatch, stacks: [] });
+  stepCompanions(restored);
+  assert.equal(b.companion?.room, 2, 'targets the room next to the stationary forklift');
+  assert.equal(b.companion?.door, 2, 'uses the doorway into the forklift room');
+  for (let i = 0; i < 2400 && roomAt(restored, b) !== 2; i++) {
+    restored.clock += 0.025;
+    stepCompanions(restored);
+    loiterStep(restored, 'inspector', 0.025);
+  }
+  assert.equal(roomAt(restored, b), 2, 'reaches the trailing room from three rooms away');
+}
+
+// A restored forklift stopped in a doorway uses its body to identify its room.
+{
+  const g = solo('inspector');
+  g.rooms = [0, 10, 20, 30].map((x) => ({ x, y: 0, w: x === 30 ? 12 : 9, h: 12 }));
+  g.doors = [9, 19, 29].map((x) => ({ x, y: 4.2, w: 1, h: 3.6 }));
+  const b = out(g.inspector, { x: 3, y: 3, state: 'loiter', lastJobTruck: 0 });
+  Object.assign(g.fl, { x: 29.5, y: 6, a: 0, speed: 0 });
+  stepCompanions(g);
+  assert.equal(b.companion?.room, 1, 'trails the room containing the forklift body');
+  g.fl.x = 30.1;
+  stepCompanions(g);
+  assert.equal(b.companion?.room, 2, 'entering the next room updates the destination');
+}
+
+// A player entering an en-route bot's room stops its companion trip.
+{
+  const g = solo('coneBot'), b = out(g.coneBot, { x: 3, y: 3, state: 'loiter', lastJobTruck: 0 });
+  g.rooms = [0, 10, 20].map((x) => ({ x, y: 0, w: x === 20 ? 12 : 9, h: 12 }));
+  g.doors = [9, 19].map((x) => ({ x, y: 4.2, w: 1, h: 3.6 }));
+  Object.assign(g.fl, { x: 28, y: 6, speed: 0 });
+  stepCompanions(g);
+  b.companion = null;
+  b.companionRoute = { room: 1, door: 1, until: 60 };
+  b.path = [{ x: 15, y: 6 }];
+  for (const x of [19.5, 15, 9.5, 5]) { g.fl.x = x; stepCompanions(g); }
+  assert.equal(b.companion, null);
+  assert.equal(b.companionRoute, null);
+  assert.deepEqual(b.path, [], 'stops traveling as the player enters its room');
 }
 
 // Cleaner ownership is assigned only when an attributable job is completed.
@@ -2430,8 +2634,8 @@ for (const [kind, state] of [['inspector', 'working'], ['fixBot', 'right-of-way'
   g.rooms = [{ x: 0, y: 0, w: 9, h: 12 }, { x: 10, y: 0, w: g.w - 10, h: 12 }];
   g.doors = [{ x: 9, y: 4, w: 1, h: 4 }];
   const second = g.trucks[addTruck(g, 'Other')];
-  const sorter = out(g.sorterBot, { x: 15, y: 3, state: 'loiter' });
-  const cleaner = out(g.bot, { x: 15, y: 8, state: 'loiter', lastJobTruck: 0 });
+  const sorter = out(g.sorterBot, { x: 5, y: 3, state: 'loiter' });
+  const cleaner = out(g.bot, { x: 6, y: 8, state: 'loiter', lastJobTruck: 0 });
   Object.assign(g.fl, { x: 8, y: 6, speed: 0 });
   Object.assign(second.fl, { x: 8, y: 7, speed: 0 });
   const random = Math.random;
@@ -2464,6 +2668,7 @@ for (const [kind, state] of [['inspector', 'working'], ['fixBot', 'right-of-way'
     cleaner.path = [{ x: 8, y: 6 }];
     sorter.lastJobTruck = 0;
     sorter.companion = null;
+    sorter.x = 15;
     g.fl.y = 6;
     g.fl.x = 9.5; stepCompanions(g);
     g.fl.x = 8; stepCompanions(g);
@@ -2488,15 +2693,15 @@ for (const [kind, state] of [['inspector', 'working'], ['fixBot', 'right-of-way'
 // Simultaneous companion routes reserve distinct distant destinations and survive traffic.
 {
   const g = solo('coneBot', 'inspector', 'tapeBot');
-  Object.assign(g, { w: 32, h: 24, rooms: [{ x: 0, y: 0, w: 14, h: 24 }, { x: 15, y: 0, w: 17, h: 24 }],
-    doors: [{ x: 14, y: 8.2, w: 1, h: 3.6 }],
-    walls: [{ x: 14, y: 0, w: 1, h: 8.2 }, { x: 14, y: 11.8, w: 1, h: 12.2 }] });
+  Object.assign(g, { w: 46, h: 24, rooms: [{ x: 0, y: 0, w: 14, h: 24 }, { x: 15, y: 0, w: 14, h: 24 }, { x: 30, y: 0, w: 16, h: 24 }],
+    doors: [{ x: 14, y: 8.2, w: 1, h: 3.6 }, { x: 29, y: 8.2, w: 1, h: 3.6 }],
+    walls: [14, 29].flatMap((x) => [{ x, y: 0, w: 1, h: 8.2 }, { x, y: 11.8, w: 1, h: 12.2 }]) });
   g.hatch = { x: 0, y: 1, nx: 1, ny: 0, a: 0 };
   const friends = [g.coneBot, g.inspector, g.tapeBot];
-  friends.forEach((b, i) => out(b, { x: 24, y: 6 + i * 4, state: 'loiter', lastJobTruck: 0 }));
-  Object.assign(g.fl, { x: 13, y: 10, speed: 0 });
-  stepCompanions(g); g.fl.x = 14.5; stepCompanions(g); g.fl.x = 15.1; stepCompanions(g);
-  Object.assign(g.fl, { x: 29, y: 21 });
+  friends.forEach((b, i) => out(b, { x: 6, y: 6 + i * 4, state: 'loiter', lastJobTruck: 0 }));
+  Object.assign(g.fl, { x: 28, y: 10, speed: 0 });
+  stepCompanions(g); g.fl.x = 29.5; stepCompanions(g); g.fl.x = 30.1; stepCompanions(g);
+  Object.assign(g.fl, { x: 43, y: 21 });
   for (let i = 0; i < 240; i++) {
     g.clock += 1 / 120;
     for (const kind of ['coneBot', 'inspector', 'tapeBot']) loiterStep(g, kind, 1 / 120);
@@ -2507,11 +2712,11 @@ for (const [kind, state] of [['inspector', 'working'], ['fixBot', 'right-of-way'
     assert.ok(Math.hypot(goals[i].x - goals[j].x, goals[i].y - goals[j].y) >= BOT_R * 2 + 0.64,
       'distant destinations do not overlap');
   }
-  for (let i = 0; i < 120 * 50 && friends.some((b) => roomAt(g, b) !== 0); i++) {
+  for (let i = 0; i < 120 * 50 && friends.some((b) => roomAt(g, b) !== 1); i++) {
     g.clock += 1 / 120;
     for (const kind of ['coneBot', 'inspector', 'tapeBot']) loiterStep(g, kind, 1 / 120);
   }
-  assert.ok(friends.every((b) => roomAt(g, b) === 0), 'all reach the room despite sharing a doorway');
+  assert.ok(friends.every((b) => roomAt(g, b) === 1), 'all reach the previous room despite sharing a doorway');
 }
 
 // An established companion route retries after a temporary blockage.
@@ -2537,7 +2742,7 @@ for (const [kind, state] of [['inspector', 'working'], ['fixBot', 'right-of-way'
 
 // Doorway observations use the actual fixed-step vehicle movement.
 {
-  const g = solo('coneBot'), b = out(g.coneBot, { x: 15, y: 3, state: 'loiter', lastJobTruck: 0 });
+  const g = solo('coneBot'), b = out(g.coneBot, { x: 3, y: 3, state: 'loiter', lastJobTruck: 0 });
   g.rooms = [{ x: 0, y: 0, w: 9, h: 12 }, { x: 10, y: 0, w: g.w - 10, h: 12 }];
   g.doors = [{ x: 9, y: 4.2, w: 1, h: 3.6 }];
   for (const w of [{ x: 9, y: 0, w: 1, h: 4.2 }, { x: 9, y: 7.8, w: 1, h: g.h - 7.8 }]) {

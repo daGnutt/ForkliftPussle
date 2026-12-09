@@ -73,7 +73,7 @@ export function tapeBotShape(bot, beacon = null, lit = true) {
   return { cuboids, wheels: [], lenses };
 }
 
-export function addTapeBotMeshes(om, tm, g) {
+export function addTapeBotMeshes(om, tm, g, beaconKeys) {
   for (const [a, b] of tapeLines(g)) {
     const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy), n = Math.ceil(len / 0.22);
     for (let i = 0; i < n; i++) {
@@ -81,12 +81,17 @@ export function addTapeBotMeshes(om, tm, g) {
       om.cuboid(a.x + dx * u, a.y + dy * u, Math.atan2(dy, dx), len / n / 2, 0.015, LEVEL_H - 0.05, LEVEL_H + 0.05, i % 2 ? '#202327' : '#e8be26');
     }
   }
-  for (const t of g.tapes || []) {
+  for (const [tapeIndex, t] of (g.tapes || []).entries()) {
     const corners = tapeCorners(t);
-    const posts = corners.filter((_, i) => !t.posts || t.posts[i]);
-    for (const route of t.detours || []) for (const p of route?.points || []) if (p.present) posts.push(p);
-    for (const p of posts) {
-      const on = proximityBeaconOn(g, p);
+    const posts = [];
+    for (const [i, p] of corners.entries()) {
+      if (!t.posts || t.posts[i]) posts.push([p, JSON.stringify(['tape', t.key ?? tapeIndex, 'corner', i])]);
+    }
+    for (const [i, route] of (t.detours || []).entries()) for (const p of route?.points || []) {
+      if (p.present) posts.push([p, JSON.stringify(['tape', t.key ?? tapeIndex, 'detour', i, p.x, p.y])]);
+    }
+    for (const [p, key] of posts) {
+      const on = proximityBeaconOn(g, p, key, beaconKeys);
       om.cylinder(p.x, p.y, 0, 0.04, 0.12, '#525b5e', 8);
       om.cylinder(p.x, p.y, 0.04, 1.5 * LEVEL_H, 0.035, '#737e80', 8);
       om.cylinder(p.x, p.y, 1.5 * LEVEL_H - 0.08, 1.5 * LEVEL_H + 0.04, 0.065, beaconColor('#78e5f4', on), 8, 0, { emissive: on });

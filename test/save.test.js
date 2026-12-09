@@ -107,6 +107,24 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   }
 }
 
+// Restored legacy recovery routes that head away from the job are replanned.
+{
+  for (const endless of [false, true]) {
+    const g = endless ? newEndless(7) : newGame(3, 7);
+    Object.assign(g.bot, { x: 9, y: 9, show: 1, mode: 'out', state: 'going-to-work',
+      goal: { x: 30, y: 20 }, stuckCount: 1, recoveryUntil: 100,
+      path: [{ x: 8, y: 8 }, { x: 0.375, y: 0.375 }], passing: { x: 8, y: 8 }, repath: 1e9 });
+    Object.assign(g.inspector, { x: 9, y: 9, show: 1, mode: 'out', state: 'going-to-work',
+      goal: { x: 12, y: 12 }, stuckCount: 1, recoveryUntil: 100, path: [{ x: 12, y: 12 }], repath: 1e9 });
+    const data = endless ? serializeEndless(g) : serializeGame(g);
+    const restored = endless ? deserializeEndless(data) : deserializeGame(data);
+    assert.deepEqual(restored.bot.path, []);
+    assert.equal(restored.bot.passing, null);
+    assert.equal(restored.bot.repath, 0);
+    assert.deepEqual(restored.inspector.path, [{ x: 12, y: 12 }], 'a route toward its goal is preserved');
+  }
+}
+
 // A barrel's player-contact history is saved and synced with the barrel.
 {
   const g = newGame(4, 0), stack = g.stacks.find((s) => s.pen.some((p) => p.barrelPart === 'base'));

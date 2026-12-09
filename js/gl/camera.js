@@ -82,6 +82,20 @@ export function overviewRotation(value) {
 export const overviewUp = (yaw) => [Math.sin(yaw), -Math.cos(yaw)];
 const OV_VFOV = (30 * Math.PI) / 180;
 
+// Fit the floor corners with a little space beyond the walls, accounting for perspective.
+export function overviewFitScale(mapW, mapH, w, h, yaw = OVERVIEW_YAW, tilt = OV_TILT) {
+  const co = Math.cos(yaw), si = Math.sin(yaw), st = Math.sin(tilt), ct = Math.cos(tilt);
+  const f2h = 1 / Math.tan(OV_VFOV / 2);
+  let dist = 0;
+  for (const x of [-mapW / 2 - 0.25, mapW / 2 + 0.25]) {
+    for (const y of [-mapH / 2 - 0.25, mapH / 2 + 0.25]) {
+      const right = x * co + y * si, up = x * si - y * co;
+      dist = Math.max(dist, f2h * Math.abs(right) * h / w - st * up, f2h * ct * Math.abs(up) - st * up);
+    }
+  }
+  return h * f2h / (2 * dist);
+}
+
 // Top-down view: looks at world (cx, cy), `tilesH` tiles visible vertically at that point, `up` = world direction
 // that points up the screen (default: -y rotated 5 degrees). Leans back by OV_TILT so walls and stacks show their sides.
 export function overviewCamera(cx, cy, tilesH, w, h, up = overviewUp(OVERVIEW_YAW), tilt = OV_TILT) {
