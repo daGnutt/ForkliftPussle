@@ -11,6 +11,7 @@ World units are warehouse tiles. An ordinary box is 1 × 1. Fork levels are inte
 - static layout: `w`, `h`, `walls`, `pillars`, `zones`, `areas`, `bays`, `doors`, `rooms`, `parking`, `charger`, `start`, `hatch`;
 - dynamic warehouse state: `stacks`, `oil`, `skidMarks`, `cones`, `tapes`, `repair`, bot objects, additional cleaners in `extraCleaners`, optional shared floor-arrival location `botArrivalTile` (`{ x, y }`), photos;
 - companion attribution: box `pen` entries record `sourceTruck` and `sourceAt`; relevant jobs, spills, marks and bot state retain their known source, pending room request and attempt cooldown. Unknown sources remain unassigned.
+- cone-bot state: `coneBot.spillRadii` tracks current spill cone radii and holds a spill's existing cone radius while a cleaner is working there; targets reconcile to the current spill size once cleaning stops.
 - timing/progress: `clock`, `time`, `started`, `status`, `hits`, `hitCount`;
 - multiplayer: `trucks`, `self`, `ghostPairs`.
 

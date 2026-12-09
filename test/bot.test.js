@@ -9,7 +9,7 @@ import { FL } from '../js/forklift.js';
 import { run, NONE, flatWorld, driveUntil } from './common.js';
 import { floorDecals } from '../js/decals.js';
 import { BOT_WORK_SPACE, FLEE_TURN_RATE, SCARE, CALM, approachGap, botSpeedAtLeast, botKey, botByKey, outranks, laneAt, makeHatch, rectDist, truckCircles, hatchGap, HATCH_CLEARANCE, requestHatch } from '../js/bot/common.js';
-import { clearConeSpot, conePlacement, coneDoorsOpen, crashSiteContours } from '../js/bot/conebot.js';
+import { clearConeSpot, conePlacement, coneDoorsOpen, crashSiteContours, CONE_FORKLIFT_RETRY_SECS } from '../js/bot/conebot.js';
 import { FIX_LEAVE_DIST } from '../js/bot/fixbot.js';
 import { MAX_ROUTE_FAILURES, BOT_OIL_RADIUS, TILE_SECS, hatchBlocked, floorArrivalSpot, routeResult, explodeBot, stepBotImpacts, startBotExplosions, stepBotExplosions, spawnAllBots, setBotCrashHook } from '../js/bot/recovery.js';
 import { stepHead, threatOf } from '../js/bot/state.js';
@@ -3616,6 +3616,35 @@ for (const kind of ['wall', 'stack']) {
   assert.equal(areaComplete(g, g.areas[0], () => barrel, [z], clean), true, 'permanent barrel damage does not block tape');
 }
 
+// Spill cones hold their outer positions while a cleaner is working, then adapt once it leaves.
+{
+  const g = newGame(1, 0), center = mid(g), spill = { id: 'shrinking', ...center, r: 0.2, drops: 1 };
+  flatWorld(g); g.stacks = []; g.zones = []; g.areas = []; g.inspector = null; g.oil = [spill];
+  const oldRadius = 0.5 + 0.35;
+  g.cones = Array.from({ length: 4 }, (_, i) => {
+    const a = i * Math.PI / 2, x = spill.x + Math.cos(a) * oldRadius, y = spill.y + Math.sin(a) * oldRadius;
+    return { id: `cone:${i}`, goalId: `spill:${spill.id}:${i}`, x, y, placedX: x, placedY: y, tipped: false, squished: false };
+  });
+  Object.assign(g.bot, { show: 1, mode: 'out', cleaning: true, task: { type: 'spill', id: spill.id } });
+  Object.assign(g.coneBot, { show: 1, mode: 'out' });
+  stepConeBot(g, 1 / 120, []);
+  const heldTargets = coneTargets(g, []).filter((target) => target.id.startsWith(`spill:${spill.id}:`));
+  assert.ok(heldTargets.every((target) => Math.abs(Math.hypot(target.x - spill.x, target.y - spill.y) - oldRadius) < 1e-9),
+    'targets keep the radius of already placed cones while cleaning');
+  assert.equal(g.coneBot.task, null, 'the cone bot does not retrieve the outer cones while cleaning');
+
+  Object.assign(g.bot, { x: 1, y: 1, cleaning: false, task: null });
+  stepConeBot(g, 1 / 120, []);
+  const movedTargets = coneTargets(g, []).filter((target) => target.id.startsWith(`spill:${spill.id}:`));
+  assert.ok(movedTargets.every((target) => Math.abs(Math.hypot(target.x - spill.x, target.y - spill.y) - (spill.r + 0.35)) < 1e-9),
+    'targets return to the smaller spill radius once the cleaner leaves');
+  for (let i = 0; i < 100 && !g.coneBot.task; i++) {
+    g.clock += 0.05;
+    stepConeBot(g, 0.05, []);
+  }
+  assert.equal(g.coneBot.task?.type, 'retrieve', 'the cone bot starts rearranging the outer cones');
+}
+
 // The cone bot physically places cones, retrieves them when their reason disappears, and restores tipped cones.
 {
   const g = newGame(1, 0);
@@ -3840,6 +3869,31 @@ for (const corner of [false, true]) {
   assert.equal(b.task, null, 'the first attempted target is blocked');
   stepConeBot(g, 0.05, []);
   assert.ok(b.task?.id.startsWith('spill:free:'), 'other targets are chosen ahead of the blocked current target');
+}
+
+// A target blocked by a forklift is not retried until its five-second cooldown expires.
+{
+  const g = solo('coneBot'), b = out(g.coneBot, { x: 6, y: 5 });
+  g.zones = []; g.areas = []; g.stacks = [];
+  g.oil = [{ id: 'cooldown', x: 10, y: 8, r: 0.2 }];
+  const targets = coneTargets(g, []).filter((target) => target.id.startsWith('spill:cooldown:'));
+  const blocked = targets[0];
+  g.cones = targets.slice(1).map((target) => ({ id: target.id, goalId: target.id, x: target.x, y: target.y }));
+  Object.assign(g.fl, { x: blocked.x, y: blocked.y, a: 0, speed: 0 });
+  b.workKey = 'spill:cooldown';
+  stepConeBot(g, 0.05, []);
+  assert.equal(b.coneStatus[blocked.id].status, 'forklift');
+  Object.assign(g.fl, { x: 1, y: 1 });
+  for (let i = 0; i < (CONE_FORKLIFT_RETRY_SECS - 0.1) / 0.05; i++) {
+    g.clock += 0.05;
+    stepConeBot(g, 0.05, []);
+    assert.equal(b.task, null, 'the target remains deferred even after the forklift moves');
+  }
+  for (let i = 0; i < 30 && !b.task; i++) {
+    g.clock += 0.05;
+    stepConeBot(g, 0.05, []);
+  }
+  assert.equal(b.task?.id, blocked.id, 'the cone bot retries the target after five seconds');
 }
 
 // Closely packed barrels do not trap the cone bot in repeated placement attempts.
