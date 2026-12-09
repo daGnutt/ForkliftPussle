@@ -1,6 +1,6 @@
 import { repairable } from '../repair.js';
 import { FL_SPEED, SPEED, turnTo, botHome, botDrawPos, bots, truckCircles, clearOfTrucks, beaconState } from './common.js';
-import { buildGrid, plan, pathLength, REPLAN, KEEP_ROUTE, blockedAhead, followPath, pushOut, watchStuck, skipped, reachableWithoutTrucks, startRouteLoiter, reachableWithoutBots, yieldToBots } from './nav.js';
+import { buildGrid, plan, pathLength, REPLAN, KEEP_ROUTE, blockedAhead, followPath, pushOut, watchStuck, skipped, reachableWithoutTrucks, startTruckWait, reachableWithoutBots, yieldToBots } from './nav.js';
 import { stepHead, settle, beaconPulse } from './state.js';
 import { capturePhotoScene } from '../photo-scene.js';
 import { BOX_HALF_X, BOX_H, PAL, halfY, pointRectDist } from '../geom.js';
@@ -270,7 +270,7 @@ function cameraClearance(stack, p) {
 function pickInspectorJob(g, bot, jobs) {
   if (!jobs.length) return { best: null, truckBlocked: false };
   const grid = buildGrid(g, 0.45, false, bot);
-  let best = null, truckBlocked = false, botBlocked = null;
+  let best = null, truckBlocked = null, botBlocked = null;
   for (const { zone, stack } of jobs) {
     if (!stack) continue;
     const turn = (stack?.rots?.[0] ?? stack?.a ?? 0) + Math.PI / 4;
@@ -295,7 +295,7 @@ function pickInspectorJob(g, bot, jobs) {
     const path = plan(grid, bot, 80, score);
     const end = path.at(-1) || bot;
     if (!reached(end)) {
-      truckBlocked ||= reachableWithoutTrucks(g, bot, score, reached);
+      if (!truckBlocked && reachableWithoutTrucks(g, bot, score, reached)) truckBlocked = { score, reached };
       if (!botBlocked && reachableWithoutBots(g, bot, score, reached)) botBlocked = { score, reached };
       continue;
     }
@@ -443,7 +443,7 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
         goal: { x: end.x, y: end.y } };
       bot.target = bot.task.key; bot.planKey = bot.task.key; bot.path = best.path; bot.shooting = 0;
     } else if (truckBlocked) {
-      startRouteLoiter(g, bot, grid);
+      startTruckWait(g, bot, grid, truckBlocked.score);
       return;
     }
     bot.repath = best ? KEEP_ROUTE : REPLAN;
@@ -463,15 +463,14 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
       (p) => Math.hypot(p.x - task.goal.x, p.y - task.goal.y) < AT_JOB, grid)) return;
     const truckBlocked = !reached && reachableWithoutTrucks(g, bot, score,
       (p) => Math.hypot(p.x - task.goal.x, p.y - task.goal.y) < AT_JOB);
+    if (truckBlocked) {
+      startTruckWait(g, bot, grid, score);
+      return;
+    }
     routeResult(g, bot, reached);
     if (bot.routeFailed) return;
-    if (truckBlocked) {
-      startRouteLoiter(g, bot, grid);
-      return;
-    } else {
-      bot.waiting = false;
-      bot.repath = bot.path.length ? KEEP_ROUTE : REPLAN;
-    }
+    bot.waiting = false;
+    bot.repath = bot.path.length ? KEEP_ROUTE : REPLAN;
   }
   const start = { x: bot.x, y: bot.y };
   const speed = bot.state === 'right-of-way' ? FL_SPEED : SPEED;

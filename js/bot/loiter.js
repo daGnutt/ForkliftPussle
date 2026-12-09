@@ -1,7 +1,7 @@
 import { toWorld } from '../forklift.js';
 import { BOX_HALF_X, halfY } from '../geom.js';
 import { SPEED, CELL, TURN_FIRST, turnTo, turnAfterPath, truckGap, rectDist, STACK_R, BOT_SPACE, bots, botLane, retract, requestHatch } from './common.js';
-import { buildGrid, plan, pathLength, REPLAN, KEEP_ROUTE, blockedAhead, clearBotSpot, followPath, pushOut, moveBot, watchStuck, reachableWithoutTrucks, startRouteLoiter, waitPlan, waitingPenalty, yieldToBots } from './nav.js';
+import { buildGrid, plan, pathLength, REPLAN, KEEP_ROUTE, blockedAhead, clearBotSpot, followPath, pushOut, moveBot, watchStuck, reachableWithoutTrucks, startTruckWait, waitPlan, waitingPenalty, yieldToBots } from './nav.js';
 import { roomAt, reserveCompanionAttempt } from './companion.js';
 import { routeReady, routeResult, hatchBlocked } from './recovery.js';
 
@@ -166,9 +166,12 @@ export function goHome(g, bot, dt) {
     if (!reached && yieldToBots(g, bot, score, (p) => Math.hypot(p.x - lane.x, p.y - lane.y) < 0.2, grid, bot === g.tapeBot, goal)) return;
     const truckBlocked = !reached && reachableWithoutTrucks(g, bot, score,
       (p) => Math.hypot(p.x - lane.x, p.y - lane.y) < 0.2, bot === g.tapeBot, goal);
+    if (truckBlocked) {
+      startTruckWait(g, bot, grid, score, bot === g.tapeBot, goal);
+      return;
+    }
     routeResult(g, bot, reached);
     if (bot.routeFailed) return;
-    if (truckBlocked) { startRouteLoiter(g, bot, grid); return; }
     bot.waiting = false;
     bot.repath = bot.path.length ? KEEP_ROUTE : REPLAN;
   }
@@ -185,9 +188,11 @@ export function goHome(g, bot, dt) {
   if (Math.hypot(lane.x - bot.x, lane.y - bot.y) < 0.2 && !bot.path.length) {
     if (hatchBlocked(g, bot)) {
       if (routeReady(g, bot)) {
-        routeResult(g, bot, false);
-        if (!bot.routeFailed && !hatchBlocked(g, bot, true))
-          startRouteLoiter(g, bot, buildGrid(g, 0.45, bot === g.tapeBot, bot));
+        if (!hatchBlocked(g, bot, true)) {
+          const grid = buildGrid(g, 0.45, bot === g.tapeBot, bot);
+          startTruckWait(g, bot, grid, (x, y, cost) => Math.hypot(x - lane.x, y - lane.y) * 10 + cost * 0.02,
+            bot === g.tapeBot, { ...lane, radius: 0.2 });
+        } else routeResult(g, bot, false);
       }
     } else retract(g, bot, dt);
   }

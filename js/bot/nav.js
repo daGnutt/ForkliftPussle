@@ -403,9 +403,77 @@ export function startRouteLoiter(g, bot, grid) {
   bot.routeLoiter = { x: bot.x, y: bot.y, time: 0, elapsed: 0 };
 }
 
+export function startTruckWait(g, bot, grid, score, slim = false, goal = null) {
+  const openGrid = buildGrid(g, 0.45, slim, bot, true);
+  const openPath = plan(openGrid, bot, 80, score, goal);
+  const radius = bot.navRadius ?? BOT_R;
+  const circles = g.trucks.flatMap((truck, index) => truck.gone ? []
+    : circlesOf(truck, botHeight(g, bot)).map((circle) => ({ ...circle, index })));
+  const blockers = new Set();
+  let approach = { x: bot.x, y: bot.y };
+  let from = bot, blocked = false;
+  for (const waypoint of openPath) {
+    const distance = Math.hypot(waypoint.x - from.x, waypoint.y - from.y);
+    const steps = Math.ceil(distance / 0.1);
+    for (let i = 1; i <= steps; i++) {
+      const point = { x: from.x + (waypoint.x - from.x) * i / steps, y: from.y + (waypoint.y - from.y) * i / steps };
+      const hits = circles.filter((circle) => Math.hypot(point.x - circle.x, point.y - circle.y) < circle.r + radius + 0.45);
+      if (hits.length) {
+        hits.forEach((circle) => blockers.add(circle.index));
+        blocked = true;
+        break;
+      }
+      approach = point;
+    }
+    if (blocked) break;
+    from = waypoint;
+  }
+  if (!blockers.size) {
+    const nearest = g.trucks.reduce((best, truck, index) => !truck.gone
+      && Math.hypot(truck.fl.x - bot.x, truck.fl.y - bot.y) < (best?.distance ?? Infinity)
+      ? { index, distance: Math.hypot(truck.fl.x - bot.x, truck.fl.y - bot.y) } : best, null);
+    if (nearest) blockers.add(nearest.index);
+  }
+
+  const approachGoal = { ...approach, radius: 0.3 };
+  const approachScore = (x, y, cost) => Math.hypot(x - approach.x, y - approach.y) * 10 + cost * 0.02;
+  const path = plan(grid, bot, 80, approachScore, approachGoal);
+  const end = path.at(-1) || bot;
+  bot.path = Math.hypot(end.x - approach.x, end.y - approach.y) <= 0.4 ? path : [];
+  bot.passing = null;
+  bot.routeRetryAt = g.clock + REPLAN;
+  bot.waiting = true;
+  bot.routeLoiter = {
+    x: bot.x, y: bot.y, time: 0, elapsed: 0,
+    truckWait: { point: approach, blockers: [...blockers].map((index) => {
+      const truck = g.trucks[index];
+      return { index, id: truck.id, x: truck.fl.x, y: truck.fl.y };
+    }) },
+  };
+}
+
 export function stepRouteLoiter(g, bot, dt) {
   const loiter = bot.routeLoiter;
   if (!loiter) return false;
+  if (loiter.truckWait) {
+    const wait = loiter.truckWait;
+    const moved = wait.blockers.some(({ index, id, x, y }) => {
+      const truck = g.trucks[index];
+      return !truck || truck.gone || truck.id !== id || Math.hypot(truck.fl.x - x, truck.fl.y - y) >= 1;
+    });
+    if (moved) {
+      bot.path = []; bot.passing = null; bot.routeLoiter = null;
+      bot.waiting = false; bot.repath = 0; bot.routeRetryAt = g.clock;
+      return true;
+    }
+    loiter.time += dt; loiter.elapsed += dt;
+    if (bot.path.length && blockedAhead(g, bot)) bot.path = [];
+    if (bot.path.length || bot.passing) followPath(g, bot, SPEED * dt, dt);
+    pushOut(g, bot);
+    const truck = wait.blockers.map(({ index }) => g.trucks[index]).find((candidate) => candidate && !candidate.gone);
+    if (truck) turnTo(bot, Math.atan2(truck.fl.y - bot.y, truck.fl.x - bot.x), dt);
+    return true;
+  }
   loiter.time += dt; loiter.elapsed += dt;
   if (bot.path.length && blockedAhead(g, bot)) bot.path = [];
   if (bot.path.length || bot.passing) followPath(g, bot, SPEED * dt, dt);
@@ -420,7 +488,7 @@ export function stepRouteLoiter(g, bot, dt) {
   return true;
 }
 
-// Forklift-blocked routes count toward replacement; inaccessible cleaning targets cool down instead.
+// Forklift-blocked routes wait for the blocker to move; inaccessible cleaning targets cool down instead.
 export function goalPlan(g, bot, key, score, reached) {
   const grid = buildGrid(g, 0.45, bot === g.tapeBot, bot);
   const path = plan(grid, bot, 80, score);
@@ -428,16 +496,16 @@ export function goalPlan(g, bot, key, score, reached) {
   const reachable = reached(end);
   if (!reachable && yieldToBots(g, bot, score, reached, grid)) return bot.path;
   const truckBlocked = !reachable && reachableWithoutTrucks(g, bot, score, reached, bot === g.tapeBot);
-  if (reachable || truckBlocked) routeResult(g, bot, reachable);
+  if (reachable) routeResult(g, bot, true);
   else bot.routeRetryAt = g.clock + REPLAN;
   if (reachable) { bot.waiting = false; bot.waitT = 0; return path; }
-  if (bot.routeFailed) return [];
-  bot.waiting = true;
   if (truckBlocked) {
     bot.waitT = 0;
-    startRouteLoiter(g, bot, grid);
+    startTruckWait(g, bot, grid, score, bot === g.tapeBot);
     return bot.path;
   }
+  if (bot.routeFailed) return [];
+  bot.waiting = true;
   bot.waitT = (bot.waitT || 0) + REPLAN;
   if (key != null && bot.waitT >= GIVE_UP_SECS) {
     (bot.skip ||= {})[bot.task?.skipKey ?? bot.task?.key ?? key] = g.clock + SKIP_SECS;
