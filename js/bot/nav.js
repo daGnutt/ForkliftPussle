@@ -65,6 +65,28 @@ export function buildGrid(g, margin, slim = false, avoidBots = null, ignoreTruck
 export const cellOf = (grid, p) => ({ i: Math.max(0, Math.min(grid.nx - 1, Math.floor(p.x / CELL))), j: Math.max(0, Math.min(grid.ny - 1, Math.floor(p.y / CELL))) });
 export const NB = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, Math.SQRT2], [1, -1, Math.SQRT2], [-1, 1, Math.SQRT2], [-1, -1, Math.SQRT2]];
 
+// Cells connected to the bot, ignoring the route's maximum distance.
+export function reachableCells(grid, bot) {
+  const { nx, ny, blocked } = grid, s = cellOf(grid, bot);
+  let start = s.j * nx + s.i;
+  if (grid.fixed?.[start]) {
+    const escape = nearestFree(grid, s);
+    if (escape >= 0) start = escape;
+  }
+  const seen = new Uint8Array(nx * ny), queue = [start];
+  seen[start] = 1;
+  for (let k = 0; k < queue.length; k++) {
+    const id = queue[k], i = id % nx, j = (id - i) / nx;
+    for (const [di, dj] of NB) {
+      const x = i + di, y = j + dj, next = y * nx + x;
+      if (x < 0 || y < 0 || x >= nx || y >= ny || seen[next] || blocked[next]) continue;
+      if (di && dj && (blocked[j * nx + x] || blocked[y * nx + i])) continue;
+      seen[next] = 1; queue.push(next);
+    }
+  }
+  return seen;
+}
+
 // Nearest unblocked cell (index) to cell `s`, ignoring obstacles on the way; -1 if the grid is full.
 export function nearestFree(grid, s) {
   const { nx, ny, blocked } = grid, seen = new Uint8Array(nx * ny), q = [s.j * nx + s.i];

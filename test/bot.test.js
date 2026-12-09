@@ -3800,6 +3800,53 @@ for (const corner of [false, true]) {
   assert.equal(g.cones.length, 0, 'unreachable targets remain on hold');
 }
 
+// Unreachable placements share navigation data, invalidated when the wall opens.
+{
+  const g = solo('coneBot'), b = out(g.coneBot, { x: 6, y: 8 });
+  g.zones = []; g.areas = []; g.stacks = [];
+  g.oil = [{ id: 'cache', x: 14, y: 8, r: 0.2 }];
+  Object.assign(g.fl, { x: 1, y: 1, speed: 0 });
+  g.walls.push({ x: 10, y: 0, w: 0.5, h: g.h });
+  const targets = coneTargets(g, []);
+  let gridBuilds = 0;
+  const iterator = g.walls[Symbol.iterator];
+  g.walls[Symbol.iterator] = function () {
+    if (new Error().stack.includes('at buildGrid ')) gridBuilds++;
+    return iterator.call(this);
+  };
+  assert.equal(conePlacement(g, b, targets[0]), null);
+  assert.equal(conePlacement(g, b, targets[1]), null);
+  assert.equal(gridBuilds, 1, 'a second target reuses the unchanged navigation grid');
+  g.walls.pop();
+  assert.ok(conePlacement(g, b, targets[0]), 'opening the wall makes the target reachable');
+  assert.equal(gridBuilds, 2, 'changed obstacles invalidate the cached grid');
+  Object.assign(g.fl, { x: targets[0].x, y: targets[0].y });
+  assert.equal(conePlacement(g, b, targets[0]), null, 'a forklift can block the previously reachable target');
+  assert.equal(gridBuilds, 3, 'moving the forklift invalidates the cached grid');
+  delete g.walls[Symbol.iterator];
+}
+
+// A successful placement route is reused by the worker.
+{
+  const g = solo('coneBot'), b = out(g.coneBot, { x: 6, y: 8 });
+  g.zones = []; g.areas = []; g.stacks = [];
+  g.oil = [{ id: 'route', x: 10, y: 8, r: 0.2 }];
+  Object.assign(g.fl, { x: 1, y: 1, speed: 0 });
+  const targets = coneTargets(g, []), target = targets[2];
+  g.cones = targets.filter((t) => t !== target).map((t) => ({ id: t.id, goalId: t.id, x: t.x, y: t.y }));
+  let gridBuilds = 0;
+  const iterator = g.walls[Symbol.iterator];
+  g.walls[Symbol.iterator] = function () {
+    if (new Error().stack.includes('at buildGrid ')) gridBuilds++;
+    return iterator.call(this);
+  };
+  stepConeBot(g, 1 / 120, []);
+  assert.equal(b.task?.id, target.id);
+  assert.ok(b.path.length, 'the bot follows the placement route');
+  assert.equal(gridBuilds, 1, 'the worker does not rebuild the grid for the same route');
+  delete g.walls[Symbol.iterator];
+}
+
 // Cones satisfy nearby targets independently of their original IDs, including shared targets.
 {
   const g = solo('coneBot'), b = out(g.coneBot, { x: 4, y: 6 });
@@ -3872,8 +3919,35 @@ for (const corner of [false, true]) {
   b.workKey = 'spill:truck-blocked';
   stepConeBot(g, 0.05, []);
   assert.equal(b.task, null, 'the first attempted target is blocked');
-  stepConeBot(g, 0.05, []);
+  for (let i = 0; i < 10 && !b.task; i++) {
+    g.clock += 0.05;
+    stepConeBot(g, 0.05, []);
+  }
   assert.ok(b.task?.id.startsWith('spill:free:'), 'other targets are chosen ahead of the blocked current target');
+}
+
+// A distant moving bot does not repeatedly invalidate an unrelated blocked target.
+{
+  const g = solo('bot', 'coneBot'), b = out(g.coneBot, { x: 5, y: 8 });
+  g.zones = []; g.areas = []; g.oil = [{ id: 'held', x: 10, y: 8, r: 0.2 }];
+  Object.assign(g.fl, { x: 1, y: 1, speed: 0 });
+  out(g.bot, { x: 16, y: 2, state: 'loiter' });
+  const [target, ...others] = coneTargets(g, []);
+  g.stacks = [{ x: target.x, y: target.y, layers: [0], rots: [0], pen: [{}] }];
+  g.cones = others.map((t) => ({ id: t.id, goalId: t.id, x: t.x, y: t.y }));
+  stepConeBot(g, 0.05, []);
+  const record = b.coneStatus[target.id];
+  assert.equal(record.status, 'blocked');
+  for (let i = 0; i < 60; i++) {
+    g.clock += 0.05; g.bot.x += 0.001; b.path = [];
+    stepConeBot(g, 0.05, []);
+  }
+  assert.equal(b.coneStatus[target.id], record, 'distant bot movement leaves the hold intact');
+  for (let i = 0; i < 50; i++) {
+    g.clock += 0.05; b.path = [];
+    stepConeBot(g, 0.05, []);
+  }
+  assert.notEqual(b.coneStatus[target.id], record, 'the hold is eventually retried even without a local change');
 }
 
 // A target blocked by a forklift is not retried until its five-second cooldown expires.
@@ -3920,7 +3994,7 @@ for (const corner of [false, true]) {
   assert.ok((b.routeFailures || 0) < MAX_ROUTE_FAILURES, 'blocked corners do not exhaust the replacement budget');
 }
 
-// Only the selected barrel target is checked and marked on each attempt.
+// Blocked targets are checked one at a time with a bounded attempt rate.
 {
   const g = newGame(15, 0), b = g.coneBot;
   flatWorld(g); g.stacks = []; g.oil = []; g.cones = [];
@@ -3935,9 +4009,11 @@ for (const corner of [false, true]) {
   stepConeBot(g, 1 / 120, []);
   assert.equal(b.task, null, 'the nearby forklift blocks the attempted target');
   assert.equal(Object.keys(b.coneStatus).length, 1, 'only one target was checked');
-  g.clock += 1 / 120;
+  for (let i = 0; i < 6; i++) { g.clock += 1 / 120; stepConeBot(g, 1 / 120, []); }
+  assert.equal(Object.keys(b.coneStatus).length, 1, 'failed attempts are not repeated every simulation tick');
+  g.clock += 0.1;
   stepConeBot(g, 1 / 120, []);
-  assert.equal(Object.keys(b.coneStatus).length, 2, 'the next update checks one more target');
+  assert.equal(Object.keys(b.coneStatus).length, 2, 'another target is checked after the attempt interval');
   const saveGame = newGame(1, 0);
   saveGame.coneBot.coneStatus = JSON.parse(JSON.stringify(b.coneStatus));
   const restored = deserializeGame(JSON.parse(JSON.stringify(serializeGame(saveGame))));
