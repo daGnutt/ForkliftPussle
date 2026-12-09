@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { newGame, update, addTruck, removeTruck, truckView, forkUp, forkDown, zoneDone, zoneWonky, flaggedStacks, flagSymbol, endPhotos, score, OIL_DROP_AREA } from '../js/game.js';
 import { issues } from '../js/photo.js';
-import { buildGrid, plan, fleePlan, pathLength, blockedAhead, routeDistance, routeDistances, moveBot, pushOut, watchStuck, STUCK_SECS, waitPlan, hatchExitPlan, pathDistance, BOT_TRAFFIC_SECS } from '../js/bot/nav.js';
+import { buildGrid, plan, fleePlan, pathLength, blockedAhead, routeDistance, routeDistances, moveBot, followPath, pushOut, watchStuck, STUCK_SECS, waitPlan, hatchExitPlan, pathDistance, BOT_TRAFFIC_SECS } from '../js/bot/nav.js';
 import { BOT_R, CLEAN_SECS, JOB_TRUCK_CLEARANCE, clearOfTrucks, truckGap, botDrawPos, TURN_RATE, scaleCleaners, stepBot, stepInspector, stepConeBot, stepFixBot, coneTargets, areaComplete, areaMarkKey, stackSig, stepConeCollisions, stepTapeBot, stepTapeCollisions, tapeCorners, tapeLines, tapeSegment, trailingTape, stepSeq, startSpawn, addTapeBotMeshes } from '../js/bot.js';
 import { serializeGame, deserializeGame } from '../js/savestate.js';
 import { BOX_HALF_X, halfY, zoneExt, rectPoly, sat } from '../js/geom.js';
@@ -45,6 +45,43 @@ const idleStep = (g, kind, dt) => {
   else if (kind === 'coneBot') stepConeBot(g, dt, []);
   else stepTapeBot(g, dt, [], () => null, () => false);
 };
+
+// Stuck recovery stays local instead of sending a bot to the opposite map corner.
+{
+  const g = newGame(22);
+  flatWorld(g); g.stacks = [];
+  Object.assign(g.fl, { x: 40, y: 28, speed: 0 });
+  const bot = g.bot, start = { x: 12.125, y: 9.125 }, goal = { x: 40, y: 28 };
+  Object.assign(bot, start, { show: 1, mode: 'out', state: 'going-to-work', path: [],
+    goal, planKey: 'job', stuckTime: STUCK_SECS, a: -Math.PI * 0.75 });
+  watchStuck(g, bot, 1 / 120, start, 0.1);
+  assert.ok(bot.path.length && pathLength(bot, bot.path) <= 3 + 1e-8, 'escape is a short navigable route');
+  const end = bot.path.at(-1);
+  assert.ok(Math.hypot(end.x - goal.x, end.y - goal.y) > Math.hypot(start.x - goal.x, start.y - goal.y),
+    'escape moves away from the blocked goal');
+  for (let i = 0; i < 200 && bot.path.length; i++) followPath(g, bot, 0.05, 0.05);
+  assert.ok(!bot.path.length && Math.hypot(bot.x - start.x, bot.y - start.y) <= 3 + 1e-8,
+    'the bot follows the local escape without travelling to the corner');
+}
+
+// A cleaner retries its original job after escaping rather than parking at the escape endpoint.
+{
+  const g = newGame(22);
+  flatWorld(g); g.stacks = []; g.repair = null;
+  g.inspector = g.coneBot = g.tapeBot = g.fixBot = g.sorterBot = null;
+  Object.assign(g.fl, { x: 41, y: 29, speed: 0 });
+  const bot = g.bot, start = { x: 12.125, y: 9.125 }, goal = { x: 35, y: 24 };
+  g.skidMarks = [{ id: 'target', ...goal, a: 0, left: 1 }];
+  Object.assign(bot, start, { show: 1, mode: 'out', state: 'going-to-work', path: [],
+    task: { type: 'skid', key: 'target', id: 'target', goal: { ...goal, r: 0.35 }, covered: false },
+    goal, planKey: 'target', stuckTime: STUCK_SECS, a: -Math.PI * 0.75 });
+  watchStuck(g, bot, 1 / 120, start, 0.1);
+  for (let i = 0; i < 600 && (!bot.path.length || Math.hypot(bot.path.at(-1).x - goal.x, bot.path.at(-1).y - goal.y) > 1); i++) {
+    update(g, NONE, 1 / 120);
+  }
+  assert.ok(bot.path.length && Math.hypot(bot.path.at(-1).x - goal.x, bot.path.at(-1).y - goal.y) < 1,
+    'the original job is replanned after the short escape');
+}
 
 assert.ok(newGame(1, 0).hatch && newGame(1, 0).bot && newGame(1, 0).inspector, 'levels without barrels also have a cleaning bot');
 assert.deepEqual(newGame(4, 0).hatch, newGame(4, 0).hatch, 'the hatch is deterministic');
