@@ -190,28 +190,22 @@ export function drawHintGlow(ctx, x, y, r, clock) {
   ctx.beginPath(); ctx.arc(x, y, r * k, 0, Math.PI * 2); ctx.fill();
 }
 
-// Cabin fallback for cargo outside the view: retain the route direction even when the arrows overlap.
-export function drawGpsEdgeArrows(ctx, g, x, y, w, h) {
+// Dashboard directions stay truck-relative; only changes in world bearing are sprung.
+export function drawGpsDashboard(ctx, g, x, y, w, h) {
   const { repair, zone } = gpsTargets(g);
-  if (!repair && !zone) return;
-  const size = Math.max(14, Math.min(w, h) * 0.07), ex = w / 2 - size * 1.6, ey = h / 2 - size * 1.6;
-  const atEdge = (dx, dy) => {
-    const k = Math.min(ex / (Math.abs(dx) || 1e-9), ey / (Math.abs(dy) || 1e-9));
-    return { x: x + w / 2 + dx * k, y: y + h / 2 + dy * k };
-  };
+  if (g.truck?.gone || (!repair && !zone)) return;
+  const size = Math.max(14, Math.min(32, Math.min(w, h) * 0.055));
+  const cx = x + w / 2, cy = y + h * 0.7;
   const direction = (target, channel) => {
-    const rel = Math.atan2(target.y - g.fl.y, target.x - g.fl.x) - g.fl.a;
-    const angle = gpsArrowAngle(g, channel, rel - Math.PI / 2);
-    return { dx: Math.cos(angle), dy: Math.sin(angle) };
+    const bearing = Math.atan2(target.y - g.fl.y, target.x - g.fl.x);
+    return gpsArrowAngle(g, channel, bearing) - g.fl.a - Math.PI / 2;
   };
-  const repairDir = repair ? direction(repair, 'edge-repair') : null, zoneDir = zone ? direction(zone, 'edge-zone') : null;
-  const repairPos = repairDir && atEdge(repairDir.dx, repairDir.dy);
-  const zonePos = zoneDir && atEdge(zoneDir.dx, zoneDir.dy);
-  if (repairPos) {
-    drawHintArrow(ctx, repairPos.x, repairPos.y, Math.atan2(repairDir.dy, repairDir.dx), size, g.clock, '#f57c00');
-    drawHintWrench(ctx, repairPos.x - repairDir.dx * size * 1.25, repairPos.y - repairDir.dy * size * 1.25, size);
+  if (repair) {
+    const rx = cx - size * 1.8;
+    drawHintArrow(ctx, rx, cy, direction(repair, 'dashboard-repair'), size, g.clock, '#f57c00');
+    drawHintWrench(ctx, rx, cy + size * 1.25, size);
   }
-  if (zonePos) {
-    drawHintArrow(ctx, zonePos.x, zonePos.y, Math.atan2(zoneDir.dy, zoneDir.dx), size, g.clock, COLORS[g.carried[0]]);
+  if (zone) {
+    drawHintArrow(ctx, cx + size * 1.8, cy, direction(zone, 'dashboard-zone'), size, g.clock, COLORS[g.carried[0]]);
   }
 }

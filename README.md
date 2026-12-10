@@ -61,6 +61,7 @@ The inspector tries to photograph each stack from at least one tile away, using 
 The repair station's red mast is 1.5 box levels high. Forks and loads at level 2 or higher can pass above it; the forklift body and lower loads still collide with it.
 The Camera menu can independently disable the repair-station and drop-zone GPS arrows; both are enabled by default.
 GPS arrows swing with a damped spring when their target changes and choose the shortest route through doorway centres, including when two doors connect the same rooms.
+In cabin view, GPS arrows stay in fixed dashboard positions: up means ahead, sideways means turn, and down means behind. Directions follow the forklift immediately when steering and do not change when looking around or raising cargo.
 
 An occupied sorter pad breathes red when its work area is blocked, except when forklifts alone prevent a plan. A brief green glow and chime mean the sorter has been called; it may still be busy with another job.
 Tidy stacks whose colors are already grouped do not call the sorter, regardless of the order of those groups.

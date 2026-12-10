@@ -18,7 +18,7 @@ import { setThemeMode } from '../js/theme.js';
 import { setShadowQuality, shadowConfig } from '../js/gl/shadow.js';
 import { setVolume } from '../js/audio.js';
 import { draw, drawForkGauge, observerLayout, placeObserverCard, observerObstacles } from '../js/render.js';
-import { drawHintArrow, drawGpsEdgeArrows, carriedGpsBounds, drawGpsStackArrow, gpsTargets, gpsArrowAngle, setGpsOptions, setRepairHint, setRepairTip } from '../js/repairhint.js';
+import { drawHintArrow, drawGpsDashboard, carriedGpsBounds, drawGpsStackArrow, gpsTargets, gpsArrowAngle, setGpsOptions, setRepairHint, setRepairTip } from '../js/repairhint.js';
 import { setDiscoEnabled } from '../js/disco.js';
 import { createDemo } from '../js/demo.js';
 import { createHost } from '../js/net/host.js';
@@ -1463,10 +1463,10 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.deepEqual(fills, ['#f57c00', COLORS[1]], 'repair and drop-zone arrows use orange and cargo colours');
   arrows.length = labels.length = fills.length = 0;
   setRepairHint(true);
-  drawGpsEdgeArrows(ctx, g, 0, 0, 300, 200);
+  drawGpsDashboard(ctx, g, 0, 0, 300, 200);
   setRepairHint(false);
   assert.equal(arrows.length, 2, 'both route arrows are drawn');
-  assert.deepEqual(arrows[0], arrows[1], 'off-screen cabin routes may overlap instead of moving to opposite edges');
+  assert.ok(arrows[0][0] < arrows[1][0] && arrows[0][1] === arrows[1][1], 'dashboard indicators occupy separate fixed slots');
   assert.deepEqual(fills, ['#f57c00', COLORS[1]], 'repair and drop-zone arrows use orange and cargo colours');
   assert.equal(labels[0].text, '🔧', 'the repair route has a wrench marker');
   assert.ok(Math.hypot(labels[0].x - arrows[0][0], labels[0].y - arrows[0][1]) < 20,
@@ -1479,8 +1479,8 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     assert.equal(!!targets.repair, repair, 'projected cargo uses the repair preference');
     assert.equal(!!targets.zone, zone, 'projected cargo uses the drop-zone preference');
     fills.length = 0;
-    drawGpsEdgeArrows(ctx, g, 0, 0, 300, 200);
-    assert.deepEqual(fills, expected, 'off-screen cabin arrows use the same preferences');
+    drawGpsDashboard(ctx, g, 0, 0, 300, 200);
+    assert.deepEqual(fills, expected, 'dashboard arrows use the same preferences');
   }
   setRepairHint(false);
   assert.equal(gpsTargets(g).repair, null, 'repair guidance remains gated by its active state');
@@ -1522,7 +1522,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.equal(gpsArrowAngle(g, 'repair', 1), 1, 'long-hidden arrows restart without stale motion');
 }
 
-// Projected markers and cabin-edge arrows both swing instead of snapping to a changed target.
+// Projected markers and dashboard arrows both swing instead of snapping to a changed target.
 {
   const angles = [], positions = [];
   const ctx = new Proxy({ rotate: (a) => angles.push(a), translate: (x, y) => positions.push([x, y]) },
@@ -1531,14 +1531,51 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     zones: [{ x: 10, y: 0, color: 1, count: 1 }], stacks: [] };
   const bounds = { left: 80, right: 120, top: 40, bottom: 60 };
   drawGpsStackArrow(ctx, bounds, [200, 50], 10, g.clock, COLORS[1], false, g);
-  drawGpsEdgeArrows(ctx, g, 0, 0, 300, 200);
+  drawGpsDashboard(ctx, g, 0, 0, 300, 200);
   g.clock = 1 / 60;
   g.zones[0] = { x: 0, y: 10, color: 1, count: 1 };
   drawGpsStackArrow(ctx, bounds, [100, 150], 10, g.clock, COLORS[1], false, g);
-  drawGpsEdgeArrows(ctx, g, 0, 0, 300, 200);
+  drawGpsDashboard(ctx, g, 0, 0, 300, 200);
   assert.ok(angles[2] > 0 && angles[2] < Math.PI / 2, 'the projected marker swings toward its new waypoint');
   assert.ok(positions[2][0] > bounds.right && positions[2][1] > 50, 'the marker position follows its sprung angle');
-  assert.ok(angles[3] > -Math.PI / 2 && angles[3] < 0, 'the cabin-edge marker also swings gradually');
+  assert.ok(angles[3] > -Math.PI / 2 && angles[3] < 0, 'the dashboard marker also swings gradually');
+  assert.deepEqual(positions[3], positions[1], 'the dashboard marker does not move when its target changes');
+}
+
+// The dashboard tracks steering immediately, independently of head look, cargo height and viewport placement.
+{
+  const angles = [], positions = [], labels = [];
+  const ctx = new Proxy({
+    rotate: (a) => angles.push(a), translate: (x, y) => positions.push([x, y]),
+    fillText: (text, x, y) => labels.push([text, x, y]),
+  }, { get: (t, k) => k in t ? t[k] : () => {} });
+  const g = { clock: 0, status: 'play', fl: { x: 0, y: 0, a: 0 }, truck: {},
+    repair: { x: 10, y: 0 }, carried: [1], carriedPen: [{ crash: 1 }],
+    zones: [{ x: 0, y: 10, color: 1, count: 1 }], stacks: [] };
+  setRepairHint(true);
+  const drawAt = (heading) => {
+    angles.length = positions.length = labels.length = 0;
+    g.fl.a = heading;
+    drawGpsDashboard(ctx, g, 100, 50, 300, 200);
+    return [...angles];
+  };
+  assert.deepEqual(drawAt(0), [-Math.PI / 2, 0], 'ahead points up and right points right');
+  const fixed = positions.map((p) => [...p]), wrench = [...labels[0]];
+  g.clock = 1 / 60;
+  assert.deepEqual(drawAt(Math.PI / 2), [-Math.PI, -Math.PI / 2], 'steering is not delayed by the spring');
+  assert.deepEqual(drawAt(Math.PI), [-Math.PI * 1.5, -Math.PI], 'a destination behind points down');
+  assert.deepEqual(positions, fixed, 'steering never moves the dashboard slots');
+  assert.deepEqual(labels[0], wrench, 'the wrench stays fixed with the repair indicator');
+  g.hf = 5;
+  g.carriedOffs = [{ x: 20, y: 20 }];
+  g.look = { yaw: Math.PI, pitch: 1 };
+  assert.deepEqual(drawAt(0), [-Math.PI / 2, 0], 'looking around and raised or off-screen cargo do not affect the compass');
+  assert.deepEqual(positions, fixed, 'slots remain inside the local viewport');
+  assert.ok(positions.every(([x, y]) => x > 100 && x < 400 && y > 50 && y < 250));
+  g.truck.gone = true;
+  drawAt(0);
+  assert.equal(angles.length, 0, 'removed trucks have no dashboard GPS');
+  setRepairHint(false);
 }
 
 // The repair station blinks on the minimap only while its explanatory tip is visible.

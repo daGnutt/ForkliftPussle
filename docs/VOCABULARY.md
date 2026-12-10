@@ -60,6 +60,7 @@ Use these terms consistently in code, UI, tests, and documentation. Prefer the f
 | overview | Warehouse-wide 3D camera. |
 | chase | Third-person camera following and looking over the forklift. |
 | cabin | First-person driver camera. |
+| dashboard GPS | Fixed cabin-view repair and drop-zone arrows; directions are relative to the forklift, not the driver's head look. |
 | look window | Small auxiliary 3D view used by cabin or multiplayer layouts. |
 | minimap | Small overview inset, tap target in touch play. |
 | debug overlay | An optional on-screen diagnostic display controlled in the debug menu. |

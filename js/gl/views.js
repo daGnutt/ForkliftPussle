@@ -1,6 +1,6 @@
 import { COLORS } from '../level.js';
 import { hitLife, zoneDone, flaggedStacks } from '../game.js';
-import { repairTipVisible, gpsTargets, carriedGpsBounds, drawGpsStackArrow, drawHintGlow, drawGpsEdgeArrows } from '../repairhint.js';
+import { repairTipVisible, gpsTargets, carriedGpsBounds, drawGpsStackArrow, drawHintGlow, drawGpsDashboard } from '../repairhint.js';
 import { setTruckSpot } from '../photo.js';
 import { label, drawFlag, labelRows, hitRows, honkers, drawHonk, pinHonk, drawBotSpeech } from './overlay.js';
 import { povCamera, overviewCamera, overviewUp, OVERVIEW_YAW, chaseCamera, chaseDriverCamera, chaseCameraLook, groundFootprint, blendCameras } from './camera.js';
@@ -67,10 +67,7 @@ export function drawPov3d(ctx, g, x, y, w, h, dpr, look = null, autoHead = true,
     const p = proj(f.x, f.y, f.h * (BOX_H + PAL) + 0.6);
     if (p && p[2] > 0.3 && p[2] < 60) drawFlag(ctx, f, p[0], p[1], Math.max(12, Math.min(70, (0.5 / p[2]) * (w / 2))), g.clock);
   }
-  const cargoBounds = carriedGpsBounds(g, proj);
-  if (cargoBounds && cargoBounds.left < x + w && cargoBounds.right > x && cargoBounds.top < y + h && cargoBounds.bottom > y) {
-    drawCargoGps(ctx, g, proj, Math.max(14, Math.min(w, h) * 0.07), cargoBounds);
-  } else drawGpsEdgeArrows(ctx, g, x, y, w, h);
+  drawGpsDashboard(ctx, g, x, y, w, h);
   for (const t of honkers(g)) {
     const rect = { x, y, w, h }, p = proj(t.fl.x, t.fl.y, 1.8);
     if (p) {
