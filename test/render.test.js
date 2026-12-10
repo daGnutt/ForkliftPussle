@@ -18,7 +18,7 @@ import { setThemeMode } from '../js/theme.js';
 import { setShadowQuality, shadowConfig } from '../js/gl/shadow.js';
 import { setVolume } from '../js/audio.js';
 import { draw, drawForkGauge, observerLayout, placeObserverCard, observerObstacles } from '../js/render.js';
-import { drawHintArrow, drawGpsEdgeArrows, carriedGpsBounds, drawGpsStackArrow, repairHintOn, setRepairHint } from '../js/repairhint.js';
+import { drawHintArrow, drawGpsEdgeArrows, carriedGpsBounds, drawGpsStackArrow, gpsTargets, setGpsOptions, setRepairHint, setRepairTip } from '../js/repairhint.js';
 import { setDiscoEnabled } from '../js/disco.js';
 import { createDemo } from '../js/demo.js';
 import { createHost } from '../js/net/host.js';
@@ -1471,6 +1471,45 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.equal(labels[0].text, '🔧', 'the repair route has a wrench marker');
   assert.ok(Math.hypot(labels[0].x - arrows[0][0], labels[0].y - arrows[0][1]) < 20,
     'the cabin wrench stays close to its arrow');
+
+  setRepairHint(true);
+  for (const [repair, zone, expected] of [[true, false, ['#f57c00']], [false, true, [COLORS[1]]], [false, false, []], [true, true, ['#f57c00', COLORS[1]]]]) {
+    setGpsOptions(repair, zone);
+    const targets = gpsTargets(g);
+    assert.equal(!!targets.repair, repair, 'projected cargo uses the repair preference');
+    assert.equal(!!targets.zone, zone, 'projected cargo uses the drop-zone preference');
+    fills.length = 0;
+    drawGpsEdgeArrows(ctx, g, 0, 0, 300, 200);
+    assert.deepEqual(fills, expected, 'off-screen cabin arrows use the same preferences');
+  }
+  setRepairHint(false);
+  assert.equal(gpsTargets(g).repair, null, 'repair guidance remains gated by its active state');
+  assert.ok(gpsTargets(g).zone, 'the drop-zone arrow is independent of repair guidance');
+}
+
+// The repair station blinks on the minimap only while its explanatory tip is visible.
+{
+  const g = newGame(1), fills = [];
+  g.w = 20; g.h = 12;
+  g.clock = 0.75;
+  const rect = [(g.repair.x - 0.65) * 16, (g.repair.y - 0.65) * 16, 1.3 * 16, 1.3 * 16];
+  const ctx = new Proxy({ canvas: { width: 1200, height: 800 } }, {
+    get: (t, k) => k in t ? t[k] : k === 'fillRect' ? (...args) => fills.push({ args, color: t.fillStyle })
+      : k === 'measureText' ? (text) => ({ width: text.length * 7 })
+        : k === 'createLinearGradient' || k === 'createRadialGradient' ? () => ({ addColorStop() {} }) : () => {},
+  });
+  const stationColor = () => {
+    fills.length = 0;
+    draw(ctx, g, { width: 1200, height: 800, dpr: 1, mode: 'cabin' });
+    return fills.find((f) => f.args.length === 4 && f.args.every((v, i) => Math.abs(v - rect[i]) < 0.001))?.color;
+  };
+  setRepairHint(true);
+  setRepairTip(false);
+  assert.equal(stationColor(), '#42a5f5', 'the route alone does not highlight the station');
+  setRepairTip(true);
+  assert.equal(stationColor(), '#fff', 'the visible tip highlights the station');
+  setRepairTip(false);
+  setRepairHint(false);
 }
 
 // Set-down dust is suppressed when its landing point is inside any drop zone.

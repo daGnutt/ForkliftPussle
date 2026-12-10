@@ -2,7 +2,7 @@ import { BARREL_COLOR, COLORS, ZONE_COLORS } from './level.js';
 import { dockWaits, dockNumber, DOCKS, endlessScore } from './endless.js';
 import { FL, MAX_H, toWorld, truckColor } from './forklift.js';
 import { botDrawPos } from './bot.js';
-import { repairHintOn, repairBlink } from './repairhint.js';
+import { repairTipVisible, repairBlink } from './repairhint.js';
 import { drawFlag } from './gl/overlay.js';
 import { chaseTiles as chaseTilesFor, chaseRig, clearChaseTilt, overviewFitScale, CHASE_TILT, CHASE_TILES, CHASE_DEFAULT, OVERVIEW_YAW, headTurn, cameraLook, autoCabinHead } from './gl/camera.js';
 import { beginGlFrame } from './gl/renderer.js';
@@ -161,7 +161,7 @@ function drawMiniMap(ctx, g, cam, x, y, s) {
   ctx.fillStyle = '#9e9e9e';
   ctx.fillRect((g.parking.x - 0.8) * s - 1, (g.parking.y - 0.8) * s - 1, 1.6 * s + 2, 1.6 * s + 2);
   if (g.repair) {
-    ctx.fillStyle = repairHintOn() && !repairBlink(g.clock) ? '#fff' : '#42a5f5'; // blinks while the repair hint is up
+    ctx.fillStyle = repairTipVisible() && !repairBlink(g.clock) ? '#fff' : '#42a5f5';
     ctx.fillRect((g.repair.x - 0.65) * s, (g.repair.y - 0.65) * s, 1.3 * s, 1.3 * s);
   }
   ctx.fillStyle = theme().wall;

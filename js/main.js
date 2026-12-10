@@ -32,7 +32,7 @@ import { setDiscoEnabled } from './disco.js';
 import { chaseDrift, chaseOrbit, lookYawDelta, toggleCabinView, enterRotatedChase, springRotatedChase, holdingRotatedChase, advanceRotatedChase, overviewRotation, CHASE_TILES, CHASE_DEFAULT, CHASE_TILT, chaseZoom as chaseZoomOf, cameraLook } from './gl/camera.js';
 import { initTestingBanner, isTesting } from './testing.js';
 import { startSplash3d } from './splash3d.js';
-import { repairArrowWanted, repairHintWanted, setRepairHint, REPAIRED_KEY } from './repairhint.js';
+import { repairArrowWanted, repairHintWanted, setRepairHint, setRepairTip, setGpsOptions, REPAIRED_KEY } from './repairhint.js';
 import { standardPads } from './gamepad.js';
 import { createRumble, vibrateSupported, sendRumble, rumbleSupport, RUMBLE_FEATURES, RUMBLE_EFFECTS, RUMBLE_STRENGTH } from './rumble.js';
 import { pickScheme, KEYBOARD, TOUCH } from './schemepicker.js';
@@ -881,11 +881,12 @@ function checkOpenTip() {
 // The route arrow stays active whenever the load qualifies; only its explanatory pop-up is one-time per device.
 let repairTipOn = false;
 function checkRepairTip() {
-  if (mp?.observer) { setRepairHint(false); return; }
+  if (mp?.observer) { repairTipOn = false; setRepairHint(false); setRepairTip(false); return; }
   if (game.repair?.on) localStorage.setItem(REPAIRED_KEY, '1');
   const active = !splashOn && !view.menuOpen && repairArrowWanted(game);
   setRepairHint(active);
   const on = active && !tipUntil && repairHintWanted(game, !!localStorage.getItem(REPAIRED_KEY));
+  setRepairTip(on);
   if (on === repairTipOn) return;
   repairTipOn = on;
   if (on) {
@@ -907,7 +908,7 @@ function nextTutorial() {
 }
 let tutStart = { x: game.fl.x, y: game.fl.y };
 function checkTutorial() {
-  if (mp?.observer) { tutorialEl.classList.add('hide'); setRepairHint(false); return; }
+  if (mp?.observer) { tutorialEl.classList.add('hide'); repairTipOn = false; setRepairHint(false); setRepairTip(false); return; }
   checkEventTips();
   checkOpenTip();
   checkRepairTip();
@@ -1484,6 +1485,16 @@ function showRumbleSupport() {
   if (rumbleSupportEl.textContent !== text) rumbleSupportEl.textContent = text;
 }
 setInterval(() => { if (view.menuOpen && menuEl.dataset.page === 'rumble') showRumbleSupport(); }, 1000); // the game loop is paused in the menu
+const repairGpsOpt = document.getElementById('repairGpsOpt');
+const zoneGpsOpt = document.getElementById('zoneGpsOpt');
+for (const [box, key] of [[repairGpsOpt, 'forklift-repair-gps'], [zoneGpsOpt, 'forklift-zone-gps']]) {
+  box.checked = localStorage.getItem(key) !== '0';
+  box.addEventListener('change', () => {
+    localStorage.setItem(key, box.checked ? '1' : '0');
+    setGpsOptions(repairGpsOpt.checked, zoneGpsOpt.checked);
+  });
+}
+setGpsOptions(repairGpsOpt.checked, zoneGpsOpt.checked);
 const chaseZoomSel = document.getElementById('chaseZoom');
 const overviewRotationSel = document.getElementById('overviewRotation');
 const overviewRotationValue = document.getElementById('overviewRotationValue');

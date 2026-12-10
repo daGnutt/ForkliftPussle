@@ -87,9 +87,16 @@ export function colorRouteTarget(g) {
   return routeTarget(g, zones[0]);
 }
 
-const hint = { on: false };
+const hint = { on: false, tip: false, repairGps: true, zoneGps: true };
 export const setRepairHint = (on) => { hint.on = on; };
 export const repairHintOn = () => hint.on;
+export const setRepairTip = (on) => { hint.tip = on; };
+export const repairTipVisible = () => hint.tip;
+export const setGpsOptions = (repair, zone) => { hint.repairGps = repair; hint.zoneGps = zone; };
+export const gpsTargets = (g) => ({
+  repair: hint.repairGps && hint.on && repairArrowWanted(g) ? repairRouteTarget(g) : null,
+  zone: hint.zoneGps ? colorRouteTarget(g) : null,
+});
 
 const BLINK = 0.5; // seconds per phase of the blinking minimap marker
 export const repairBlink = (clock) => Math.floor(clock / BLINK) % 2 === 0;
@@ -158,8 +165,7 @@ export function drawHintGlow(ctx, x, y, r, clock) {
 
 // Cabin fallback for cargo outside the view: retain the route direction even when the arrows overlap.
 export function drawGpsEdgeArrows(ctx, g, x, y, w, h) {
-  const repair = hint.on && repairArrowWanted(g) ? repairRouteTarget(g) : null;
-  const zone = colorRouteTarget(g);
+  const { repair, zone } = gpsTargets(g);
   if (!repair && !zone) return;
   const size = Math.max(14, Math.min(w, h) * 0.07), ex = w / 2 - size * 1.6, ey = h / 2 - size * 1.6;
   const atEdge = (dx, dy) => {

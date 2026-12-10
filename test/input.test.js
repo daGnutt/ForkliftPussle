@@ -14,6 +14,7 @@ import { drive } from '../js/forklift.js';
 import { newGame, update, forkDown } from '../js/game.js';
 import { createLocal } from '../js/local.js';
 import { CHASE_TILT, overviewRotation } from '../js/gl/camera.js';
+import { repairArrowWanted, repairHintWanted, setRepairHint, setRepairTip, repairHintOn, repairTipVisible } from '../js/repairhint.js';
 const mkPad = ({ axes = [0, 0, 0, 0], pressed = [] } = {}) => ({
   connected: true, mapping: 'standard', axes,
   buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: pressed.includes(i) })),
@@ -51,6 +52,71 @@ assert.equal(hasGameplayInput({ forkUp: true }), true, 'fork input resumes a sav
     assert.equal(context.view.overviewYaw, overviewRotation(data.get('forklift-overview-rotation')));
     assert.equal(output.textContent, `${degrees}°`);
   }
+}
+
+// GPS checkboxes default on, persist independently, and restore their preferences.
+{
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const camera = html.split('<div class="page" data-page="camera" hidden>')[1].split('<div class="page"')[0];
+  for (const id of ['repairGpsOpt', 'zoneGpsOpt']) assert.match(camera, new RegExp(`<input type="checkbox" id="${id}">`));
+  const source = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+  const setup = source.slice(source.indexOf("const repairGpsOpt ="), source.indexOf("const chaseZoomSel ="));
+  const data = new Map(), boxes = {}, options = [];
+  const restore = () => {
+    for (const id of ['repairGpsOpt', 'zoneGpsOpt']) {
+      boxes[id] = { addEventListener(type, fn) { this[type] = fn; } };
+    }
+    runInNewContext(setup, {
+      document: { getElementById: (id) => boxes[id] },
+      localStorage: { getItem: (key) => data.get(key) ?? null, setItem: (key, value) => data.set(key, value) },
+      setGpsOptions: (repair, zone) => options.push([repair, zone]),
+    });
+  };
+  restore();
+  assert.deepEqual(options.at(-1), [true, true]);
+  boxes.repairGpsOpt.checked = false; boxes.repairGpsOpt.change();
+  assert.equal(data.get('forklift-repair-gps'), '0');
+  assert.deepEqual(options.at(-1), [false, true]);
+  boxes.zoneGpsOpt.checked = false; boxes.zoneGpsOpt.change();
+  assert.equal(data.get('forklift-zone-gps'), '0');
+  restore();
+  assert.deepEqual(options.at(-1), [false, false]);
+  boxes.repairGpsOpt.checked = true; boxes.repairGpsOpt.change();
+  restore();
+  assert.deepEqual(options.at(-1), [true, false]);
+}
+
+// The repair tip and its highlight follow the visible banner, independently of the route.
+{
+  const source = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+  const setup = source.slice(source.indexOf('let repairTipOn = false;'), source.indexOf('function showTutorial()'));
+  const data = new Map(), classes = new Set(['hide']);
+  const context = {
+    mp: null, game: { status: 'play', repair: {}, carried: [1], carriedPen: [{ crash: 1 }] },
+    splashOn: false, view: { menuOpen: false }, tipUntil: 0,
+    localStorage: { getItem: (key) => data.get(key), setItem: (key, value) => data.set(key, value) },
+    REPAIRED_KEY: 'repaired', repairArrowWanted, repairHintWanted, setRepairHint, setRepairTip,
+    tutorialEl: { classList: { remove: (c) => classes.delete(c) }, innerHTML: '' },
+    showTutorial: () => classes.add('hide'),
+  };
+  runInNewContext(setup, context);
+  context.checkRepairTip();
+  assert.equal(repairHintOn(), true);
+  assert.equal(repairTipVisible(), true);
+  assert.equal(classes.has('hide'), false);
+  context.tipUntil = 1;
+  context.checkRepairTip();
+  assert.equal(repairTipVisible(), false, 'another tip hides the station highlight');
+  assert.equal(repairHintOn(), true, 'the repair route remains active');
+  context.tipUntil = 0;
+  data.set('repaired', '1');
+  context.checkRepairTip();
+  assert.equal(repairTipVisible(), false, 'the station is not highlighted after the first repair');
+  assert.equal(repairHintOn(), true, 'guidance remains available after the first repair');
+  context.mp = { observer: true };
+  context.checkRepairTip();
+  assert.equal(repairHintOn(), false);
+  assert.equal(repairTipVisible(), false);
 }
 
 // Multiplayer starts without input and keeps simulating while the host's menu is open.

@@ -1,6 +1,6 @@
 import { COLORS } from '../level.js';
 import { hitLife, zoneDone, flaggedStacks } from '../game.js';
-import { repairArrowWanted, repairHintOn, repairRouteTarget, colorRouteTarget, carriedGpsBounds, drawGpsStackArrow, drawHintGlow, drawGpsEdgeArrows } from '../repairhint.js';
+import { repairTipVisible, gpsTargets, carriedGpsBounds, drawGpsStackArrow, drawHintGlow, drawGpsEdgeArrows } from '../repairhint.js';
 import { setTruckSpot } from '../photo.js';
 import { label, drawFlag, labelRows, hitRows, honkers, drawHonk, pinHonk, drawBotSpeech } from './overlay.js';
 import { povCamera, overviewCamera, overviewUp, OVERVIEW_YAW, chaseCamera, chaseDriverCamera, chaseCameraLook, groundFootprint, blendCameras } from './camera.js';
@@ -112,7 +112,7 @@ const swoopCamera = createCameraSwoop();
 
 function drawCargoGps(ctx, g, proj, size, bounds = carriedGpsBounds(g, proj)) {
   if (!bounds || g.truck.gone) return;
-  const repair = repairHintOn() && repairArrowWanted(g) && repairRouteTarget(g), zone = colorRouteTarget(g);
+  const { repair, zone } = gpsTargets(g);
   for (const [target, color, wrench] of [[repair, '#f57c00', true], [zone, COLORS[g.carried[0]], false]]) {
     const point = target && proj(target.x, target.y, 0.1);
     if (point) drawGpsStackArrow(ctx, bounds, point, size, g.clock, color, wrench);
@@ -166,9 +166,9 @@ export function drawOverview3d(ctx, g, rx, ry, rw, rh, cx, cy, s, dpr, orbit = n
     labelRows(ctx, hitRows(h), p[0], p[1], 0.55 * s);
   }
   ctx.globalAlpha = 1;
-  const repairGps = !g.truck.gone && repairHintOn() && repairArrowWanted(g);
-  const repairStationPoint = repairGps && g.repair && proj(g.repair.x, g.repair.y, 0.1);
-  if (repairGps && g.repair && tp) {
+  const repairTip = !g.truck.gone && repairTipVisible();
+  const repairStationPoint = repairTip && g.repair && proj(g.repair.x, g.repair.y, 0.1);
+  if (repairTip && g.repair && tp) {
     if (repairStationPoint) drawHintGlow(ctx, repairStationPoint[0], repairStationPoint[1], 2 * s, g.clock);
   }
   drawCargoGps(ctx, g, proj, Math.max(12, 0.5 * s));
