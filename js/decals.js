@@ -118,13 +118,20 @@ const cache = new WeakMap();
 // parking spot, round the ends of dividing walls); yellow squares sit around the drop-offs without touching them.
 // Everything is kept clear of walls and inside the level (0,0,w,h).
 export function floorDecals(g) {
-  if (cache.has(g)) return cache.get(g);
+  const repair = g.repair;
+  const repairKey = JSON.stringify(repair ? [repair.x, repair.y, repair.mast?.x, repair.mast?.y, repair.mast?.w, repair.mast?.h] : null);
+  const cached = cache.get(g);
+  if (cached?.repairKey === repairKey) return cached.decals;
   const out = [];
   const walls = g.pillars || [];
   const doors = g.doors || [];
-  const padClear = (g.sorterPads || []).map((p) => ({
-    x: p.x - 1.2, y: p.y - 1.2, w: 2.4, h: 2.4,
-  }));
+  const padClear = [
+    ...(g.sorterPads || []).map((p) => ({ x: p.x - 1.2, y: p.y - 1.2, w: 2.4, h: 2.4 })),
+    ...(repair ? [
+      { x: repair.x - 0.65, y: repair.y - 0.65, w: 1.3, h: 1.3 },
+      ...(repair.mast ? [repair.mast] : []),
+    ] : []),
+  ];
   const clearOfPads = (pts, m = 0) => {
     const [a, b, c, d] = ptsBox(pts);
     return !padClear.some((r) => bboxHit(a, b, c, d, r, m));
@@ -212,7 +219,7 @@ export function floorDecals(g) {
     for (let v = -1.8; v < th + 1.8; v += 0.7) add(at(mid, v, 0.14, 0.4), YELLOW);
   }
 
-  cache.set(g, out);
+  cache.set(g, { repairKey, decals: out });
   return out;
 }
 
