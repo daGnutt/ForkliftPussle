@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 import { DAILY_BOARD, DAILY_LEVEL, dailyDate, dailySeed, dailyAttempt, dailyStreak, startDaily, saveDaily } from '../js/daily.js';
 import { generateLevel } from '../js/level.js';
 import { fetchDailyPositions } from '../js/globalscores.js';
@@ -135,6 +137,42 @@ assert.throws(() => startDaily({ getItem: () => null, setItem: () => { throw new
   assert.throws(() => saveDaily(recover, attempt), /storage unavailable/);
   recover.setItem = setItem;
   assert.deepEqual(dailyStreak(recover, '2026-12-01'), { current: 1, max: 1 }, 'recover a win if the streak write failed');
+}
+
+{
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  assert.match(html, /<div id="dailyStreak"[^>]*\shidden/);
+  const source = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+  const refresh = source.match(/function refreshSplashMode\(\) \{[\s\S]*?\n\}/)[0];
+  const prefs = makeStore();
+  const streakEl = { hidden: true };
+  const button = () => ({ classList: { toggle() {} } });
+  const modeButtons = { normal: button(), endless: button(), daily: button() };
+  let today = '2026-12-01';
+  const context = {
+    document: { getElementById: () => streakEl }, localStorage: prefs,
+    dailyDate: () => today, dailyAttempt, dailyStreak, splashMode, modeButtons,
+    hardOpt: { checked: false, closest: () => button() }, startBtn: modeButtons.normal,
+    waitingForInput: false, game: {}, mp: null,
+  };
+  runInNewContext(refresh, context);
+  context.refreshSplashMode();
+  assert.equal(streakEl.hidden, true, 'new players do not see a streak');
+  const attempt = startDaily(prefs, today);
+  context.refreshSplashMode();
+  assert.equal(streakEl.hidden, true, 'an unfinished attempt does not show a streak');
+  attempt.status = 'won';
+  saveDaily(prefs, attempt);
+  context.refreshSplashMode();
+  assert.equal(streakEl.hidden, false);
+  assert.equal(streakEl.textContent, 'Daily streak: 1 · Best: 1');
+  today = '2026-12-03';
+  context.refreshSplashMode();
+  assert.equal(streakEl.hidden, false, 'a previous win remains visible after a missed day');
+  assert.equal(streakEl.textContent, 'Daily streak: 0 · Best: 1');
+  prefs.setItem('forklift-daily', '{');
+  context.refreshSplashMode();
+  assert.equal(streakEl.hidden, true, 'unreadable streak data is not shown');
 }
 
 const boards = ['20261130:-1', '20261129:-1'];

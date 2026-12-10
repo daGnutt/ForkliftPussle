@@ -967,9 +967,10 @@ function refreshSplashMode() {
   try {
     attempt = dailyAttempt(localStorage, date);
     const streak = dailyStreak(localStorage, date);
+    streakEl.hidden = streak.max === 0;
     streakEl.textContent = `Daily streak: ${streak.current} · Best: ${streak.max}`;
   } catch {
-    streakEl.textContent = 'Daily streak unavailable';
+    streakEl.hidden = true;
   }
   if (attempt?.hard) localStorage.setItem('forklift-hard-played', '1');
   const completed = attempt?.status === 'won';
