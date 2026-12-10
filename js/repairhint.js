@@ -12,6 +12,7 @@ export const repairHintWanted = (g, repaired) => !repaired && repairArrowWanted(
 const inside = (p, r) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
 const roomAt = (g, p) => (g.rooms || []).findIndex((room) => inside(p, room));
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const DOOR_SWITCH_DISTANCE = 3;
 const roomDistance = (p, room) => Math.hypot(
   Math.max(room.x - p.x, 0, p.x - room.x - room.w),
   Math.max(room.y - p.y, 0, p.y - room.y - room.h),
@@ -49,7 +50,7 @@ function doorRoute(links, start, end) {
   return doors.reverse();
 }
 
-// Return the next doorway on the room-graph route, or the repair station after the last doorway.
+// Return the next doorway on the room-graph route, switching targets within three tiles, or the repair station after the last doorway.
 export function repairRouteTarget(g) {
   if (!g.repair) return null;
   if (!g.rooms?.length || !g.doors?.length) return g.repair;
@@ -60,12 +61,13 @@ export function repairRouteTarget(g) {
   const links = doorLinks(g);
   const routes = starts.map((start) => doorRoute(links, start, goal)).filter((route) => route);
   if (!routes.length) return g.repair;
+  const nextDoor = (route) => route.find((i) => dist(g.fl, center(g.doors[i])) > DOOR_SWITCH_DISTANCE);
   const nextDistance = (route) => {
-    const door = route.find((i) => !inside(g.fl, g.doors[i]));
+    const door = nextDoor(route);
     return dist(g.fl, door === undefined ? g.repair : center(g.doors[door]));
   };
   routes.sort((a, b) => a.length - b.length || nextDistance(a) - nextDistance(b));
-  const door = routes[0].find((i) => !inside(g.fl, g.doors[i]));
+  const door = nextDoor(routes[0]);
   return door === undefined ? g.repair : center(g.doors[door]);
 }
 

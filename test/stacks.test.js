@@ -1243,7 +1243,7 @@ console.log('stacks tests passed');
   assert.equal(repairHintWanted(g, false), false, 'no station on this level');
 }
 
-// Route guidance advances from each doorway to the next, then targets the repair station.
+// Route guidance switches to the next doorway within three tiles, then targets the station.
 {
   const g = {
     rooms: [
@@ -1256,13 +1256,15 @@ console.log('stacks tests passed');
       { x: 7.8, y: 3.1, w: 3.4, h: 3.8 },
     ],
     repair: { x: 12, y: 5 },
-    fl: { x: 2, y: 5 },
+    fl: { x: 1.4, y: 5 },
   };
-  assert.deepEqual(repairRouteTarget(g), { x: 4.5, y: 5 }, 'the first doorway is the initial waypoint');
-  g.fl.x = 4.5;
-  assert.deepEqual(repairRouteTarget(g), { x: 9.5, y: 5 }, 'entering the first doorway advances to the next one');
+  assert.deepEqual(repairRouteTarget(g), { x: 4.5, y: 5 }, 'the first doorway stays the target more than three tiles out');
+  g.fl.x = 1.5;
+  assert.deepEqual(repairRouteTarget(g), { x: 9.5, y: 5 }, 'within three tiles, the next doorway becomes the target');
   g.fl.x = 9.5;
   assert.deepEqual(repairRouteTarget(g), g.repair, 'after the last doorway the station is the target');
+  g.fl.x = 4.5;
+  assert.deepEqual(repairRouteTarget(g), { x: 9.5, y: 5 }, 'passing the first doorway keeps the next one targeted');
 }
 
 { // a box shoved deep into the outer wall must not tunnel out of the level
