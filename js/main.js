@@ -976,7 +976,7 @@ function refreshSplashMode() {
   const completed = attempt?.status === 'won';
   const dailyContinue = !!attempt && !completed;
   const normalContinue = waitingForInput && !game.daily && !game.endless && game.status === 'play' && game.hard === hardOpt.checked;
-  startBtn.textContent = normalContinue ? 'Continue' : 'Start';
+  startBtn.textContent = `${normalContinue ? 'Continue' : 'Start'} level ${level}`;
   modeButtons.daily.textContent = dailyContinue ? 'Continue' : 'Daily challenge';
   modeButtons.daily.disabled = completed;
   const { mode, hardHint } = splashMode(localStorage, {

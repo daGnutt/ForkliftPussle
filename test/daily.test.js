@@ -153,11 +153,22 @@ assert.throws(() => startDaily({ getItem: () => null, setItem: () => { throw new
     document: { getElementById: () => streakEl }, localStorage: prefs,
     dailyDate: () => today, dailyAttempt, dailyStreak, splashMode, modeButtons,
     hardOpt: { checked: false, closest: () => button() }, startBtn: modeButtons.normal,
-    waitingForInput: false, game: {}, mp: null,
+    waitingForInput: false, game: {}, level: 7, mp: null,
   };
   runInNewContext(refresh, context);
   context.refreshSplashMode();
+  assert.equal(modeButtons.normal.textContent, 'Start level 7');
   assert.equal(streakEl.hidden, true, 'new players do not see a streak');
+  context.waitingForInput = true;
+  context.game = { daily: false, endless: false, status: 'play', hard: false };
+  context.refreshSplashMode();
+  assert.equal(modeButtons.normal.textContent, 'Continue level 7');
+  context.level = 8;
+  context.refreshSplashMode();
+  assert.equal(modeButtons.normal.textContent, 'Continue level 8', 'the button reflects the selected level');
+  context.waitingForInput = false;
+  context.game = {};
+  context.level = 7;
   const attempt = startDaily(prefs, today);
   context.refreshSplashMode();
   assert.equal(streakEl.hidden, true, 'an unfinished attempt does not show a streak');
