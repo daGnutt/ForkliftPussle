@@ -39,23 +39,24 @@ export function planSorterAlignment(g, source) {
   return null;
 }
 
-// The source occupies the first radial position; other positions hold one colour each.
-export function planSorterFan(g, source, anchor = source) {
-  if (!source || !g.stacks.includes(source) || source.layers.length > 5) return null;
+// The source occupies the first radial position; other positions hold colors and optional buffers.
+export function planSorterFan(g, source, anchor = source, { layers = source?.layers, pen = source?.pen,
+  extraSlots = 0, damageColor } = {}) {
+  if (!source || !g.stacks.includes(source) || layers.length > 5) return null;
   const counts = new Map();
-  for (const color of source.layers) counts.set(color, (counts.get(color) || 0) + 1);
-  if (counts.size < 2) return null;
+  for (const color of layers) counts.set(color, (counts.get(color) || 0) + 1);
+  if (counts.size < (extraSlots ? 1 : 2)) return null;
   const colors = [...counts].sort((a, b) => b[1] - a[1] || a[0] - b[0]);
-  const top = source.layers.at(-1);
-  const buffer = !!source.pen?.at(-1)?.open && counts.get(top) > 1;
+  const top = layers.at(-1);
+  const buffer = !!pen?.at(-1)?.open && counts.get(top) > 1;
   const offsets = [1, -1, 2, -2, 3];
-  if (colors.length + Number(buffer) > offsets.length) return null;
+  if (colors.length + Number(buffer) + extraSlots > offsets.length) return null;
   for (let i = 0; i < 16; i++) {
     const a = i * Math.PI / 8;
     const center = { x: anchor.x - Math.cos(a) * SORTER_FAN_RADIUS, y: anchor.y - Math.sin(a) * SORTER_FAN_RADIUS };
     if (!clearSorterPoint(g, anchor, SORTER_SLOT_RADIUS, [source])
       || !clearSorterPoint(g, center, BOT_R + 0.1, [source])) continue;
-    const slots = offsets.slice(0, colors.length + Number(buffer)).map((offset) => ({
+    const slots = offsets.slice(0, colors.length + Number(buffer) + extraSlots).map((offset) => ({
       x: center.x + Math.cos(a + offset * SORTER_FAN_SPACING) * SORTER_FAN_RADIUS,
       y: center.y + Math.sin(a + offset * SORTER_FAN_SPACING) * SORTER_FAN_RADIUS,
     }));
@@ -64,9 +65,12 @@ export function planSorterFan(g, source, anchor = source) {
     const points = [anchor, ...slots];
     if (points.some((p, index) => points.slice(index + 1).some((q) => sorterDistance(p, q) < SORTER_SLOT_RADIUS * 2))) continue;
     slots.sort((p, q) => sorterDistance(p, anchor) - sorterDistance(q, anchor));
-    return { center, anchor: { x: anchor.x, y: anchor.y }, slots: slots.map((slot, index) =>
-      index < colors.length ? { ...slot, color: colors[index][0], count: colors[index][1] }
-        : { ...slot, color: top, count: 1, buffer: true }) };
+    const colorSlots = slots.slice(0, colors.length).map((slot, index) =>
+      ({ ...slot, color: colors[index][0], count: colors[index][1] }));
+    const openSlot = buffer ? [{ ...slots[colors.length], color: top, count: 1, buffer: true }] : [];
+    const damageSlots = slots.slice(colors.length + Number(buffer)).map((slot) =>
+      ({ ...slot, color: damageColor ?? colors[0][0], count: 0, damageBuffer: true }));
+    return { center, anchor: { x: anchor.x, y: anchor.y }, slots: [...colorSlots, ...openSlot, ...damageSlots] };
   }
   return null;
 }

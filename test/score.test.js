@@ -86,7 +86,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.equal(score(g), -30, 'damage shows before the stack is dropped');
 }
 
-// A sorter-queued stack keeps its boxes and damage in live score totals.
+// A stack assigned to a sorter job keeps its boxes and damage in live score totals.
 {
   const g = newGame(27, 0, false), stack = g.stacks.find((s) => s.layers.length === 3);
   assert.ok(stack);

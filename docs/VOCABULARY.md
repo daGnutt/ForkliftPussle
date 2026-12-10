@@ -78,7 +78,7 @@ Use these terms consistently in code, UI, tests, and documentation. Prefer the f
 | cone bot | Places and manages safety cones. |
 | tape bot | Places perimeter tape and posts. |
 | fix bot | Handles repairable cargo jobs. |
-| sorter bot | Groups cargo by color and reassembles it in level-frequency order, separating repairably damaged plain boxes into a second stack. |
+| sorter bot | Groups cargo by color and reassembles it in level-frequency order, staging repairably damaged plain boxes for a second pass after the sound stack. |
 | bot companion | An idle bot whose last completed job is attributable to a player; it may park in the room that player just left. |
 | sorter drop-off pad / sorting spot | Station for mixed-stack sorting in hard and endless modes, and a floor alignment aid in easy mode. |
 | sorting fan | Reserved work area containing a source and temporary color-staging positions. |
