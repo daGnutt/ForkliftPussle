@@ -279,8 +279,8 @@ for (const kind of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterB
 // Wheel smoke leaves fresh marks, which the cleaner removes without touching permanent decals.
 {
   const g = newGame(1, 0);
-  const oldDecals = structuredClone(floorDecals(g));
   flatWorld(g); g.stacks = []; g.inspector = null; g.coneBot = null; g.tapeBot = null; g.repair = null;
+  const oldDecals = structuredClone(floorDecals(g));
   Object.assign(g.fl, { x: 2.5, y: g.h / 2, a: Math.PI, speed: 0 });
   let slipped = false;
   for (let i = 0; i < 360; i++) { update(g, { up: true }, 1 / 120); slipped ||= g.slip > 0.05; }
