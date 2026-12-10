@@ -9,6 +9,7 @@ import { OIL_DROP_AREA } from '../game.js';
 export const CLEAN_SECS = 5; // seconds per oil drop
 export const SKID_CLEAN_SECS = 0.3;
 export const SKID_TRUCK_CLEARANCE = 1.5;
+const BRUSH_OFFSET = 0.36, SMALL_SPILL_RADIUS = 0.34, SWEEP_HALF_LENGTH = 0.15;
 
 export function makeBot(g) {
   if (!g.hatch) return null;
@@ -78,6 +79,25 @@ function orbitSpill(g, bot, task, dt) {
     task.orbitDirection = -direction;
     task.orbitBlocked = true;
     if (attempt(-direction)) task.orbitBlocked = false;
+  }
+}
+
+function sweepSpill(g, bot, task, dt) {
+  const goal = task.goal;
+  if (!Number.isFinite(task.sweepAngle)) {
+    task.sweepAngle = Math.hypot(goal.x - bot.x, goal.y - bot.y) > 1e-6
+      ? Math.atan2(goal.y - bot.y, goal.x - bot.x) : bot.a;
+    task.sweepDirection = -1;
+  }
+  if (Math.abs(turnAfterPath(bot, task.sweepAngle, dt)) > 0.05) return;
+  const ux = Math.cos(task.sweepAngle), uy = Math.sin(task.sweepAngle);
+  const position = (bot.x - goal.x) * ux + (bot.y - goal.y) * uy;
+  const direction = task.sweepDirection === 1 ? 1 : -1;
+  const limit = -BRUSH_OFFSET + direction * SWEEP_HALF_LENGTH;
+  const distance = Math.min(WORK_SPEED * dt, Math.max(0, (limit - position) * direction));
+  const next = { x: bot.x + ux * direction * distance, y: bot.y + uy * direction * distance };
+  if (distance < 1e-8 || !clearBotSpot(g, bot, next) || !moveBot(g, bot, next.x, next.y)) {
+    task.sweepDirection = -direction;
   }
 }
 
@@ -168,6 +188,7 @@ function cleanBotStep(g, bot, dt, dropArea) {
     if (task.covered !== covered) {
       task.covered = covered;
       bot.path = []; bot.passing = null; bot.repath = 0; bot.routeLoiter = null;
+      delete task.sweepAngle; delete task.sweepDirection;
     }
     if (spill) task.goal.r = Math.max(0.08, Math.sqrt(spillDrops(spill, dropArea) * dropArea) * (task.covered ? 0.5 : 1));
   }
@@ -180,10 +201,20 @@ function cleanBotStep(g, bot, dt, dropArea) {
   const key = task.key;
   if (bot.planKey !== key) { bot.planKey = key; bot.repath = 0; }
   const goal = task.goal;
+  const smallSpill = spill && !task.covered && goal.r <= SMALL_SPILL_RADIUS;
+  if (Number.isFinite(task.sweepAngle)) {
+    const dx = bot.x - goal.x, dy = bot.y - goal.y;
+    const sideways = Math.abs(dx * Math.sin(task.sweepAngle) - dy * Math.cos(task.sweepAngle));
+    if (!smallSpill || Math.hypot(dx, dy) > 0.75 || sideways > 0.1 || bot.path.length) {
+      delete task.sweepAngle; delete task.sweepDirection;
+      bot.repath = 0;
+    }
+  }
+  const sweeping = smallSpill && Number.isFinite(task.sweepAngle);
   bot.goal = { x: goal.x, y: goal.y }; // shown by the debug overlay
   bot.didTurn = false;
   if (routeReady(g, bot) && blockedAhead(g, bot)) bot.repath = 0;
-  if (bot.repath <= 0 && routeReady(g, bot)) {
+  if (!sweeping && bot.repath <= 0 && routeReady(g, bot)) {
     bot.path = goalPlan(g, bot, key, (x, y) => Math.max(0, Math.hypot(x - goal.x, y - goal.y) - goal.r) * 10,
       (e) => { const d = Math.hypot(e.x - goal.x, e.y - goal.y); return task.covered ? d <= REACH - 0.05 : task.type === 'spill' ? d <= goal.r + 0.12 : d < goal.r + 0.5; });
     if (!bot.task || bot.routeFailed || bot.routeLoiter) return;
@@ -198,7 +229,7 @@ function cleanBotStep(g, bot, dt, dropArea) {
   } else if (!bot.waiting) watchStuck(g, bot, dt, start, speed * dt);
   if (!bot.task) return;
   // The grid is coarse: finish the last few centimetres in a straight line.
-  if (!bot.path.length && move > 0) {
+  if (!sweeping && !bot.path.length && move > 0) {
     const d = Math.hypot(goal.x - bot.x, goal.y - bot.y);
     if (d > 1e-6 && d < 0.5 && truckGap(g, goal, false, bot) > 0 && !underStack(g, goal)) {
       const stopRadius = task.type === 'spill' && !task.covered ? goal.r : goal.r * 0.5;
@@ -213,11 +244,14 @@ function cleanBotStep(g, bot, dt, dropArea) {
 
   let d = Math.hypot(goal.x - bot.x, goal.y - bot.y);
   const reaching = !bot.path.length && d <= REACH && task.covered;
-  let atJob = d <= goal.r + 0.12 || reaching;
+  let atJob = d <= goal.r + 0.12 || reaching || (sweeping && !bot.path.length);
   if (atJob && spill && !task.covered) {
-    orbitSpill(g, bot, task, dt);
-    d = Math.hypot(goal.x - bot.x, goal.y - bot.y);
-    atJob = d <= goal.r + 0.12;
+    if (smallSpill) sweepSpill(g, bot, task, dt);
+    else {
+      orbitSpill(g, bot, task, dt);
+      d = Math.hypot(goal.x - bot.x, goal.y - bot.y);
+      atJob = d <= goal.r + 0.12;
+    }
   }
   if (atJob) {
     const target = (task.type === 'spill' ? g.oil : g.skidMarks)?.find((item) => item.id === task.id);

@@ -494,7 +494,7 @@ for (const kind of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterB
   assert.ok(!g.oil.length && elapsed >= CLEAN_SECS - 0.1, 'oil is then cleaned at its normal rate');
 }
 
-// It drives out, follows an open spill's edge while mopping, and removes one drop in about CLEAN_SECS.
+// It drives out and removes one drop in about CLEAN_SECS.
 {
   const g = botGame();
   const spot = mid(g);
@@ -518,6 +518,66 @@ for (const kind of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterB
   g.bot.idle = 600;
   run(g, NONE, 2);
   assert.equal(g.bot.mode, 'out', 'it remains out while idle');
+}
+
+// As an open spill shrinks, the cleaner switches from orbiting to straight brush passes.
+{
+  const g = botGame();
+  flatWorld(g); g.stacks = []; g.repair = null;
+  g.inspector = g.coneBot = g.tapeBot = g.fixBot = g.sorterBot = null;
+  const spot = mid(g), radius = 0.36;
+  clearOf(g, spot);
+  g.oil = [{ id: 'sweep', ...spot, r: radius, drops: radius ** 2 / OIL_DROP_AREA }];
+  const bot = g.bot;
+  Object.assign(bot, {
+    x: spot.x + radius, y: spot.y, a: Math.PI / 2, show: 1, mode: 'out', state: 'working',
+    path: [], repath: 1e9, planKey: 'sweep',
+    task: { type: 'spill', key: 'sweep', id: 'sweep', goal: { ...spot, r: radius }, covered: false },
+  });
+  let axis = null, side = null, minBrush = Infinity, maxBrush = -Infinity, forward = false, backward = false;
+  for (let i = 0; i < 1200 && g.oil.length; i++) {
+    const before = { x: bot.x, y: bot.y };
+    g.clock += 1 / 120;
+    stepBot(g, 1 / 120, OIL_DROP_AREA);
+    if (!Number.isFinite(bot.task?.sweepAngle)) continue;
+    axis ??= bot.task.sweepAngle;
+    const ux = Math.cos(axis), uy = Math.sin(axis);
+    const lateral = (bot.x - spot.x) * -uy + (bot.y - spot.y) * ux;
+    side ??= lateral;
+    assert.ok(Math.abs(lateral - side) < 1e-6, 'small-spill passes do not slide sideways');
+    assert.ok(Math.abs(bot.task.sweepAngle - axis) < 1e-9, 'the brush keeps the same working direction');
+    const travel = (bot.x - before.x) * ux + (bot.y - before.y) * uy;
+    forward ||= travel > 1e-6;
+    backward ||= travel < -1e-6;
+    const brush = (bot.x - spot.x) * ux + (bot.y - spot.y) * uy + 0.36;
+    minBrush = Math.min(minBrush, brush);
+    maxBrush = Math.max(maxBrush, brush);
+  }
+  assert.notEqual(axis, null, 'the cleaner switches to sweeping after the spill shrinks');
+  assert.ok(forward && backward, 'the cleaner drives forward and backward');
+  assert.ok(minBrush < -0.1 && maxBrush > 0.1, 'the rotating brush passes over the spill center');
+}
+
+// A blocked small-spill pass reverses instead of driving through an obstacle.
+{
+  const g = botGame();
+  flatWorld(g); g.stacks = []; g.repair = null;
+  const spot = mid(g);
+  clearOf(g, spot);
+  g.oil = [{ id: 'blocked-sweep', ...spot, r: 0.2, drops: 0.2 ** 2 / OIL_DROP_AREA }];
+  const bot = g.bot;
+  Object.assign(bot, {
+    x: spot.x + 0.36, y: spot.y, a: Math.PI, show: 1, mode: 'out', state: 'working',
+    path: [], repath: 1e9, planKey: 'blocked-sweep',
+    task: { type: 'spill', key: 'blocked-sweep', id: 'blocked-sweep', goal: { ...spot, r: 0.2 },
+      covered: false, sweepAngle: Math.PI, sweepDirection: -1 },
+  });
+  g.walls.push({ x: bot.x + 0.301, y: bot.y - 0.2, w: 0.2, h: 0.4 });
+  const start = bot.x;
+  stepBot(g, 1 / 120, OIL_DROP_AREA);
+  assert.equal(bot.task.sweepDirection, 1, 'the blocked pass reverses');
+  stepBot(g, 1 / 120, OIL_DROP_AREA);
+  assert.ok(bot.x < start, 'the cleaner backs away from the obstacle on its next pass');
 }
 
 // A cleaner follows the spill circumference slowly and reverses when that route is blocked.
