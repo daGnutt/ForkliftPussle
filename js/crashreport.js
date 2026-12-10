@@ -4,7 +4,7 @@ import { encodeState } from './savestate.js';
 const API = 'https://gameapi.gnutt.se/api/games';
 const GAME = 'forklift';
 export const CONSENT_KEY = 'forklift-crash-reports';
-export const MAX_STATE = 64 * 1024, MAX_DETAIL = 4 * 1024;
+export const MAX_STATE = 1024 * 1024, MAX_DETAIL = 4 * 1024;
 const PER_MINUTE = 10; // server limit per IP
 
 // 'yes' (✓), 'ask' (?, default) or 'no' (✗).

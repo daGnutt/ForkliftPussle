@@ -457,7 +457,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
 
 console.log('score tests passed');
 
-// Crash reports: consent answers, payload shape, 64 KB state limit and the client-side rate limit.
+// Crash reports: consent answers, payload shape, 1 MB state limit and the client-side rate limit.
 {
   const { getConsent, setConsent, resolveAnswer, buildBotCrash, buildUserReport, fitState, reportCrash, submitUserReport, CONSENT_KEY, MAX_STATE } = await import('../js/crashreport.js');
   const store = new Map(), storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
@@ -489,7 +489,8 @@ console.log('score tests passed');
   assert.equal(slowdown.mode, 'solo-hard');
 
   const big = serializeGame(g);
-  big.state.skidMarks = Array.from({ length: 2000 }, (_, i) => ({ id: `s${i}`, x: 1.123456, y: 2.123456, a: 0.5, left: 1 }));
+  big.state.skidMarks = Array.from({ length: 20_000 }, (_, i) => ({ id: `s${i}`, x: 1.123456, y: 2.123456, a: 0.5, left: 1 }));
+  assert.ok(new TextEncoder().encode(JSON.stringify(big)).length > MAX_STATE);
   const fitted = await fitState(big);
   assert.equal(fitted.encoding, 'gzip');
   assert.deepEqual(await decodeState(JSON.stringify(fitted)), big, 'compression preserves skid marks and bot routes');
@@ -498,7 +499,7 @@ console.log('score tests passed');
   for (const endless of [false, true]) {
     const game = endless ? newEndless(20261202, true) : newGame(22, 20261202, true);
     game.clock = 873.983;
-    game.oil = Array.from({ length: 2000 }, (_, i) => ({ id: `bot:inspector:${i}`, x: 13.375, y: 9.125, r: 0.65 }));
+    game.oil = Array.from({ length: 20_000 }, (_, i) => ({ id: `bot:inspector:${i}`, x: 13.375, y: 9.125, r: 0.65 }));
     const snapshot = endless ? serializeEndless(game) : serializeGame(game);
     assert.ok(new TextEncoder().encode(JSON.stringify(snapshot)).length > MAX_STATE);
     const report = await buildBotCrash(info, { level: game.level, seed: game.seed, snapshot });
@@ -517,9 +518,9 @@ console.log('score tests passed');
     globalThis.CompressionStream = class { constructor() { throw new Error('unavailable'); } };
     const trimmed = await fitState(big);
     assert.equal(trimmed.state.skidMarks, undefined, 'skid marks go first when compression is unavailable');
-    assert.equal(big.state.skidMarks.length, 2000, 'trimming leaves the original snapshot unchanged');
+    assert.equal(big.state.skidMarks.length, 20_000, 'trimming leaves the original snapshot unchanged');
     assert.ok(deserializeGame(trimmed), 'the trimming fallback remains importable');
-    big.state.stacks = Array.from({ length: 3000 }, () => ({ x: 1, y: 1, layers: [0, 1, 2] }));
+    big.state.stacks = Array.from({ length: 40_000 }, () => ({ x: 1, y: 1, layers: [0, 1, 2] }));
     const dropped = await buildBotCrash(info, { snapshot: big });
     assert.equal(dropped.state, undefined);
     assert.equal(dropped.detail.stateDropped, true);
@@ -527,6 +528,17 @@ console.log('score tests passed');
     globalThis.CompressionStream = compression;
   }
   const { randomBytes } = await import('node:crypto');
+  const largeValue = `${'x'.repeat(950 * 1024)}${randomBytes(100 * 1024).toString('base64')}`;
+  const aboveOldLimit = serializeGame(g);
+  aboveOldLimit.state.diagnostic = largeValue;
+  assert.ok(new TextEncoder().encode(JSON.stringify(aboveOldLimit)).length > MAX_STATE);
+  const largeFitted = await fitState(aboveOldLimit);
+  const largeFittedBytes = new TextEncoder().encode(JSON.stringify(largeFitted)).length;
+  assert.equal(largeFitted.encoding, 'gzip', 'snapshots above the limit are compressed');
+  assert.ok(largeFittedBytes > 64 * 1024 && largeFittedBytes <= MAX_STATE, 'compressed snapshots can exceed the old cap');
+  const largeDecoded = await decodeState(JSON.stringify(largeFitted));
+  assert.equal(largeDecoded.state.diagnostic, largeValue);
+
   const uncompressible = serializeGame(g);
   uncompressible.state.inspector.planKey = randomBytes(MAX_STATE).toString('base64');
   const dropped = await buildBotCrash(info, { snapshot: uncompressible });
