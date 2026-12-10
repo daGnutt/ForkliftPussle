@@ -8,7 +8,7 @@ import { BOX_HALF_X, halfY, zoneExt, rectPoly, sat } from '../js/geom.js';
 import { FL } from '../js/forklift.js';
 import { run, NONE, flatWorld, driveUntil } from './common.js';
 import { floorDecals } from '../js/decals.js';
-import { BOT_WORK_SPACE, FLEE_TURN_RATE, SCARE, CALM, approachGap, botSpeedAtLeast, botKey, botByKey, outranks, laneAt, makeHatch, rectDist, truckCircles, hatchGap, HATCH_CLEARANCE, requestHatch } from '../js/bot/common.js';
+import { BOT_WORK_SPACE, WORK_SPEED, FLEE_TURN_RATE, SCARE, CALM, approachGap, botSpeedAtLeast, botKey, botByKey, outranks, laneAt, makeHatch, rectDist, truckCircles, hatchGap, HATCH_CLEARANCE, requestHatch } from '../js/bot/common.js';
 import { clearConeSpot, conePlacement, coneDoorsOpen, crashSiteContours, CONE_FORKLIFT_RETRY_SECS } from '../js/bot/conebot.js';
 import { FIX_LEAVE_DIST } from '../js/bot/fixbot.js';
 import { MAX_ROUTE_FAILURES, BOT_OIL_RADIUS, TILE_SECS, hatchBlocked, floorArrivalSpot, routeResult, explodeBot, stepBotImpacts, startBotExplosions, stepBotExplosions, spawnAllBots, setBotCrashHook } from '../js/bot/recovery.js';
@@ -494,7 +494,7 @@ for (const kind of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterB
   assert.ok(!g.oil.length && elapsed >= CLEAN_SECS - 0.1, 'oil is then cleaned at its normal rate');
 }
 
-// It drives out, mops one drop in about CLEAN_SECS and stays nearby.
+// It drives out, follows an open spill's edge while mopping, and removes one drop in about CLEAN_SECS.
 {
   const g = botGame();
   const spot = mid(g);
@@ -503,17 +503,50 @@ for (const kind of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterB
   g.oil = [{ id: 't', x: spot.x, y: spot.y, r: 0.163, drops: 1 }];
   stepBot(g, 1 / 120, 1.15 ** 2 / 50);
   assert.ok(g.bot.debugTask.startsWith('spill t at '), 'cleaner reports its selected spill as it emerges');
-  let seen = 0, cleanStart = null, t = 0;
+  let seen = 0, cleanStart = null, cleanRadius = null, t = 0;
   while (g.oil.length && t < 60) {
     update(g, NONE, 1 / 120); t += 1 / 120;
     if (g.bot.show > 0) seen++;
-    if (g.bot.cleaning && cleanStart === null) cleanStart = t;
+    if (g.bot.cleaning && cleanStart === null) {
+      cleanStart = t;
+      cleanRadius = Math.hypot(g.bot.x - spot.x, g.bot.y - spot.y) - g.oil[0].r;
+    }
   }
   assert.ok(seen > 0 && !g.oil.length, 'the bot emerged and removed the spill');
   assert.ok(Math.abs(t - cleanStart - CLEAN_SECS) < 0.3, `one drop takes ~${CLEAN_SECS}s of cleaning (${(t - cleanStart).toFixed(2)})`);
+  assert.ok(Math.abs(cleanRadius) < 0.15, 'the cleaner works at the open spill circumference');
   g.bot.idle = 600;
   run(g, NONE, 2);
   assert.equal(g.bot.mode, 'out', 'it remains out while idle');
+}
+
+// A cleaner follows the spill circumference slowly and reverses when that route is blocked.
+{
+  const g = botGame();
+  flatWorld(g); g.stacks = [];
+  const spot = mid(g), radius = Math.sqrt(10 * OIL_DROP_AREA);
+  clearOf(g, spot);
+  g.oil = [{ id: 'orbit', x: spot.x, y: spot.y, r: radius, drops: 10 }];
+  const bot = g.bot;
+  Object.assign(bot, {
+    x: spot.x + radius, y: spot.y, a: Math.PI / 2, show: 1, mode: 'out', state: 'working',
+    path: [], repath: 1e9, planKey: 'orbit',
+    task: { type: 'spill', key: 'orbit', id: 'orbit', goal: { x: spot.x, y: spot.y, r: radius }, covered: false, orbitDirection: 1 },
+  });
+  g.walls.push({ x: bot.x - 0.1, y: bot.y + 0.301, w: 0.2, h: 0.2 });
+  const start = { x: bot.x, y: bot.y };
+  stepBot(g, 1 / 120, OIL_DROP_AREA);
+  assert.equal(bot.task.orbitDirection, -1, 'a blocked perimeter step reverses the orbit direction');
+  assert.ok(bot.y < start.y, 'the cleaner moves in the reverse direction around the spill');
+  for (let i = 0; i < 60; i++) {
+    g.clock += 1 / 120;
+    stepBot(g, 1 / 120, OIL_DROP_AREA);
+  }
+  const travelled = Math.hypot(bot.x - start.x, bot.y - start.y);
+  assert.ok(travelled > 0.1, 'the cleaner keeps moving around the circumference');
+  assert.ok(travelled <= WORK_SPEED * 0.5 + 1e-4, 'the cleaner follows the edge at work speed');
+  assert.ok(Math.abs(Math.hypot(bot.x - spot.x, bot.y - spot.y) - g.oil[0].r) < 0.1,
+    'the cleaner stays close to the shrinking oil edge');
 }
 
 // Large spills shrink while being cleaned.
