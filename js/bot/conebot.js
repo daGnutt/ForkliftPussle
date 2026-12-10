@@ -540,7 +540,7 @@ export function coneDebugTargets(g, doneZones, stackAt) {
     coneBot: { ...bot, crashSites: (bot.crashSites || []).map((s) => ({ ...s })) },
     fixBot: g.fixBot && { ...g.fixBot, carry: g.fixBot.carry && { ...g.fixBot.carry } },
   };
-  const seen = new Set(g.inspector?.seen || []);
+  const seen = new Set(g.inspections?.seen || []);
   const targets = coneTargets(targetWorld, doneZones, (z) => copies.get(stackAt(z)),
     doneZones.filter((z) => seen.has(zoneMarkKey(z))));
   return targets.map((target) => {
@@ -552,7 +552,7 @@ export function coneDebugTargets(g, doneZones, stackAt) {
 }
 
 function findConeJobs(g, bot, doneZones, stackAt) {
-  const seen = new Set(g.inspector?.seen || []);
+  const seen = new Set(g.inspections?.seen || []);
   const areas = completedAreas(g, doneZones);
   const targets = coneTargets(g, doneZones, stackAt, doneZones.filter((z) => seen.has(zoneMarkKey(z))));
   const byId = new Map(targets.map((target) => [target.id, target]));
@@ -644,7 +644,7 @@ function stepConeWork(g, bot, doneZones, stackAt, task) {
 
   const cone = task.type === 'retrieve' && g.cones.find((item) => item.id === task.id);
   const id = task.type === 'retrieve' ? cone?.goalId : task.id;
-  const seen = new Set(g.inspector?.seen || []);
+  const seen = new Set(g.inspections?.seen || []);
   const targets = coneTargets(g, doneZones, stackAt, doneZones.filter((z) => seen.has(zoneMarkKey(z))));
   const target = id && targets.find((item) => item.id === id);
   const useful = (item) => targets.some((t) => coneCovers(item, t));
@@ -725,7 +725,7 @@ export function stepConeBot(g, dt, doneZones, stackAt) {
       || seq.kind === 'despawn' && ['face', 'reverse'].includes(seq.phase))) {
     const areas = completedAreas(g, doneZones);
     const cone = seq.kind === 'despawn' && (g.cones || []).find((item) => item.id === seq.data.id);
-    const seen = new Set(g.inspector?.seen || []);
+    const seen = new Set(g.inspections?.seen || []);
     const target = seq.kind === 'spawn' && (seq.data.target || coneTargets(g, doneZones, stackAt,
       doneZones.filter((z) => seen.has(zoneMarkKey(z))), seq.data.goalId)[0]);
     if (cone && protectedCone(g, cone, areas)

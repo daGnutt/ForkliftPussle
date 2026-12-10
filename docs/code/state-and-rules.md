@@ -37,7 +37,7 @@ A stack is plain data with `layers` in bottom-to-top colour order. Matching arra
 { x, y, a, layers: [color...], rots, offs, pen }
 ```
 
-`pen` carries crash damage, placement loss, decal identity, and special flags such as open top, wide box, barrel part, toppled/loose state, and inspection state.
+`pen` carries crash damage, placement loss, decal identity, and special flags such as open top, wide box, barrel part, and toppled/loose state. Inspection history is level-wide in `g.inspections`, keyed by drop point and stack fingerprint rather than stored on boxes.
 
 - `MAX_LAYERS` and `MAX_H` are 5.
 - Open-top boxes can only be the top box and block stacking.
@@ -61,7 +61,7 @@ A level is solvable in UI terms when the required zone state is complete and the
 
 `forklift.js` implements rear-wheel steering with speed-sensitive lock and fork-height speed reduction. `game.js` resolves truck, wall, stack, tine, and carried-load contacts. Hard mode adds physically meaningful pallet runners, tine insertion, support, offset loads, and sideways placement validation.
 
-Crash events update box `pen.crash`, dents, repairable-loss totals, sparks, sound, rumble, and popups. Crooked placement is tracked separately through `pen.sq` and placement-loss helpers. Hard-mode inspection records which placement state has been reported by the inspector bot.
+Crash events update box `pen.crash`, dents, repairable-loss totals, sparks, sound, rumble, and popups. Crooked placement is tracked separately through `pen.sq` and placement-loss helpers. Inspection fingerprints, photos, and reported zone keys live in `g.inspections`, so replacement inspector bots retain the level's reports.
 
 Falling and toppling preserve deterministic visual state. A horn creates a bounded jolt around the local and network trucks without allowing normal boxes to leave their stack arbitrarily.
 

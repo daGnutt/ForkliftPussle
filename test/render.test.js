@@ -31,7 +31,7 @@ import { newGame, bindTrucks, update, addTruck, removeTruck, truckView, isGhost,
 import { capturePhotoScene } from '../js/photo-scene.js';
 import { addParticles, setParticlesEnabled, shouldSpawnSetdownDust } from '../js/gl/particles.js';
 import { Mesh, parseColor } from '../js/gl/mesh.js';
-import { areaMarkKey, BEACON_COLORS, BOT_KEYS, beaconState, cleanBotShape, inspectorBotShape, coneBotShape, tapeBotShape, fixBotShape, sorterBotShape, tapeCorners, stepTapeCollisions, makeBot, makePhoto } from '../js/bot.js';
+import { areaMarkKey, BEACON_COLORS, BOT_KEYS, beaconState, cleanBotShape, inspectorBotShape, coneBotShape, tapeBotShape, fixBotShape, sorterBotShape, tapeCorners, stepTapeCollisions, makeBot, makePhoto, stackSig } from '../js/bot.js';
 import { addBotMeshes } from '../js/bot/render.js';
 import { inspectorFlashlight, inspectorLampPose } from '../js/bot/inspector.js';
 import { addBotShape } from '../js/bot/mesh.js';
@@ -2780,12 +2780,12 @@ console.log('render tests passed');
   const exposed = { ...target, x: 15, y: 1 };
   g.stacks = [target, hidden, moving, exposed];
   g.walls = [{ x: 7, y: 7, w: 1, h: 6 }];
-  g.inspector.photos = { old: { scene: { state: { previous: true } } } };
+  g.inspections.photos = { old: { scene: { state: { previous: true } } } };
   const scene = capturePhotoScene(g, target, 0, 1.4);
   assert.equal(scene.state.photoLight, null, 'synthetic photos do not invent an inspector light');
   assert.deepEqual(scene.state.stacks.map((s) => [s.x, s.y]), [[4, 10], [16, 10], [15, 1]], 'moving and partially exposed stacks are retained');
   assert.equal(scene.state.inspector.show, 0, 'the camera does not see its own bot');
-  assert.equal(scene.state.inspector.photos, undefined, 'earlier photos are not nested in the scene');
+  assert.equal(scene.state.inspections, undefined, 'earlier inspection records are not nested in the scene');
   const frozen = JSON.stringify(scene);
   target.layers[0] = 2;
   g.walls[0].x = 9;
@@ -2872,11 +2872,15 @@ console.log('render tests passed');
   assert.deepEqual(issues(saved), ['Box 1 is shifted lengthwise'], 'directions survive serialization');
 }
 
-// Gauge badges follow each box's inspection state before and after lifting.
+// Gauge badges derive from the current level-wide inspection record.
 {
   const g = newGame(1);
   flatWorld(g);
-  g.stacks = [{ x: 10, y: 5, layers: [0, 1], a: 0, rots: [0, 0], offs: [{ x: 0, y: 0 }, { x: 0, y: 0 }], pen: [{ crash: 10, sq: 5 }, { crash: 10, sq: 5, inspected: true }] }];
+  const stack = { x: 10, y: 5, layers: [0, 0], a: 0, rots: [0, 0], offs: [{ x: 0, y: 0 }, { x: 0, y: 0 }], pen: [{ crash: 10, sq: 5 }, { crash: 10, sq: 5 }] };
+  const zone = { x: 10, y: 5, color: 0, count: 2 };
+  g.zones = [zone];
+  g.stacks = [stack];
+  const key = '10,5,0';
   faceStack(g, 0);
   const symbols = () => {
     let warnings = 0, diamonds = 0, style;
@@ -2888,12 +2892,14 @@ console.log('render tests passed');
     drawForkGauge(ctx, g, 100, 100);
     return [warnings, diamonds];
   };
-  assert.deepEqual(symbols(), [1, 1], 'uninspected damaged and crooked boxes have no badges');
+  assert.deepEqual(symbols(), [0, 0], 'unreported boxes have no badges');
+  g.inspections.seen = [key];
+  g.inspections.sigs[key] = stackSig(stack);
+  g.inspections.photos[key] = { ok: true };
+  assert.deepEqual(symbols(), [2, 2], 'the current level report reveals badges for the stack');
   g.H = 1;
   forkUp(g);
-  assert.deepEqual(symbols(), [1, 1], 'inspection follows the top box when the stack is split');
-  g.stacks[0].pen[0].inspected = true;
-  assert.deepEqual(symbols(), [2, 2], 'each inspected box gets its own badges');
+  assert.deepEqual(symbols(), [0, 0], 'lifting invalidates the report for the changed stack');
   update(g, { horn: true }, 1 / 120);
   assert.deepEqual(symbols(), [0, 0], 'nudging floor and carried boxes immediately hides their badges');
 }

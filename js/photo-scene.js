@@ -30,7 +30,7 @@ export function capturePhotoScene(g, stack, view, dist, photoLight = null) {
   const cleanBot = (b) => b && { ...b, photos: undefined, sigs: undefined, seen: undefined, path: undefined, task: undefined };
   const root = g.root;
   const state = {
-    ...root, photo: undefined, forkPhoto: undefined,
+    ...root, photo: undefined, forkPhoto: undefined, inspections: undefined,
     bot: cleanBot(root.bot), inspector: cleanBot(root.inspector),
     extraCleaners: (root.extraCleaners || []).map(cleanBot),
     coneBot: cleanBot(root.coneBot), tapeBot: cleanBot(root.tapeBot), fixBot: cleanBot(root.fixBot), sorterBot: cleanBot(root.sorterBot),

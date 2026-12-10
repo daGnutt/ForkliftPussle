@@ -2,13 +2,13 @@ import { newGame, forkHeight } from './game.js';
 import { newEndless, endlessSnapshot, restoreEndless } from './endless.js';
 import { MAX_H, MAX_LAYERS } from './forklift.js';
 import { FORK_CLEARANCE } from './geom.js';
-import { bots, laneAt, makeBot, makeHatch, stackSig } from './bot.js';
+import { bots, laneAt, makeBot, makeHatch } from './bot.js';
 import { HARD_PHYSICS_VERSION } from './hard-physics.js';
 import { setStation } from './repair.js';
 
 const SAVE_VERSION = 1;
 const LEVEL_LAYOUT_VERSION = 5;
-const INSPECTION_VERSION = 2;
+const INSPECTION_VERSION = 3;
 const HATCH_VERSION = 2;
 export class HardPhysicsVersionError extends Error {
   constructor() { super('Saved hard-mode physics is no longer compatible'); }
@@ -55,7 +55,7 @@ function migrateHatch(g, data) {
   }
 }
 
-const DYNAMIC = ['stacks', 'fl', 'carried', 'carriedRel', 'carriedRots', 'carriedPen', 'carriedOffs', 'carriedRest', 'oil', 'skidMarks', 'cones', 'tapes', 'repair', 'bot', 'extraCleaners', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot', 'sorterPads', 'botArrivalTile', 'photo', 'bonks', 'H', 'hy', 'hf', 'dropH', 'status', 'time', 'started', 'clock'];
+const DYNAMIC = ['stacks', 'fl', 'carried', 'carriedRel', 'carriedRots', 'carriedPen', 'carriedOffs', 'carriedRest', 'oil', 'skidMarks', 'cones', 'tapes', 'repair', 'bot', 'extraCleaners', 'inspector', 'inspections', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot', 'sorterPads', 'botArrivalTile', 'photo', 'bonks', 'H', 'hy', 'hf', 'dropH', 'status', 'time', 'started', 'clock'];
 
 // Plain-JSON snapshot of a level in progress; the static layout is regenerated from (level, seed, hard).
 export function serializeGame(g, seedText = '') {
@@ -64,25 +64,30 @@ export function serializeGame(g, seedText = '') {
   return { version: SAVE_VERSION, layoutVersion: LEVEL_LAYOUT_VERSION, inspectionVersion: INSPECTION_VERSION, hatchVersion: HATCH_VERSION, ...(g.hard && { hardPhysicsVersion: HARD_PHYSICS_VERSION }), level: g.level, seed: g.seed, seedText, hard: g.hard, state };
 }
 
-// Older saves tracked inspections by zone; only recover boxes still matching a recorded photo.
+// Move inspection records out of legacy bot state and discard per-box inspection markers.
 function restoreInspections(g, data) {
-  for (const st of g.stacks) if (st.touched) for (const pen of st.pen || []) delete pen.inspected;
-  if (g.hard && data.inspectionVersion !== INSPECTION_VERSION) {
-    for (const pens of [...g.stacks.map((s) => s.pen || []), g.carriedPen || []]) for (const p of pens) delete p.inspected;
-    if (g.inspector) {
-      g.inspector.seen = [];
-      delete g.inspector.sigs;
-      delete g.inspector.photos;
-    }
+  const legacy = g.inspector || {};
+  if (!data.state.inspections) {
+    g.inspections = {
+      seen: legacy.seen || [],
+      sigs: legacy.sigs || {},
+      photos: legacy.photos || {},
+      checkedAreas: legacy.checkedAreas || [],
+    };
+  }
+  if (g.inspector) {
+    delete g.inspector.seen;
+    delete g.inspector.sigs;
+    delete g.inspector.photos;
+    delete g.inspector.checkedAreas;
+  }
+  for (const pens of [...g.stacks.map((s) => s.pen || []), g.carriedPen || []]) {
+    for (const p of pens) delete p.inspected;
+  }
+  if (g.hard && ![2, INSPECTION_VERSION].includes(data.inspectionVersion)) {
+    g.inspections = { seen: [], sigs: {}, photos: {}, checkedAreas: [] };
     g.photo = null;
     return;
-  }
-  if (data.inspectionVersion !== undefined) return;
-  for (const z of g.zones) {
-    const key = `${z.x},${z.y},${z.color}`, sig = g.inspector?.sigs?.[key];
-    if (!sig || !g.inspector.seen?.includes(key)) continue;
-    const st = g.stacks.find((s) => !s.touched && Math.abs(s.x - z.x) < 0.5 && Math.abs(s.y - z.y) < 0.5 && stackSig(s) === sig);
-    if (st?.pen) for (const pen of st.pen) pen.inspected = true;
   }
 }
 

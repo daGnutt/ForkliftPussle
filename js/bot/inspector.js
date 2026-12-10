@@ -36,7 +36,7 @@ export function makeInspector(g) {
   return {
     x: home.x, y: home.y, a: g.hatch.a, show: 0, mode: 'hidden',
     shooting: 0, flash: 0, roll: 0, state: 'loiter',
-    task: null, job: null, debugTask: null, path: [], repath: 0, seen: [],
+    task: null, job: null, debugTask: null, path: [], repath: 0,
   };
 }
 
@@ -226,15 +226,15 @@ export const stackSig = (s) => (s ? [s.x, s.y, ...s.layers, ...(s.rots || []), .
 export const zoneKey = (z) => `${z.x},${z.y},${z.color}`;
 
 export function currentInspection(g, z, stack) {
-  const bot = g.inspector, key = zoneKey(z), photo = bot?.photos?.[key];
-  if (!stack || stack.touched || !bot?.seen?.includes(key) || bot.sigs?.[key] !== stackSig(stack)
+  const inspections = g.inspections, key = zoneKey(z), photo = inspections?.photos?.[key];
+  if (!stack || stack.touched || !inspections?.seen?.includes(key) || inspections.sigs?.[key] !== stackSig(stack)
       || typeof photo?.ok !== 'boolean' || (g.hard && photo.pens?.[0]?.shift === undefined)) return null;
   return photo;
 }
 
 // Completed drop points that have not been photographed yet.
 export function pendingZones(g, done, stackAt = (z) => g.stacks.find((s) => Math.hypot(s.x - z.x, s.y - z.y) < 0.5)) {
-  const insp = g.inspector;
+  const insp = g.inspections;
   if (!insp) return [];
   const doneKeys = new Set(done.map(zoneKey));
   // a stack that was touched since its photo (nudged, straightened, re-placed) is inspected again
@@ -242,7 +242,6 @@ export function pendingZones(g, done, stackAt = (z) => g.stacks.find((s) => Math
     const key = zoneKey(z), q = stackAt(z);
     const photo = insp.photos?.[key];
     const outdated = insp.seen.includes(key) && (typeof photo?.ok !== 'boolean' || (g.hard && photo.pens?.[0]?.shift === undefined));
-    if (outdated) for (const p of q?.pen || []) delete p.inspected;
     return outdated || q?.touched || insp.sigs?.[key] !== stackSig(q);
   }).map(zoneKey));
   insp.seen = insp.seen.filter((k) => doneKeys.has(k) && !changed.has(k)); // a drop point that was undone is inspected again once it is completed anew
@@ -358,9 +357,9 @@ function stepInspectorWork(g, bot, dt, task, done, stackAt, wonky) {
     return false;
   }
 
-  if (bot.seen.includes(key)) {
-    bot.seen = bot.seen.filter((k) => k !== key);
-    if (bot.photos) delete bot.photos[key];
+  if (g.inspections.seen.includes(key)) {
+    g.inspections.seen = g.inspections.seen.filter((k) => k !== key);
+    if (g.inspections.photos) delete g.inspections.photos[key];
   }
   bot.aim = { x: stack.x, y: stack.y, h: stack.layers.length };
   if (Math.abs(turnTo(bot, Math.atan2(task.target.y - bot.y, task.target.x - bot.x), dt)) >= 0.15) return true;
@@ -381,13 +380,12 @@ function stepInspectorWork(g, bot, dt, task, done, stackAt, wonky) {
     bot.lastJobTruck = playerOf(stack.pen)?.id ?? null;
     photo.scene = capturePhotoScene(g, stack, photo.view, photo.dist, inspectorFlashlight(bot));
     g.photo = photo;
-    (bot.sigs ||= {})[key] = stackSig(stack);
-    for (const pen of stack.pen || []) pen.inspected = true;
+    (g.inspections.sigs ||= {})[key] = stackSig(stack);
     stack.touched = false;
     g.photo.at = { x: stack.x, y: stack.y };
     g.photo.sig = stackSig(stack);
-    (bot.photos ||= {})[key] = g.photo;
-    bot.seen.push(key);
+    (g.inspections.photos ||= {})[key] = g.photo;
+    g.inspections.seen.push(key);
     (g.hits ||= []).push({
       x: bot.x, y: bot.y, z: 0.5, t: g.clock, owner: null,
       check: !photo.ok ? 'warn' : 'perfect',

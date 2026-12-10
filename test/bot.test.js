@@ -15,7 +15,7 @@ import { MAX_ROUTE_FAILURES, BOT_OIL_RADIUS, TILE_SECS, hatchBlocked, floorArriv
 import { stepHead, threatOf } from '../js/bot/state.js';
 import { goHome, sightHits, viewingSpot } from '../js/bot/loiter.js';
 import { stepCompanions, roomAt, markPlayerPens, playerOf } from '../js/bot/companion.js';
-import { BOX_SECS, LAMP_MAX_SPEED, inspectorFlashlight, inspectorLampPose, scanBeam } from '../js/bot/inspector.js';
+import { BOX_SECS, LAMP_MAX_SPEED, inspectorFlashlight, inspectorLampPose, scanBeam, pendingZones } from '../js/bot/inspector.js';
 import { snapshot, applySnapshot } from '../js/net/protocol.js';
 
 const hasBarrel = (g) => g.stacks.some((s) => s.layers.includes(6));
@@ -34,10 +34,10 @@ const fillTapeAreas = (g, areas) => {
   return (z) => g.stacks.find((s) => s.x === z.x && s.y === z.y);
 };
 const scanTapeZone = (g, z, stack, ok = true) => {
-  const bot = g.inspector ||= { show: 0, seen: [] }, key = `${z.x},${z.y},${z.color}`;
-  if (!bot.seen.includes(key)) bot.seen.push(key);
-  (bot.sigs ||= {})[key] = stackSig(stack);
-  (bot.photos ||= {})[key] = { ok, pens: [{ shift: 0 }] };
+  const key = `${z.x},${z.y},${z.color}`;
+  if (!g.inspections.seen.includes(key)) g.inspections.seen.push(key);
+  g.inspections.sigs[key] = stackSig(stack);
+  g.inspections.photos[key] = { ok, pens: [{ shift: 0 }] };
 };
 const idleStep = (g, kind, dt) => {
   if (kind === 'bot') stepBot(g, dt, 1.15 ** 2 / 50);
@@ -894,8 +894,8 @@ for (const kind of [...botKinds, 'fixBot', 'sorterBot']) {
   assert.equal(b.routeFailed, undefined);
   assert.equal(b.generation || 0, 0, 'the inspector is not replaced while waiting for the truck to move');
   Object.assign(g.fl, { x: mx - 5, y: 2, a: 0, speed: 0 });
-  for (let i = 0; i < 120 * 30 && !b.seen.length; i++) tick();
-  assert.equal(b.seen.length, 1, 'the inspector resumes once the route opens');
+  for (let i = 0; i < 120 * 30 && !g.inspections.seen.length; i++) tick();
+  assert.equal(g.inspections.seen.length, 1, 'the inspector resumes once the route opens');
   assert.equal(b.routeFailures, 0);
 }
 
@@ -1556,7 +1556,7 @@ for (const { x, y, a, cones } of [
   }
   assert.equal(b.task, null);
   assert.ok(Math.hypot(b.x - goal.x, b.y - goal.y) < 0.35);
-  assert.equal(b.seen.length, 0, 'an absent stack is not photographed');
+  assert.equal(g.inspections.seen.length, 0, 'an absent stack is not photographed');
 }
 
 {
@@ -2808,11 +2808,11 @@ for (const [kind, state] of [['inspector', 'working'], ['fixBot', 'right-of-way'
   const stack = { x: 9, y: 6, layers: [0], rots: [0], offs: [{ x: 0, y: 0 }], pen: [{ crash: 0, sq: 0 }] };
   markPlayerPens(stack.pen, 1, g.clock);
   g.zones = [zone]; g.stacks = [stack];
-  for (let i = 0; i < 120 * 20 && !b.seen.length; i++) {
+  for (let i = 0; i < 120 * 20 && !g.inspections.seen.length; i++) {
     g.clock += 1 / 120;
     stepInspector(g, 1 / 120, [zone], () => stack, () => false);
   }
-  assert.equal(b.seen.length, 1);
+  assert.equal(g.inspections.seen.length, 1);
   assert.equal(b.lastJobTruck, 1, 'the player who last handled the stack gets the companion');
   assert.equal(playerOf([{ sourceTruck: 0, sourceAt: 1 }, { sourceTruck: 1, sourceAt: 1 }]), null,
     'simultaneous conflicting sources do not guess an owner');
@@ -3007,14 +3007,14 @@ for (const height of [1, 3, 5]) {
   assert.equal(beam.u, 0.5);
   assert.ok(Math.abs(beam.z - height / 2) <= 0.5, 'the beam reaches the middle of the stack halfway through');
   step(BOX_SECS / 2 - 0.01);
-  assert.ok(!b.seen.includes(key), 'inspection does not finish early');
+  assert.ok(!g.inspections.seen.includes(key), 'inspection does not finish early');
   const light = inspectorFlashlight(b);
   assert.ok(light, 'the flashlight stays on until the photo');
   step(0.02);
-  assert.ok(b.seen.includes(key), 'inspection finishes after the same scan duration');
+  assert.ok(g.inspections.seen.includes(key), 'inspection finishes after the same scan duration');
   assert.equal(inspectorFlashlight(b), null, 'the flashlight turns off when the photo is taken');
   assert.deepEqual(g.photo.scene.state.photoLight, light, 'the photo freezes the flashlight before it switches off');
-  assert.ok(stack.pen.every((p) => p.inspected));
+  assert.ok(g.inspections.photos[key] && g.inspections.sigs[key] === stackSig(stack));
 }
 
 // Inspect from at least one tile beyond the box footprint when a clear viewpoint is reachable.
@@ -3102,7 +3102,7 @@ for (const kind of ['wall', 'stack']) {
   assert.ok(done.length >= 1, 'drop points are done');
   assert.equal(flaggedStacks(g).length, 0, 'nothing is flagged before the inspector has looked');
   let t = 0, flashes = 0, prev = 0;
-  while (g.inspector.seen.length < done.length && t < 120) {
+  while (g.inspections.seen.length < done.length && t < 120) {
     update(g, NONE, 1 / 120); t += 1 / 120;
     if (g.inspector.flash > prev) {
       flashes++;
@@ -3112,30 +3112,45 @@ for (const kind of ['wall', 'stack']) {
     }
     prev = g.inspector.flash;
   }
-  assert.equal(g.inspector.seen.length, done.length, 'all completed drop points were photographed');
+  assert.equal(g.inspections.seen.length, done.length, 'all completed drop points were photographed');
   assert.equal(flashes, done.length, 'one photo each');
   assert.ok(g.photo && g.photo.n === done.length && typeof g.photo.ok === 'boolean' && g.photo.layers.length > 0, 'each photo leaves a snapshot for the popup');
-  assert.ok(g.stacks.every((s) => s.pen.every((p) => p.inspected === true)), 'inspection marks every photographed box');
+  assert.ok(g.stacks.every((s) => g.inspections.sigs[`${s.x},${s.y},${s.layers[0]}`] === stackSig(s)), 'inspection fingerprints every photographed stack');
   assert.equal(flaggedStacks(g).length, done.filter((z) => zoneWonky(g, z)).length, 'every inspected crooked stack is flagged with a "!"');
-  if (g.stacks.length) { // touching a photographed stack clears its flag and sends the inspector back
+  if (g.stacks.length) { // touching a photographed stack invalidates its report and sends the inspector back
     const st = g.stacks[0];
     Object.assign(g.fl, { x: st.x, y: st.y - 2, a: Math.PI / 2, speed: 0 });
     update(g, { horn: true }, 1 / 120);
     assert.ok(st.pen.every((p) => p.sourceTruck === g.truck.id), 'the player who disturbed the stack is recorded');
     Object.assign(g.fl, spots[0]);
-    assert.ok(g.inspector.seen.length < done.length, 'a nudged stack is inspected again');
+    assert.ok(g.inspections.seen.length < done.length, 'a nudged stack is inspected again');
     assert.ok(!flaggedStacks(g).some((f) => f.x === st.x && f.y === st.y), 'its warning sign is gone');
-    assert.ok(st.pen.every((p) => !p.inspected), 'a nudge hides every box badge until reinspection');
+    assert.ok(!g.inspections.seen.includes(`${st.x},${st.y},${st.layers[0]}`), 'a nudge invalidates the level-wide inspection record');
   }
   assert.ok(g.inspector.roll !== 0, 'the wheels turned while driving');
   run(g, NONE, 60);
-  assert.ok(g.stacks.every((s) => s.pen.every((p) => p.inspected === true)), 'reinspection reveals the box badges again');
+  assert.ok(g.inspections.seen.length === done.length, 'reinspection restores the level-wide inspection records');
   g.inspector.idle = 600;
   run(g, NONE, 2);
   assert.equal(g.inspector.mode, 'out', 'it remains out while idle');
   const g3 = newGame(1, 0);
-  g3.inspector.seen = ['1,2,0'];
-  assert.deepEqual(deserializeGame(JSON.parse(JSON.stringify(serializeGame(g3)))).inspector.seen, ['1,2,0'], 'the inspector is saved');
+  g3.inspections.seen = ['1,2,0'];
+  assert.deepEqual(deserializeGame(JSON.parse(JSON.stringify(serializeGame(g3)))).inspections.seen, ['1,2,0'], 'inspection history is saved with the level');
+}
+
+// Replacing the inspector bot does not reset the level's inspection history.
+{
+  const g = newGame(1, 0), zone = { x: 12, y: 6, color: 0, count: 1 };
+  const stack = { x: 12, y: 6, layers: [0], rots: [0], offs: [{ x: 0, y: 0 }], pen: [{ crash: 0, sq: 0 }] };
+  const key = '12,6,0';
+  g.zones = [zone]; g.stacks = [stack];
+  g.inspections = { seen: [key], sigs: { [key]: stackSig(stack) }, photos: { [key]: { ok: true } } };
+  const oldPhoto = g.inspections.photos[key];
+  explodeBot(g, g.inspector);
+  assert.equal(g.inspector.seen, undefined, 'replacement bot has no copy of inspection history');
+  assert.deepEqual(g.inspections.seen, [key]);
+  assert.equal(g.inspections.photos[key], oldPhoto);
+  assert.deepEqual(pendingZones(g, [zone], () => stack), [], 'the completed stack is not queued for another scan');
 }
 
 {
@@ -3146,7 +3161,7 @@ for (const kind of ['wall', 'stack']) {
   const key = `${zone.x},${zone.y},${zone.color}`;
   g.zones = [zone]; g.stacks = [stack];
   let checkedZone = false;
-  for (let i = 0; i < 2400 && !g.inspector.seen.includes(key); i++) {
+  for (let i = 0; i < 2400 && !g.inspections.seen.includes(key); i++) {
     g.clock += 0.05;
     stepInspector(g, 0.05, [zone], () => stack, (_s, inspectedZone) => {
       checkedZone = true;
@@ -3154,27 +3169,26 @@ for (const kind of ['wall', 'stack']) {
       return false;
     });
   }
-  assert.ok(checkedZone && g.inspector.seen.includes(key), 'the wide stack was inspected');
-  assert.equal(g.inspector.photos[key].pens[0].shift, 0, 'a wide box inside its actual zone is not reported shifted');
+  assert.ok(checkedZone && g.inspections.seen.includes(key), 'the wide stack was inspected');
+  assert.equal(g.inspections.photos[key].pens[0].shift, 0, 'a wide box inside its actual zone is not reported shifted');
 }
 
 // Driving into a stack marks it touched (which sends the inspector round again); a stack left alone is not.
 {
   const g = newGame(1, 0);
   flatWorld(g);
-  g.stacks = [{ x: 10, y: 5, layers: [0], pen: [{ crash: 1, sq: 0, inspected: true }], rots: [0] }, { x: 3, y: 9, layers: [1], pen: [{ crash: 1, sq: 0, inspected: true }], rots: [0] }];
+  g.stacks = [{ x: 10, y: 5, layers: [0], pen: [{ crash: 1, sq: 0 }], rots: [0] }, { x: 3, y: 9, layers: [1], pen: [{ crash: 1, sq: 0 }], rots: [0] }];
   g.fl.x = 5; g.fl.y = 5; g.fl.a = 0; g.H = 3;
   for (let i = 0; i < 6 * 120; i++) update(g, { up: true }, 1 / 120);
   assert.ok(g.stacks[0].touched, 'the forklift hit the stack');
   assert.ok(!g.stacks[1].touched, 'a stack that was left alone is untouched');
-  assert.ok(!g.stacks[0].pen[0].inspected, 'contact forgets the hit stack');
-  assert.ok(g.stacks[1].pen[0].inspected, 'contact does not forget an untouched stack');
+  assert.equal(g.stacks[0].pen[0].inspected, undefined, 'inspection is not stored on stack boxes');
+  assert.equal(g.stacks[1].pen[0].inspected, undefined, 'untouched boxes also carry no inspection field');
   g.stacks[0].touched = false;
-  g.stacks[0].pen[0].inspected = true;
   g.fl.x = g.stacks[0].x - 2; g.fl.a = 0;
   run(g, { horn: true }, 0.1);
   assert.ok(g.stacks[0].touched, 'a honk nudge touches the stacks in range');
-  assert.ok(!g.stacks[0].pen[0].inspected, 'a honk also forgets the inspected status');
+  assert.equal(g.stacks[0].pen[0].inspected, undefined, 'a honk does not store inspection status on boxes');
 }
 
 // Inspector targeting: nearest reachable drop point; threats are only forklifts driving towards it; route obstacles are ignored until met.
@@ -3349,7 +3363,7 @@ for (const kind of ['wall', 'stack']) {
   for (let t = 0; t < 120 && !g.photo; t += 1 / 120) update(g, NONE, 1 / 120);
   assert.ok(g.photo, 'the stack is re-inspected after turning');
   assert.equal(issues(g.photo)[1], 'Box 2 is shifted lengthwise', 'the same world displacement follows the turned box axis');
-  delete g.inspector.photos;
+  delete g.inspections.photos;
   assert.equal(issues(endPhotos(g)[0])[1], 'Box 2 is shifted lengthwise', 'a generated gallery report uses the same box-relative directions');
 }
 
@@ -3359,7 +3373,7 @@ for (const kind of ['wall', 'stack']) {
   const [z0, z1] = g.zones;
   g.stacks = [z0, z1].map((z, i) => ({ x: z.x, y: z.y, layers: Array(z.count).fill(z.color), rots: Array(z.count).fill(0), offs: Array(z.count).fill(0).map(() => ({ x: 0, y: 0 })), a: 0, pen: Array(z.count).fill(0).map((_, j) => ({ crash: i || j ? 0 : 10, sq: 0 })) }));
   const mk = (t) => ({ n: 1, t, ok: true, layers: [0], pens: [{ crash: 0 }], at: { x: 0, y: 0 } });
-  g.inspector.photos = { [`${z1.x},${z1.y},${z1.color}`]: mk(20) };
+  g.inspections.photos = { [`${z1.x},${z1.y},${z1.color}`]: mk(20) };
   g.clock = 50;
   const list = endPhotos(g);
   assert.equal(list.length, 2, 'a stack without a photo gets a faked one');
@@ -3501,16 +3515,16 @@ for (const kind of ['wall', 'stack']) {
   Object.assign(g.fl, { x: 2, y: 2, a: 0, speed: 0 });
   stepConeBot(g, 0.05, [left]);
   assert.equal(g.coneBot.mode, 'hidden', 'a filled but uninspected point does not start the cone bot');
-  for (let i = 0; i < 120 * 90 && !g.inspector.seen.includes('5,5,0'); i++) update(g, NONE, 1 / 120);
-  assert.ok(g.inspector.seen.includes('5,5,0'), 'the inspector photographs the first stack');
+  for (let i = 0; i < 120 * 90 && !g.inspections.seen.includes('5,5,0'); i++) update(g, NONE, 1 / 120);
+  assert.ok(g.inspections.seen.includes('5,5,0'), 'the inspector photographs the first stack');
   for (let i = 0; i < 120; i++) update(g, NONE, 1 / 120);
   assert.equal(g.cones.length, 0, 'targets inside the drop point need no cones');
   assert.equal(zoneDone(g, right), false, 'the neighbouring point is still unfinished');
   g.stacks.push(stack(right));
   stepConeBot(g, 0.05, [left, right]);
   assert.ok(!g.cones.some((c) => c.goalId.startsWith('stack:6.6,5,0:')), 'a newly filled point waits for its own inspection');
-  for (let i = 0; i < 120 * 90 && !g.inspector.seen.includes('6.6,5,0'); i++) update(g, NONE, 1 / 120);
-  assert.ok(g.inspector.seen.includes('6.6,5,0'));
+  for (let i = 0; i < 120 * 90 && !g.inspections.seen.includes('6.6,5,0'); i++) update(g, NONE, 1 / 120);
+  assert.ok(g.inspections.seen.includes('6.6,5,0'));
   assert.ok(!g.cones.some((c) => c.goalId.startsWith('stack:6.6,5,0:')), 'a complete area gets no new stack cones');
   assert.equal(g.cones.length, 0, 'drop-point targets remain satisfied');
 }
@@ -4788,18 +4802,18 @@ for (const corner of [false, true]) {
   g.tapes = [];
   const stackAt = (z) => g.stacks.find((s) => s.x === z.x && s.y === z.y), wonky = () => false;
   const firstKey = '6,6,0', secondKey = '9,6,0';
-  Object.assign(b, { mode: 'out', show: 1, x: 3, y: 6, a: 0, seen: [firstKey], sigs: { [firstKey]: stackSig(g.stacks[0]) } });
-  b.photos = { [firstKey]: { ok: true } };
-  g.stacks[0].pen[0].inspected = true;
+  Object.assign(b, { mode: 'out', show: 1, x: 3, y: 6, a: 0 });
+  Object.assign(g.inspections, { seen: [firstKey], sigs: { [firstKey]: stackSig(g.stacks[0]) }, photos: { [firstKey]: { ok: true } } });
+
   Object.assign(g.fl, { x: 16, y: 11, a: 0, speed: 0 });
   for (let i = 0; i < 6000 && !g.tapes.length; i++) {
     g.clock += 0.05;
     stepInspector(g, 0.05, g.zones, stackAt, wonky);
-    if (!b.seen.includes(secondKey)) assert.equal(g.tapes.length, 0, 'the unscanned stack blocks installation');
+    if (!g.inspections.seen.includes(secondKey)) assert.equal(g.tapes.length, 0, 'the unscanned stack blocks installation');
     stepTapeBot(g, 0.05, g.zones, stackAt, wonky);
   }
-  assert.ok(b.seen.includes(secondKey), 'the inspector scans the remaining stack');
-  assert.equal(b.photos[secondKey].n, 1, 'the already scanned stack is not rescanned');
+  assert.ok(g.inspections.seen.includes(secondKey), 'the inspector scans the remaining stack');
+  assert.equal(g.inspections.photos[secondKey].n, 1, 'the already scanned stack is not rescanned');
   assert.equal(g.tapes.length, 1, 'the tape bot is dispatched immediately after the final stack scan');
 }
 
@@ -4809,37 +4823,37 @@ for (const corner of [false, true]) {
   flatWorld(g); g.areas = [area]; g.tapes = [];
   const stackAt = fillTapeAreas(g, g.areas), z = g.zones[0], stack = g.stacks[0], key = `${z.x},${z.y},${z.color}`;
   Object.assign(g.fl, { x: 1, y: 1, speed: 0 });
-  Object.assign(g.inspector, { seen: [key], sigs: { [key]: stackSig(stack) }, photos: { [key]: { ok: true } } });
+  Object.assign(g.inspections, { seen: [key], sigs: { [key]: stackSig(stack) }, photos: { [key]: { ok: true } } });
   const step = (wonky = () => false) => stepTapeBot(g, 0.05, [z], stackAt, wonky);
-  delete g.inspector.sigs[key]; step();
+  delete g.inspections.sigs[key]; step();
   assert.equal(g.tapes.length, 0, 'a legacy scan without a fingerprint needs a fresh scan');
   stepInspector(g, 0.05, [z], stackAt, () => false);
-  assert.ok(!g.inspector.seen.includes(key), 'the inspector rechecks an unverifiable legacy scan');
-  g.inspector.seen = [key];
-  g.inspector.sigs[key] = stackSig(stack);
-  delete g.inspector.photos[key]; step();
+  assert.ok(!g.inspections.seen.includes(key), 'the inspector rechecks an unverifiable legacy scan');
+  g.inspections.seen = [key];
+  g.inspections.sigs[key] = stackSig(stack);
+  delete g.inspections.photos[key]; step();
   assert.equal(g.tapes.length, 0, 'a legacy scan without a verdict cannot approve tape');
   stepInspector(g, 0.05, [z], stackAt, () => false);
-  assert.ok(!g.inspector.seen.includes(key), 'the inspector rechecks a scan without a verdict');
-  g.inspector.seen = [key];
-  g.inspector.photos = { [key]: { ok: true } };
+  assert.ok(!g.inspections.seen.includes(key), 'the inspector rechecks a scan without a verdict');
+  g.inspections.seen = [key];
+  g.inspections.photos = { [key]: { ok: true } };
   stack.touched = true; step();
   assert.equal(g.tapes.length, 0, 'a touched stack needs a fresh scan');
   stack.touched = false; stack.rots[0] = 0.2; step();
   assert.equal(g.tapes.length, 0, 'a changed stack needs a fresh scan');
-  g.inspector.sigs[key] = stackSig(stack);
-  g.inspector.photos[key].ok = false;
+  g.inspections.sigs[key] = stackSig(stack);
+  g.inspections.photos[key].ok = false;
   stack.pen[0].crash = 1; step();
   assert.equal(g.tapes.length, 0, 'repairable damage prevents installation');
   stack.pen[0].crash = 0; step(() => true);
   assert.equal(g.tapes.length, 0, 'wonkiness prevents installation');
-  g.inspector.photos[key].ok = true;
+  g.inspections.photos[key].ok = true;
   step();
   assert.equal(g.tapes.length, 1, 'a current scan and suitable stack allow installation');
   g.tapes = []; g.hard = true; g.tapeBot.task = null; g.tapeBot.tapeJob = null;
   step();
   assert.equal(g.tapes.length, 0, 'an old hard-mode scan without placement information is not current');
-  g.inspector.photos = { [key]: { ok: true, pens: [{ shift: 0 }] } };
+  g.inspections.photos = { [key]: { ok: true, pens: [{ shift: 0 }] } };
   step();
   assert.equal(g.tapes.length, 1, 'a current hard-mode scan permits installation');
 }

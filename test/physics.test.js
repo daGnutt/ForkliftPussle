@@ -17,7 +17,8 @@ import { createPredictor } from '../js/net/predict.js';
 import { applySnapshot, createInterpolator, snapshot } from '../js/net/protocol.js';
 import { rectPoly, sat } from '../js/geom.js';
 import { TRUCK_BONUS, lorryHonks, newEndless, stepEndless, endEndless, rampDecals, truckRoofs, numberRects, dockWaits, truckGeom, unloadRate, interval, endlessScore, animatedDoors } from '../js/endless.js';
-import { newGame, update, addTruck, removeTruck, truckView, isGhost, ghostBetween, forkUp, forkDown, stackInZone, isParked, isFinished, score, maxScore, lostBreakdown, zoneWonky, zoneDone, zonePoints, zoneLabelPos, stackZ, wonkyStack, fallView } from '../js/game.js';
+import { newGame, update, addTruck, removeTruck, truckView, isGhost, ghostBetween, forkUp, forkDown, stackInZone, isParked, isFinished, score, maxScore, lostBreakdown, zoneWonky, zoneDone, zonePoints, zoneLabelPos, stackZ, wonkyStack, fallView, isInspectedStack } from '../js/game.js';
+import { stackSig } from '../js/bot.js';
 
 import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
 
@@ -307,16 +308,22 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   console.log('stack spin ok');
 }
 
-// A stack nudged by another stack forgets its previous inspection.
+// A stack collision invalidates its level-wide report without storing inspection state on the stack.
 {
   const g = newGame(1);
   flatWorld(g);
   g.fl.x = 2; g.fl.y = 2; g.fl.speed = 0;
-  const stack = (x) => ({ x, y: 5, layers: [0], rots: [0], a: 0, pen: [{ crash: 1, sq: 0, inspected: true }] });
+  const stack = (x) => ({ x, y: 5, layers: [0], rots: [0], offs: [{ x: 0, y: 0 }], a: 0, pen: [{ crash: 1, sq: 0 }] });
   g.stacks = [stack(8), stack(8.8), stack(12)];
+  g.zones = g.stacks.map((s) => ({ x: s.x, y: s.y, color: 0, count: 1 }));
+  g.inspections.seen = g.zones.map((z) => `${z.x},${z.y},${z.color}`);
+  g.inspections.sigs = Object.fromEntries(g.zones.map((z, i) => [g.inspections.seen[i], stackSig(g.stacks[i])]));
+  g.inspections.photos = Object.fromEntries(g.inspections.seen.map((key) => [key, { ok: true }]));
   update(g, NONE, 1 / 120);
-  assert.ok(g.stacks.slice(0, 2).every((s) => s.touched && !s.pen[0].inspected), 'both colliding stacks forget inspection');
-  assert.ok(g.stacks[2].pen[0].inspected, 'a distant stack keeps its inspection');
+  assert.ok(g.stacks.slice(0, 2).every((s) => s.touched), 'both colliding stacks are marked touched');
+  assert.ok(g.stacks.every((s) => s.pen[0].inspected === undefined), 'inspection state is never stored on stack boxes');
+  assert.ok(!isInspectedStack(g, g.stacks[0]) && !isInspectedStack(g, g.stacks[1]), 'collision invalidates both reports');
+  assert.ok(isInspectedStack(g, g.stacks[2]), 'an untouched stack retains its level report');
 }
 
 // A hard hit nudges the upper boxes of a tall stack sideways, toppling the top when pushed far enough; a gentle push does not.

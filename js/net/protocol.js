@@ -37,9 +37,9 @@ export function normalizeCameraLook(look) {
 // Plain-data snapshot of the whole game state a guest needs; `stacks` is left out when `withStacks` is false.
 export function snapshot(g, withStacks = true, withPhotoScenes = true) {
   const r = g.root;
-  const inspector = r.inspector && !withPhotoScenes && r.inspector.photos
-    ? { ...r.inspector, photos: Object.fromEntries(Object.entries(r.inspector.photos).map(([key, { scene, ...photo }]) => [key, photo])) }
-    : r.inspector;
+  const inspections = r.inspections && !withPhotoScenes && r.inspections.photos
+    ? { ...r.inspections, photos: Object.fromEntries(Object.entries(r.inspections.photos).map(([key, { scene, ...photo }]) => [key, photo])) }
+    : r.inspections;
   const s = {
     trucks: r.trucks.map((t) => Object.fromEntries(TRUCK_FIELDS.map((k) => [k, t[k]]))),
     ghostPairs: r.ghostPairs,
@@ -54,7 +54,8 @@ export function snapshot(g, withStacks = true, withPhotoScenes = true) {
     hatch: r.hatch,
     bot: r.bot,
     extraCleaners: r.extraCleaners || [],
-    inspector,
+    inspections,
+    inspector: r.inspector,
     coneBot: r.coneBot,
     tapeBot: r.tapeBot,
     fixBot: r.fixBot,
@@ -106,6 +107,7 @@ export function applySnapshot(g, s) {
   if (s.bot !== undefined) g.bot = s.bot;
   if (s.extraCleaners !== undefined) g.extraCleaners = s.extraCleaners;
   if (s.inspector !== undefined) g.inspector = s.inspector;
+  if (s.inspections !== undefined) g.inspections = s.inspections;
   if (s.coneBot !== undefined) g.coneBot = s.coneBot;
   if (s.tapeBot !== undefined) g.tapeBot = s.tapeBot;
   if (s.fixBot !== undefined) g.fixBot = s.fixBot;
@@ -140,8 +142,8 @@ export function createInterpolator(delay = 0.1) {
       while (i > 0 && buf[i].t > rt) i--;
       const a = buf[i], b = buf[i + 1];
       applySnapshot(g, a.snap);
-      if (g.inspector?.photos) {
-        for (const [key, photo] of Object.entries(g.inspector.photos)) {
+      if (g.inspections?.photos) {
+        for (const [key, photo] of Object.entries(g.inspections.photos)) {
           const scene = scenes.get(`${key}:${photoId(photo)}`);
           if (scene) photo.scene = scene;
         }

@@ -116,7 +116,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
       if (m.left < (marks.get(m.id) ?? 1)) skidCleaned = true;
       marks.set(m.id, m.left);
     }
-    if (g.inspector.seen.length) inspected = true;
+    if (g.inspections.seen.length) inspected = true;
     if (g.tapeBot.show > 0 && g.tapeBot.task) tapeWorking = true;
     if (g.tapes.some((t) => t.posts.every(Boolean) && t.edges.every((edge, i) => edge || t.wallSides[i] !== null))) tapeCompleted = true;
     for (const key of conedZones) {

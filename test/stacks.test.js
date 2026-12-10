@@ -1132,7 +1132,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     g.stacks = [{ x: 10, y: 5, layers: [0], rots: [sq ? 0.3 : 0], a: 0, pen: [{ crash, sq }], offs: [{ x: 0, y: 0 }] }]; // sq is recomputed from the angles
     if (photographed) {
       const photo = { n: 1, ok: false, layers: [0], pens: [{ crash, sq }], at: { x: 10, y: 5 } };
-      Object.assign(g.inspector, { seen: ['10,5,0'], sigs: { '10,5,0': stackSig(g.stacks[0]) }, photos: { '10,5,0': photo } });
+      Object.assign(g.inspections, { seen: ['10,5,0'], sigs: { '10,5,0': stackSig(g.stacks[0]) }, photos: { '10,5,0': photo } });
     }
     return g;
   };
@@ -1146,7 +1146,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.equal(g.forkPhoto, undefined, 'tines not in the stack yet');
   faceStack(g, 0);
   run(g, NONE, 0.05);
-  assert.equal(g.forkPhoto?.photo, g.inspector.photos['10,5,0'], 'the stack picture is shown when the stack reaches the fork gauge');
+  assert.equal(g.forkPhoto?.photo, g.inspections.photos['10,5,0'], 'the stack picture is shown when the stack reaches the fork gauge');
   g = setup(0, 20);
   faceStack(g, 0);
   run(g, NONE, 0.05);

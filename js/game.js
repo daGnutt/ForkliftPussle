@@ -5,7 +5,7 @@ import { FL, MAX_H, MAX_LAYERS, MAX_PLAYERS, makeForklift, drive, toWorld, toLoc
 import { addDent, dentIndex, toLocalDir } from './dents.js';
 import { BARREL_COLOR, OIL_DRAIN_SIZE, generateLevel } from './level.js';
 import { makeStation, stepRepair, repairable, recordDropAngle, REPAIR_MAST_H } from './repair.js';
-import { BOT_R, botDrawPos, botHeight, bots, makeHatch, makeBot, makeInspector, makeConeBot, makeTapeBot, makeFixBot, makeSorterBot, makeSorterPads, scaleCleaners, stepBot, stepInspector, stepConeBot, stepTapeBot, stepFixBot, stepSorterBot, stepConeCollisions, stepTapeCollisions, stackSig, makePhoto } from './bot.js';
+import { BOT_R, botDrawPos, botHeight, bots, makeHatch, makeBot, makeInspector, makeConeBot, makeTapeBot, makeFixBot, makeSorterBot, makeSorterPads, scaleCleaners, stepBot, stepInspector, stepConeBot, stepTapeBot, stepFixBot, stepSorterBot, stepConeCollisions, stepTapeCollisions, stackSig, makePhoto, currentInspection } from './bot.js';
 import { closingSpeed, contactCorrection, palletSupported, solveContacts, tinesInPallet, supported } from './hard-physics.js';
 import { capturePhotoScene } from './photo-scene.js';
 import { explodeBot, stepBotExplosions, stepBotImpacts } from './bot/recovery.js';
@@ -356,8 +356,7 @@ function ensure(S) {
   while (S.offs.length < S.layers.length) S.offs.push({ x: 0, y: 0 });
 }
 
-const forgetInspection = (pens) => { for (const p of pens || []) delete p.inspected; };
-const touchStack = (s) => { s.touched = true; forgetInspection(s.pen); };
+const touchStack = (s) => { s.touched = true; };
 const markTapeNear = (g, p, truck) => {
   for (const tape of g.tapes || []) {
     if (p.x >= tape.x - 0.5 && p.x <= tape.x + tape.w + 0.5
@@ -747,8 +746,12 @@ function refreshPlacement(g, S, z) {
 const placementLoss = (g, p) => Math.min(SQUARE_POINTS, p.sq + (g.hard ? p.shift || 0 : 0));
 const inspectionKey = (z) => `${z.x},${z.y},${z.color}`;
 function hasReport(g, s, z) {
-  const key = inspectionKey(z), bot = g.inspector;
-  return !s.touched && bot?.seen.includes(key) && bot.sigs?.[key] === stackSig(s) && bot.photos?.[key]?.pens?.[0]?.shift !== undefined;
+  const key = inspectionKey(z), inspections = g.inspections;
+  return !s.touched && inspections?.seen?.includes(key) && inspections.sigs?.[key] === stackSig(s) && inspections.photos?.[key]?.pens?.[0]?.shift !== undefined;
+}
+export function isInspectedStack(g, s) {
+  const z = g.zones.find((zone) => stackFillsZone(s, zone));
+  return !!z && !!currentInspection(g, z, s);
 }
 const showPlacement = (g, s, z, reportedOnly) => !g.hard || !reportedOnly || g.status === 'won' || hasReport(g, s, z);
 
@@ -843,6 +846,7 @@ export function gameFromLayout(lvl, levelNumber, seed = 0, hard = false) {
     doors: lvl.doors,
     rooms: lvl.rooms,
     stacks: lvl.stacks.map((s) => wonkyStack(s)),
+    inspections: { seen: [], sigs: {}, photos: {}, checkedAreas: [] },
     parking: { ...toWorld(lvl.start, (FL.back + FL.front) / 2, 0), a: lvl.start.a },
     start: { x: lvl.start.x, y: lvl.start.y, a: lvl.start.a },
     trucks: [makeTruck(lvl.start)],
@@ -1160,7 +1164,6 @@ function resolveTruckWalls(g, shapes, moveF, effects = true) {
       hit(sh.poly, m, dx, dy);
       moveF(dx, dy);
       if (effects && g.carried && sh.tine) {
-        forgetInspection(g.carriedPen);
         if (!g.hard && Math.abs(g.fl.speed) < CRASH_MIN_SPEED) g.carriedAligning = true;
         else turnCarried(g, deepest(sh.poly, -m.x, -m.y), m);
       }
@@ -1172,7 +1175,6 @@ function resolveTruckWalls(g, shapes, moveF, effects = true) {
       const poly = carriedPoly(g, i), m = sat(poly, w.poly);
       if (!m) continue;
       changed = true;
-      forgetInspection(g.carriedPen);
       slideCarried(g, i, m);
       const remaining = sat(carriedPoly(g, i), w.poly);
       const dx = remaining ? remaining.x * (remaining.depth + WALL_GAP) : 0;
@@ -1445,9 +1447,8 @@ function resolveHard(g, motion) {
       if (!sh.carried) {
         const dx = m.x * (m.depth + WALL_GAP), dy = m.y * (m.depth + WALL_GAP);
         wallHit(poly, m, dx, dy); moveF(dx, dy);
-        if (g.carried && sh.tine) { forgetInspection(g.carriedPen); turnCarried(g, deepest(poly, -m.x, -m.y), m); }
+        if (g.carried && sh.tine) turnCarried(g, deepest(poly, -m.x, -m.y), m);
       } else {
-        forgetInspection(g.carriedPen);
         slideCarried(g, sh.layer, m);
         const remaining = sat(carriedPoly(g, sh.layer), c.wall.poly);
         const dx = remaining ? remaining.x * (remaining.depth + WALL_GAP) : 0;
@@ -1462,8 +1463,6 @@ function resolveHard(g, motion) {
       const m = sat(sh.poly, q);
       if (!m) return;
       const point = sh.carried ? intersectionCenter(sh.poly, q) : null;
-      if (sh.carried) forgetInspection(g.carriedPen);
-      if (c.layer != null) forgetInspection(o.carriedPen);
       const d = m.depth * 0.5005;
       moveF(m.x * d, m.y * d); o.fl.x -= m.x * d; o.fl.y -= m.y * d;
       o.slip = 1; o.fl.steerDrift = false;
@@ -1484,7 +1483,6 @@ function resolveHard(g, motion) {
       touchStack(s);
       if (Math.abs(g.fl.speed) > 0.05) { markPlayerPens(s.pen, g.truck.id, g.clock); markTapeNear(g, s, g.truck.id); releaseCrashBox(s); }
       touchBarrel(s.pen, from);
-      if (sh.carried) forgetInspection(g.carriedPen);
       const p = boxPos(s, from), start = starts.get(s)?.[from] || p;
       const relative = { ...motion, x: motion.x - (p.x - start.x) * motion.invDt, y: motion.y - (p.y - start.y) * motion.invDt };
       const point = intersectionCenter(sh.poly, target.poly) || f;
@@ -1609,8 +1607,6 @@ function resolve(g, motion) {
           if (!truckHeightsOverlap(g, sh.carried ? (sh.layer ?? 0) : null, o, part.layer)) continue;
           const m = sat(sh.poly, q);
           if (!m) continue;
-          if (sh.carried) forgetInspection(g.carriedPen);
-          if (part.layer !== null) forgetInspection(o.carriedPen);
           const d = m.depth * 0.5005;
           moveF(m.x * d, m.y * d);
           o.fl.x -= m.x * d; o.fl.y -= m.y * d;
@@ -1635,7 +1631,6 @@ function resolve(g, motion) {
         touchStack(s);
         if (Math.abs(g.fl.speed) > 0.05) { markPlayerPens(s.pen, g.truck.id, g.clock); markTapeNear(g, s, g.truck.id); releaseCrashBox(s); }
         touchBarrel(s.pen, from);
-        if (sh.carried) forgetInspection(g.carriedPen);
         const ws = 1 / ((s.layers.length - from) * boxMass(s));
         if (!(f.speed > ALIGN_MIN_SPEED && f.speed < CRASH_MIN_SPEED && !sh.carried)) {
           const hit = sh.tine ? g.H : 0;
@@ -1804,7 +1799,7 @@ function watchForkedStack(g) {
   if (S === g.forkStack) return;
   g.forkStack = S;
   const f = S && flaggedStacks(g).find((q) => q.x === S.x && q.y === S.y);
-  const ph = f && g.inspector.photos?.[f.key];
+  const ph = f && g.inspections.photos?.[f.key];
   if (ph) g.forkPhoto = { photo: ph };
 }
 
@@ -1963,7 +1958,6 @@ function hornWave(root, t) {
     const c = carriedCenter(u);
     if (Math.hypot(c.x - o.x, c.y - o.y) >= WAVE_RADIUS) continue;
     u.jolt = root.clock;
-    forgetInspection(u.carriedPen);
     while (u.carriedOffs.length < u.carried.length) u.carriedOffs.push({ x: 0, y: 0 });
     while (u.carriedRots.length < u.carried.length) u.carriedRots.push(u.carriedRel);
     wiggleBoxes(u.carriedOffs, u.carriedRots, u.carriedPen, seed + u.id * 11, 1);
@@ -2771,7 +2765,7 @@ export function endPhotos(g) {
   for (const z of g.zones) {
     const S = stackForZone(g, z), pts = zonePoints(g, z);
     if (!S || !pts) continue;
-    const photo = (!g.hard || hasReport(g, S, z)) && g.inspector?.photos?.[inspectionKey(z)], src = photo || S;
+    const photo = (!g.hard || hasReport(g, S, z)) && g.inspections?.photos?.[inspectionKey(z)], src = photo || S;
     if (!endCache.has(src)) {
       const base = photo || makePhoto(S, !pts.crash && !pts.square, Math.PI / 4 + (S.rots?.[0] ?? 0), 1.4, 0, g.clock, z);
       if (!photo) base.scene = capturePhotoScene(g, S, base.view, base.dist);
@@ -2782,15 +2776,15 @@ export function endPhotos(g) {
   return out.sort((a, b) => (a.t ?? 0) - (b.t ?? 0));
 }
 
-// Stacks the inspector judged "could be better": photographed (in `inspector.seen`) and still crooked or damaged. Each `{x, y, h, key, wonky, damaged}` (h = boxes high, wonky = crooked boxes, damaged = repairable crash damage, key = the drop point's key in `inspector.seen`/`inspector.photos`).
+// Stacks the inspector judged "could be better": photographed and still crooked or damaged. Each `{x, y, h, key, wonky, damaged}` (h = boxes high, wonky = crooked boxes, damaged = repairable crash damage, key = the drop point's key in `inspections.seen`/`inspections.photos`).
 export function flaggedStacks(g) {
   const out = [];
   for (const z of g.zones) {
     const key = inspectionKey(z);
-    if (!g.inspector?.seen.includes(key)) continue;
+    if (!g.inspections?.seen?.includes(key)) continue;
     const s = stackForZone(g, z);
     if (!s || s.touched || (g.hard && !hasReport(g, s, z))) continue;
-    if (!g.hard && g.inspector.sigs?.[key] !== undefined && g.inspector.sigs[key] !== stackSig(s)) continue; // touched since the photo
+    if (!g.hard && g.inspections.sigs?.[key] !== undefined && g.inspections.sigs[key] !== stackSig(s)) continue; // touched since the photo
     refreshPlacement(g, s, z);
     const wonky = s.pen.some((p) => placementLoss(g, p) > 0);
     const damaged = s.pen.some((p) => p.crash > 0 && repairable(p));
