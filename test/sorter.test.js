@@ -16,6 +16,7 @@ import { snapshot, applySnapshot } from '../js/net/protocol.js';
 import { newEndless } from '../js/endless.js';
 import { floorDecals } from '../js/decals.js';
 import { angDiff, beaconState } from '../js/bot/common.js';
+import { setStation } from '../js/repair.js';
 
 const source = { x: 10, y: 10, layers: [1, 2, 1, 3, 4], rots: [0, 0, 0, 0, 0], pen: [{}, {}, {}, {}, {}] };
 const g = { w: 20, h: 20, walls: [], stacks: [source], zones: [], trucks: [] };
@@ -73,7 +74,27 @@ for (const n of [1, 4, 12, 22]) {
     for (const pad of easyPads) assert.ok(
       bx >= pad.x + 1.2 || bx + bw <= pad.x - 1.2 || by >= pad.y + 1.2 || by + bh <= pad.y - 1.2,
       'other decals stay clear on and adjacent to easy sorting spots');
+    const station = easy.repair;
+    assert.ok(station, 'generated levels have a repair station');
+    for (const r of [{ x: station.x - 0.65, y: station.y - 0.65, w: 1.3, h: 1.3 }, station.mast]) {
+      assert.ok(bx >= r.x + r.w || bx + bw <= r.x || by >= r.y + r.h || by + bh <= r.y,
+        'floor decals stay off the repair station pad and mast');
+    }
   }
+}
+
+// Cached floor decals are recomputed when a restored station has a different position.
+{
+  const game = newGame(1), decals = floorDecals(game);
+  const target = decals[0], xs = target.pts.map((p) => p[0]), ys = target.pts.map((p) => p[1]);
+  const x = (Math.min(...xs) + Math.max(...xs)) / 2, y = (Math.min(...ys) + Math.max(...ys)) / 2;
+  const dx = x - game.repair.x, dy = y - game.repair.y;
+  setStation(game, { ...game.repair, x, y, mast: { ...game.repair.mast, x: game.repair.mast.x + dx, y: game.repair.mast.y + dy } });
+  assert.ok(!floorDecals(game).some((d) => {
+    const px = d.pts.map((p) => p[0]), py = d.pts.map((p) => p[1]);
+    return Math.min(...px) < x + 0.65 && Math.max(...px) > x - 0.65
+      && Math.min(...py) < y + 0.65 && Math.max(...py) > y - 0.65;
+  }), 'repositioning the repair station refreshes its floor decal clearance');
 }
 
 for (const hard of [false, true]) {
