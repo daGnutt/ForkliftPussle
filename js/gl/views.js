@@ -1,6 +1,6 @@
 import { COLORS } from '../level.js';
 import { hitLife, zoneDone, flaggedStacks } from '../game.js';
-import { repairHintOn, drawHintGlow, drawHintArrow, drawRepairEdgeArrow } from '../repairhint.js';
+import { repairHintOn, repairRouteTarget, drawHintGlow, drawHintArrow, drawRepairEdgeArrow } from '../repairhint.js';
 import { setTruckSpot } from '../photo.js';
 import { label, drawFlag, labelRows, hitRows, honkers, drawHonk, pinHonk, drawBotSpeech } from './overlay.js';
 import { povCamera, overviewCamera, overviewUp, OVERVIEW_YAW, chaseCamera, chaseDriverCamera, chaseCameraLook, groundFootprint, blendCameras } from './camera.js';
@@ -156,9 +156,10 @@ export function drawOverview3d(ctx, g, rx, ry, rw, rh, cx, cy, s, dpr, orbit = n
   ctx.globalAlpha = 1;
   if (!g.truck.gone && repairHintOn() && g.repair && tp) {
     const pp = proj(g.repair.x, g.repair.y, 0.1);
-    if (pp) {
-      drawHintGlow(ctx, pp[0], pp[1], 2 * s, g.clock);
-      const a = Math.atan2(pp[1] - tp[1], pp[0] - tp[0]);
+    if (pp) drawHintGlow(ctx, pp[0], pp[1], 2 * s, g.clock);
+    const target = repairRouteTarget(g), waypoint = target && proj(target.x, target.y, 0.1), marker = waypoint || pp;
+    if (marker) {
+      const a = Math.atan2(marker[1] - tp[1], marker[0] - tp[0]);
       drawHintArrow(ctx, tp[0] + Math.cos(a) * 2.2 * s, tp[1] + Math.sin(a) * 2.2 * s, a, 0.5 * s, g.clock);
     }
   }
