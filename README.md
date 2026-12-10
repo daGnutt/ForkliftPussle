@@ -122,7 +122,7 @@ Choose buttons, rotated buttons, or joystick plus fork buttons in **Menu → Con
 | Right stick | Look or orbit; click resets |
 | Start | Menu |
 
-Controller rumble and supported phone vibration can be configured under **Menu → Controls → Controller rumble**.
+The main-menu **Mute all sounds** setting also turns off vibration and haptics. A combined quick toggle is available under **Menu → Sound**; controller rumble and supported phone vibration can still be configured separately under **Menu → Controls → Controller rumble**.
 
 ## Saves, scores, and settings
 

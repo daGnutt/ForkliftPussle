@@ -1447,12 +1447,29 @@ const bareOpt = document.getElementById('bareOpt');
 const chaseOpt = document.getElementById('chaseOpt');
 const rumbleOpt = document.getElementById('rumbleOpt');
 rumbleOpt.checked = localStorage.getItem('forklift-rumble') !== '0';
-rumbleOpt.addEventListener('change', () => localStorage.setItem('forklift-rumble', rumbleOpt.checked ? '1' : '0'));
 // Rumble subpage: effect, strength, one checkbox per feature (disabled ones saved as a comma list in forklift-rumble-off).
 // Phone vibration (navigator.vibrate): same mix as the rumble, only after a touch; hidden where the browser has no API.
 const vibrateOpt = document.getElementById('vibrateOpt');
 vibrateOpt.checked = localStorage.getItem('forklift-vibrate') !== '0';
-vibrateOpt.addEventListener('change', () => localStorage.setItem('forklift-vibrate', vibrateOpt.checked ? '1' : '0'));
+const hapticsOpt = document.getElementById('hapticsOpt');
+function syncHapticsOpt() { hapticsOpt.checked = rumbleOpt.checked || vibrateOpt.checked; }
+function setHapticsEnabled(enabled) {
+  rumbleOpt.checked = enabled;
+  vibrateOpt.checked = enabled;
+  localStorage.setItem('forklift-rumble', enabled ? '1' : '0');
+  localStorage.setItem('forklift-vibrate', enabled ? '1' : '0');
+  syncHapticsOpt();
+}
+rumbleOpt.addEventListener('change', () => {
+  localStorage.setItem('forklift-rumble', rumbleOpt.checked ? '1' : '0');
+  syncHapticsOpt();
+});
+vibrateOpt.addEventListener('change', () => {
+  localStorage.setItem('forklift-vibrate', vibrateOpt.checked ? '1' : '0');
+  syncHapticsOpt();
+});
+hapticsOpt.checked = rumbleOpt.checked || vibrateOpt.checked;
+hapticsOpt.addEventListener('change', () => setHapticsEnabled(hapticsOpt.checked));
 document.getElementById('vibrateRow').hidden = !vibrateSupported();
 const rumbleEffect = document.getElementById('rumbleEffect');
 const rumbleStrength = document.getElementById('rumbleStrength');
@@ -1604,6 +1621,7 @@ function toggleMenu(open) {
   if (open) {
     if (stateHistory) stateMsg.textContent = stateHistory.earlier() ? '' : 'Five seconds of gameplay history are not yet available.';
     muteOpt.checked = isAllMuted();
+    syncHapticsOpt();
     for (const el of volSliders) el.value = Math.round(getVolume(el.dataset.vol) * 100);
     musicOpt.checked = !isMusicMuted();
     batteryResolutionOpt.checked = lowerResolutionOn;
@@ -1645,7 +1663,10 @@ function toggleMenu(open) {
   input.clear();
   applyPause();
 }
-muteOpt.addEventListener('change', () => setAllMuted(muteOpt.checked));
+muteOpt.addEventListener('change', () => {
+  setAllMuted(muteOpt.checked);
+  if (muteOpt.checked) setHapticsEnabled(false);
+});
 for (const el of volSliders) el.addEventListener('input', () => { setVolume(el.dataset.vol, Number(el.value) / 100); startAudio(); });
 decalOpt.addEventListener('change', () => {
   decalsPreference = decalOpt.checked;
