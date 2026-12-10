@@ -32,7 +32,7 @@ import { setDiscoEnabled } from './disco.js';
 import { chaseDrift, chaseOrbit, lookYawDelta, toggleCabinView, enterRotatedChase, springRotatedChase, holdingRotatedChase, advanceRotatedChase, overviewRotation, CHASE_TILES, CHASE_DEFAULT, CHASE_TILT, chaseZoom as chaseZoomOf, cameraLook } from './gl/camera.js';
 import { initTestingBanner, isTesting } from './testing.js';
 import { startSplash3d } from './splash3d.js';
-import { repairHintWanted, setRepairHint, REPAIRED_KEY } from './repairhint.js';
+import { repairArrowWanted, repairHintWanted, setRepairHint, REPAIRED_KEY } from './repairhint.js';
 import { standardPads } from './gamepad.js';
 import { createRumble, vibrateSupported, sendRumble, rumbleSupport, RUMBLE_FEATURES, RUMBLE_EFFECTS, RUMBLE_STRENGTH } from './rumble.js';
 import { pickScheme, KEYBOARD, TOUCH } from './schemepicker.js';
@@ -878,13 +878,14 @@ function checkOpenTip() {
   tutorialEl.classList.remove('hide');
   tutorialEl.innerHTML = '<small>Tip</small>This is an <b>open-top box</b>: nothing can be stacked on top of it.';
 }
-// Until the first repair on this device, carrying one damaged box shows a pop-up and the arrow/glow/blink in the views (js/repairhint.js).
+// The route arrow stays active whenever the load qualifies; only its explanatory pop-up is one-time per device.
 let repairTipOn = false;
 function checkRepairTip() {
   if (mp?.observer) { setRepairHint(false); return; }
   if (game.repair?.on) localStorage.setItem(REPAIRED_KEY, '1');
-  const on = !splashOn && !view.menuOpen && !tipUntil && repairHintWanted(game, !!localStorage.getItem(REPAIRED_KEY));
-  setRepairHint(on);
+  const active = !splashOn && !view.menuOpen && repairArrowWanted(game);
+  setRepairHint(active);
+  const on = active && !tipUntil && repairHintWanted(game, !!localStorage.getItem(REPAIRED_KEY));
   if (on === repairTipOn) return;
   repairTipOn = on;
   if (on) {

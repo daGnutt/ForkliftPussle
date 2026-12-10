@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { generateLevel, parseSeed, isReachable, BARREL_COLOR } from '../js/level.js';
 import { pointRectDist } from '../js/geom.js';
 import { FL, toLocal, toWorld, maxSteerFor } from '../js/forklift.js';
-import { repairHintWanted } from '../js/repairhint.js';
+import { repairArrowWanted, repairHintWanted, repairRouteTarget } from '../js/repairhint.js';
 import { reverseLight, REV_RADIUS } from '../js/revlight.js';
 import { serializeGame, deserializeGame, encodeState, decodeState, serializeEndless, deserializeEndless } from '../js/savestate.js';
 import { chaseOrbit } from '../js/gl/camera.js';
@@ -1219,24 +1219,50 @@ console.log('stacks tests passed');
   assert.deepEqual([...seen].sort(), [false, true]); // the headlights blink
 }
 
-// Repair-station onboarding hint: one damaged, repairable carried box, until the first repair.
+// The repair route stays available after the one-time onboarding pop-up.
 {
   const g = newGame(1, 0);
   assert.ok(g.repair, 'level 1 has a repair station');
   const carry = (pens) => Object.assign(g, { carried: pens.map(() => 0), carriedPen: pens });
   assert.equal(repairHintWanted(g, false), false, 'nothing carried');
   carry([{ crash: 3, sq: 0 }]);
+  assert.equal(repairArrowWanted(g), true);
   assert.equal(repairHintWanted(g, false), true);
   assert.equal(repairHintWanted(g, true), false, 'never again once something was repaired');
+  assert.equal(repairArrowWanted(g), true, 'the route arrow remains available after the first repair');
   carry([{ crash: 3, sq: 0 }, { crash: 3, sq: 0 }]);
+  assert.equal(repairArrowWanted(g), false, 'only a single box');
   assert.equal(repairHintWanted(g, false), false, 'only a single box');
   carry([{ crash: 0, sq: 0 }]);
+  assert.equal(repairArrowWanted(g), false, 'undamaged');
   assert.equal(repairHintWanted(g, false), false, 'undamaged');
   carry([{ crash: 3, sq: 0, wide: true }]);
   assert.equal(repairHintWanted(g, false), false, 'big boxes cannot be repaired');
   carry([{ crash: 3, sq: 0 }]);
   g.repair = null;
   assert.equal(repairHintWanted(g, false), false, 'no station on this level');
+}
+
+// Route guidance advances from each doorway to the next, then targets the repair station.
+{
+  const g = {
+    rooms: [
+      { x: 0, y: 0, w: 4, h: 10 },
+      { x: 5, y: 0, w: 4, h: 10 },
+      { x: 10, y: 0, w: 4, h: 10 },
+    ],
+    doors: [
+      { x: 2.8, y: 3.1, w: 3.4, h: 3.8 },
+      { x: 7.8, y: 3.1, w: 3.4, h: 3.8 },
+    ],
+    repair: { x: 12, y: 5 },
+    fl: { x: 2, y: 5 },
+  };
+  assert.deepEqual(repairRouteTarget(g), { x: 4.5, y: 5 }, 'the first doorway is the initial waypoint');
+  g.fl.x = 4.5;
+  assert.deepEqual(repairRouteTarget(g), { x: 9.5, y: 5 }, 'entering the first doorway advances to the next one');
+  g.fl.x = 9.5;
+  assert.deepEqual(repairRouteTarget(g), g.repair, 'after the last doorway the station is the target');
 }
 
 { // a box shoved deep into the outer wall must not tunnel out of the level
