@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { generateLevel, parseSeed, isReachable, BARREL_COLOR } from '../js/level.js';
 import { pointRectDist } from '../js/geom.js';
 import { FL, toLocal, toWorld, maxSteerFor } from '../js/forklift.js';
-import { repairArrowWanted, repairHintWanted, repairRouteTarget } from '../js/repairhint.js';
+import { repairArrowWanted, repairHintWanted, repairRouteTarget, colorRouteTarget } from '../js/repairhint.js';
 import { reverseLight, REV_RADIUS } from '../js/revlight.js';
 import { serializeGame, deserializeGame, encodeState, decodeState, serializeEndless, deserializeEndless } from '../js/savestate.js';
 import { chaseOrbit } from '../js/gl/camera.js';
@@ -1219,7 +1219,7 @@ console.log('stacks tests passed');
   assert.deepEqual([...seen].sort(), [false, true]); // the headlights blink
 }
 
-// The repair route stays available after the one-time onboarding pop-up.
+// The repair route stays available after the one-time onboarding pop-up and tracks any repairable carried box.
 {
   const g = newGame(1, 0);
   assert.ok(g.repair, 'level 1 has a repair station');
@@ -1231,8 +1231,9 @@ console.log('stacks tests passed');
   assert.equal(repairHintWanted(g, true), false, 'never again once something was repaired');
   assert.equal(repairArrowWanted(g), true, 'the route arrow remains available after the first repair');
   carry([{ crash: 3, sq: 0 }, { crash: 3, sq: 0 }]);
-  assert.equal(repairArrowWanted(g), false, 'only a single box');
-  assert.equal(repairHintWanted(g, false), false, 'only a single box');
+  assert.equal(repairArrowWanted(g), true, 'multiple carried boxes still enable repair guidance');
+  carry([{ crash: 0, sq: 0 }, { crash: 3, sq: 0 }]);
+  assert.equal(repairArrowWanted(g), true, 'any repairable box in the carried stack enables guidance');
   carry([{ crash: 0, sq: 0 }]);
   assert.equal(repairArrowWanted(g), false, 'undamaged');
   assert.equal(repairHintWanted(g, false), false, 'undamaged');
@@ -1265,6 +1266,14 @@ console.log('stacks tests passed');
   assert.deepEqual(repairRouteTarget(g), g.repair, 'after the last doorway the station is the target');
   g.fl.x = 4.5;
   assert.deepEqual(repairRouteTarget(g), { x: 9.5, y: 5 }, 'passing the first doorway keeps the next one targeted');
+  Object.assign(g, {
+    status: 'play', fl: { x: 1.4, y: 5 }, carried: [2, 2],
+    zones: [{ x: 2, y: 5, color: 2, count: 1 }, { x: 12, y: 5, color: 2, count: 1 }],
+    stacks: [{ x: 2, y: 5, layers: [2], pen: [] }],
+  });
+  assert.deepEqual(colorRouteTarget(g), { x: 4.5, y: 5 }, 'uniform cargo routes through the doorway to its unfinished matching zone');
+  g.carried = [2, 3];
+  assert.equal(colorRouteTarget(g), null, 'mixed-colour cargo has no matching-colour route');
 }
 
 { // a box shoved deep into the outer wall must not tunnel out of the level

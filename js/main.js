@@ -890,7 +890,7 @@ function checkRepairTip() {
   repairTipOn = on;
   if (on) {
     tutorialEl.classList.remove('hide');
-    tutorialEl.innerHTML = '<small>Tip</small>This box is damaged, it can be <b>repaired at the repair station</b>. Big boxes and oil barrels cannot be repaired.';
+    tutorialEl.innerHTML = '<small>Tip</small>Some of this cargo is damaged and can be <b>repaired at the repair station</b>. Big boxes and oil barrels cannot be repaired.';
   } else showTutorial();
 }
 function showTutorial() {

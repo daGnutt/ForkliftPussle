@@ -1,12 +1,13 @@
 import { repairable } from './repair.js';
+import { COLORS } from './level.js';
+import { zoneDone } from './game.js';
 
-// Onboarding hint for the repair station: carrying one damaged box shows a one-time pop-up plus a persistent route arrow, station glow,
-// and blinking minimap marker. Pure view state, never part of `g`.
+// GPS guidance for repairable cargo and matching-colour drop zones. Pure view state, never part of `g`.
 export const REPAIRED_KEY = 'forklift-repaired';
 
-// Carrying exactly one damaged box that the station can repair (a plain 1×1: no big boxes, no oil barrels) on a level with a station.
-export const repairArrowWanted = (g) => !!g.repair && g.status === 'play' && g.carried?.length === 1
-  && g.carriedPen?.[0]?.crash > 0 && repairable(g.carriedPen[0]);
+// Any carried box the station can repair (plain 1×1: no big boxes or oil barrels).
+export const repairArrowWanted = (g) => !!g.repair && g.status === 'play' && !!g.carried?.length
+  && g.carriedPen?.some((pen) => pen?.crash > 0 && repairable(pen));
 export const repairHintWanted = (g, repaired) => !repaired && repairArrowWanted(g);
 
 const inside = (p, r) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
@@ -50,25 +51,38 @@ function doorRoute(links, start, end) {
   return doors.reverse();
 }
 
-// Return the next doorway on the room-graph route, switching targets within three tiles, or the repair station after the last doorway.
-export function repairRouteTarget(g) {
-  if (!g.repair) return null;
-  if (!g.rooms?.length || !g.doors?.length) return g.repair;
-  const goal = roomAt(g, g.repair), at = roomAt(g, g.fl);
-  if (goal < 0) return g.repair;
+// Return the next doorway on the room-graph route, switching targets within three tiles, or the goal after the last doorway.
+function routeTarget(g, destination) {
+  if (!destination) return null;
+  if (!g.rooms?.length || !g.doors?.length) return destination;
+  const goal = roomAt(g, destination), at = roomAt(g, g.fl);
+  if (goal < 0) return destination;
   const starts = at >= 0 ? [at] : g.rooms.map((r, i) => ({ i, d: roomDistance(g.fl, r) }))
     .sort((a, b) => a.d - b.d).filter((r, _, all) => r.d <= all[0].d + 0.01).map((r) => r.i);
   const links = doorLinks(g);
   const routes = starts.map((start) => doorRoute(links, start, goal)).filter((route) => route);
-  if (!routes.length) return g.repair;
+  if (!routes.length) return destination;
   const nextDoor = (route) => route.find((i) => dist(g.fl, center(g.doors[i])) > DOOR_SWITCH_DISTANCE);
   const nextDistance = (route) => {
     const door = nextDoor(route);
-    return dist(g.fl, door === undefined ? g.repair : center(g.doors[door]));
+    return dist(g.fl, door === undefined ? destination : center(g.doors[door]));
   };
   routes.sort((a, b) => a.length - b.length || nextDistance(a) - nextDistance(b));
   const door = nextDoor(routes[0]);
-  return door === undefined ? g.repair : center(g.doors[door]);
+  return door === undefined ? destination : center(g.doors[door]);
+}
+
+// Return the next doorway toward the repair station, or the station after the last doorway.
+export const repairRouteTarget = (g) => routeTarget(g, g.repair);
+
+// Route same-colour cargo toward the nearest unfinished matching drop zone.
+export function colorRouteTarget(g) {
+  if (g.status !== 'play' || !g.carried?.length || !g.carried.every((color) => color === g.carried[0])) return null;
+  const color = g.carried[0];
+  const zones = (g.zones || []).filter((zone) => zone.color === color && !zoneDone(g, zone));
+  if (!zones.length) return null;
+  zones.sort((a, b) => dist(g.fl, routeTarget(g, a)) - dist(g.fl, routeTarget(g, b)));
+  return routeTarget(g, zones[0]);
 }
 
 const hint = { on: false };
@@ -79,16 +93,33 @@ const BLINK = 0.5; // seconds per phase of the blinking minimap marker
 export const repairBlink = (clock) => Math.floor(clock / BLINK) % 2 === 0;
 
 // Small outlined arrow at (x, y) pointing along screen angle `ang`, `size` px (or world units) long.
-export function drawHintArrow(ctx, x, y, ang, size, clock) {
+export function drawHintArrow(ctx, x, y, ang, size, clock, color = '#42a5f5') {
   const k = size * (1 + 0.12 * Math.sin(clock * 6));
   ctx.save();
   ctx.translate(x, y); ctx.rotate(ang);
   ctx.beginPath();
   ctx.moveTo(k * 0.6, 0); ctx.lineTo(-k * 0.1, -k * 0.5); ctx.lineTo(-k * 0.1, -k * 0.2); ctx.lineTo(-k * 0.6, -k * 0.2);
   ctx.lineTo(-k * 0.6, k * 0.2); ctx.lineTo(-k * 0.1, k * 0.2); ctx.lineTo(-k * 0.1, k * 0.5); ctx.closePath();
-  ctx.fillStyle = '#42a5f5'; ctx.fill();
+  ctx.fillStyle = color; ctx.fill();
   ctx.strokeStyle = '#111'; ctx.lineWidth = size / 8; ctx.lineJoin = 'round'; ctx.stroke();
   ctx.restore();
+}
+
+export function drawHintWrench(ctx, x, y, size) {
+  ctx.save();
+  ctx.font = `${Math.max(12, size)}px sans-serif`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('🔧', x, y);
+  ctx.restore();
+}
+
+// Keep overview route markers on opposite sides of the truck.
+export function overviewGpsPositions(x, y, scale, showRepair, showZone) {
+  const offset = 2.35 * scale;
+  return {
+    repair: showRepair ? { x: x - offset, y } : null,
+    zone: showZone ? { x: x + offset, y } : null,
+  };
 }
 
 // Pulsing blue halo of radius r around (x, y).
@@ -99,12 +130,33 @@ export function drawHintGlow(ctx, x, y, r, clock) {
   ctx.beginPath(); ctx.arc(x, y, r * k, 0, Math.PI * 2); ctx.fill();
 }
 
-// Cabin views: the arrow sits on the edge of the box (x, y, w, h), toward the next route waypoint relative to the truck.
-export function drawRepairEdgeArrow(ctx, g, x, y, w, h) {
-  const target = repairRouteTarget(g);
-  if (!hint.on || !target) return;
-  const rel = Math.atan2(target.y - g.fl.y, target.x - g.fl.x) - g.fl.a, dx = Math.sin(rel), dy = -Math.cos(rel);
+// Cabin views: route arrows sit at the screen edge toward each next waypoint, separated if their routes converge.
+export function drawGpsEdgeArrows(ctx, g, x, y, w, h) {
+  const repair = hint.on && repairArrowWanted(g) ? repairRouteTarget(g) : null;
+  const zone = colorRouteTarget(g);
+  if (!repair && !zone) return;
   const size = Math.max(14, Math.min(w, h) * 0.07), ex = w / 2 - size * 1.6, ey = h / 2 - size * 1.6;
-  const k = Math.min(ex / (Math.abs(dx) || 1e-9), ey / (Math.abs(dy) || 1e-9));
-  drawHintArrow(ctx, x + w / 2 + dx * k, y + h / 2 + dy * k, Math.atan2(dy, dx), size, g.clock);
+  const atEdge = (dx, dy) => {
+    const k = Math.min(ex / (Math.abs(dx) || 1e-9), ey / (Math.abs(dy) || 1e-9));
+    return { x: x + w / 2 + dx * k, y: y + h / 2 + dy * k };
+  };
+  const direction = (target) => {
+    const rel = Math.atan2(target.y - g.fl.y, target.x - g.fl.x) - g.fl.a;
+    return { dx: Math.sin(rel), dy: -Math.cos(rel) };
+  };
+  const repairDir = repair ? direction(repair) : null, zoneDir = zone ? direction(zone) : null;
+  const repairPos = repairDir && atEdge(repairDir.dx, repairDir.dy);
+  let zonePos = zoneDir && atEdge(zoneDir.dx, zoneDir.dy);
+  if (repairPos && zonePos && Math.hypot(repairPos.x - zonePos.x, repairPos.y - zonePos.y) < size * 2.4) {
+    zonePos = [atEdge(1, 0), atEdge(-1, 0), atEdge(0, 1), atEdge(0, -1)]
+      .reduce((farthest, point) => Math.hypot(point.x - repairPos.x, point.y - repairPos.y)
+        > Math.hypot(farthest.x - repairPos.x, farthest.y - repairPos.y) ? point : farthest);
+  }
+  if (repairPos) {
+    drawHintArrow(ctx, repairPos.x, repairPos.y, Math.atan2(repairDir.dy, repairDir.dx), size, g.clock, '#f57c00');
+    drawHintWrench(ctx, (repairPos.x + x + w / 2) / 2, (repairPos.y + y + h / 2) / 2, size);
+  }
+  if (zonePos) {
+    drawHintArrow(ctx, zonePos.x, zonePos.y, Math.atan2(zoneDir.dy, zoneDir.dx), size, g.clock, COLORS[g.carried[0]]);
+  }
 }

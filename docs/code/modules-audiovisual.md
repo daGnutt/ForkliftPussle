@@ -36,7 +36,7 @@ The inspector's articulated shoulder spotlight tracks the stack during its scan.
 - Tumbling cargo emits dust at its visible landing, with cardboard flecks for boxes but not barrels. The active repair station shows translucent film with fine streaks flowing from a black slot in its mast to the receding tangent corner; this animation obeys effects reduction. Repaired boxes retain a faint textured film on their sides, derived from their saved repair tape state. The mast is bright red and 1.5 box levels high.
 - Bots moving at unloaded forklift top speed emit dust and angry droidspeak; at 1.2 times that speed they also emit track sparks. The particles obey effects reduction.
 - `js/gl/wall-decals.js` — meshes used for wall/floor markings.
-- `js/repairhint.js` — repair notification state and drawing.
+- `js/repairhint.js` — route guidance for repairable carried cargo and homogeneous-colour loads, including doorway waypoints, distinct GPS arrows, and the repair wrench marker.
 - `js/qr.js` — small in-app QR matrix generator for party links.
 
 ## Settings
