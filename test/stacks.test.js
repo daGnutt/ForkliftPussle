@@ -1286,6 +1286,29 @@ console.log('stacks tests passed');
   assert.equal(colorRouteTarget(g), null, 'mixed-colour cargo has no matching-colour route');
 }
 
+// Parallel doorways compete by complete travel distance, not their array order.
+{
+  const g = {
+    rooms: [{ x: 0, y: 0, w: 10, h: 24 }, { x: 11, y: 0, w: 10, h: 24 }],
+    doors: [{ x: 10, y: 2, w: 1, h: 4 }, { x: 10, y: 16, w: 1, h: 4 }],
+    fl: { x: 2, y: 18 }, repair: { x: 19, y: 18 },
+    status: 'play', carried: [2], stacks: [], zones: [{ x: 19, y: 18, color: 2, count: 1 }],
+  };
+  assert.deepEqual(repairRouteTarget(g), { x: 10.5, y: 18 }, 'repair takes the nearby second door');
+  assert.deepEqual(colorRouteTarget(g), { x: 10.5, y: 18 }, 'drop-zone guidance uses the same route');
+  g.doors.reverse();
+  assert.deepEqual(repairRouteTarget(g), { x: 10.5, y: 18 }, 'door array order does not affect guidance');
+  g.fl.y = 10;
+  g.repair = { x: 19, y: 18 };
+  assert.deepEqual(repairRouteTarget(g), { x: 10.5, y: 18 }, 'the destination leg outweighs the slightly nearer first door');
+  g.repair.y = 4;
+  assert.deepEqual(repairRouteTarget(g), { x: 10.5, y: 4 }, 'a changed destination can select the other door');
+  g.zones = [{ x: 19, y: 18, color: 2, count: 1 }, { x: 12, y: 4, color: 2, count: 1 }];
+  assert.deepEqual(colorRouteTarget(g), { x: 10.5, y: 4 }, 'matching zones compete by total route distance');
+  g.fl = { x: 10.5, y: 4 };
+  assert.deepEqual(repairRouteTarget(g), g.repair, 'inside the selected doorway, guidance advances to the destination');
+}
+
 // Destination proximity also hides direct routes without a room graph.
 {
   const g = { fl: { x: 0, y: 0 }, repair: { x: 3, y: 0 }, status: 'play',

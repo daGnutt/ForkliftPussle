@@ -115,7 +115,7 @@ function drawCargoGps(ctx, g, proj, size, bounds = carriedGpsBounds(g, proj)) {
   const { repair, zone } = gpsTargets(g);
   for (const [target, color, wrench] of [[repair, '#f57c00', true], [zone, COLORS[g.carried[0]], false]]) {
     const point = target && proj(target.x, target.y, 0.1);
-    if (point) drawGpsStackArrow(ctx, bounds, point, size, g.clock, color, wrench);
+    if (point) drawGpsStackArrow(ctx, bounds, point, size, g.clock, color, wrench, g);
   }
 }
 

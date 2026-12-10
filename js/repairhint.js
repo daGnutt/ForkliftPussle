@@ -34,43 +34,44 @@ function doorLinks(g) {
   return links;
 }
 
-function doorRoute(links, start, end) {
-  const parent = new Map([[start, null]]), queue = [start];
-  for (let i = 0; i < queue.length && !parent.has(end); i++) {
-    for (const link of links[queue[i]]) {
-      if (parent.has(link.room)) continue;
-      parent.set(link.room, { room: queue[i], door: link.door });
-      queue.push(link.room);
+function doorRoute(g, links, starts, end, destination) {
+  const queue = starts.map((room) => ({ room, point: g.fl, doors: [], distance: 0 }));
+  const costs = new Map();
+  let best = null;
+  while (queue.length) {
+    queue.sort((a, b) => a.distance - b.distance);
+    const step = queue.shift();
+    if (best && step.distance >= best.distance) continue;
+    if (step.room === end) {
+      const distance = step.distance + dist(step.point, destination);
+      if (!best || distance < best.distance) best = { doors: step.doors, distance };
+      continue;
+    }
+    for (const link of links[step.room]) {
+      const point = center(g.doors[link.door]), distance = step.distance + dist(step.point, point);
+      const key = `${link.room}:${link.door}`;
+      if (distance >= (costs.get(key) ?? Infinity)) continue;
+      costs.set(key, distance);
+      queue.push({ room: link.room, point, doors: [...step.doors, link.door], distance });
     }
   }
-  if (!parent.has(end)) return null;
-  const doors = [];
-  for (let room = end; room !== start;) {
-    const prev = parent.get(room);
-    doors.push(prev.door);
-    room = prev.room;
-  }
-  return doors.reverse();
+  return best;
 }
 
-// Return the next doorway on the room-graph route, switching targets within three tiles, or the goal after the last doorway.
-function routeTarget(g, destination) {
-  if (!destination || dist(g.fl, destination) <= 3) return null;
-  if (!g.rooms?.length || !g.doors?.length) return destination;
+function routeInfo(g, destination) {
+  const direct = { doors: [], distance: dist(g.fl, destination) };
+  if (!g.rooms?.length || !g.doors?.length) return direct;
   const goal = roomAt(g, destination), at = roomAt(g, g.fl);
-  if (goal < 0) return destination;
+  if (goal < 0) return direct;
   const starts = at >= 0 ? [at] : g.rooms.map((r, i) => ({ i, d: roomDistance(g.fl, r) }))
     .sort((a, b) => a.d - b.d).filter((r, _, all) => r.d <= all[0].d + 0.01).map((r) => r.i);
-  const links = doorLinks(g);
-  const routes = starts.map((start) => doorRoute(links, start, goal)).filter((route) => route);
-  if (!routes.length) return destination;
-  const nextDoor = (route) => route.find((i) => dist(g.fl, center(g.doors[i])) > DOOR_SWITCH_DISTANCE);
-  const nextDistance = (route) => {
-    const door = nextDoor(route);
-    return dist(g.fl, door === undefined ? destination : center(g.doors[door]));
-  };
-  routes.sort((a, b) => a.length - b.length || nextDistance(a) - nextDistance(b));
-  const door = nextDoor(routes[0]);
+  return doorRoute(g, doorLinks(g), starts, goal, destination) || direct;
+}
+
+// Switch waypoints within three tiles along the shortest doorway-centre route.
+function routeTarget(g, destination, route) {
+  if (!destination || dist(g.fl, destination) <= 3) return null;
+  const door = (route || routeInfo(g, destination)).doors.find((i) => dist(g.fl, center(g.doors[i])) > DOOR_SWITCH_DISTANCE);
   return door === undefined ? destination : center(g.doors[door]);
 }
 
@@ -83,8 +84,9 @@ export function colorRouteTarget(g) {
   const color = g.carried[0];
   const zones = (g.zones || []).filter((zone) => zone.color === color && !zoneDone(g, zone));
   if (!zones.length) return null;
-  zones.sort((a, b) => dist(g.fl, routeTarget(g, a) || a) - dist(g.fl, routeTarget(g, b) || b));
-  return routeTarget(g, zones[0]);
+  const routes = zones.map((zone) => ({ zone, route: routeInfo(g, zone) }));
+  routes.sort((a, b) => a.route.distance - b.route.distance);
+  return routeTarget(g, routes[0].zone, routes[0].route);
 }
 
 const hint = { on: false, tip: false, repairGps: true, zoneGps: true };
@@ -97,6 +99,29 @@ export const gpsTargets = (g) => ({
   repair: hint.repairGps && hint.on && repairArrowWanted(g) ? repairRouteTarget(g) : null,
   zone: hint.zoneGps ? colorRouteTarget(g) : null,
 });
+
+const arrowPoses = new WeakMap();
+const angleDelta = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+
+// Exact underdamped spring step; view-only poses stay independent per truck and arrow.
+export function gpsArrowAngle(g, channel, target) {
+  const owner = g.truck || g.fl;
+  let poses = arrowPoses.get(owner);
+  if (!poses) { poses = new Map(); arrowPoses.set(owner, poses); }
+  let pose = poses.get(channel);
+  const dt = pose ? g.clock - pose.clock : 0;
+  if (!pose || dt < 0 || dt > 1) {
+    pose = { angle: target, velocity: 0, clock: g.clock };
+    poses.set(channel, pose);
+  } else if (dt > 0) {
+    const error = angleDelta(pose.angle - target), decay = Math.exp(-6 * dt);
+    const co = Math.cos(8 * dt), si = Math.sin(8 * dt);
+    pose.angle = pose.angle - error + decay * (error * co + (pose.velocity + 6 * error) * si / 8);
+    pose.velocity = decay * (pose.velocity * co - (6 * pose.velocity + 100 * error) * si / 8);
+    pose.clock = g.clock;
+  }
+  return pose.angle;
+}
 
 const BLINK = 0.5; // seconds per phase of the blinking minimap marker
 export const repairBlink = (clock) => Math.floor(clock / BLINK) % 2 === 0;
@@ -145,9 +170,11 @@ export function carriedGpsBounds(g, proj) {
 }
 
 // Both virtual arrow tails start at the stack centre; only the markers outside its outline are drawn.
-export function drawGpsStackArrow(ctx, bounds, target, size, clock, color, wrench = false) {
+export function drawGpsStackArrow(ctx, bounds, target, size, clock, color, wrench = false, g = null) {
   const cx = (bounds.left + bounds.right) / 2, cy = (bounds.top + bounds.bottom) / 2;
-  const angle = Math.atan2(target[1] - cy, target[0] - cx), dx = Math.cos(angle), dy = Math.sin(angle);
+  const targetAngle = Math.atan2(target[1] - cy, target[0] - cx);
+  const angle = g ? gpsArrowAngle(g, wrench ? 'stack-repair' : 'stack-zone', targetAngle) : targetAngle;
+  const dx = Math.cos(angle), dy = Math.sin(angle);
   const edge = Math.min((bounds.right - bounds.left) / 2 / (Math.abs(dx) || 1e-9),
     (bounds.bottom - bounds.top) / 2 / (Math.abs(dy) || 1e-9));
   const distance = edge + size * (wrench ? 1.85 : 0.75);
@@ -172,11 +199,12 @@ export function drawGpsEdgeArrows(ctx, g, x, y, w, h) {
     const k = Math.min(ex / (Math.abs(dx) || 1e-9), ey / (Math.abs(dy) || 1e-9));
     return { x: x + w / 2 + dx * k, y: y + h / 2 + dy * k };
   };
-  const direction = (target) => {
+  const direction = (target, channel) => {
     const rel = Math.atan2(target.y - g.fl.y, target.x - g.fl.x) - g.fl.a;
-    return { dx: Math.sin(rel), dy: -Math.cos(rel) };
+    const angle = gpsArrowAngle(g, channel, rel - Math.PI / 2);
+    return { dx: Math.cos(angle), dy: Math.sin(angle) };
   };
-  const repairDir = repair ? direction(repair) : null, zoneDir = zone ? direction(zone) : null;
+  const repairDir = repair ? direction(repair, 'edge-repair') : null, zoneDir = zone ? direction(zone, 'edge-zone') : null;
   const repairPos = repairDir && atEdge(repairDir.dx, repairDir.dy);
   const zonePos = zoneDir && atEdge(zoneDir.dx, zoneDir.dy);
   if (repairPos) {

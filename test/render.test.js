@@ -18,7 +18,7 @@ import { setThemeMode } from '../js/theme.js';
 import { setShadowQuality, shadowConfig } from '../js/gl/shadow.js';
 import { setVolume } from '../js/audio.js';
 import { draw, drawForkGauge, observerLayout, placeObserverCard, observerObstacles } from '../js/render.js';
-import { drawHintArrow, drawGpsEdgeArrows, carriedGpsBounds, drawGpsStackArrow, gpsTargets, setGpsOptions, setRepairHint, setRepairTip } from '../js/repairhint.js';
+import { drawHintArrow, drawGpsEdgeArrows, carriedGpsBounds, drawGpsStackArrow, gpsTargets, gpsArrowAngle, setGpsOptions, setRepairHint, setRepairTip } from '../js/repairhint.js';
 import { setDiscoEnabled } from '../js/disco.js';
 import { createDemo } from '../js/demo.js';
 import { createHost } from '../js/net/host.js';
@@ -1485,6 +1485,60 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   setRepairHint(false);
   assert.equal(gpsTargets(g).repair, null, 'repair guidance remains gated by its active state');
   assert.ok(gpsTargets(g).zone, 'the drop-zone arrow is independent of repair guidance');
+}
+
+// GPS springs take the short angular arc, overshoot gently, and settle independently.
+{
+  const g = { clock: 0, fl: {} }, start = Math.PI - 0.1, target = -Math.PI + 0.1;
+  assert.equal(gpsArrowAngle(g, 'repair', start), start, 'new arrows point at their first target');
+  g.clock = 1 / 60;
+  const first = gpsArrowAngle(g, 'repair', target);
+  assert.ok(first > start && first < Math.PI + 0.1, 'target changes swing gradually across the angle seam');
+  assert.equal(gpsArrowAngle(g, 'repair', target), first, 'drawing twice at the same clock does not advance the spring');
+  assert.equal(gpsArrowAngle(g, 'zone', 0), 0, 'zone and repair arrows have independent poses');
+  assert.equal(gpsArrowAngle({ clock: g.clock, fl: {} }, 'repair', 0), 0, 'another truck has an independent pose');
+  let overshot = false, angle;
+  for (let i = 2; i <= 120; i++) {
+    g.clock = i / 60;
+    angle = gpsArrowAngle(g, 'repair', target);
+    overshot ||= angle > Math.PI + 0.1;
+  }
+  assert.ok(overshot, 'the underdamped spring has a visible overshoot');
+  assert.ok(Math.abs(angle - (Math.PI + 0.1)) < 0.00001, 'the spring settles on the new target');
+  const sample = (hz) => {
+    const view = { clock: 0, fl: {} };
+    gpsArrowAngle(view, 'repair', 0);
+    let result;
+    for (let i = 1; i <= hz / 2; i++) {
+      view.clock = i / hz;
+      result = gpsArrowAngle(view, 'repair', 1);
+    }
+    return result;
+  };
+  assert.ok(Math.abs(sample(30) - sample(120)) < 1e-10, 'spring response is independent of render cadence');
+  g.clock = 0;
+  assert.equal(gpsArrowAngle(g, 'repair', 0), 0, 'a reset clock resets the visual pose');
+  g.clock = 5;
+  assert.equal(gpsArrowAngle(g, 'repair', 1), 1, 'long-hidden arrows restart without stale motion');
+}
+
+// Projected markers and cabin-edge arrows both swing instead of snapping to a changed target.
+{
+  const angles = [], positions = [];
+  const ctx = new Proxy({ rotate: (a) => angles.push(a), translate: (x, y) => positions.push([x, y]) },
+    { get: (t, k) => k in t ? t[k] : () => {} });
+  const g = { clock: 0, status: 'play', fl: { x: 0, y: 0, a: 0 }, carried: [1],
+    zones: [{ x: 10, y: 0, color: 1, count: 1 }], stacks: [] };
+  const bounds = { left: 80, right: 120, top: 40, bottom: 60 };
+  drawGpsStackArrow(ctx, bounds, [200, 50], 10, g.clock, COLORS[1], false, g);
+  drawGpsEdgeArrows(ctx, g, 0, 0, 300, 200);
+  g.clock = 1 / 60;
+  g.zones[0] = { x: 0, y: 10, color: 1, count: 1 };
+  drawGpsStackArrow(ctx, bounds, [100, 150], 10, g.clock, COLORS[1], false, g);
+  drawGpsEdgeArrows(ctx, g, 0, 0, 300, 200);
+  assert.ok(angles[2] > 0 && angles[2] < Math.PI / 2, 'the projected marker swings toward its new waypoint');
+  assert.ok(positions[2][0] > bounds.right && positions[2][1] > 50, 'the marker position follows its sprung angle');
+  assert.ok(angles[3] > -Math.PI / 2 && angles[3] < 0, 'the cabin-edge marker also swings gradually');
 }
 
 // The repair station blinks on the minimap only while its explanatory tip is visible.
