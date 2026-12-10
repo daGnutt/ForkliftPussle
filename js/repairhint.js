@@ -55,7 +55,7 @@ function doorRoute(links, start, end) {
 
 // Return the next doorway on the room-graph route, switching targets within three tiles, or the goal after the last doorway.
 function routeTarget(g, destination) {
-  if (!destination) return null;
+  if (!destination || dist(g.fl, destination) <= 3) return null;
   if (!g.rooms?.length || !g.doors?.length) return destination;
   const goal = roomAt(g, destination), at = roomAt(g, g.fl);
   if (goal < 0) return destination;
@@ -83,7 +83,7 @@ export function colorRouteTarget(g) {
   const color = g.carried[0];
   const zones = (g.zones || []).filter((zone) => zone.color === color && !zoneDone(g, zone));
   if (!zones.length) return null;
-  zones.sort((a, b) => dist(g.fl, routeTarget(g, a)) - dist(g.fl, routeTarget(g, b)));
+  zones.sort((a, b) => dist(g.fl, routeTarget(g, a) || a) - dist(g.fl, routeTarget(g, b) || b));
   return routeTarget(g, zones[0]);
 }
 

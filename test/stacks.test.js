@@ -1262,8 +1262,12 @@ console.log('stacks tests passed');
   assert.deepEqual(repairRouteTarget(g), { x: 4.5, y: 5 }, 'the first doorway stays the target more than three tiles out');
   g.fl.x = 1.5;
   assert.deepEqual(repairRouteTarget(g), { x: 9.5, y: 5 }, 'within three tiles, the next doorway becomes the target');
-  g.fl.x = 9.5;
+  g.fl.x = 8.99;
   assert.deepEqual(repairRouteTarget(g), g.repair, 'after the last doorway the station is the target');
+  g.fl.x = 9;
+  assert.equal(repairRouteTarget(g), null, 'repair guidance hides exactly three tiles from the final destination');
+  g.fl.x = 9.5;
+  assert.equal(repairRouteTarget(g), null, 'repair guidance stays hidden nearer the station');
   g.fl.x = 4.5;
   assert.deepEqual(repairRouteTarget(g), { x: 9.5, y: 5 }, 'passing the first doorway keeps the next one targeted');
   Object.assign(g, {
@@ -1272,8 +1276,25 @@ console.log('stacks tests passed');
     stacks: [{ x: 2, y: 5, layers: [2], pen: [] }],
   });
   assert.deepEqual(colorRouteTarget(g), { x: 4.5, y: 5 }, 'uniform cargo routes through the doorway to its unfinished matching zone');
+  g.fl.x = 8.99;
+  assert.deepEqual(colorRouteTarget(g), g.zones[1], 'colour guidance stays visible just beyond three tiles');
+  g.fl.x = 9;
+  assert.equal(colorRouteTarget(g), null, 'colour guidance hides exactly three tiles from its zone');
+  g.fl.x = 12;
+  assert.equal(colorRouteTarget(g), null, 'colour guidance stays hidden at its zone');
   g.carried = [2, 3];
   assert.equal(colorRouteTarget(g), null, 'mixed-colour cargo has no matching-colour route');
+}
+
+// Destination proximity also hides direct routes without a room graph.
+{
+  const g = { fl: { x: 0, y: 0 }, repair: { x: 3, y: 0 }, status: 'play',
+    carried: [0], zones: [{ x: 3, y: 0, color: 0, count: 1 }], stacks: [] };
+  assert.equal(repairRouteTarget(g), null);
+  assert.equal(colorRouteTarget(g), null);
+  g.fl.x = -0.01;
+  assert.deepEqual(repairRouteTarget(g), g.repair);
+  assert.deepEqual(colorRouteTarget(g), g.zones[0]);
 }
 
 { // a box shoved deep into the outer wall must not tunnel out of the level
