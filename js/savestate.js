@@ -131,6 +131,7 @@ function checkState(s) {
     && Number.isInteger(job.orderIndex) && job.orderIndex >= 0 && job.orderIndex <= job.order.length
     && (job.keepBottom === undefined || Number.isInteger(job.keepBottom) && job.keepBottom >= 0 && job.keepBottom <= 5)
     && (job.alignOnly === undefined || typeof job.alignOnly === 'boolean')
+    && (job.followup === undefined || okStack(job.followup))
     && (job.fleeCarry === undefined || typeof job.fleeCarry === 'boolean')
     && (job.fleeDrop === undefined || typeof job.fleeDrop === 'boolean')
     && (job.fleeSpring === undefined || !!job.fleeSpring
@@ -177,7 +178,8 @@ export function deserializeGame(data) {
   const g = newGame(level, seed, !!hard);
   checkState(s);
   const boxes = (stacks, carried, ...extra) => stacks.reduce((n, st) => n + st.layers.length, 0) + (carried ? carried.length : 0) + extra.reduce((n, a) => n + (a?.length || 0), 0);
-  if (boxes(s.stacks, s.carried, s.fixBot?.carry?.layers, s.sorterBot?.carry?.layers) !== boxes(g.stacks, null)) throw new Error('State does not match level');
+  const pendingSorter = (s.sorterBot?.jobs || []).map((job) => job.followup?.layers);
+  if (boxes(s.stacks, s.carried, s.fixBot?.carry?.layers, s.sorterBot?.carry?.layers, ...pendingSorter) !== boxes(g.stacks, null)) throw new Error('State does not match level');
   if (s.repair !== undefined && setStation(g, s.repair)) g.hatch = makeHatch(g);
   Object.assign(g, clone(s));
   if (!g.bot) g.bot = makeBot(g);

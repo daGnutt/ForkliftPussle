@@ -757,7 +757,9 @@ const showPlacement = (g, s, z, reportedOnly) => !g.hard || !reportedOnly || g.s
 
 export function maxScore(g) {
   const sum = (layers, pens) => layers.reduce((n, _, i) => n + boxPoints(pens?.[i]), 0);
-  return g.stacks.reduce((n, s) => n + sum(s.layers, s.pen), 0) + g.root.trucks.reduce((n, t) => n + (t.carried ? sum(t.carried, t.carriedPen) : 0), 0);
+  return g.stacks.reduce((n, s) => n + sum(s.layers, s.pen), 0)
+    + g.root.trucks.reduce((n, t) => n + (t.carried ? sum(t.carried, t.carriedPen) : 0), 0)
+    + (g.sorterBot?.jobs || []).reduce((n, job) => n + (job.followup ? sum(job.followup.layers, job.followup.pen) : 0), 0);
 }
 
 // Points lost to crashes and to crooked placement.
@@ -774,6 +776,7 @@ export function lostBreakdown(g, reportedOnly = false) {
     }
   }
   for (const t of g.root.trucks) for (const p of t.carriedPen) addCrash(p);
+  for (const job of g.sorterBot?.jobs || []) for (const p of job.followup?.pen || []) addCrash(p);
   const crash = Math.round(crashLost), repairableCrash = Math.round(repairableLost);
   return { crash, repairableCrash, permanentCrash: crash - repairableCrash, square: Math.round(squareLost) };
 }
@@ -793,6 +796,7 @@ export function score(g, reportedOnly = false) {
   }
   for (const S of g.stacks) if (!counted.has(S)) { ensure(S); for (const p of S.pen) pts -= p.crash; }
   for (const t of g.root.trucks) for (const p of t.carriedPen) pts -= p.crash;
+  for (const job of g.sorterBot?.jobs || []) for (const p of job.followup?.pen || []) pts -= p.crash;
   return Math.round(pts);
 }
 

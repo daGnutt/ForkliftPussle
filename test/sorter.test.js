@@ -3,7 +3,7 @@ import { newGame, update, wonkyStack, forkUp, fallView } from '../js/game.js';
 import { FL } from '../js/forklift.js';
 import { makeSorterPads, sorterPadCount } from '../js/bot/sorter-pad.js';
 import { planSorterFan, SORTER_FAN_RADIUS, SORTER_SLOT_RADIUS } from '../js/bot/sorter-plan.js';
-import { stepSorterBot, sorterBotShape, addSorterBotMeshes, SORTER_TRANSPORT_REACH } from '../js/bot/sorterbot.js';
+import { stepSorterBot, onDropOffLoaded, abortSorterJob, sorterBotShape, addSorterBotMeshes, SORTER_TRANSPORT_REACH } from '../js/bot/sorterbot.js';
 import { coneTargets, makeConeBot, stepConeCollisions } from '../js/bot/conebot.js';
 import { buildGrid, cellOf, moveBot, blockedAhead } from '../js/bot/nav.js';
 import { drawBotDebug } from '../js/debug.js';
@@ -130,7 +130,85 @@ function advance(game, until, limit = 1000) {
 }
 const box = (x, y, layers) => wonkyStack({ x, y, layers });
 const total = (game) => game.stacks.reduce((n, s) => n + s.layers.length, 0)
-  + (game.sorterBot.carry?.layers.length || 0);
+  + (game.sorterBot.carry?.layers.length || 0)
+  + (game.sorterBot.jobs || []).reduce((n, job) => n + (job.followup?.layers.length || 0), 0);
+
+// Repairably damaged boxes are separated, then each resulting stack is sorted by color.
+{
+  const game = world(), bot = game.sorterBot, stack = box(12, 12, [1, 0, 0, 1, 0]);
+  game.zones = [{ x: 28, y: 20, color: 0, count: 3 }, { x: 29, y: 20, color: 1, count: 2 }];
+  stack.pen[0].crash = 1; stack.pen[2].crash = 1;
+  game.stacks = [stack];
+  assert.ok(advance(game, () => bot.jobs[0]?.followup));
+  assert.equal(total(game), 5, 'separated boxes remain accounted for while queued');
+  assert.ok(advance(game, () => bot.jobs.length === 0
+    && bot.events.filter((e) => e.type === 'sort-complete').length === 2, 5000));
+  assert.equal(total(game), 5);
+  assert.equal(game.stacks.length, 2);
+  const sound = game.stacks.find((s) => !s.pen.some((p) => p.crash > 0));
+  const damaged = game.stacks.find((s) => s.pen.some((p) => p.crash > 0));
+  assert.deepEqual(sound.layers, [0, 0, 1]);
+  assert.deepEqual(damaged.layers, [0, 1]);
+  assert.ok(damaged.pen.every((p) => p.crash > 0));
+}
+
+// Pad jobs split damaged cargo even when the damaged group's colors are already contiguous.
+{
+  const game = world(true), pad = { id: 'pad:0', x: 12, y: 12 };
+  const stack = box(12, 12, [1, 0, 0, 1, 0]);
+  game.sorterPads = [pad]; game.stacks = [stack];
+  stack.pen[0].crash = 1; stack.pen[2].crash = 1;
+  assert.ok(advance(game, () => game.sorterBot.jobs[0]?.followup));
+  assert.ok(advance(game, () => game.sorterBot.jobs.length === 0 && game.stacks.length === 2, 5000));
+  assert.equal(total(game), 5);
+  const sound = game.stacks.find((s) => !s.pen.some((p) => p.crash > 0));
+  const damaged = game.stacks.find((s) => s.pen.some((p) => p.crash > 0));
+  assert.ok(Math.hypot(sound.x - pad.x, sound.y - pad.y) < 0.2, 'the sound stack remains at the sorting spot');
+  assert.ok(Math.hypot(damaged.x - pad.x, damaged.y - pad.y) >= 5, 'the damaged stack is moved to the second spot');
+  for (const result of game.stacks) {
+    const groups = result.layers.filter((color, i) => i === 0 || color !== result.layers[i - 1]);
+    assert.equal(new Set(groups).size, groups.length, 'each pad output keeps each color in one group');
+  }
+}
+
+// The queued sound group survives saves without changing the saved box count.
+{
+  const game = newGame(27, 0, false), stack = game.stacks.find((s) => s.layers.length === 3);
+  assert.ok(stack);
+  stack.layers = [0, 1, 0];
+  stack.pen[1].crash = 1;
+  const job = onDropOffLoaded(game, game.sorterBot, null, stack);
+  assert.ok(job.followup);
+  const restored = deserializeGame(serializeGame(game));
+  assert.deepEqual(restored.sorterBot.jobs[0].followup.layers, [0, 0]);
+  assert.equal(restored.stacks.reduce((n, s) => n + s.layers.length, 0)
+    + restored.sorterBot.jobs[0].followup.layers.length,
+  game.stacks.reduce((n, s) => n + s.layers.length, 0) + job.followup.layers.length);
+}
+
+// Endless sorting frequencies include the queued group while planning the damaged stack.
+{
+  const game = world(), stack = box(12, 12, [1, 1, 1, 0]);
+  game.endless = {}; game.trucks = []; game.zones = [];
+  stack.pen[1].crash = 1; stack.pen[3].crash = 1;
+  game.stacks = [stack];
+  const job = onDropOffLoaded(game, game.sorterBot, null, stack);
+  assert.deepEqual(job.order, [1, 0], 'the two sound boxes affect the damaged stack order');
+}
+
+// Aborting before the first pickup restores both groups rather than losing queued boxes.
+{
+  const game = world(), stack = box(12, 12, [0, 1, 0]);
+  stack.pen[1].crash = 1;
+  game.stacks = [stack];
+  const job = onDropOffLoaded(game, game.sorterBot, null, stack);
+  abortSorterJob(game, game.sorterBot, job, 'disabled');
+  assert.equal(game.sorterBot.jobs.length, 0);
+  assert.equal(game.stacks.length, 1);
+  assert.equal(game.stacks[0].layers.length, 3);
+  assert.equal(total(game), 3);
+  assert.equal(game.stacks[0].pen.filter((p) => p.crash > 0).length, 1);
+}
 
 // Pad feedback follows actual planning, not job creation or forklift-only obstructions.
 for (const alignOnly of [false, true]) {

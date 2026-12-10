@@ -9,7 +9,7 @@ import { clearSorterPoint, clearSorterSweep, planSorterFan, planSorterAlignment,
 import { RESPAWN_SECS } from './recovery.js';
 import { BARREL_COLOR } from '../level.js';
 import { dropSorterCargo } from '../game.js';
-import { REPAIR_MAST_H } from '../repair.js';
+import { REPAIR_MAST_H, repairable } from '../repair.js';
 
 export const SORTER_SCAN_SECS = 1;
 export const SORTER_SCARE_DISTANCE = SCARE;
@@ -47,6 +47,7 @@ function clearPickup(g, target, from, reach) {
   return true;
 }
 const mixed = (s) => s.layers.length > 1 && new Set(s.layers).size > 1;
+const repairablyDamaged = (pen) => (pen?.crash || 0) > 0 && repairable(pen);
 const baseAngle = (angle) => (Math.round(angle / (Math.PI / 2)) || 0) * (Math.PI / 2);
 const alignedAngle = (angle, base, index) => index === 0 ? base
   : base + (Math.round((angle - base) / Math.PI) || 0) * Math.PI;
@@ -58,7 +59,7 @@ function needsAlignment(s) {
       || Math.hypot(s.offs?.[i]?.x || 0, s.offs?.[i]?.y || 0) > ALIGN_EPS;
   });
 }
-function sortOrder(g, stack) {
+function sortOrder(g, stack, pending = []) {
   const counts = new Map();
   const add = (color, count = 1) => counts.set(color, (counts.get(color) || 0) + count);
   if (!g.endless && g.zones?.length) {
@@ -67,6 +68,8 @@ function sortOrder(g, stack) {
     for (const s of g.stacks) for (const color of s.layers) add(color);
     for (const t of g.trucks || []) for (const color of t.carried || []) add(color);
     for (const s of [g.fixBot?.carry, g.sorterBot?.carry]) for (const color of s?.layers || []) add(color);
+    for (const job of g.sorterBot?.jobs || []) for (const color of job.followup?.layers || []) add(color);
+    for (const color of pending) add(color);
   }
   const open = stack.pen?.at(-1)?.open ? stack.layers.at(-1) : null;
   const priority = (c) => c === BARREL_COLOR ? 2 : c === open ? 1 : 0;
@@ -82,6 +85,38 @@ function needsSorting(g, s, padOnly = false) {
   const order = sortOrder(g, s);
   return s.layers.some((color, i) => i > 0 && order.indexOf(color) < order.indexOf(s.layers[i - 1]));
 }
+function damageSplit(g, stack) {
+  const sound = [], damaged = [];
+  for (let i = 0; i < stack.layers.length; i++) {
+    const cargo = repairablyDamaged(stack.pen?.[i])
+      ? damaged : sound;
+    cargo.push({
+      layer: stack.layers[i], rot: stack.rots?.[i] ?? stack.a ?? 0,
+      off: stack.offs?.[i] ?? { x: 0, y: 0 }, pen: stack.pen?.[i] ?? {},
+    });
+  }
+  if (!sound.length || !damaged.length) return null;
+  for (let r = 5; r <= 12; r += 0.5) for (let i = 0; i < 16; i++) {
+    const a = i * Math.PI / 8, x = stack.x + Math.cos(a) * r, y = stack.y + Math.sin(a) * r;
+    const output = {
+      x, y, a: stack.a || 0, layers: damaged.map((p) => p.layer),
+      rots: damaged.map((p) => p.rot), offs: damaged.map((p) => p.off), pen: damaged.map((p) => p.pen),
+    };
+    const padClear = !(g.sorterPads || []).some((p) => sorterDistance(output, p) < 1.25);
+    const workClear = !(g.sorterBot?.jobs || []).some((job) => job.plan
+      && [job.plan.center, job.plan.anchor, ...job.slots]
+        .some((p, index) => sorterDistance(output, p) < SORTER_SLOT_RADIUS + (index ? SORTER_SLOT_RADIUS : BOT_R + 0.1)));
+    if (padClear && workClear && clearSorterPoint(g, output, SORTER_SLOT_RADIUS, [stack])) return {
+      damaged, outputAt: { x, y },
+      sound: {
+        x: stack.x, y: stack.y, a: stack.a || 0,
+        layers: sound.map((p) => p.layer), rots: sound.map((p) => p.rot),
+        offs: sound.map((p) => p.off), pen: sound.map((p) => p.pen),
+      },
+    };
+  }
+  return null;
+}
 function eligible(g, s, padOnly) {
   if (!s.layers.length || s.layers.length > 5 || s.roll || s.fall || s.leaving || s.ghost?.length
     || s.pen?.some((p, i) => p?.tip || p?.loose || p?.open && i !== s.layers.length - 1)) return false;
@@ -91,7 +126,8 @@ function eligible(g, s, padOnly) {
     if (!(parts.length === 2 && s.pen[n - 2]?.barrelPart === 'base' && s.pen[n - 1]?.barrelPart === 'top'
       && s.pen[n - 2].barrelId === s.pen[n - 1].barrelId && s.layers[n - 2] === s.layers[n - 1])) return false;
   }
-  return needsSorting(g, s, padOnly) || padOnly && needsAlignment(s);
+  const split = s.pen?.some(repairablyDamaged) && s.pen.some((p) => !repairablyDamaged(p));
+  return needsSorting(g, s, padOnly) || padOnly && needsAlignment(s) || split;
 }
 const sourceKey = (s) => `sorter-stack:${s.x.toFixed(2)},${s.y.toFixed(2)}`;
 
@@ -106,9 +142,16 @@ export function makeSorterBot(g) {
 }
 
 function createJob(g, bot, stack, pad = null) {
+  const split = damageSplit(g, stack);
+  if (split) {
+    stack.layers = split.damaged.map((p) => p.layer);
+    stack.rots = split.damaged.map((p) => p.rot);
+    stack.offs = split.damaged.map((p) => p.off);
+    stack.pen = split.damaged.map((p) => p.pen);
+  }
   const id = `sorter:${++bot.serial}`;
   stack.sorterToken = `${id}:source`;
-  const order = sortOrder(g, stack);
+  const order = sortOrder(g, stack, split?.sound.layers);
   let keepBottom = 0;
   while (stack.layers[keepBottom] === order[0]) keepBottom++;
   const job = {
@@ -120,6 +163,10 @@ function createJob(g, bot, stack, pad = null) {
     baseAngle: baseAngle(stack.rots?.[0] ?? stack.a ?? 0),
     assembled: null, assembledAt: null, assembledExpected: null,
   };
+  if (split) {
+    job.origin = split.outputAt;
+    job.followup = split.sound;
+  }
   bot.jobs.push(job);
   return job;
 }
@@ -133,6 +180,19 @@ export function onDropOffLoaded(g, bot, pad, stack) {
 function releaseTokens(g, job) {
   for (const s of g.stacks) if (s.sorterToken === job.source || s.sorterToken === job.assembled
     || job.slots.some((slot) => slot.token === s.sorterToken)) delete s.sorterToken;
+}
+
+function restoreFollowup(g, bot, job) {
+  if (!job.followup) return;
+  const target = tagged(g, job.assembled) || tagged(g, job.source);
+  if (target && target.layers.length + job.followup.layers.length <= 5) {
+    for (const k of ['layers', 'rots', 'offs', 'pen']) target[k].push(...job.followup[k]);
+  } else {
+    const cargo = job.followup;
+    Object.assign(cargo, findClearFloor(g, cargo, bot, cargo));
+    placeCargo(g, cargo);
+  }
+  delete job.followup;
 }
 
 function putPieceBack(g, bot, job) {
@@ -217,6 +277,7 @@ export function abortSorterJob(g, bot, job, reason = 'cargo-stolen') {
     else if (job.carryKind === 'piece' || job.carryKind === 'open') putPieceBack(g, bot, job);
     else putWholeBack(g, bot, job);
   }
+  restoreFollowup(g, bot, job);
   releaseTokens(g, job);
   bot.jobs = bot.jobs.filter((item) => item !== job);
   if (bot.active === job.id) bot.active = null;
@@ -306,7 +367,7 @@ function scanJobs(g, bot) {
     if (!source) continue;
     if (job.pad) {
       job.alignOnly = !needsSorting(g, source, true);
-      if (job.alignOnly && !needsAlignment(source)) {
+      if (job.alignOnly && !needsAlignment(source) && !job.followup) {
         abortSorterJob(g, bot, job, 'no-work');
         const pad = (g.sorterPads || []).find((p) => p.id === job.pad);
         if (pad) pad.blocked = false;
@@ -435,10 +496,16 @@ function finishJob(g, bot, job) {
   bot.lastJobTruck = job.sourceTruck ?? null;
   const assembled = tagged(g, job.assembled);
   if (assembled) assembled.sorterSorted = signature(assembled);
+  const followup = job.followup;
   releaseTokens(g, job);
   bot.jobs = bot.jobs.filter((item) => item !== job);
   bot.active = null; bot.arm = 0; bot.navRadius = BOT_R; bot.path = []; bot.repath = 0;
   event(g, bot, 'sort-complete', job);
+  if (followup) {
+    g.stacks.push(followup);
+    const pad = (g.sorterPads || []).find((p) => p.id === job.pad);
+    createJob(g, bot, followup, pad);
+  }
 }
 
 function beginAlignment(g, job, next = 'complete', start = 0, contact = false) {
