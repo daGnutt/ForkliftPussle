@@ -28,7 +28,7 @@ The warehouse includes:
 - after setting down a pallet or box, the Fixer stays extended and can turn to leave from another side if its straight exits are blocked;
 - debug mode can show cone targets and whether they are reachable, blocked or recently completed;
 - extra cleaners come out for every additional 400 outstanding oil drops and skid marks, and return to the hatch when their threshold falls by more than 200;
-- cleaners follow the edges of open oil spills, then brush back and forth over the remaining small spots;
+- cleaners brush back and forth across open oil spills, taking longer passes over larger spills;
 - idle bots stay out and park near walls or cargo, away from forklifts and bot traffic; they follow behind into the room you left, but stay put in their room when you enter it, retrying interrupted trips;
 - bots without an attributed player choose a random forklift to follow instead;
 - frightened bots try to get out of an approaching forklift's path, using openings when they can; after reaching a safer distance they stop, fleeing again if the forklift comes close, and wait 0.75 seconds after danger passes before resuming work;

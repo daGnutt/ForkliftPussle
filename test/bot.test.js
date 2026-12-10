@@ -8,7 +8,7 @@ import { BOX_HALF_X, halfY, zoneExt, rectPoly, sat } from '../js/geom.js';
 import { FL } from '../js/forklift.js';
 import { run, NONE, flatWorld, driveUntil } from './common.js';
 import { floorDecals } from '../js/decals.js';
-import { BOT_WORK_SPACE, WORK_SPEED, FLEE_TURN_RATE, SCARE, CALM, approachGap, botSpeedAtLeast, botKey, botByKey, outranks, laneAt, makeHatch, rectDist, truckCircles, hatchGap, HATCH_CLEARANCE, requestHatch } from '../js/bot/common.js';
+import { BOT_WORK_SPACE, FLEE_TURN_RATE, SCARE, CALM, approachGap, botSpeedAtLeast, botKey, botByKey, outranks, laneAt, makeHatch, rectDist, truckCircles, hatchGap, HATCH_CLEARANCE, requestHatch } from '../js/bot/common.js';
 import { clearConeSpot, conePlacement, coneDoorsOpen, crashSiteContours, CONE_FORKLIFT_RETRY_SECS } from '../js/bot/conebot.js';
 import { FIX_LEAVE_DIST } from '../js/bot/fixbot.js';
 import { MAX_ROUTE_FAILURES, BOT_OIL_RADIUS, TILE_SECS, hatchBlocked, floorArrivalSpot, routeResult, explodeBot, stepBotImpacts, startBotExplosions, stepBotExplosions, spawnAllBots, setBotCrashHook } from '../js/bot/recovery.js';
@@ -520,7 +520,7 @@ for (const kind of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterB
   assert.equal(g.bot.mode, 'out', 'it remains out while idle');
 }
 
-// As an open spill shrinks, the cleaner switches from orbiting to straight brush passes.
+// Open spills are cleaned with straight brush passes from the start.
 {
   const g = botGame();
   flatWorld(g); g.stacks = []; g.repair = null;
@@ -544,7 +544,7 @@ for (const kind of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterB
     const ux = Math.cos(axis), uy = Math.sin(axis);
     const lateral = (bot.x - spot.x) * -uy + (bot.y - spot.y) * ux;
     side ??= lateral;
-    assert.ok(Math.abs(lateral - side) < 1e-6, 'small-spill passes do not slide sideways');
+    assert.ok(Math.abs(lateral - side) < 1e-6, 'brush passes do not slide sideways');
     assert.ok(Math.abs(bot.task.sweepAngle - axis) < 1e-9, 'the brush keeps the same working direction');
     const travel = (bot.x - before.x) * ux + (bot.y - before.y) * uy;
     forward ||= travel > 1e-6;
@@ -553,7 +553,7 @@ for (const kind of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterB
     minBrush = Math.min(minBrush, brush);
     maxBrush = Math.max(maxBrush, brush);
   }
-  assert.notEqual(axis, null, 'the cleaner switches to sweeping after the spill shrinks');
+  assert.notEqual(axis, null, 'the cleaner starts sweeping before the spill shrinks');
   assert.ok(forward && backward, 'the cleaner drives forward and backward');
   assert.ok(minBrush < -0.1 && maxBrush > 0.1, 'the rotating brush passes over the spill center');
 }
@@ -580,33 +580,38 @@ for (const kind of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterB
   assert.ok(bot.x < start, 'the cleaner backs away from the obstacle on its next pass');
 }
 
-// A cleaner follows the spill circumference slowly and reverses when that route is blocked.
+// Large spills get longer brush passes immediately, without orbiting sideways.
 {
   const g = botGame();
-  flatWorld(g); g.stacks = [];
-  const spot = mid(g), radius = Math.sqrt(10 * OIL_DROP_AREA);
+  flatWorld(g); g.stacks = []; g.repair = null;
+  const spot = mid(g), radius = 1.15;
   clearOf(g, spot);
-  g.oil = [{ id: 'orbit', x: spot.x, y: spot.y, r: radius, drops: 10 }];
+  g.oil = [{ id: 'large-sweep', ...spot, r: radius, drops: radius ** 2 / OIL_DROP_AREA }];
   const bot = g.bot;
   Object.assign(bot, {
     x: spot.x + radius, y: spot.y, a: Math.PI / 2, show: 1, mode: 'out', state: 'working',
-    path: [], repath: 1e9, planKey: 'orbit',
-    task: { type: 'spill', key: 'orbit', id: 'orbit', goal: { x: spot.x, y: spot.y, r: radius }, covered: false, orbitDirection: 1 },
+    path: [], repath: 1e9, planKey: 'large-sweep',
+    task: { type: 'spill', key: 'large-sweep', id: 'large-sweep', goal: { ...spot, r: radius }, covered: false },
   });
-  g.walls.push({ x: bot.x - 0.1, y: bot.y + 0.301, w: 0.2, h: 0.2 });
-  const start = { x: bot.x, y: bot.y };
   stepBot(g, 1 / 120, OIL_DROP_AREA);
-  assert.equal(bot.task.orbitDirection, -1, 'a blocked perimeter step reverses the orbit direction');
-  assert.ok(bot.y < start.y, 'the cleaner moves in the reverse direction around the spill');
-  for (let i = 0; i < 60; i++) {
+  const axis = bot.task.sweepAngle;
+  assert.ok(Number.isFinite(axis), 'the cleaner starts sweeping immediately on the large spill');
+  let minBrush = Infinity, maxBrush = -Infinity, forward = false, backward = false;
+  for (let i = 0; i < 2400; i++) {
+    const before = { x: bot.x, y: bot.y };
     g.clock += 1 / 120;
     stepBot(g, 1 / 120, OIL_DROP_AREA);
+    assert.equal(bot.task.sweepAngle, axis, 'the cleaner keeps its sweep while the spill shrinks');
+    assert.ok(Math.abs(bot.y - spot.y) < 1e-6, 'the cleaner does not strafe around the spill');
+    const travel = (bot.x - before.x) * Math.cos(axis);
+    forward ||= travel > 1e-6;
+    backward ||= travel < -1e-6;
+    const brush = (bot.x - spot.x) * Math.cos(axis) + 0.36;
+    minBrush = Math.min(minBrush, brush);
+    maxBrush = Math.max(maxBrush, brush);
   }
-  const travelled = Math.hypot(bot.x - start.x, bot.y - start.y);
-  assert.ok(travelled > 0.1, 'the cleaner keeps moving around the circumference');
-  assert.ok(travelled <= WORK_SPEED * 0.5 + 1e-4, 'the cleaner follows the edge at work speed');
-  assert.ok(Math.abs(Math.hypot(bot.x - spot.x, bot.y - spot.y) - g.oil[0].r) < 0.1,
-    'the cleaner stays close to the shrinking oil edge');
+  assert.ok(forward && backward, 'the cleaner travels in both directions');
+  assert.ok(minBrush < -0.5 && maxBrush > 0.5, 'the brush crosses much of the large spill');
 }
 
 // Large spills shrink while being cleaned.
