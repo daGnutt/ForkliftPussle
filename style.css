@@ -24,7 +24,7 @@ footer b { color: var(--accent); }
   background: color-mix(in srgb, var(--splash1) 92%, transparent); }
 #splash.hide { opacity: 0; pointer-events: none; visibility: hidden; transition: opacity .4s, visibility 0s .4s; }
 #splash.hide * { animation: none; }
-html.autostart #splash .splash-panel > :is(form, .opt, #party, .press, #dailyPositions) { display: none; }
+html.autostart #splash .splash-panel > :is(form, .opt, #party, .press, #dailyStreak, #dailyPositions) { display: none; }
 #splash h1 { margin: 0; font-size: clamp(40px, 9vw, 96px); font-style: italic; letter-spacing: 2px; text-transform: uppercase; color: var(--title); text-shadow: 0 4px 0 var(--shadow); }
 #splash h1 span { color: #f9a825; }
 #splash p { margin: 0; font-size: 18px; }
@@ -39,7 +39,7 @@ html.autostart #splash .splash-panel > :is(form, .opt, #party, .press, #dailyPos
   0%, 100% { box-shadow: 0 0 2px 1px #ffd45a, 0 0 5px 2px #f9a825; }
   50% { box-shadow: 0 0 4px 3px #ffd45a, 0 0 14px 6px #f9a825; }
 }
-#dailyPositions { font-size: 14px; max-width: min(90vw, 600px); }
+#dailyStreak, #dailyPositions { font-size: 14px; max-width: min(90vw, 600px); }
 #party { display: flex; flex-direction: column; align-items: center; gap: 6px; }
 #party .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: center; }
 #party input { width: 120px; } #joinCode { text-transform: uppercase; letter-spacing: 2px; text-align: center; width: 100px; }

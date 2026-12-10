@@ -8,7 +8,7 @@ When an incoming dock lorry leaves, `clearDock` removes skid marks, cones and oi
 
 ## Daily challenge
 
-`js/daily.js` starts the fixed maximum-difficulty level 22 in hard mode using the UTC date as its seed. It stores one attempt per UTC date, resumes valid progress only for the same date, and does not silently replace invalid saves. `g.daily` identifies the date; daily scores use board level -1. The splash shows matching player-name positions on today's and yesterday's boards, paging beyond the top 100 when needed; names are not verified identities.
+`js/daily.js` starts the fixed maximum-difficulty level 22 in hard mode using the UTC date as its seed. It stores one attempt per UTC date, resumes valid progress only for the same date, and does not silently replace invalid saves. `g.daily` identifies the date; daily scores use board level -1. The splash shows the current and best local streaks of consecutive UTC daily completions, plus matching player-name positions on today's and yesterday's boards, paging beyond the top 100 when needed; names are not verified identities.
 
 ## Bot modules
 

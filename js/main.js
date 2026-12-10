@@ -14,7 +14,7 @@ import { getBest, getTop, addTop, lowestUnscored, beats, saveBest, finalScore, t
 import { serializeGame, deserializeGame, serializeEndless, deserializeEndless, encodeState, decodeState, HardPhysicsVersionError } from './savestate.js';
 import { createStateHistory } from './state-history.js';
 import { parseSeed } from './level.js';
-import { DAILY_BOARD, dailyDate, dailySeed, dailyAttempt, startDaily, saveDaily } from './daily.js';
+import { DAILY_BOARD, dailyDate, dailySeed, dailyAttempt, dailyStreak, startDaily, saveDaily } from './daily.js';
 import { restoreHardPlayed, rememberLevel, rememberGame, splashMode } from './splash-mode.js';
 import { draw, drawResults } from './render.js';
 import { showPhoto, dodgePhoto, startGallery, stopGallery, clearPhotos } from './photo.js';
@@ -962,7 +962,15 @@ const hardOpt = document.getElementById('hardOpt');
 const modeButtons = { normal: startBtn, endless: document.getElementById('endlessStart'), daily: document.getElementById('dailyStart') };
 function refreshSplashMode() {
   let attempt;
-  try { attempt = dailyAttempt(localStorage, dailyDate()); } catch { /* Starting reports invalid saves. */ }
+  const date = dailyDate();
+  const streakEl = document.getElementById('dailyStreak');
+  try {
+    attempt = dailyAttempt(localStorage, date);
+    const streak = dailyStreak(localStorage, date);
+    streakEl.textContent = `Daily streak: ${streak.current} · Best: ${streak.max}`;
+  } catch {
+    streakEl.textContent = 'Daily streak unavailable';
+  }
   if (attempt?.hard) localStorage.setItem('forklift-hard-played', '1');
   const completed = attempt?.status === 'won';
   const dailyContinue = !!attempt && !completed;

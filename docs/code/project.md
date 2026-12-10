@@ -41,6 +41,7 @@ Saving a completed normal level's high score and ending records the next level i
 Preferences are stored directly by `main.js` and focused modules in `localStorage`. Examples include theme, sound buses, music choice, control scheme, camera mode, hard mode, tutorial completion, player name, crash-report consent (`forklift-crash-reports`), and battery-saver options. `?firstplay` swaps in isolated storage for QA.
 
 Daily challenge saves are stored as a date-tagged array under `forklift-daily`. Only the current UTC day and previous UTC day are retained; old per-date keys are discarded rather than migrated.
+`forklift-dailyStreak` stores the latest completion date and current and best consecutive-day counts independently of pruned saves. Retained valid wins are reconciled on access, including after an interrupted streak write; older pruned wins cannot be recovered. The displayed current streak expires after a missed UTC day.
 
 Splash recommendations use `forklift-highest-level`, `forklift-hard-played`, and `forklift-last-mode`. The daily recommendation takes precedence at level 26 with hard mode selected, unless today's attempt is complete or a party is active. The completed daily button is disabled until the UTC date changes.
 

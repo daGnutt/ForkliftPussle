@@ -51,6 +51,7 @@ Use these terms consistently in code, UI, tests, and documentation. Prefer the f
 | hard mode | Continuous forks plus hard pallet contact/support/inspection rules. |
 | completed zone | Exact colour/count stack accepted by zone rules. |
 | solved / finished | Solved zones plus the mode’s completion condition; distinguish with the implementation function when needed. |
+| daily streak | Consecutive UTC days with a completed daily challenge in this browser; the best streak is the longest recorded run. |
 
 ## Views and input
 

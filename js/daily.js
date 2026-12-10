@@ -4,6 +4,7 @@ import { serializeGame, deserializeGame } from './savestate.js';
 export const DAILY_LEVEL = 22;
 export const DAILY_BOARD = -1;
 const STORAGE_KEY = 'forklift-daily';
+const STREAK_KEY = 'forklift-dailyStreak';
 const LEGACY_PREFIX = `${STORAGE_KEY}-`;
 
 export const dailyDate = (date = new Date()) => date.toISOString().slice(0, 10);
@@ -13,6 +14,44 @@ function retainedDates(date) {
   const previous = new Date(`${date}T00:00:00Z`);
   previous.setUTCDate(previous.getUTCDate() - 1);
   return new Set([date, dailyDate(previous)]);
+}
+
+function previousDate(date) {
+  const previous = new Date(`${date}T00:00:00Z`);
+  previous.setUTCDate(previous.getUTCDate() - 1);
+  return dailyDate(previous);
+}
+
+function readStreak(store) {
+  try {
+    const streak = JSON.parse(store.getItem(STREAK_KEY));
+    if (streak && /^\d{4}-\d{2}-\d{2}$/.test(streak.last)
+      && Number.isSafeInteger(streak.current) && streak.current > 0
+      && Number.isSafeInteger(streak.max) && streak.max >= streak.current) return streak;
+  } catch { /* Ignore damaged streak data. */ }
+  return { last: '', current: 0, max: 0 };
+}
+
+function recordCompletion(streak, date) {
+  if (date <= streak.last) return streak;
+  const current = streak.last === previousDate(date) ? streak.current + 1 : 1;
+  return { last: date, current, max: Math.max(streak.max, current) };
+}
+
+function reconcileStreak(store, records, date) {
+  let streak = readStreak(store);
+  const original = streak;
+  for (const [savedDate, save] of [...records].sort(([a], [b]) => a.localeCompare(b))) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(savedDate)
+      || !Number.isFinite(Date.parse(`${savedDate}T00:00:00Z`))
+      || dailyDate(new Date(`${savedDate}T00:00:00Z`)) !== savedDate
+      || savedDate <= streak.last || savedDate > date || save.state?.status !== 'won'
+      || save.level !== DAILY_LEVEL || save.seed !== dailySeed(savedDate) || save.hard !== true) continue;
+    try { deserializeGame(save); } catch { continue; }
+    streak = recordCompletion(streak, savedDate);
+  }
+  if (streak !== original) store.setItem(STREAK_KEY, JSON.stringify(streak));
+  return streak;
 }
 
 function legacyKeys(store) {
@@ -34,12 +73,14 @@ function readDailySaves(store, date) {
 
   const keep = retainedDates(date);
   const records = new Map();
+  const allRecords = new Map();
   for (const entry of parsed) {
+    if (!allRecords.has(entry.date)) allRecords.set(entry.date, entry.save);
     if (keep.has(entry.date) && !records.has(entry.date)) records.set(entry.date, entry.save);
   }
   const oldKeys = legacyKeys(store);
   const changed = records.size !== parsed.length || oldKeys.length > 0;
-  return { records, oldKeys, changed, hadSavedList: saved !== null };
+  return { records, allRecords, oldKeys, changed, hadSavedList: saved !== null };
 }
 
 function persistDailySaves(store, dailySaves) {
@@ -56,6 +97,7 @@ function persistDailySaves(store, dailySaves) {
 
 export function dailyAttempt(store, date) {
   const dailySaves = readDailySaves(store, date);
+  reconcileStreak(store, dailySaves.allRecords, date);
   persistDailySaves(store, dailySaves);
   const data = dailySaves.records.get(date);
   if (!data) return null;
@@ -65,10 +107,22 @@ export function dailyAttempt(store, date) {
   return game;
 }
 
+export function dailyStreak(store, date) {
+  const { allRecords } = readDailySaves(store, date);
+  const streak = reconcileStreak(store, allRecords, date);
+  const active = streak.last === date || streak.last === previousDate(date);
+  return { current: active ? streak.current : 0, max: streak.max };
+}
+
 export function saveDaily(store, game) {
   const dailySaves = readDailySaves(store, game.daily);
+  const streak = reconcileStreak(store, dailySaves.allRecords, game.daily);
   dailySaves.records.set(game.daily, serializeGame(game, game.daily));
   store.setItem(STORAGE_KEY, JSON.stringify([...dailySaves.records].map(([date, save]) => ({ date, save }))));
+  if (game.status === 'won') {
+    const updated = recordCompletion(streak, game.daily);
+    if (updated !== streak) store.setItem(STREAK_KEY, JSON.stringify(updated));
+  }
   for (const key of dailySaves.oldKeys) store.removeItem(key);
 }
 

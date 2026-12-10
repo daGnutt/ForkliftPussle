@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { DAILY_BOARD, DAILY_LEVEL, dailyDate, dailySeed, dailyAttempt, startDaily, saveDaily } from '../js/daily.js';
+import { DAILY_BOARD, DAILY_LEVEL, dailyDate, dailySeed, dailyAttempt, dailyStreak, startDaily, saveDaily } from '../js/daily.js';
 import { generateLevel } from '../js/level.js';
 import { fetchDailyPositions } from '../js/globalscores.js';
 import { restoreHardPlayed, rememberLevel, rememberGame, splashMode } from '../js/splash-mode.js';
@@ -96,6 +96,46 @@ assert.equal(obsolete.length, 1, 'old per-date keys are removed');
 store.setItem('forklift-daily', '{');
 assert.throws(() => startDaily(store, '2026-12-01'), SyntaxError, 'a corrupt attempt must not restart');
 assert.throws(() => startDaily({ getItem: () => null, setItem: () => { throw new Error('storage unavailable'); } }, date), /storage unavailable/);
+
+{
+  const streakStore = makeStore();
+  const win = (day) => {
+    const attempt = startDaily(streakStore, day);
+    attempt.status = 'won';
+    saveDaily(streakStore, attempt);
+    return attempt;
+  };
+  assert.deepEqual(dailyStreak(streakStore, '2026-12-30'), { current: 0, max: 0 });
+  const first = win('2026-12-30');
+  saveDaily(streakStore, first);
+  assert.deepEqual(dailyStreak(streakStore, '2026-12-31'), { current: 1, max: 1 }, 'yesterday remains active');
+  win('2026-12-31');
+  streakStore.removeItem('forklift-dailyStreak');
+  dailyAttempt(streakStore, '2027-01-01');
+  assert.deepEqual(dailyStreak(streakStore, '2027-01-01'), { current: 2, max: 2 }, 'recover retained completed attempts');
+  win('2027-01-01');
+  assert.deepEqual(dailyStreak(streakStore, '2027-01-01'), { current: 3, max: 3 }, 'consecutive UTC dates cross years');
+  assert.deepEqual(dailyStreak(streakStore, '2027-01-03'), { current: 0, max: 3 }, 'a missed day breaks the streak');
+  startDaily(streakStore, '2027-01-03');
+  assert.deepEqual(dailyStreak(streakStore, '2027-01-03'), { current: 0, max: 3 }, 'unfinished attempts do not count');
+  win('2027-01-03');
+  assert.deepEqual(dailyStreak(streakStore, '2027-01-03'), { current: 1, max: 3 }, 'a new streak preserves the record');
+  saveDaily(streakStore, first);
+  assert.deepEqual(dailyStreak(streakStore, '2027-01-03'), { current: 1, max: 3 }, 'older completions cannot count twice');
+}
+{
+  const recover = makeStore();
+  const attempt = startDaily(recover, '2026-11-30');
+  attempt.status = 'won';
+  const setItem = recover.setItem;
+  recover.setItem = function (key, value) {
+    if (key === 'forklift-dailyStreak') throw new Error('storage unavailable');
+    setItem.call(this, key, value);
+  };
+  assert.throws(() => saveDaily(recover, attempt), /storage unavailable/);
+  recover.setItem = setItem;
+  assert.deepEqual(dailyStreak(recover, '2026-12-01'), { current: 1, max: 1 }, 'recover a win if the streak write failed');
+}
 
 const boards = ['20261130:-1', '20261129:-1'];
 const top = Array.from({ length: 100 }, (_, i) => ({ name: i === 99 ? 'Alice' : `Player${i}`, points: 1000 - i, time: i }));
