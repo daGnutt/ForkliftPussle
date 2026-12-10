@@ -1,5 +1,5 @@
-import { FL_SPEED, SPEED, TURN_FIRST, turnAfterPath, botHome, truckCircles, truckGap, clearOfTrucks, REACH, underStack, beaconState, updateTracks } from './common.js';
-import { REPLAN, KEEP_ROUTE, preferLive, blockedAhead, goalPlan, moveBot, followPath, pushOut, buildGrid, routeDistances, watchStuck, outsideSorterZones } from './nav.js';
+import { FL_SPEED, SPEED, WORK_SPEED, TURN_FIRST, turnAfterPath, botHome, truckCircles, truckGap, clearOfTrucks, REACH, underStack, beaconState, updateTracks } from './common.js';
+import { REPLAN, KEEP_ROUTE, preferLive, blockedAhead, goalPlan, moveBot, followPath, pushOut, buildGrid, routeDistances, watchStuck, outsideSorterZones, clearBotSpot } from './nav.js';
 import { stepHead, settle, beaconPulse } from './state.js';
 import { addBotShape, addLightbar, addTrackTreads } from './mesh.js';
 import { routeReady } from './recovery.js';
@@ -53,6 +53,33 @@ export function farFromTrucks(g, p) {
 }
 
 export const spillDrops = (sp, dropArea) => sp.drops ?? (Number.isFinite(sp.r) ? sp.r * sp.r / dropArea : 1);
+
+function orbitSpill(g, bot, task, dt) {
+  const goal = task.goal, dx = bot.x - goal.x, dy = bot.y - goal.y;
+  const radius = Math.hypot(dx, dy);
+  if (radius < 1e-6) return;
+  const distance = Math.min(WORK_SPEED * dt, radius * 0.25);
+  const direction = task.orbitDirection === -1 ? -1 : 1;
+  const attempt = (dir) => {
+    const radial = Math.max(-distance * 0.5, Math.min(distance * 0.5, goal.r - radius));
+    const around = Math.sqrt(Math.max(0, distance * distance - radial * radial));
+    const angle = Math.atan2(dy, dx) + dir * around / radius;
+    const nextRadius = radius + radial;
+    const next = { x: goal.x + Math.cos(angle) * nextRadius, y: goal.y + Math.sin(angle) * nextRadius };
+    if (!clearBotSpot(g, bot, next) || !moveBot(g, bot, next.x, next.y)) return false;
+    turnAfterPath(bot, angle + dir * Math.PI / 2, dt);
+    return true;
+  };
+  if (task.orbitBlocked) {
+    if (attempt(direction)) task.orbitBlocked = false;
+    return;
+  }
+  if (!attempt(direction)) {
+    task.orbitDirection = -direction;
+    task.orbitBlocked = true;
+    if (attempt(-direction)) task.orbitBlocked = false;
+  }
+}
 
 export function pickSpill(g, bot, dropArea) {
   const claimed = new Set([g.bot, ...(g.extraCleaners || [])].filter((b) => b && b !== bot && b.task?.type === 'spill').map((b) => b.task.id));
@@ -127,17 +154,22 @@ function cleanBotStep(g, bot, dt, dropArea) {
       return !best || d < best.d ? { item: m, d } : best;
     }, null)?.item;
     const target = spill || mark;
-    if (target) bot.task = { type: spill ? 'spill' : 'skid', key: target.id, id: target.id,
-      goal: { x: target.x, y: target.y, r: spill ? Math.max(0.08, Math.sqrt(spillDrops(spill, dropArea) * dropArea) * 0.5) : 0.35 },
-      covered: underStack(g, target) };
+    if (target) {
+      const covered = underStack(g, target);
+      bot.task = { type: spill ? 'spill' : 'skid', key: target.id, id: target.id,
+        goal: { x: target.x, y: target.y, r: spill ? Math.max(0.08, Math.sqrt(spillDrops(spill, dropArea) * dropArea) * (covered ? 0.5 : 1)) : 0.35 },
+        covered, ...(spill ? { orbitDirection: 1 } : {}) };
+    }
   }
   const task = bot.task;
+  const spill = task?.type === 'spill' ? g.oil?.find((item) => item.id === task.id) : null;
   if (task) {
     const covered = underStack(g, task.goal);
     if (task.covered !== covered) {
       task.covered = covered;
       bot.path = []; bot.passing = null; bot.repath = 0; bot.routeLoiter = null;
     }
+    if (spill) task.goal.r = Math.max(0.08, Math.sqrt(spillDrops(spill, dropArea) * dropArea) * (task.covered ? 0.5 : 1));
   }
   bot.debugTask = task ? `${task.type} ${task.id} at ${task.goal.x.toFixed(1)},${task.goal.y.toFixed(1)}` : null;
   bot.cleaning = false;
@@ -149,10 +181,11 @@ function cleanBotStep(g, bot, dt, dropArea) {
   if (bot.planKey !== key) { bot.planKey = key; bot.repath = 0; }
   const goal = task.goal;
   bot.goal = { x: goal.x, y: goal.y }; // shown by the debug overlay
+  bot.didTurn = false;
   if (routeReady(g, bot) && blockedAhead(g, bot)) bot.repath = 0;
   if (bot.repath <= 0 && routeReady(g, bot)) {
     bot.path = goalPlan(g, bot, key, (x, y) => Math.max(0, Math.hypot(x - goal.x, y - goal.y) - goal.r) * 10,
-      (e) => { const d = Math.hypot(e.x - goal.x, e.y - goal.y); return task.covered ? d <= REACH - 0.05 : d < goal.r + 0.5; });
+      (e) => { const d = Math.hypot(e.x - goal.x, e.y - goal.y); return task.covered ? d <= REACH - 0.05 : task.type === 'spill' ? d <= goal.r + 0.12 : d < goal.r + 0.5; });
     if (!bot.task || bot.routeFailed || bot.routeLoiter) return;
     bot.repath = bot.waiting || !bot.path.length ? REPLAN : KEEP_ROUTE; // a route is kept until something disturbs it
   }
@@ -168,16 +201,24 @@ function cleanBotStep(g, bot, dt, dropArea) {
   if (!bot.path.length && move > 0) {
     const d = Math.hypot(goal.x - bot.x, goal.y - bot.y);
     if (d > 1e-6 && d < 0.5 && truckGap(g, goal, false, bot) > 0 && !underStack(g, goal)) {
-      const step = Math.min(move, Math.max(0, d - goal.r * 0.5));
-      if (Math.abs(turnAfterPath(bot, Math.atan2(goal.y - bot.y, goal.x - bot.x), dt)) < TURN_FIRST) moveBot(g, bot, bot.x + (goal.x - bot.x) / d * step, bot.y + (goal.y - bot.y) / d * step);
+      const stopRadius = task.type === 'spill' && !task.covered ? goal.r : goal.r * 0.5;
+      const step = Math.min(move, Math.max(0, d - stopRadius));
+      const turnError = turnAfterPath(bot, Math.atan2(goal.y - bot.y, goal.x - bot.x), dt);
+      if (task.type === 'spill' && !task.covered) bot.didTurn = true;
+      if (Math.abs(turnError) < TURN_FIRST) moveBot(g, bot, bot.x + (goal.x - bot.x) / d * step, bot.y + (goal.y - bot.y) / d * step);
     }
   }
 
   pushOut(g, bot);
 
-  const d = Math.hypot(goal.x - bot.x, goal.y - bot.y);
+  let d = Math.hypot(goal.x - bot.x, goal.y - bot.y);
   const reaching = !bot.path.length && d <= REACH && task.covered;
-  const atJob = d <= goal.r + 0.12 || reaching;
+  let atJob = d <= goal.r + 0.12 || reaching;
+  if (atJob && spill && !task.covered) {
+    orbitSpill(g, bot, task, dt);
+    d = Math.hypot(goal.x - bot.x, goal.y - bot.y);
+    atJob = d <= goal.r + 0.12;
+  }
   if (atJob) {
     const target = (task.type === 'spill' ? g.oil : g.skidMarks)?.find((item) => item.id === task.id);
     if (!target || Math.hypot(target.x - goal.x, target.y - goal.y) >= 0.22 || (task.type === 'skid' && !safeMark(target))) {
