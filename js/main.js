@@ -1828,7 +1828,10 @@ document.getElementById('menuPull').addEventListener('click', async () => {
   const r = await pullScores(localStorage, name);
   if (!r) { pullMsg.textContent = 'Offline: could not reach the score server.'; return; }
   refreshBest();
+  if (splashOn) refreshSplashMode();
   pullMsg.textContent = r.fetched ? `Pulled ${r.fetched} score${r.fetched === 1 ? '' : 's'} for ${name}; ${r.added} new or better.` : `No online scores found for ${name}.`;
+  if (r.incomplete) pullMsg.textContent += ' Score history is incomplete; the streak may be underestimated.';
+  if (r.streakError) pullMsg.textContent += ' Could not update the daily streak.';
 });
 const menuTutorial = document.getElementById('menuTutorial');
 function updateTutorialBtn() {

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { DAILY_BOARD, DAILY_LEVEL, dailyDate, dailySeed, dailyAttempt, dailyStreak, startDaily, saveDaily } from '../js/daily.js';
+import { DAILY_BOARD, DAILY_LEVEL, dailyDate, dailySeed, dailyAttempt, dailyStreak, mergeDailyStreak, startDaily, saveDaily } from '../js/daily.js';
 import { generateLevel } from '../js/level.js';
-import { fetchDailyPositions } from '../js/globalscores.js';
+import { fetchDailyPositions, pullScores } from '../js/globalscores.js';
 import { restoreHardPlayed, rememberLevel, rememberGame, splashMode } from '../js/splash-mode.js';
 
 const makeStore = () => ({
@@ -173,6 +173,63 @@ assert.throws(() => startDaily({ getItem: () => null, setItem: () => { throw new
   prefs.setItem('forklift-daily', '{');
   context.refreshSplashMode();
   assert.equal(streakEl.hidden, true, 'unreadable streak data is not shown');
+}
+
+{
+  const prefs = makeStore();
+  const today = dailyDate();
+  const day = (offset) => {
+    const date = new Date(`${today}T00:00:00Z`);
+    date.setUTCDate(date.getUTCDate() + offset);
+    return dailyDate(date);
+  };
+  const entry = (date, name = 'Alice', suffix = ':-1') => ({
+    board: `${date.replaceAll('-', '')}${suffix}`, name, points: 10, time: 1,
+  });
+  mergeDailyStreak(prefs, [day(0)], today);
+  const firstPage = [
+    entry(day(-2)), entry(day(-1)), entry(day(-1)), entry(day(0)),
+    entry('2020-01-01'), entry('2020-01-02'), entry('2020-01-03'), entry('2020-01-04'),
+    entry(day(-3), 'Other'), entry(day(1)), entry('2020-02-30'), entry(day(-3), 'Alice', ':-1:p2'),
+    ...Array.from({ length: 88 }, () => ({ board: '1:1', name: 'Alice', points: 10, time: 1 })),
+  ];
+  const pages = async (name, offset) => ({ data: offset === 0 ? firstPage : [entry(day(-2))], total: 101 });
+  const result = await pullScores(prefs, 'alice', pages);
+  assert.equal(result.fetched, 101);
+  assert.deepEqual(dailyStreak(prefs, today), { current: 3, max: 4 }, 'merge local and remote runs without counting duplicates, invalid dates or other players');
+  await pullScores(prefs, 'alice', pages);
+  assert.deepEqual(dailyStreak(prefs, today), { current: 3, max: 4 }, 'repeated pulls are idempotent');
+  mergeDailyStreak(prefs, [day(1)], day(1));
+  assert.deepEqual(dailyStreak(prefs, day(1)), { current: 4, max: 4 }, 'later completions extend the imported streak');
+  const before = prefs.getItem('forklift-dailyStreak');
+  assert.equal(await pullScores(prefs, 'alice', async (name, offset) => offset ? null : { data: firstPage, total: 101 }), null);
+  assert.equal(prefs.getItem('forklift-dailyStreak'), before, 'failed pulls do not change streaks');
+  const partial = await pullScores(prefs, 'alice', async () => ({ data: [], total: 1 }));
+  assert.equal(partial.incomplete, true, 'incomplete history is reported');
+  const setItem = prefs.setItem;
+  prefs.setItem = function (key, value) {
+    if (key === 'forklift-dailyStreak') throw new Error('storage unavailable');
+    setItem.call(this, key, value);
+  };
+  const failed = await pullScores(prefs, 'alice', async () => ({ data: [entry(day(0))], total: 1 }));
+  assert.equal(failed.streakError, true, 'streak persistence failures are reported');
+}
+{
+  const source = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+  const setup = source.match(/document\.getElementById\('menuPull'\)\.addEventListener\('click', async \(\) => \{[\s\S]*?\n\}\);/)[0];
+  let handler, refreshed = false;
+  const pullMsg = {};
+  const context = {
+    document: { getElementById: () => ({ addEventListener: (_, fn) => { handler = fn; } }) },
+    pullName: { value: 'Alice' }, localStorage: {}, pullMsg, splashOn: true,
+    savePlayerName() {}, refreshBest() {}, refreshSplashMode() { refreshed = true; },
+    pullScores: async () => ({ fetched: 2, added: 1, incomplete: true, streakError: true }),
+  };
+  runInNewContext(setup, context);
+  await handler();
+  assert.equal(refreshed, true, 'pulling refreshes the visible splash');
+  assert.match(pullMsg.textContent, /history is incomplete/);
+  assert.match(pullMsg.textContent, /Could not update the daily streak/);
 }
 
 const boards = ['20261130:-1', '20261129:-1'];

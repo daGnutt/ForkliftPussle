@@ -1,5 +1,6 @@
 // Online high score server (https://gameapi.gnutt.se). Every call fails soft: offline keeps the local score.
 import { unsynced, markSynced, mergeRemote } from './highscores.js';
+import { mergeDailyStreak } from './daily.js';
 import { isTesting } from './testing.js';
 
 const API = 'https://gameapi.gnutt.se/api/games';
@@ -63,20 +64,31 @@ async function fetchPlayerPage(name, offset, limit) {
 }
 
 const PAGE = 100, MAX_PAGES = 20;
+const cleanName = (name) => name.replace(/[\p{C}\s]+/gu, ' ').trim().slice(0, 20);
+const asciiLower = (s) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
 
-// Downloads all of a player's global scores into the local high scores. Resolves to { fetched, added } or null when offline.
+// Downloads a player's global scores and reconciles daily streaks. Returns null when offline.
 export async function pullScores(store, name, fetchPage = fetchPlayerPage) {
-  let fetched = 0, added = 0;
+  let fetched = 0, added = 0, incomplete = false;
+  const dates = [], player = asciiLower(cleanName(name));
   for (let page = 0, offset = 0; page < MAX_PAGES; page++, offset += PAGE) {
     const res = await fetchPage(name, offset, PAGE);
-    if (!res) return null;
+    if (!res || !Array.isArray(res.data) || !Number.isInteger(res.total)) return null;
     for (const e of res.data) {
       fetched++;
       if (mergeRemote(store, e.board, { score: e.points, time: e.time ?? 0, name: e.name })) added++;
+      const match = typeof e.board === 'string' && e.board.match(/^(\d{4})(\d{2})(\d{2}):-1$/);
+      if (match && typeof e.name === 'string' && asciiLower(cleanName(e.name)) === player) {
+        dates.push(`${match[1]}-${match[2]}-${match[3]}`);
+      }
     }
+    if (res.data.length < PAGE && offset + res.data.length < res.total) incomplete = true;
     if (!res.data.length || offset + PAGE >= res.total) break;
+    if (page === MAX_PAGES - 1) incomplete = true;
   }
-  return { fetched, added };
+  let streakError = false;
+  try { mergeDailyStreak(store, dates); } catch { streakError = true; }
+  return { fetched, added, ...(incomplete && { incomplete: true }), ...(streakError && { streakError: true }) };
 }
 
 // Resolves to the top 10 entries, or null when offline.
@@ -84,9 +96,8 @@ export const fetchTopList = (board) => fetchScores(board, 10);
 
 // The board endpoint is capped at 100 and has no offset; the player endpoint can confirm scores beyond it.
 export async function fetchDailyPositions(name, boards, fetchPage = fetchPlayerPage, fetchBoard = fetchScores) {
-  const clean = name.replace(/[\p{C}\s]+/gu, ' ').trim().slice(0, 20);
+  const clean = cleanName(name);
   if (!clean) return [];
-  const asciiLower = (s) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
   const lists = await Promise.all(boards.map((board) => fetchBoard(board, 100)));
   const results = lists.map((list) => {
     if (!Array.isArray(list)) return { status: 'offline' };

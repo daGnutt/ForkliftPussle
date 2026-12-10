@@ -114,6 +114,35 @@ export function dailyStreak(store, date) {
   return { current: active ? streak.current : 0, max: streak.max };
 }
 
+export function mergeDailyStreak(store, dates, date = dailyDate()) {
+  const days = [...new Set(dates)].filter((day) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day > date) return false;
+    const time = Date.parse(`${day}T00:00:00Z`);
+    return Number.isFinite(time) && dailyDate(new Date(time)) === day;
+  }).map((day) => Date.parse(`${day}T00:00:00Z`) / 86400000);
+  if (!days.length) return;
+
+  const { allRecords } = readDailySaves(store, date);
+  const streak = reconcileStreak(store, allRecords, date);
+  const ranges = days.map((day) => [day, day]);
+  if (streak.last) {
+    const last = Date.parse(`${streak.last}T00:00:00Z`) / 86400000;
+    if (Number.isFinite(last)) ranges.push([last - streak.current + 1, last]);
+  }
+  ranges.sort((a, b) => a[0] - b[0]);
+  let [start, end] = ranges[0], max = streak.max;
+  for (const [from, to] of ranges.slice(1)) {
+    if (from <= end + 1) end = Math.max(end, to);
+    else {
+      max = Math.max(max, end - start + 1);
+      start = from;
+      end = to;
+    }
+  }
+  const merged = { last: dailyDate(new Date(end * 86400000)), current: end - start + 1, max: Math.max(max, end - start + 1) };
+  store.setItem(STREAK_KEY, JSON.stringify(merged));
+}
+
 export function saveDaily(store, game) {
   const dailySaves = readDailySaves(store, game.daily);
   const streak = reconcileStreak(store, dailySaves.allRecords, game.daily);
