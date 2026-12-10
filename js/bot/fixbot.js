@@ -14,6 +14,15 @@ export const lerp = (a, b, t) => a + (b - a) * t;
 export const toppled = (p) => !!p?.tip || !!p?.loose;
 export const TIP_ANGLE = [0, Math.PI / 2, Math.PI];
 
+function fixLegSpacing(bot, f) {
+  const normal = lerp(0.12, 0.7, f), leave = bot?.fixLeave;
+  if (!leave || f < 1) return normal;
+  const angle = bot.a - leave.a, c = Math.cos(bot.a), sn = Math.sin(bot.a);
+  const side = Math.abs(-(bot.x - leave.x) * sn + (bot.y - leave.y) * c);
+  return Math.max(normal, side + BOX_HALF_X * Math.abs(Math.sin(angle))
+    + leave.halfWidth * Math.abs(Math.cos(angle)) + 0.1);
+}
+
 export function makeFixBot(g) {
   if (!g.hatch) return null;
   const home = botHome(g.hatch);
@@ -27,7 +36,7 @@ export function makeFixBot(g) {
 // returns leg spacing (`vl`), total height (`h`), tractor beam height (`beamZ`),
 // and cuboid parts [u, v, halfLen, halfWidth, z0, z1, color, emissive, tag].
 export function fixBotShape(f, beacon = null, lit = true, bot = null) {
-  const h = lerp(FIX_H_FOLDED, FIX_H_OPEN, f), vl = lerp(0.12, 0.7, f), parts = [];
+  const h = lerp(FIX_H_FOLDED, FIX_H_OPEN, f), vl = fixLegSpacing(bot, f), parts = [];
 
   // Left and right telescoping gantry legs (tracks, lower white housing, upper green struts)
   for (const side of [-1, 1]) {
@@ -179,8 +188,8 @@ export function fixValid(g, bot, job) {
   return job.kind === 'pallet' ? !!p.loose && !p.loose.set : !p.loose || !!p.loose.set;
 }
 
-function leaveClear(g, bot, leave, dir, distance) {
-  const c = Math.cos(leave.a) * dir, sn = Math.sin(leave.a) * dir, steps = Math.ceil(distance / 0.1);
+function leaveClear(g, bot, leave, heading, dir, distance) {
+  const c = Math.cos(heading) * dir, sn = Math.sin(heading) * dir, steps = Math.ceil(distance / 0.1);
   const trucks = truckCircles(g);
   for (let i = 1; i <= steps; i++) {
     const x = bot.x + c * distance * i / steps, y = bot.y + sn * distance * i / steps;
@@ -195,22 +204,38 @@ function leaveClear(g, bot, leave, dir, distance) {
 function stepFixLeave(g, bot, dt) {
   const leave = bot.fixLeave;
   stepWorker(g, bot, dt, true, null, null, SPEED, true);
-  const dx = bot.x - leave.x, dy = bot.y - leave.y, c = Math.cos(leave.a), sn = Math.sin(leave.a);
-  const progress = dx * c + dy * sn, side = -dx * sn + dy * c;
-  if (Math.abs(progress) >= FIX_LEAVE_DIST - 1e-9 || Math.abs(side) >= leave.halfWidth + 0.8 + 0.05) { bot.fixLeave = null; return; }
+  const dx = bot.x - leave.x, dy = bot.y - leave.y, c = Math.cos(bot.a), sn = Math.sin(bot.a);
+  const along = dx * c + dy * sn, side = -dx * sn + dy * c, angle = bot.a - leave.a;
+  const length = BOX_HALF_X * Math.abs(Math.cos(angle)) + leave.halfWidth * Math.abs(Math.sin(angle));
+  const width = BOX_HALF_X * Math.abs(Math.sin(angle)) + leave.halfWidth * Math.abs(Math.cos(angle));
+  if (Math.abs(along) >= length + 0.42 + 0.05 - 1e-9 || Math.abs(side) >= width + 0.8 + 0.05) { bot.fixLeave = null; return; }
   if (bot.state !== 'working' || bot.show !== 1) return;
   bot.unfold = 1;
-  if (Math.abs(angDiff(bot.a, leave.a)) > 1e-9) { turnTo(bot, leave.a, dt); return; }
+  const remaining = (heading, dir) => {
+    const angle = heading - leave.a, along = dx * Math.cos(heading) + dy * Math.sin(heading);
+    const extent = BOX_HALF_X * Math.abs(Math.cos(angle)) + leave.halfWidth * Math.abs(Math.sin(angle));
+    return Math.max(0, extent + 0.42 + 0.05 - dir * along);
+  };
+  let heading = leave.heading ?? leave.a;
+  if (leave.dir && !leaveClear(g, bot, leave, heading, leave.dir, remaining(heading, leave.dir))) {
+    delete leave.dir; delete leave.heading;
+  }
   if (!leave.dir) {
-    if (leaveClear(g, bot, leave, 1, FIX_LEAVE_DIST - progress)) leave.dir = 1;
-    else if (leaveClear(g, bot, leave, -1, FIX_LEAVE_DIST + progress)) leave.dir = -1;
-    else return;
+    for (const candidate of [leave.a, leave.a + Math.PI / 2]) {
+      for (const dir of [1, -1]) {
+        if (leaveClear(g, bot, leave, candidate, dir, remaining(candidate, dir))) {
+          leave.heading = candidate; leave.dir = dir; break;
+        }
+      }
+      if (leave.dir) break;
+    }
+    if (!leave.dir) return;
+    heading = leave.heading;
   }
-  const distance = Math.min(SPEED * dt, FIX_LEAVE_DIST - leave.dir * progress);
-  if (distance > 0 && leaveClear(g, bot, leave, leave.dir, distance)) {
-    moveBot(g, bot, bot.x + c * leave.dir * distance, bot.y + sn * leave.dir * distance);
-  }
-  if (leave.dir * ((bot.x - leave.x) * c + (bot.y - leave.y) * sn) >= FIX_LEAVE_DIST - 1e-9) bot.fixLeave = null;
+  if (Math.abs(angDiff(bot.a, heading)) > 1e-9) { turnTo(bot, heading, dt); return; }
+  const distance = Math.min(SPEED * dt, remaining(heading, leave.dir));
+  if (distance > 0) moveBot(g, bot, bot.x + Math.cos(heading) * leave.dir * distance, bot.y + Math.sin(heading) * leave.dir * distance);
+  if (distance >= remaining(heading, leave.dir) - 1e-9) bot.fixLeave = null;
 }
 
 export function stepFixBot(g, dt) {
@@ -218,7 +243,7 @@ export function stepFixBot(g, dt) {
   if (!bot) return;
   const start = { x: bot.x, y: bot.y, a: bot.a };
   fixBotStep(g, dt);
-  updateTracks(bot, start, lerp(0.12, 0.7, bot.unfold || 0) + 0.03);
+  updateTracks(bot, start, fixLegSpacing(bot, bot.unfold || 0) + 0.03);
 }
 
 function fixBotStep(g, dt) {

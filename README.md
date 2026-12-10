@@ -25,6 +25,7 @@ The warehouse includes:
 - oil barrels that leak finite puddles;
 - damage, cosmetic dents, repairable placement penalties, and hard-mode inspections;
 - bots that clean, inspect, place cones and tape, handle repairs, and sort mixed stacks; easy levels include a sorting spot as an alignment aid, while hard and endless modes place drop-off pads; crash sites get rounded, clockwise cone perimeters that shrink as forklifts handle the repaired boxes, nearby cones can share targets, drop points need no cones, and cleaning waits until sorting work areas are free;
+- after setting down a pallet or box, the Fixer stays extended and can turn to leave from another side if its straight exits are blocked;
 - debug mode can show cone targets and whether they are reachable, blocked or recently completed;
 - extra cleaners come out for every additional 400 outstanding oil drops and skid marks, and return to the hatch when their threshold falls by more than 200;
 - idle bots stay out and park near walls or cargo, away from forklifts and bot traffic; they follow behind into the room you left, but stay put in their room when you enter it, retrying interrupted trips;

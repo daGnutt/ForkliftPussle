@@ -489,6 +489,20 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   }
 }
 
+// The Fixer's legs clear every corner of the placed load while it pivots.
+{
+  for (const halfWidth of [0.5, 1]) for (const offset of [0, 0.3]) {
+    for (let i = 0; i <= 20; i++) {
+      const a = i * Math.PI / 40;
+      const bot = { x: 8 + offset, y: 6, a, fixLeave: { x: 8, y: 6, a: 0, halfWidth } };
+      const { vl } = fixBotShape(1, null, true, bot);
+      const boxExtent = 0.5 * Math.abs(Math.sin(a)) + halfWidth * Math.abs(Math.cos(a));
+      const sideOffset = offset * Math.abs(Math.sin(a));
+      assert.ok(vl - 0.1 >= boxExtent + sideOffset - 1e-9, 'the inner legs clear the load');
+    }
+  }
+}
+
 // Repair bot lightbar is flush with the head and alternates its translucent lenses and emitters.
 {
   const close = (a, b) => Math.abs(a - b) < 1e-9;

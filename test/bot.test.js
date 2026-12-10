@@ -5026,7 +5026,8 @@ for (const kind of ['pallet', 'box']) {
 {
   const g = solo('fixBot'), b = out(g.fixBot, { x: 8, y: 6, a: 0, unfold: 1, state: 'working' });
   const east = { x: 8.7, y: 5, w: 0.2, h: 2 }, west = { x: 7.1, y: 5, w: 0.2, h: 2 };
-  g.walls.push(east, west);
+  const north = { x: 7, y: 5.1, w: 2, h: 0.2 }, south = { x: 7, y: 6.7, w: 2, h: 0.2 };
+  g.walls.push(east, west, north, south);
   b.fixLeave = { x: b.x, y: b.y, a: b.a, kind: 'pallet', halfWidth: 0.5 };
   g.clock += 0.05; stepFixBot(g, 0.05);
   assert.equal(b.x, 8, 'the bot waits when neither straight exit is clear');
@@ -5038,10 +5039,41 @@ for (const kind of ['pallet', 'box']) {
   assert.equal(b.a, 0, 'reversing does not turn the bot');
 }
 
+// If both ends are blocked, either side can be used after turning over the load.
+for (const kind of ['pallet', 'box']) for (const dir of [-1, 1]) for (const halfWidth of [0.5, 1]) {
+  const g = solo('fixBot'), b = out(g.fixBot, { x: 8, y: 6, a: 0, unfold: 1, state: 'working' });
+  g.stacks = [{ x: kind === 'box' ? 8 : 4, y: kind === 'box' ? 6 : 4, a: 0, layers: [1], rots: [0],
+    offs: [{ x: 0, y: 0 }], pen: [{ wide: halfWidth === 1,
+      ...(kind === 'pallet' ? { tip: 1, loose: { x: 8, y: 6, a: 0, set: true } } : {}) }] }];
+  g.walls.push({ x: 8.7, y: 5, w: 0.2, h: 2 }, { x: 7.1, y: 5, w: 0.2, h: 2 });
+  g.walls.push(dir === 1 ? { x: 7, y: 5.1, w: 2, h: 0.2 } : { x: 7, y: 6.7, w: 2, h: 0.2 });
+  b.fixLeave = { x: b.x, y: b.y, a: b.a, kind, halfWidth };
+  let turned = false;
+  for (let i = 0; i < 100 && b.fixLeave; i++) {
+    g.clock += 0.05; stepFixBot(g, 0.05);
+    turned ||= Math.abs(b.a) > 0.01;
+    if (b.fixLeave) assert.equal(b.unfold, 1, 'the bot stays extended while turning and leaving');
+  }
+  assert.ok(turned && !b.fixLeave, `${kind} departure turns and clears`);
+  assert.ok(dir * (b.y - 6) >= halfWidth + 0.42 + 0.05 - 1e-9, 'the bot exits through the open side');
+}
+
+// An exit blocked after departure starts is reconsidered rather than waited on.
+{
+  const g = solo('fixBot'), b = out(g.fixBot, { x: 8, y: 6, a: 0, unfold: 1, state: 'working' });
+  b.fixLeave = { x: b.x, y: b.y, a: b.a, kind: 'box', halfWidth: 0.5 };
+  g.clock += 0.05; stepFixBot(g, 0.05);
+  assert.ok(b.x > 8, 'the bot starts forward');
+  g.walls.push({ x: 8.8, y: 5, w: 0.2, h: 2 });
+  for (let i = 0; i < 100 && b.fixLeave; i++) { g.clock += 0.05; stepFixBot(g, 0.05); }
+  assert.equal(b.fixLeave, null, 'the bot finds another exit');
+  assert.ok(b.x <= 8 - FIX_LEAVE_DIST + 1e-9, 'the bot reverses to clear the load');
+}
+
 // Departure survives saving, and a forklift threat still takes precedence.
 {
   const saved = newGame(1, 0), b = saved.fixBot;
-  b.fixLeave = { x: b.x, y: b.y, a: b.a, kind: 'box', halfWidth: 0.5, dir: 1 };
+  b.fixLeave = { x: b.x, y: b.y, a: b.a, kind: 'box', halfWidth: 0.5, dir: 1, heading: Math.PI / 2 };
   const restored = deserializeGame(JSON.parse(JSON.stringify(serializeGame(saved))));
   assert.deepEqual(restored.fixBot.fixLeave, b.fixLeave, 'departure state survives saving');
 
