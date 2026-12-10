@@ -9,7 +9,7 @@ import { clearSorterPoint, clearSorterSweep, planSorterFan, planSorterAlignment,
 import { RESPAWN_SECS } from './recovery.js';
 import { BARREL_COLOR } from '../level.js';
 import { dropSorterCargo } from '../game.js';
-import { REPAIR_MAST_H } from '../repair.js';
+import { REPAIR_MAST_H, repairable } from '../repair.js';
 
 export const SORTER_SCAN_SECS = 1;
 export const SORTER_SCARE_DISTANCE = SCARE;
@@ -47,6 +47,7 @@ function clearPickup(g, target, from, reach) {
   return true;
 }
 const mixed = (s) => s.layers.length > 1 && new Set(s.layers).size > 1;
+const repairablyDamaged = (pen) => (pen?.crash || 0) > 0 && repairable(pen);
 const baseAngle = (angle) => (Math.round(angle / (Math.PI / 2)) || 0) * (Math.PI / 2);
 const alignedAngle = (angle, base, index) => index === 0 ? base
   : base + (Math.round((angle - base) / Math.PI) || 0) * Math.PI;
@@ -82,6 +83,22 @@ function needsSorting(g, s, padOnly = false) {
   const order = sortOrder(g, s);
   return s.layers.some((color, i) => i > 0 && order.indexOf(color) < order.indexOf(s.layers[i - 1]));
 }
+function soundStack(stack) {
+  const sound = [];
+  for (let i = 0; i < stack.layers.length; i++) {
+    if (repairablyDamaged(stack.pen?.[i])) continue;
+    sound.push(i);
+  }
+  return {
+    ...stack,
+    layers: sound.map((i) => stack.layers[i]),
+    rots: sound.map((i) => stack.rots?.[i] ?? stack.a ?? 0),
+    offs: sound.map((i) => stack.offs?.[i] ?? { x: 0, y: 0 }),
+    pen: sound.map((i) => stack.pen?.[i] ?? {}),
+  };
+}
+const separatesDamage = (stack) => !!(stack.pen?.some(repairablyDamaged)
+  && stack.pen.some((p) => !repairablyDamaged(p)));
 function eligible(g, s, padOnly) {
   if (!s.layers.length || s.layers.length > 5 || s.roll || s.fall || s.leaving || s.ghost?.length
     || s.pen?.some((p, i) => p?.tip || p?.loose || p?.open && i !== s.layers.length - 1)) return false;
@@ -91,7 +108,9 @@ function eligible(g, s, padOnly) {
     if (!(parts.length === 2 && s.pen[n - 2]?.barrelPart === 'base' && s.pen[n - 1]?.barrelPart === 'top'
       && s.pen[n - 2].barrelId === s.pen[n - 1].barrelId && s.layers[n - 2] === s.layers[n - 1])) return false;
   }
-  return needsSorting(g, s, padOnly) || padOnly && needsAlignment(s);
+  const damage = separatesDamage(s) && !s.pen.some((p) => p?.wide);
+  const sortable = damage ? soundStack(s) : s;
+  return needsSorting(g, sortable, padOnly) || padOnly && needsAlignment(sortable) || damage;
 }
 const sourceKey = (s) => `sorter-stack:${s.x.toFixed(2)},${s.y.toFixed(2)}`;
 
@@ -106,18 +125,21 @@ export function makeSorterBot(g) {
 }
 
 function createJob(g, bot, stack, pad = null) {
+  const separateDamage = separatesDamage(stack) && !stack.pen.some((p) => p?.wide);
+  const sortSource = separateDamage ? soundStack(stack) : stack;
   const id = `sorter:${++bot.serial}`;
   stack.sorterToken = `${id}:source`;
-  const order = sortOrder(g, stack);
+  const order = sortOrder(g, sortSource);
   let keepBottom = 0;
-  while (stack.layers[keepBottom] === order[0]) keepBottom++;
+  while (!separateDamage && stack.layers[keepBottom] === order[0]) keepBottom++;
   const job = {
     id, pad: pad?.id ?? null, source: stack.sorterToken, sourceAt: { x: stack.x, y: stack.y },
     sourceTruck: playerOf(stack.pen)?.id ?? null,
     origin: { x: stack.x, y: stack.y }, expected: signature(stack), plan: null,
     phase: 'plan', slots: [], sourceGone: false,
-    order, orderIndex: 0, keepBottom, alignOnly: !needsSorting(g, stack, !!pad),
-    baseAngle: baseAngle(stack.rots?.[0] ?? stack.a ?? 0),
+    order, orderIndex: 0, keepBottom, separateDamage,
+    alignOnly: !separateDamage && !needsSorting(g, stack, !!pad),
+    baseAngle: baseAngle(sortSource.rots?.[0] ?? stack.a ?? 0),
     assembled: null, assembledAt: null, assembledExpected: null,
   };
   bot.jobs.push(job);
@@ -214,7 +236,7 @@ export function abortSorterJob(g, bot, job, reason = 'cargo-stolen') {
   if (!job) return;
   if (bot.carry && bot.active === job.id) {
     if (job.fleeCarry || job.fleeSpring || bot.state === 'flee' || threatOf(g, bot).kind) dropSorterCargo(g, bot);
-    else if (job.carryKind === 'piece' || job.carryKind === 'open') putPieceBack(g, bot, job);
+    else if (job.carryKind === 'piece' || job.carryKind === 'open' || job.carryKind === 'damage') putPieceBack(g, bot, job);
     else putWholeBack(g, bot, job);
   }
   releaseTokens(g, job);
@@ -244,7 +266,8 @@ function validJob(g, bot, job) {
     if (bot.active === job.id && (job.carryKind === 'return' || job.carryKind === 'restack')
       && bot.carry?.sorterToken === slot.token) return true;
     const s = tagged(g, slot.token);
-    return !!s && sorterDistance(s, slot) < 0.2 && s.layers.length === slot.height && s.layers.every((c) => c === slot.color);
+    return !!s && sorterDistance(s, slot) < 0.2 && s.layers.length === slot.height
+      && (slot.damageBuffer || s.layers.every((c) => c === slot.color));
   });
 }
 
@@ -273,10 +296,20 @@ function forkliftWait(g, job) {
   return { truck, goal };
 }
 
-function relocationPlan(g, source) {
+function planSorterJob(g, source, job, anchor = source) {
+  if (job.alignOnly && !job.separateDamage) return planSorterAlignment(g, source);
+  const sound = job.separateDamage ? soundStack(source) : source;
+  const damageColor = job.separateDamage
+    ? source.layers.find((_, i) => repairablyDamaged(source.pen?.[i])) : undefined;
+  return planSorterFan(g, source, anchor, job.separateDamage
+    ? { layers: sound.layers, pen: sound.pen, extraSlots: 1, damageColor }
+    : undefined);
+}
+
+function relocationPlan(g, source, job) {
   for (let r = 2; r <= SORTER_RELOCATE_RADIUS; r += 1) for (let i = 0; i < 16; i++) {
     const a = i * Math.PI / 8, anchor = { x: source.x + Math.cos(a) * r, y: source.y + Math.sin(a) * r };
-    const plan = planSorterFan(g, source, anchor);
+    const plan = planSorterJob(g, source, job, anchor);
     if (plan) return plan;
   }
   return null;
@@ -305,21 +338,22 @@ function scanJobs(g, bot) {
     const source = tagged(g, job.source);
     if (!source) continue;
     if (job.pad) {
-      job.alignOnly = !needsSorting(g, source, true);
-      if (job.alignOnly && !needsAlignment(source)) {
+      const sortable = job.separateDamage ? soundStack(source) : source;
+      job.alignOnly = !job.separateDamage && !needsSorting(g, sortable, true);
+      if (job.alignOnly && !needsAlignment(sortable)) {
         abortSorterJob(g, bot, job, 'no-work');
         const pad = (g.sorterPads || []).find((p) => p.id === job.pad);
         if (pad) pad.blocked = false;
         continue;
       }
     }
-    job.plan = job.alignOnly ? planSorterAlignment(g, source) : planSorterFan(g, source);
-    if (!job.plan && !padOnly) job.plan = relocationPlan(g, source);
+    job.plan = planSorterJob(g, source, job);
+    if (!job.plan && !padOnly) job.plan = relocationPlan(g, source, job);
     const pad = job.pad && (g.sorterPads || []).find((p) => p.id === job.pad);
     if (!job.plan) {
       if (pad) {
         const withoutTrucks = { ...g, trucks: [] };
-        pad.blocked = !(job.alignOnly ? planSorterAlignment(withoutTrucks, source) : planSorterFan(withoutTrucks, source));
+        pad.blocked = !planSorterJob(withoutTrucks, source, job);
       }
       if (!padOnly) {
         (bot.skip ||= {})[sourceKey(source)] = g.clock + 10;
@@ -339,8 +373,10 @@ function scanJobs(g, bot) {
 function sourcePickupIndex(source, job) {
   let i = source.layers.length - 1;
   if (source.pen[i]?.barrelPart === 'top') return i - 1;
+  const damaged = job.separateDamage && repairablyDamaged(source.pen[i]);
   while (i > (job.keepBottom || 0) && source.layers[i - 1] === source.layers[i]
-    && !source.pen[i - 1]?.barrelPart) i--;
+    && !source.pen[i - 1]?.barrelPart
+    && (job.separateDamage && repairablyDamaged(source.pen[i - 1])) === damaged) i--;
   return i;
 }
 
@@ -354,8 +390,10 @@ function detachPiece(g, bot, job) {
     job.assembledExpected = signature(source);
   }
   else job.expected = signature(source);
-  bot.carry = piece; bot.carryZ = i * LEVEL_H; job.carryKind = 'piece';
-  job.destination = job.slots.findIndex((slot) => slot.color === piece.layers[0]
+  const damaged = job.separateDamage && repairablyDamaged(piece.pen[0]);
+  bot.carry = piece; bot.carryZ = i * LEVEL_H; job.carryKind = damaged ? 'damage' : 'piece';
+  job.destination = damaged ? job.slots.findIndex((slot) => slot.damageBuffer)
+    : job.slots.findIndex((slot) => !slot.damageBuffer && slot.color === piece.layers[0]
     && !!slot.buffer === !!(piece.pen.at(-1)?.open && job.slots.some((s) => s.buffer)));
   if (job.slots[job.destination].buffer) job.slots[job.destination].count = piece.layers.length;
   job.phase = 'lift';
@@ -365,22 +403,38 @@ function nextSortPhase(g, job) {
   const source = job.sourceGone ? null : tagged(g, job.source);
   while (job.orderIndex < job.order.length) {
     const color = job.order[job.orderIndex];
-    if (job.slots.some((slot) => slot.token && slot.color === color && !slot.buffer)) return 'restack-select';
-    if (source?.layers.includes(color)) return 'face';
-    if (job.slots.some((slot) => slot.token && slot.color === color)) return 'restack-select';
+    if (job.slots.some((slot) => slot.token && slot.color === color && !slot.buffer && !slot.damageBuffer)) return 'restack-select';
+    if (source?.layers.some((layer, i) => layer === color
+      && (!job.separateDamage || !repairablyDamaged(source.pen?.[i])))) return 'face';
+    if (job.slots.some((slot) => slot.token && slot.color === color && !slot.damageBuffer)) return 'restack-select';
     job.orderIndex++;
   }
-  return source ? 'face' : 'complete';
+  return source?.layers.length ? 'face' : 'complete';
 }
 
 function pieceAssembly(g, job) {
   const slot = job.slots[job.destination];
-  return job.assembled && job.assembled !== job.source && !slot.buffer
+  return job.assembled && job.assembled !== job.source && !slot.buffer && !slot.damageBuffer
     && slot.color === job.order[job.orderIndex] ? tagged(g, job.assembled) : null;
 }
 
 function deliverPiece(g, bot, job) {
   const slot = job.slots[job.destination], piece = bot.carry;
+  if (slot.damageBuffer) {
+    let target = slot.token && tagged(g, slot.token);
+    if (!target) {
+      slot.token = `${job.id}:damaged`;
+      target = { x: slot.x, y: slot.y, a: piece.a, layers: [], rots: [], offs: [], pen: [], sorterToken: slot.token };
+      placeCargo(g, target);
+    }
+    for (const k of ['layers', 'rots', 'offs', 'pen']) target[k].push(...piece[k]);
+    slot.height = target.layers.length;
+    bot.carry = null; bot.carryZ = 0;
+    const next = job.sourceGone ? nextSortPhase(g, job) : 'face';
+    if (next === 'complete') beginAlignment(g, job, 'complete');
+    else job.phase = next;
+    return;
+  }
   const base = pieceAssembly(g, job);
   let target = base || slot.token && tagged(g, slot.token);
   const start = target?.layers.length || 0;
@@ -435,10 +489,16 @@ function finishJob(g, bot, job) {
   bot.lastJobTruck = job.sourceTruck ?? null;
   const assembled = tagged(g, job.assembled);
   if (assembled) assembled.sorterSorted = signature(assembled);
+  const damageSlot = job.slots.find((slot) => slot.damageBuffer && slot.token);
+  const damaged = damageSlot && tagged(g, damageSlot.token);
   releaseTokens(g, job);
   bot.jobs = bot.jobs.filter((item) => item !== job);
   bot.active = null; bot.arm = 0; bot.navRadius = BOT_R; bot.path = []; bot.repath = 0;
   event(g, bot, 'sort-complete', job);
+  if (damaged && (needsSorting(g, damaged, g.hard || !!g.endless) || needsAlignment(damaged))) {
+    const pad = (g.sorterPads || []).find((p) => p.id === job.pad);
+    createJob(g, bot, damaged, pad);
+  }
 }
 
 function beginAlignment(g, job, next = 'complete', start = 0, contact = false) {
@@ -598,7 +658,7 @@ function stepFleeCarry(g, bot, job, dt, holdBlocked = false) {
   bot.armReach = sorterDistance(bot, bot.carry); bot.armZ = bot.carryZ;
   if (fraction < 1 || Math.abs(bot.carryZ - height) > 1e-8) return;
   delete job.fleeCarry;
-  if (returnPiece && job.carryKind === 'piece') {
+  if (returnPiece && (job.carryKind === 'piece' || job.carryKind === 'damage')) {
     if (putPieceBack(g, bot, job)) job.phase = 'face';
     else abortSorterJob(g, bot, job, 'obstructed');
   } else if (returnPiece && job.carryKind === 'open') {
@@ -647,7 +707,7 @@ function sorterStep(g, dt) {
   }
   if (job && !traveling(job) && !jobClear(g, job)) {
     if (job.phase === 'align') job.alignGrip = null;
-    if (bot.carry && job.carryKind === 'piece') {
+    if (bot.carry && (job.carryKind === 'piece' || job.carryKind === 'damage')) {
       if (putPieceBack(g, bot, job)) job.phase = 'face';
       else abortSorterJob(g, bot, job, 'obstructed');
     } else if (bot.carry && job.carryKind === 'open') {
@@ -820,8 +880,8 @@ function sorterStep(g, dt) {
     }
   } else if (job.phase === 'restack-select') {
     const color = job.order[job.orderIndex];
-    const slot = job.slots.find((s) => !s.buffer && s.token && s.color === color)
-      || job.slots.find((s) => s.buffer && s.token && s.color === color);
+    const slot = job.slots.find((s) => !s.buffer && !s.damageBuffer && s.token && s.color === color)
+      || job.slots.find((s) => s.buffer && !s.damageBuffer && s.token && s.color === color);
     if (!slot) { abortSorterJob(g, bot, job); return; }
     const target = tagged(g, slot.token);
     const assembled = job.assembled && tagged(g, job.assembled);
@@ -829,7 +889,7 @@ function sorterStep(g, dt) {
       job.assembled = slot.token; job.assembledAt = { x: slot.x, y: slot.y };
       job.assembledExpected = signature(target);
       slot.token = null; slot.height = 0;
-      if (!job.slots.some((s) => s.token && s.color === color)) job.orderIndex++;
+      if (!job.slots.some((s) => s.token && s.color === color && !s.damageBuffer)) job.orderIndex++;
       beginAlignment(g, job, job.orderIndex < job.order.length ? 'restack-select' : 'complete');
       return;
     }

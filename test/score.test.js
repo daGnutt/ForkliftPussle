@@ -7,6 +7,7 @@ import { FL, toLocal, toWorld, maxSteerFor } from '../js/forklift.js';
 import { reverseLight, REV_RADIUS } from '../js/revlight.js';
 import { observerPartyScore } from '../js/globalscores.js';
 import { stepRepair } from '../js/repair.js';
+import { onDropOffLoaded } from '../js/bot/sorterbot.js';
 import { serializeGame, deserializeGame, encodeState, decodeState, serializeEndless, deserializeEndless } from '../js/savestate.js';
 import { chaseOrbit } from '../js/gl/camera.js';
 import { chaseDrift, povCamera, overviewCamera, chaseCamera, chaseRig, chaseTiles, chaseZoom, clearChaseTilt, groundFootprint, CHASE_TILT } from '../js/gl/camera.js';
@@ -83,6 +84,17 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.equal(score(g), 0);
   g.stacks[0].pen[0].crash = 30;
   assert.equal(score(g), -30, 'damage shows before the stack is dropped');
+}
+
+// A stack assigned to a sorter job keeps its boxes and damage in live score totals.
+{
+  const g = newGame(27, 0, false), stack = g.stacks.find((s) => s.layers.length === 3);
+  assert.ok(stack);
+  stack.layers = [0, 1, 0];
+  stack.pen[1].crash = 3;
+  const before = { score: score(g), max: maxScore(g), lost: lostBreakdown(g) };
+  onDropOffLoaded(g, g.sorterBot, null, stack);
+  assert.deepEqual({ score: score(g), max: maxScore(g), lost: lostBreakdown(g) }, before);
 }
 
 // Damage on all floor and carried boxes is split by repair eligibility, without changing scoring.

@@ -3,7 +3,7 @@ import { newGame, update, wonkyStack, forkUp, fallView } from '../js/game.js';
 import { FL } from '../js/forklift.js';
 import { makeSorterPads, sorterPadCount } from '../js/bot/sorter-pad.js';
 import { planSorterFan, SORTER_FAN_RADIUS, SORTER_SLOT_RADIUS } from '../js/bot/sorter-plan.js';
-import { stepSorterBot, sorterBotShape, addSorterBotMeshes, SORTER_TRANSPORT_REACH } from '../js/bot/sorterbot.js';
+import { stepSorterBot, onDropOffLoaded, abortSorterJob, sorterBotShape, addSorterBotMeshes, SORTER_TRANSPORT_REACH } from '../js/bot/sorterbot.js';
 import { coneTargets, makeConeBot, stepConeCollisions } from '../js/bot/conebot.js';
 import { buildGrid, cellOf, moveBot, blockedAhead } from '../js/bot/nav.js';
 import { drawBotDebug } from '../js/debug.js';
@@ -36,6 +36,12 @@ for (const [i, p] of [source, ...plan.slots].entries()) {
 
 source.layers = [0, 1, 2, 3, 4];
 assert.equal(planSorterFan(g, source)?.slots.length, 5, 'five colors reserve five slots plus the source');
+const withDamageBuffer = planSorterFan(g, source, source, {
+  layers: [0, 1, 2, 3], pen: source.pen.slice(0, 4), extraSlots: 1, damageColor: 4,
+});
+assert.equal(withDamageBuffer?.slots.length, 5, 'sound colors and a damage stack share the five available slots');
+assert.equal(withDamageBuffer?.slots.filter((slot) => slot.damageBuffer).length, 1);
+assert.equal(planSorterFan(g, source, source, { extraSlots: 1 }), null, 'the fan cannot reserve a sixth slot');
 g.walls.push({ x: 0, y: 0, w: 20, h: 20 });
 assert.equal(planSorterFan(g, source), null, 'blocked work areas are rejected');
 g.walls.pop();
@@ -131,6 +137,68 @@ function advance(game, until, limit = 1000) {
 const box = (x, y, layers) => wonkyStack({ x, y, layers });
 const total = (game) => game.stacks.reduce((n, s) => n + s.layers.length, 0)
   + (game.sorterBot.carry?.layers.length || 0);
+
+// A damaged box in the middle stays visible while sound boxes are processed.
+{
+  const game = world(true), bot = game.sorterBot, pad = { id: 'pad:0', x: 12, y: 12 };
+  const stack = box(12, 12, [0, 1, 0]), original = [...stack.layers];
+  stack.pen[1].crash = 1;
+  stack.rots.fill(0); stack.offs = stack.layers.map(() => ({ x: 0, y: 0 }));
+  game.sorterPads = [pad]; game.stacks = [stack];
+  assert.ok(advance(game, () => bot.jobs[0]?.separateDamage));
+  const job = bot.jobs[0];
+  assert.deepEqual(stack.layers, original, 'planning does not remove sound boxes from the source');
+  assert.ok(advance(game, () => job.slots.some((slot) => slot.damageBuffer)));
+  const slot = job.slots.find((item) => item.damageBuffer);
+  assert.ok(advance(game, () => !!slot.token));
+  const staged = game.stacks.find((s) => s.sorterToken === slot.token);
+  assert.ok(staged && staged.layers.length === 1);
+  assert.ok(game.stacks.includes(stack), 'the remaining sound box stays on the source while damage is staged');
+  assert.deepEqual(stack.layers, [0]);
+  assert.equal(total(game), 3);
+  assert.ok(advance(game, () => !bot.jobs.includes(job) && bot.event?.job === job.id, 5000));
+  assert.equal(game.stacks.length, 2);
+  const sound = game.stacks.find((s) => !s.pen.some((p) => p.crash > 0));
+  assert.deepEqual(sound.layers, [0, 0]);
+  assert.ok(Math.hypot(sound.x - pad.x, sound.y - pad.y) < 0.2);
+  assert.equal(game.stacks.find((s) => s.pen.some((p) => p.crash > 0)), staged);
+}
+
+// After sound cargo is assembled, a mixed damaged pile is sorted if the fan has room.
+{
+  const game = world(true), bot = game.sorterBot, pad = { id: 'pad:0', x: 12, y: 12 };
+  const stack = box(12, 12, [1, 0, 0, 1, 0]);
+  stack.pen[1].crash = 1; stack.pen[3].crash = 1; stack.pen[4].crash = 1;
+  stack.rots.fill(0); stack.offs = stack.layers.map(() => ({ x: 0, y: 0 }));
+  game.sorterPads = [pad]; game.stacks = [stack];
+  assert.ok(advance(game, () => bot.jobs[0]?.separateDamage));
+  const first = bot.jobs[0];
+  assert.ok(advance(game, () => bot.events.some((e) => e.type === 'sort-complete' && e.job === first.id), 5000));
+  assert.ok(bot.jobs.length, 'the damaged stack receives the next job only after the sound stack');
+  const damageJob = bot.jobs[0], damaged = game.stacks.find((s) => s.sorterToken === damageJob.source);
+  assert.ok(damaged && damaged.pen.every((p) => p.crash > 0));
+  assert.ok(advance(game, () => !bot.jobs.includes(damageJob), 5000));
+  assert.equal(total(game), 5);
+  assert.equal(game.stacks.length, 2, 'the second pass rebuilds one damaged stack rather than leaving fan piles');
+  const damageResult = game.stacks.find((s) => s.pen.every((p) => p.crash > 0));
+  assert.deepEqual(damageResult.layers, [0, 0, 1]);
+  const sound = game.stacks.find((s) => !s.pen.some((p) => p.crash > 0));
+  assert.deepEqual(sound.layers, [0, 1]);
+  assert.ok(Math.hypot(sound.x - pad.x, sound.y - pad.y) < 0.2);
+}
+
+// Damage-buffer metadata and ordinary staged layers survive save validation.
+{
+  const game = newGame(27, 0, false), stack = game.stacks.find((s) => s.layers.length === 3);
+  stack.layers = [0, 1, 0]; stack.pen[1].crash = 1;
+  const job = onDropOffLoaded(game, game.sorterBot, null, stack);
+  job.slots = [{ x: stack.x + 1, y: stack.y + 1, color: 1, count: 0, height: 0, token: null, damageBuffer: true }];
+  const save = serializeGame(game), restored = deserializeGame(save);
+  assert.equal(restored.sorterBot.jobs[0].separateDamage, true);
+  assert.equal(restored.sorterBot.jobs[0].slots[0].damageBuffer, true);
+  save.state.sorterBot.jobs[0].slots[0].damageBuffer = 'invalid';
+  assert.throws(() => deserializeGame(save), /Corrupt state/);
+}
 
 // Pad feedback follows actual planning, not job creation or forklift-only obstructions.
 for (const alignOnly of [false, true]) {

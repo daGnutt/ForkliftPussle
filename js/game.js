@@ -757,7 +757,8 @@ const showPlacement = (g, s, z, reportedOnly) => !g.hard || !reportedOnly || g.s
 
 export function maxScore(g) {
   const sum = (layers, pens) => layers.reduce((n, _, i) => n + boxPoints(pens?.[i]), 0);
-  return g.stacks.reduce((n, s) => n + sum(s.layers, s.pen), 0) + g.root.trucks.reduce((n, t) => n + (t.carried ? sum(t.carried, t.carriedPen) : 0), 0);
+  return g.stacks.reduce((n, s) => n + sum(s.layers, s.pen), 0)
+    + g.root.trucks.reduce((n, t) => n + (t.carried ? sum(t.carried, t.carriedPen) : 0), 0);
 }
 
 // Points lost to crashes and to crooked placement.
