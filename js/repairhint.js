@@ -1,6 +1,8 @@
 import { repairable } from './repair.js';
 import { COLORS } from './level.js';
-import { zoneDone } from './game.js';
+import { zoneDone, carriedDrawH, carriedWorldOffs } from './game.js';
+import { FL, toWorld } from './forklift.js';
+import { BOX_HALF_X, halfY, LEVEL_H } from './geom.js';
 
 // GPS guidance for repairable cargo and matching-colour drop zones. Pure view state, never part of `g`.
 export const REPAIRED_KEY = 'forklift-repaired';
@@ -113,13 +115,37 @@ export function drawHintWrench(ctx, x, y, size) {
   ctx.restore();
 }
 
-// Keep overview route markers on opposite sides of the truck.
-export function overviewGpsPositions(x, y, scale, showRepair, showZone) {
-  const offset = 2.35 * scale;
+export function carriedGpsBounds(g, proj) {
+  if (!g.carried?.length) return null;
+  const base = toWorld(g.fl, FL.carryX, 0), offsets = carriedWorldOffs(g), points = [];
+  const height = carriedDrawH(g) ?? 0;
+  for (let i = 0; i < g.carried.length; i++) {
+    const off = offsets[i] || { x: 0, y: 0 };
+    const pose = { x: base.x + off.x, y: base.y + off.y, a: g.fl.a + (g.carriedRots?.[i] ?? g.carriedRel ?? 0) };
+    for (const x of [-BOX_HALF_X, BOX_HALF_X]) for (const y of [-halfY(g.carriedPen?.[i]), halfY(g.carriedPen?.[i])]) {
+      const corner = toWorld(pose, x, y);
+      for (const z of [(height + i) * LEVEL_H, (height + i + 1) * LEVEL_H]) {
+        const p = proj(corner.x, corner.y, z);
+        if (p && p[2] > 0.1) points.push(p);
+      }
+    }
+  }
+  if (!points.length) return null;
   return {
-    repair: showRepair ? { x: x - offset, y } : null,
-    zone: showZone ? { x: x + offset, y } : null,
+    left: Math.min(...points.map((p) => p[0])), right: Math.max(...points.map((p) => p[0])),
+    top: Math.min(...points.map((p) => p[1])), bottom: Math.max(...points.map((p) => p[1])),
   };
+}
+
+// Both virtual arrow tails start at the stack centre; only the markers outside its outline are drawn.
+export function drawGpsStackArrow(ctx, bounds, target, size, clock, color, wrench = false) {
+  const cx = (bounds.left + bounds.right) / 2, cy = (bounds.top + bounds.bottom) / 2;
+  const angle = Math.atan2(target[1] - cy, target[0] - cx), dx = Math.cos(angle), dy = Math.sin(angle);
+  const edge = Math.min((bounds.right - bounds.left) / 2 / (Math.abs(dx) || 1e-9),
+    (bounds.bottom - bounds.top) / 2 / (Math.abs(dy) || 1e-9));
+  const distance = edge + size * (wrench ? 1.85 : 0.75);
+  drawHintArrow(ctx, cx + dx * distance, cy + dy * distance, angle, size, clock, color);
+  if (wrench) drawHintWrench(ctx, cx + dx * (distance - size * 1.25), cy + dy * (distance - size * 1.25), size);
 }
 
 // Pulsing blue halo of radius r around (x, y).
@@ -130,7 +156,7 @@ export function drawHintGlow(ctx, x, y, r, clock) {
   ctx.beginPath(); ctx.arc(x, y, r * k, 0, Math.PI * 2); ctx.fill();
 }
 
-// Cabin views: route arrows sit at the screen edge toward each next waypoint, separated if their routes converge.
+// Cabin fallback for cargo outside the view: retain the route direction even when the arrows overlap.
 export function drawGpsEdgeArrows(ctx, g, x, y, w, h) {
   const repair = hint.on && repairArrowWanted(g) ? repairRouteTarget(g) : null;
   const zone = colorRouteTarget(g);
@@ -146,15 +172,10 @@ export function drawGpsEdgeArrows(ctx, g, x, y, w, h) {
   };
   const repairDir = repair ? direction(repair) : null, zoneDir = zone ? direction(zone) : null;
   const repairPos = repairDir && atEdge(repairDir.dx, repairDir.dy);
-  let zonePos = zoneDir && atEdge(zoneDir.dx, zoneDir.dy);
-  if (repairPos && zonePos && Math.hypot(repairPos.x - zonePos.x, repairPos.y - zonePos.y) < size * 2.4) {
-    zonePos = [atEdge(1, 0), atEdge(-1, 0), atEdge(0, 1), atEdge(0, -1)]
-      .reduce((farthest, point) => Math.hypot(point.x - repairPos.x, point.y - repairPos.y)
-        > Math.hypot(farthest.x - repairPos.x, farthest.y - repairPos.y) ? point : farthest);
-  }
+  const zonePos = zoneDir && atEdge(zoneDir.dx, zoneDir.dy);
   if (repairPos) {
     drawHintArrow(ctx, repairPos.x, repairPos.y, Math.atan2(repairDir.dy, repairDir.dx), size, g.clock, '#f57c00');
-    drawHintWrench(ctx, (repairPos.x + x + w / 2) / 2, (repairPos.y + y + h / 2) / 2, size);
+    drawHintWrench(ctx, repairPos.x - repairDir.dx * size * 1.25, repairPos.y - repairDir.dy * size * 1.25, size);
   }
   if (zonePos) {
     drawHintArrow(ctx, zonePos.x, zonePos.y, Math.atan2(zoneDir.dy, zoneDir.dx), size, g.clock, COLORS[g.carried[0]]);

@@ -1,6 +1,6 @@
 import { COLORS } from '../level.js';
 import { hitLife, zoneDone, flaggedStacks } from '../game.js';
-import { repairArrowWanted, repairHintOn, repairRouteTarget, colorRouteTarget, overviewGpsPositions, drawHintGlow, drawHintArrow, drawHintWrench, drawGpsEdgeArrows } from '../repairhint.js';
+import { repairArrowWanted, repairHintOn, repairRouteTarget, colorRouteTarget, carriedGpsBounds, drawGpsStackArrow, drawHintGlow, drawGpsEdgeArrows } from '../repairhint.js';
 import { setTruckSpot } from '../photo.js';
 import { label, drawFlag, labelRows, hitRows, honkers, drawHonk, pinHonk, drawBotSpeech } from './overlay.js';
 import { povCamera, overviewCamera, overviewUp, OVERVIEW_YAW, chaseCamera, chaseDriverCamera, chaseCameraLook, groundFootprint, blendCameras } from './camera.js';
@@ -67,7 +67,10 @@ export function drawPov3d(ctx, g, x, y, w, h, dpr, look = null, autoHead = true,
     const p = proj(f.x, f.y, f.h * (BOX_H + PAL) + 0.6);
     if (p && p[2] > 0.3 && p[2] < 60) drawFlag(ctx, f, p[0], p[1], Math.max(12, Math.min(70, (0.5 / p[2]) * (w / 2))), g.clock);
   }
-  drawGpsEdgeArrows(ctx, g, x, y, w, h);
+  const cargoBounds = carriedGpsBounds(g, proj);
+  if (cargoBounds && cargoBounds.left < x + w && cargoBounds.right > x && cargoBounds.top < y + h && cargoBounds.bottom > y) {
+    drawCargoGps(ctx, g, proj, Math.max(14, Math.min(w, h) * 0.07), cargoBounds);
+  } else drawGpsEdgeArrows(ctx, g, x, y, w, h);
   for (const t of honkers(g)) {
     const rect = { x, y, w, h }, p = proj(t.fl.x, t.fl.y, 1.8);
     if (p) {
@@ -106,6 +109,15 @@ export function createCameraSwoop() {
   };
 }
 const swoopCamera = createCameraSwoop();
+
+function drawCargoGps(ctx, g, proj, size, bounds = carriedGpsBounds(g, proj)) {
+  if (!bounds || g.truck.gone) return;
+  const repair = repairHintOn() && repairArrowWanted(g) && repairRouteTarget(g), zone = colorRouteTarget(g);
+  for (const [target, color, wrench] of [[repair, '#f57c00', true], [zone, COLORS[g.carried[0]], false]]) {
+    const point = target && proj(target.x, target.y, 0.1);
+    if (point) drawGpsStackArrow(ctx, bounds, point, size, g.clock, color, wrench);
+  }
+}
 
 // Overview into the css-px rect (rx, ry, rw, rh): centre (cx, cy) in tiles, s px per tile at the centre.
 // `orbit` ({ yaw, tilt } radians, set by dragging) rotates/tilts the camera around the same centre (cx, cy); `chase` (tiles visible vertically) uses the
@@ -155,27 +167,11 @@ export function drawOverview3d(ctx, g, rx, ry, rw, rh, cx, cy, s, dpr, orbit = n
   }
   ctx.globalAlpha = 1;
   const repairGps = !g.truck.gone && repairHintOn() && repairArrowWanted(g);
-  const zoneTarget = !g.truck.gone && colorRouteTarget(g);
   const repairStationPoint = repairGps && g.repair && proj(g.repair.x, g.repair.y, 0.1);
   if (repairGps && g.repair && tp) {
     if (repairStationPoint) drawHintGlow(ctx, repairStationPoint[0], repairStationPoint[1], 2 * s, g.clock);
   }
-  const repairTarget = repairGps && repairRouteTarget(g);
-  const repairWaypoint = repairTarget && proj(repairTarget.x, repairTarget.y, 0.1);
-  const repairPoint = repairWaypoint || repairStationPoint;
-  const zonePoint = zoneTarget && proj(zoneTarget.x, zoneTarget.y, 0.1);
-  const positions = tp && overviewGpsPositions(tp[0], tp[1], s, !!repairPoint, !!zonePoint);
-  if (positions?.repair && repairPoint) {
-    const { x, y } = positions.repair;
-    const a = Math.atan2(repairPoint[1] - y, repairPoint[0] - x);
-    drawHintArrow(ctx, x, y, a, 0.5 * s, g.clock, '#f57c00');
-    drawHintWrench(ctx, (x + tp[0]) / 2, (y + tp[1]) / 2, Math.max(12, 0.5 * s));
-  }
-  if (positions?.zone && zonePoint) {
-    const { x, y } = positions.zone;
-    const a = Math.atan2(zonePoint[1] - y, zonePoint[0] - x);
-    drawHintArrow(ctx, x, y, a, 0.5 * s, g.clock, COLORS[g.carried[0]]);
-  }
+  drawCargoGps(ctx, g, proj, Math.max(12, 0.5 * s));
   for (const f of flaggedStacks(g)) {
     const p = proj(f.x, f.y, f.h * (BOX_H + PAL) + 0.8);
     if (p) drawFlag(ctx, f, p[0], p[1], 0.9 * s, g.clock);

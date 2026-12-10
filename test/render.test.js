@@ -18,7 +18,7 @@ import { setThemeMode } from '../js/theme.js';
 import { setShadowQuality, shadowConfig } from '../js/gl/shadow.js';
 import { setVolume } from '../js/audio.js';
 import { draw, drawForkGauge, observerLayout, placeObserverCard, observerObstacles } from '../js/render.js';
-import { drawHintArrow, drawGpsEdgeArrows, overviewGpsPositions, repairHintOn, setRepairHint } from '../js/repairhint.js';
+import { drawHintArrow, drawGpsEdgeArrows, carriedGpsBounds, drawGpsStackArrow, repairHintOn, setRepairHint } from '../js/repairhint.js';
 import { setDiscoEnabled } from '../js/disco.js';
 import { createDemo } from '../js/demo.js';
 import { createHost } from '../js/net/host.js';
@@ -1420,35 +1420,43 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   }
 }
 
-// GPS arrows and the repair wrench keep clear of each other and the truck.
+// GPS markers share a virtual tail at the stack centre, just outside its outline.
 {
-  const positions = overviewGpsPositions(100, 50, 10, true, true);
-  assert.ok(Math.hypot(positions.repair.x - positions.zone.x, positions.repair.y - positions.zone.y) > 2 * 5,
-    'overview route arrows stay apart');
-
   const arrows = [], labels = [], fills = [];
   let ctx;
   ctx = new Proxy({
     translate: (x, y) => arrows.push([x, y]),
-    fillText: (text) => labels.push(text),
+    fillText: (text, x, y) => labels.push({ text, x, y }),
     fill: () => fills.push(ctx.fillStyle),
   }, {
     get: (target, key) => key in target ? target[key] : () => {},
     set: (target, key, value) => { target[key] = value; return true; },
   });
   const g = {
-    status: 'play', clock: 0, fl: { x: 1, y: 5, a: 0 }, repair: { x: 10, y: 5 },
+    status: 'play', clock: 0, hf: 2, fl: { x: 1, y: 5, a: 0 }, repair: { x: 10, y: 5 },
     carried: [1], carriedPen: [{ crash: 1 }], zones: [{ x: 10, y: 5, color: 1, count: 1 }], stacks: [],
-    rooms: [], doors: [],
+    rooms: [], doors: [], carriedOffs: [{ x: 0.2, y: 0.3 }], truck: { liftedBy: -1, perchZ: 0 },
   };
+  const bounds = carriedGpsBounds(g, (x, y, z) => [x * 10, (y - z) * 10, 1]);
+  assert.equal((bounds.left + bounds.right) / 2, (g.fl.x + FL.carryX + 0.2) * 10,
+    'the GPS origin follows the carried stack, not the truck');
+  assert.ok(bounds.bottom < g.fl.y * 10, 'raised cargo moves the projected GPS bounds upward');
+  const box = { left: 80, right: 120, top: 40, bottom: 60 }, target = [200, 50];
+  drawGpsStackArrow(ctx, box, target, 10, 0, '#f57c00', true);
+  drawGpsStackArrow(ctx, box, target, 10, 0, COLORS[1]);
+  assert.deepEqual(arrows, [[138.5, 50], [127.5, 50]], 'both arrows follow the same ray from the stack centre');
+  assert.deepEqual(labels, [{ text: '🔧', x: 126, y: 50 }], 'wrench sits just outside the stack, close behind the arrow');
+  assert.deepEqual(fills, ['#f57c00', COLORS[1]], 'repair and drop-zone arrows use orange and cargo colours');
+  arrows.length = labels.length = fills.length = 0;
   setRepairHint(true);
   drawGpsEdgeArrows(ctx, g, 0, 0, 300, 200);
   setRepairHint(false);
   assert.equal(arrows.length, 2, 'both route arrows are drawn');
-  assert.ok(Math.hypot(arrows[0][0] - arrows[1][0], arrows[0][1] - arrows[1][1]) > 14 * 2.4,
-    'cabin route arrows cannot overlap when their directions converge');
+  assert.deepEqual(arrows[0], arrows[1], 'off-screen cabin routes may overlap instead of moving to opposite edges');
   assert.deepEqual(fills, ['#f57c00', COLORS[1]], 'repair and drop-zone arrows use orange and cargo colours');
-  assert.ok(labels.includes('🔧'), 'the repair route has a wrench marker');
+  assert.equal(labels[0].text, '🔧', 'the repair route has a wrench marker');
+  assert.ok(Math.hypot(labels[0].x - arrows[0][0], labels[0].y - arrows[0][1]) < 20,
+    'the cabin wrench stays close to its arrow');
 }
 
 // Set-down dust is suppressed when its landing point is inside any drop zone.
