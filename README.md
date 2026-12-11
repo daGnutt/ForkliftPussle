@@ -19,21 +19,7 @@ Move cargo by driving underneath it, raising the forks, carrying the load, and s
 
 ## Controls
 
-### Keyboard
-
-| Input | Action |
-|---|---|
-| Arrow keys | Drive and steer |
-| A / Z | Forks up / down |
-| W/S, A/D, E/Q | Alternative WASD scheme |
-| C / double-click | Change chase and overview cameras |
-| Tab / M | Change overview and cabin cameras |
-| `,` / `.` | Look or rotate the camera |
-| V | Reset the camera |
-| H | Honk |
-| F | Full screen |
-| Esc / P | Open or close the menu |
-| Enter | Start, continue, or advance |
+Keyboard controls are explained in the game.
 
 ### Touch
 
