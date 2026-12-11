@@ -264,8 +264,8 @@ for (const alignOnly of [false, true]) {
 }
 
 // Grouped, tidy cargo on a pad is already unscrambled, regardless of color priority.
-for (const mode of ['hard', 'endless']) {
-  const game = world(true), pad = { id: 'pad:0', x: 12, y: 12 };
+for (const mode of ['easy', 'hard', 'endless']) {
+  const game = world(mode !== 'easy'), pad = { id: 'pad:0', x: 12, y: 12 };
   if (mode === 'endless') game.endless = {};
   game.sorterPads = [pad];
   game.zones = [{ x: 28, y: 20, color: 0, count: 5 }, { x: 29, y: 20, color: 1, count: 2 }];

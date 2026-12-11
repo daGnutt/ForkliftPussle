@@ -317,15 +317,16 @@ function relocationPlan(g, source, job) {
 
 function scanJobs(g, bot) {
   const padOnly = g.hard || !!g.endless;
-  if (padOnly) {
-    for (const pad of g.sorterPads || []) {
-      if (bot.jobs.some((job) => job.pad === pad.id)) continue;
-      const stack = g.stacks.find((s) => eligible(g, s, true) && !s.sorterToken && sorterDistance(s, pad) < 0.45);
-      if (stack) onDropOffLoaded(g, bot, pad, stack);
-    }
-  } else if (!bot.jobs.length) {
+  const pads = g.sorterPads || [];
+  for (const pad of pads) {
+    if (bot.jobs.some((job) => job.pad === pad.id)) continue;
+    const stack = g.stacks.find((s) => eligible(g, s, true) && !s.sorterToken && sorterDistance(s, pad) < 0.45);
+    if (stack) onDropOffLoaded(g, bot, pad, stack);
+  }
+  if (!padOnly && !bot.jobs.length) {
     const trucks = truckCircles(g);
-    const candidates = g.stacks.filter((s) => eligible(g, s, false) && !s.sorterToken && clearOfTrucks(s, trucks)
+    const candidates = g.stacks.filter((s) => eligible(g, s, false) && !s.sorterToken
+      && !pads.some((pad) => sorterDistance(s, pad) < 0.45) && clearOfTrucks(s, trucks)
       && !((bot.skip || {})[sourceKey(s)] > g.clock));
     candidates.sort((a, b) => {
       const gap = (s) => Math.min(20, ...trucks.map((c) => sorterDistance(s, c) - c.r));
@@ -337,6 +338,7 @@ function scanJobs(g, bot) {
     if (job.phase !== 'plan') continue;
     const source = tagged(g, job.source);
     if (!source) continue;
+    const padOnlyJob = padOnly || !!job.pad;
     if (job.pad) {
       const sortable = job.separateDamage ? soundStack(source) : source;
       job.alignOnly = !job.separateDamage && !needsSorting(g, sortable, true);
@@ -348,14 +350,14 @@ function scanJobs(g, bot) {
       }
     }
     job.plan = planSorterJob(g, source, job);
-    if (!job.plan && !padOnly) job.plan = relocationPlan(g, source, job);
+    if (!job.plan && !padOnlyJob) job.plan = relocationPlan(g, source, job);
     const pad = job.pad && (g.sorterPads || []).find((p) => p.id === job.pad);
     if (!job.plan) {
       if (pad) {
         const withoutTrucks = { ...g, trucks: [] };
         pad.blocked = !planSorterJob(withoutTrucks, source, job);
       }
-      if (!padOnly) {
+      if (!padOnlyJob) {
         (bot.skip ||= {})[sourceKey(source)] = g.clock + 10;
         abortSorterJob(g, bot, job, 'no-space');
       }
@@ -495,7 +497,7 @@ function finishJob(g, bot, job) {
   bot.jobs = bot.jobs.filter((item) => item !== job);
   bot.active = null; bot.arm = 0; bot.navRadius = BOT_R; bot.path = []; bot.repath = 0;
   event(g, bot, 'sort-complete', job);
-  if (damaged && (needsSorting(g, damaged, g.hard || !!g.endless) || needsAlignment(damaged))) {
+  if (damaged && (needsSorting(g, damaged, g.hard || !!g.endless || !!job.pad) || needsAlignment(damaged))) {
     const pad = (g.sorterPads || []).find((p) => p.id === job.pad);
     createJob(g, bot, damaged, pad);
   }
