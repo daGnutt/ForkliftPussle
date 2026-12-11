@@ -7,6 +7,7 @@
 import { makeTruck } from '../game.js';
 import { endlessSnapshot, restoreEndless } from '../endless.js';
 import { setStation } from '../repair.js';
+import { BOT_KEYS } from '../bot/common.js';
 
 const TRUCK_FIELDS = ['id', 'color', 'name', 'gone', 'fl', 'carried', 'carriedRel', 'carriedRots', 'carriedPen', 'carriedOffs', 'carriedRest', 'bonks', 'bonkPower', 'bonkAt', 'scrape', 'contact', 'slip', 'H', 'hy', 'hf', 'dropH', 'ef', 'hitAt', 'horn', 'lifting', 'liftedBy', 'liftRel', 'perchZ', 'rideLv', 'rideOff', 'cameraLook'];
 export const SNAPSHOT_HZ = 30;
@@ -121,6 +122,11 @@ export function applySnapshot(g, s) {
 const lerp = (a, b, k) => a + (b - a) * k;
 const lerpAngle = (a, b, k) => a + (((b - a + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI) * k;
 
+function interpolateBot(a, b, k) {
+  if (!a || !b || !(a.show > 0) || !(b.show > 0) || (a.generation || 0) !== (b.generation || 0)) return a;
+  return { ...a, x: lerp(a.x, b.x, k), y: lerp(a.y, b.y, k), a: lerpAngle(a.a, b.a, k) };
+}
+
 // Guests render slightly in the past, blending between the two snapshots around that time.
 export function createInterpolator(delay = 0.1) {
   const scenes = new Map();
@@ -158,6 +164,8 @@ export function createInterpolator(delay = 0.1) {
           f.speed = lerp(f.speed, v.speed, k); f.steer = lerp(f.steer, v.steer, k); f.roll = v.roll ?? f.roll;
           t.hf = lerp(t.hf, u.hf, k); t.ef = lerp(t.ef, u.ef, k);
         });
+        for (const key of BOT_KEYS) if (a.snap[key]) g[key] = interpolateBot(a.snap[key], b.snap[key], k);
+        if (a.snap.extraCleaners) g.extraCleaners = a.snap.extraCleaners.map((bot, j) => interpolateBot(bot, b.snap.extraCleaners?.[j], k));
         const sa = a.snap.stacks, sb = b.snap.stacks;
         if (sa && sb && sa.length === sb.length) {
           g.stacks = sa.map((s, j) => (sb[j].layers.length === s.layers.length ? { ...s, x: lerp(s.x, sb[j].x, k), y: lerp(s.y, sb[j].y, k) } : s));

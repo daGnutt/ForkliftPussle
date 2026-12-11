@@ -31,6 +31,7 @@ A snapshot carries truck fields, stacks, oil, skid marks, cones, tape, short-liv
 For visual driver poses, guests send optional cabin look yaw, pitch and automatic head-turn settings, or the active chase camera's forward and right vectors, with their input. The host validates these and includes them with each truck in snapshots; absent or invalid looks fall back to the default pose. Older clients that do not understand chase looks also fall back to their default pose. These fields do not affect simulation or saves.
 
 Guests interpolate between delayed snapshots. Prediction uses the synchronized walls, repair station and hatch, and must be compatible with the host’s authoritative correction; do not make visual interpolation fields authoritative.
+All six bot types and extra cleaners interpolate body positions and shortest-path headings on that same timeline without modifying buffered snapshots. Job state and visibility remain discrete; hidden, missing, or replaced bots (identified by `generation`) are not blended.
 
 ## Compatibility
 

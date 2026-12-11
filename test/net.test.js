@@ -24,6 +24,64 @@ import { newGame, update, addTruck, removeTruck, truckView, isGhost, ghostBetwee
 
 import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
 
+// Bot bodies follow the same interpolation timeline as remote trucks.
+{
+  const host = newGame(1), guest = newGame(1);
+  const keys = ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot'];
+  for (const key of keys) Object.assign(host[key], { x: 2, y: 4, a: Math.PI - 0.2, show: 1, mode: 'out', state: 'loiter' });
+  host.extraCleaners = [{ ...host.bot }];
+  const a = structuredClone(snapshot(host)), b = structuredClone(a);
+  for (const bot of [...keys.map((key) => b[key]), ...b.extraCleaners]) {
+    Object.assign(bot, { x: 6, y: 8, a: -Math.PI + 0.2, state: 'flee' });
+  }
+  const original = structuredClone(a), next = structuredClone(b), ip = createInterpolator(0.1);
+  ip.push(a, 0); ip.push(b, 1);
+  ip.apply(guest, 0.6);
+  for (const bot of [...keys.map((key) => guest[key]), ...guest.extraCleaners]) {
+    assert.equal(bot.x, 4);
+    assert.equal(bot.y, 6);
+    assert.ok(Math.abs(bot.a - Math.PI) < 1e-6, 'heading takes the short route across the angle seam');
+    assert.equal(bot.state, 'loiter', 'job state remains discrete');
+  }
+  ip.apply(guest, 0.85);
+  assert.equal(guest.bot.x, 5, 'repeated draws use the original snapshot pose');
+  assert.deepEqual(a, original, 'drawing does not mutate the earlier snapshot');
+  assert.deepEqual(b, next, 'drawing does not mutate the later snapshot');
+  ip.apply(guest, 1.1);
+  assert.equal(guest.bot.x, 6);
+  assert.equal(guest.bot.state, 'flee');
+}
+
+// Missing, hidden and replacement bots must not be blended into another lifetime.
+{
+  const host = newGame(1), guest = newGame(1);
+  const a = structuredClone(snapshot(host));
+  for (const key of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot']) {
+    Object.assign(a[key], { x: 2, y: 4, show: 1 });
+  }
+  a.bot.generation = 1;
+  a.tapeBot.show = 0;
+  a.extraCleaners = [{ ...a.bot }];
+  const b = structuredClone(a);
+  b.bot.x = 20; b.bot.generation = 2;
+  b.inspector = null;
+  b.coneBot.show = 0;
+  b.tapeBot.show = 1; b.tapeBot.x = 20;
+  delete b.fixBot;
+  b.extraCleaners = [];
+  const ip = createInterpolator(0);
+  ip.push(a, 0); ip.push(b, 1);
+  ip.apply(guest, 0.5);
+  for (const key of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot']) assert.equal(guest[key].x, 2);
+  assert.equal(guest.extraCleaners[0].x, 2, 'removed cleaners stay at their last pose until the next snapshot');
+  ip.apply(guest, 1);
+  assert.equal(guest.bot.x, 20);
+  assert.equal(guest.inspector, null);
+  assert.equal(guest.coneBot.show, 0);
+  assert.equal(guest.tapeBot.x, 20);
+  assert.deepEqual(guest.extraCleaners, []);
+}
+
 // Repair bot movement and speed-dependent effects follow the host.
 {
   const host = newGame(1), guest = newGame(1);

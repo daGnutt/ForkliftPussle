@@ -78,6 +78,7 @@ index.html
 - Touch overview following allows the viewport to extend beyond every map edge, including with overview rotation.
 - Rotating the overview enters a chase orbit that holds its position around the forklift for three tiles of travel before returning toward overview.
 - `net/` owns relay, signaling, host/guest simulation, snapshots, prediction, voting, and round transitions.
+- Online guests interpolate bot body positions and headings alongside remote trucks, keeping bot jobs, visibility, and replacement generations discrete.
 
 ## Key state and rule invariants
 
