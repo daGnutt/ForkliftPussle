@@ -22,6 +22,7 @@ footer b { color: var(--accent); }
 #splash .splash-panel { position: relative; flex: none; display: flex; flex-direction: column; align-items: center; gap: 12px;
   width: min(680px, calc(100% - 24px)); padding: 20px; box-sizing: border-box; border: 1px solid var(--border); border-radius: 12px;
   background: color-mix(in srgb, var(--splash1) 92%, transparent); }
+#splash .splash-panel.loading { visibility: hidden; }
 #splash.hide { opacity: 0; pointer-events: none; visibility: hidden; transition: opacity .4s, visibility 0s .4s; }
 #splash.hide * { animation: none; }
 html.autostart #splash .splash-panel > :is(form, .opt, #party, .press, #dailyStreak, #dailyPositions) { display: none; }
