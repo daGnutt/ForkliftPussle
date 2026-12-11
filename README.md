@@ -17,18 +17,6 @@ Play at <https://palletpolka.gnutt.se>.
 
 Move cargo by driving underneath it, raising the forks, carrying the load, and setting it down in the matching coloured zone. A level is complete when its delivery requirements and finish condition are met. Warehouse bots may help with sorting, repairs, inspection, cleaning, cones, and tape.
 
-## Controls
-
-Keyboard controls are explained in the game.
-
-### Touch
-
-Use the on-screen controls or joystick, then choose camera and fork actions in the menu. Drag to look or orbit, tap to reset the camera, and double-tap to change camera.
-
-### Gamepad
-
-The standard mapping uses the triggers for acceleration and braking, the left stick for steering, face buttons for forks and horn, the D-pad for camera presets, and Start for the menu. Up to three controllers can join local multiplayer.
-
 ## Requirements
 
 - A modern browser with WebGL2 and JavaScript modules
