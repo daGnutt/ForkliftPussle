@@ -575,9 +575,9 @@ const input = createInput({
   },
   menu: () => { if (!splashOn && !recordOpen && !crashOpen) toggleMenu(true); },
   pause: () => { if (!splashOn && !recordOpen && !crashOpen) toggleMenu(true); },
-  menuToggle: () => { if (crashOpen) return; if (view.menuOpen) toggleMenu(false); else if (!splashOn && !recordOpen) toggleMenu(true); else if (splashOn && !document.documentElement.classList.contains('autostart')) highlightedStart().click(); },
+  menuToggle: () => { if (crashOpen) return; if (view.menuOpen) toggleMenu(false); else if (!splashOn && !recordOpen) toggleMenu(true); else if (splashOn && !splashPanel.classList.contains('loading') && !document.documentElement.classList.contains('autostart')) highlightedStart().click(); },
   menuNav: (dir) => padMenuNav(dir),
-  menuSelect: () => { if (crashOpen) { crashPromptEl.contains(document.activeElement) ? document.activeElement.click() : closeCrashPrompt('yesOnce'); return; } if (!mp && view.vote?.status === 'active') return; if (splashOn && !document.documentElement.classList.contains('autostart')) highlightedStart().click(); else if (!splashOn && view.menuOpen) document.activeElement?.click?.(); },
+  menuSelect: () => { if (crashOpen) { crashPromptEl.contains(document.activeElement) ? document.activeElement.click() : closeCrashPrompt('yesOnce'); return; } if (!mp && view.vote?.status === 'active') return; if (splashOn && !splashPanel.classList.contains('loading') && !document.documentElement.classList.contains('autostart')) highlightedStart().click(); else if (!splashOn && view.menuOpen) document.activeElement?.click?.(); },
   menuBack: () => { if (crashOpen) { closeCrashPrompt('noOnce'); return; } if (!mp && view.vote?.status === 'active') return; if (!view.menuOpen) return; if (menuEl.dataset.page !== 'main') showPage(parentPage()); else toggleMenu(false); },
   blocked: () => splashOn || recordOpen || crashOpen || !!view.menuOpen,
 });
@@ -795,6 +795,7 @@ function checkRecord() {
 syncScores(localStorage).then(() => { refreshGlobal(); refreshDailyPositions(); }); // upload bests that never reached the global list
 
 const splash = document.getElementById('splash');
+const splashPanel = splash.querySelector('.splash-panel');
 let splashOn = true;
 
 // Each step is done when its action has happened (also if it happened earlier, so
@@ -1058,9 +1059,9 @@ document.getElementById('seedForm').addEventListener('submit', (e) => {
   startGame(e.submitter && e.submitter.id === 'endlessStart');
 });
 window.addEventListener('keydown', (e) => {
-  if (!splashOn || e.target === partyName || e.target === joinCode) return;
+  if (!splashOn || e.target === partyName || e.target === joinCode || document.getElementById('schemePicker')) return;
   e.stopImmediatePropagation();
-  if (document.documentElement.classList.contains('autostart')) { e.preventDefault(); return; }
+  if (splashPanel.classList.contains('loading') || document.documentElement.classList.contains('autostart')) { e.preventDefault(); return; }
   if (e.target instanceof HTMLButtonElement) return;
   if (e.code === 'Enter' || e.code === 'NumpadEnter') { e.preventDefault(); highlightedStart().click(); }
 }, true);
@@ -1798,6 +1799,11 @@ const pullName = document.getElementById('pullName');
 const nameInputs = [recordName, partyName, mpName, pullName];
 const dailyPositions = document.getElementById('dailyPositions');
 let dailyLookup = 0, dailyLookupTimer, dailyShownDate = '';
+function showSplashPanel() {
+  if (!splashPanel.classList.contains('loading')) return;
+  splashPanel.classList.remove('loading');
+  if (splashOn && new URLSearchParams(location.search).get('multiplayer') && !document.getElementById('schemePicker')) partyName.focus();
+}
 function refreshDailyPositions() {
   clearTimeout(dailyLookupTimer);
   const request = ++dailyLookup;
@@ -1805,13 +1811,19 @@ function refreshDailyPositions() {
   const now = new Date();
   const today = dailyDate(now);
   dailyShownDate = today;
-  if (!name) { dailyPositions.hidden = true; dailyPositions.textContent = ''; return; }
+  if (!name) { dailyPositions.hidden = true; dailyPositions.textContent = ''; showSplashPanel(); return; }
   const yesterday = dailyDate(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 1)));
   const dates = [today, yesterday];
-  dailyPositions.hidden = false;
-  dailyPositions.textContent = 'Loading daily leaderboard positions…';
+  dailyPositions.hidden = true;
+  dailyPositions.textContent = '';
   dailyLookupTimer = setTimeout(async () => {
-    const results = await fetchDailyPositions(name, dates.map((date) => `${dailySeed(date)}:${DAILY_BOARD}`));
+    let timeout;
+    const offline = dates.map(() => ({ status: 'offline' }));
+    const results = await Promise.race([
+      fetchDailyPositions(name, dates.map((date) => `${dailySeed(date)}:${DAILY_BOARD}`)).catch(() => offline),
+      new Promise((resolve) => { timeout = setTimeout(() => resolve(offline), 5000); }),
+    ]);
+    clearTimeout(timeout);
     if (request !== dailyLookup) return;
     const labels = ['Today', 'Yesterday'];
     const lines = results.map((r, i) => {
@@ -1823,6 +1835,8 @@ function refreshDailyPositions() {
       return null;
     }).filter(Boolean);
     dailyPositions.textContent = lines.length ? lines.join(' · ') : 'No daily scores found for this name.';
+    dailyPositions.hidden = false;
+    showSplashPanel();
   }, 400);
 }
 function savePlayerName(name) {
@@ -2046,7 +2060,7 @@ const multiplayerParam = new URLSearchParams(location.search).get('multiplayer')
 if (multiplayerParam) {
   joinCode.value = multiplayerParam.trim().toUpperCase();
   partyErr.textContent = `${partyNotice ? partyNotice + ' ' : ''}Confirm your name and select Join game.`;
-  partyName.focus();
+  if (!splashPanel.classList.contains('loading') && !document.getElementById('schemePicker')) partyName.focus();
 }
 if (new URLSearchParams(location.search).has('observer') && !multiplayerParam) {
   startObserver();

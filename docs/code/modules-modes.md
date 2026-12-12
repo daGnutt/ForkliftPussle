@@ -10,6 +10,8 @@ When an incoming dock lorry leaves, `clearDock` removes skid marks, cones and oi
 
 `js/daily.js` starts the fixed maximum-difficulty level 22 in hard mode using the UTC date as its seed. It stores one attempt per UTC date, resumes valid progress only for the same date, and does not silently replace invalid saves. `g.daily` identifies the date; daily scores use board level -1. After a recorded completion, the splash shows the current and best streaks of consecutive UTC daily completions. Pulling scores merges matching daily board dates into the local streak; it reports incomplete history or a streak write failure. The splash also shows matching player-name positions on today's and yesterday's boards, paging beyond the top 100 when needed; names are not verified identities.
 
+On startup the splash background remains visible while its panel waits for the saved player's daily positions. A failed or five-second lookup displays the panel with an unavailable message; no saved name requires no lookup. Later name changes refresh positions without hiding the panel.
+
 ## Bot modules
 
 `js/bot.js` is the public barrel used by gameplay, saves, tests, rendering, and overlays. Concrete modules:

@@ -187,6 +187,79 @@ assert.throws(() => startDaily({ getItem: () => null, setItem: () => { throw new
 }
 
 {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+  assert.match(html, /class="splash-panel loading"/);
+  assert.match(css, /\.splash-panel\.loading\s*\{\s*visibility:\s*hidden/);
+  const setup = source.match(/let dailyLookup = 0, dailyLookupTimer, dailyShownDate = '';[\s\S]*?\n\}\nfunction savePlayerName/)[0].replace(/\nfunction savePlayerName$/, '');
+  const create = (name) => {
+    let loading = true, nextTimer = 0, resolveFetch;
+    const timers = new Map();
+    const panel = { classList: {
+      contains: () => loading,
+      remove: () => { loading = false; },
+    } };
+    const positions = {};
+    const context = {
+      splashPanel: panel, splashOn: true, partyName: { value: name },
+      dailyPositions: positions, dailyDate, dailySeed, DAILY_BOARD,
+      formatTime: (time) => `${time}s`,
+      location: { search: '' }, URLSearchParams, document: {},
+      setTimeout: (fn, delay) => { const id = ++nextTimer; timers.set(id, { fn, delay }); return id; },
+      clearTimeout: (id) => timers.delete(id),
+      fetchDailyPositions: () => new Promise((resolve) => { resolveFetch = resolve; }),
+    };
+    runInNewContext(setup, context);
+    const fire = (delay) => {
+      const entry = [...timers].find(([, timer]) => timer.delay === delay);
+      assert.ok(entry, `timer with delay ${delay} exists`);
+      timers.delete(entry[0]);
+      return entry[1].fn();
+    };
+    return { context, positions, fire, isLoading: () => loading, resolve: (value) => resolveFetch(value) };
+  };
+  const blank = create('');
+  blank.context.refreshDailyPositions();
+  assert.equal(blank.isLoading(), false, 'no saved name reveals the panel immediately');
+  assert.equal(blank.positions.hidden, true);
+
+  const lookup = create('Alice');
+  lookup.context.refreshDailyPositions();
+  assert.equal(lookup.isLoading(), true, 'the panel stays hidden while the lookup is pending');
+  const pending = lookup.fire(400);
+  assert.equal(lookup.positions.hidden, true, 'positions are hidden rather than showing a loading placeholder');
+  lookup.resolve([{ status: 'ranked', rank: 2, points: 42, time: 12 }, { status: 'none' }]);
+  await pending;
+  assert.equal(lookup.isLoading(), false);
+  assert.equal(lookup.positions.hidden, false);
+  assert.match(lookup.positions.textContent, /#2 — 42 points/);
+  assert.doesNotMatch(lookup.positions.textContent, /Loading/);
+
+  const slow = create('Alice');
+  slow.context.refreshDailyPositions();
+  const timed = slow.fire(400);
+  slow.fire(5000);
+  await timed;
+  assert.equal(slow.isLoading(), false, 'a stalled lookup does not block the splash indefinitely');
+  assert.match(slow.positions.textContent, /leaderboard unavailable/);
+
+  lookup.context.refreshDailyPositions();
+  assert.equal(lookup.isLoading(), false, 'later refreshes do not hide the panel');
+  assert.equal(lookup.positions.hidden, true, 'later refreshes do not show stale positions or a placeholder');
+
+  const stale = create('Alice');
+  stale.context.refreshDailyPositions();
+  const old = stale.fire(400);
+  stale.context.partyName.value = '';
+  stale.context.refreshDailyPositions();
+  stale.resolve([{ status: 'ranked', rank: 1, points: 100 }]);
+  await old;
+  assert.equal(stale.positions.hidden, true, 'an obsolete lookup cannot overwrite a newer name');
+  assert.equal(stale.positions.textContent, '');
+}
+
+{
   const prefs = makeStore();
   const today = dailyDate();
   const day = (offset) => {
