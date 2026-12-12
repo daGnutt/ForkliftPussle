@@ -40,12 +40,30 @@ import { explodeBot, TILE_OPEN_SECS, TILE_SECS } from '../js/bot/recovery.js';
 
 import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
 
-// The gallery removes any already-drawn results panel before showing photos.
+// The gallery shows completion and both score lists without the score breakdown.
 {
   const calls = [];
-  const ctx = { setTransform() {}, clearRect: (...args) => calls.push(args) };
-  drawResults(ctx, { status: 'won' }, { width: 800, height: 600, dpr: 1, gallery: true });
-  assert.deepEqual(calls, [[0, 0, 800, 600]]);
+  const ctx = {
+    setTransform() {}, clearRect: (...args) => calls.push(['clear', ...args]),
+    save() {}, restore() {}, translate() {}, scale: (...args) => calls.push(['scale', ...args]),
+    fillRect: (...args) => calls.push(['rect', ...args]),
+    fillText: (...args) => calls.push(['text', ...args]),
+  };
+  for (const [daily, title] of [[false, 'Level complete!'], [true, 'Daily challenge complete!']]) {
+    calls.length = 0;
+    const view = { width: 320, height: 200, dpr: 1, gallery: true,
+      localList: [{ name: 'Local', score: 42, time: 12 }],
+      globalList: [{ name: 'World', points: 50, time: 10 }] };
+    drawResults(ctx, { status: 'won', daily }, view);
+    assert.deepEqual(calls[0], ['clear', 0, 0, 320, 200]);
+    const texts = calls.filter(([kind]) => kind === 'text').map(([, text]) => text);
+    assert.equal(texts[0], title);
+    assert.ok(texts.includes('Local top 10') && texts.includes('Global top 10'));
+    assert.ok(texts.some((text) => text.includes('Local 42')));
+    assert.ok(texts.some((text) => text.includes('World 50')));
+    assert.ok(!texts.some((text) => text.startsWith('Final score:')));
+    assert.ok(calls.find(([kind]) => kind === 'scale')[1] < 1, 'short screens fit the complete lists');
+  }
 }
 
 // Touch overview shows at least a quarter of the viewport outside each edge, including when rotated.

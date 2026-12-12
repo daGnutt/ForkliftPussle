@@ -906,7 +906,27 @@ export function drawResults(ctx, g, view) {
   const { width, height } = view;
   ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
   ctx.clearRect(0, 0, width, height);
-  if (g.status !== 'won' || view.gallery) return;
+  if (g.status !== 'won') return;
+  if (view.gallery) {
+    const title = g.daily ? 'Daily challenge complete!' : 'Level complete!';
+    const h = 40 + 18 * 11 + 6;
+    const scale = Math.min(1, Math.max(0, (height - 24) / h));
+    if (!scale) return;
+    const cx = width / (2 * scale), w = Math.min(width * 0.94 / scale, 560);
+    ctx.save();
+    ctx.translate(0, 12);
+    ctx.scale(scale, scale);
+    ctx.fillStyle = 'rgba(0,0,0,0.65)';
+    ctx.fillRect(cx - w / 2, 0, w, h);
+    ctx.font = 'bold 20px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#fff';
+    ctx.fillText(title, cx, 20, w - 24);
+    drawTopLists(ctx, view, cx, 40, w);
+    ctx.restore();
+    return;
+  }
   const lost = lostBreakdown(g);
   const pts = score(g);
   const k = Math.min(1, Math.max(0.55, width / 620)); // shrink text and spacing on narrow (portrait) screens
