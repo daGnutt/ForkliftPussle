@@ -3755,6 +3755,7 @@ for (const kind of ['wall', 'stack']) {
   const stackAt = fillTapeAreas(g, [area]), zone = g.zones[0];
   g.inspector = null; g.tapes = []; g.cones = [];
   scanTapeZone(g, zone, stackAt(zone));
+  g.zones = [];
   Object.assign(g.fl, { x: 1, y: 1, speed: 0 });
   Object.assign(g.coneBot, { x: 3, y: 3, show: 1, mode: 'out', state: 'loiter', path: [], repath: 0 });
   Object.assign(g.tapeBot, { show: 1, state: 'working', workKey: null, tapeJob: null });
