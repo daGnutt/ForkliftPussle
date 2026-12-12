@@ -42,13 +42,18 @@ assert.equal(hasGameplayInput({ forkUp: true }), true, 'fork input resumes a sav
   };
   runInNewContext(setup, context);
   const event = (extra = {}) => ({ preventDefault() { this.prevented = true; }, stopImmediatePropagation() { this.stopped = true; }, ...extra });
-  const automatic = source.match(/  if \(!splashOn && game\.status === 'won' && !game\.endless && !recordOpen && gallerySeen !== game\) beginGallery\(\);/)[0];
-  runInNewContext(automatic, context);
-  assert.equal(context.view.gallery, true, 'a completed level without a score form opens the gallery');
-  runInNewContext(automatic, context);
+  context.beginGallery();
+  assert.equal(context.view.gallery, 'scores', 'continue begins with the timed score display');
+  const advance = source.match(/  if \(galleryPhase && now >= galleryPhase\.until\) view\.gallery = 'photos';/)[0];
+  context.now = 2999;
+  runInNewContext(advance, context);
+  assert.equal(context.view.gallery, 'scores');
+  context.now = 3000;
+  runInNewContext(advance, context);
+  assert.equal(context.view.gallery, 'photos', 'scores give way to photos after three seconds');
   const repeat = event({ repeat: true });
   listeners.keydown[0](repeat);
-  assert.equal(context.view.gallery, true);
+  assert.equal(context.view.gallery, 'photos');
   const key = event();
   listeners.keydown[0](key);
   assert.ok(key.prevented && key.stopped);
@@ -68,7 +73,7 @@ assert.equal(hasGameplayInput({ forkUp: true }), true, 'fork input resumes a sav
   pads = [{ index: 1, gp: mkPad({ pressed: [3] }) }];
   context.beginGallery();
   context.pollGalleryPads();
-  assert.equal(context.view.gallery, true, 'a button held before the gallery cannot dismiss it');
+  assert.equal(context.view.gallery, 'scores', 'a button held before the gallery cannot dismiss it');
   pads = [{ index: 1, gp: mkPad() }];
   context.pollGalleryPads();
   pads = [{ index: 1, gp: mkPad({ pressed: [3] }) }];
@@ -82,7 +87,8 @@ assert.equal(hasGameplayInput({ forkUp: true }), true, 'fork input resumes a sav
   context.mp = { role: 'guest', hostObserver: true };
   context.beginGallery();
   context.dismissGallery();
-  assert.equal(context.galleryReadyGame, context.game, 'readiness waits for an observer round message');
+  assert.equal(context.view.gallery, 'waiting', 'guests wait for the host after dismissing the heap');
+  context.galleryReadyGame = context.game;
   context.mp.guest = { ready: (id) => calls.push(id) };
   const showRound = source.match(/function showRound\(state\) \{[\s\S]*?\n\}/)[0];
   runInNewContext(showRound, context);
@@ -216,7 +222,7 @@ assert.equal(hasGameplayInput({ forkUp: true }), true, 'fork input resumes a sav
         mp: ['solo', 'local'].includes(mode) ? null : { role: mode === 'guest' ? 'guest' : 'host', observer: mode === 'observer' },
         dailySaveFailed: false, crashOpen: false, splashOn: false,
         waitingForInput: true, rafPending: false, debug: null, debugOverlays: {},
-        galleryPhase: null, galleryReadyGame: null, galleryPadBlocked: false, pollGalleryPads() {},
+        galleryPhase: null, gallerySeen: null, galleryReadyGame: null, galleryPadBlocked: false, galleryInput: 'keyboard', recordOpen: false, pollGalleryPads() {},
         last: 0, acc: 0, STEP: 1 / 120, START_BOARD_SECS: 10,
         performance: { now: () => 100 }, setSilenced() {}, scheduleFrame() {},
         local: { players: 1, step() { polls++; } }, input: { state: () => ({}) },

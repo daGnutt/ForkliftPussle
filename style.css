@@ -70,6 +70,7 @@ html.autostart #splash .splash-panel > :is(form, .opt, #party, .press, #dailyStr
 
 #record { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.6); color: var(--fg); z-index: 20; }
 #record.hide { display: none; }
+body.completion #record { background: rgba(0,0,0,.25); }
 #crashPrompt { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.6); color: var(--fg); z-index: 40; }
 #crashPrompt.hide { display: none; }
 #crashPrompt .box { background: var(--splash1); padding: 20px 28px; border-radius: 8px; text-align: center; display: flex; flex-direction: column; gap: 10px; max-width: min(420px, 90vw); }
@@ -91,8 +92,12 @@ html.autostart #splash .splash-panel > :is(form, .opt, #party, .press, #dailyStr
 #mpVote input { width: 4.5em; font: inherit; }
 #mpVoteMessage { min-height: 1em; }
 #record form { background: var(--splash1); padding: 20px 28px; border-radius: 8px; text-align: center; display: flex; flex-direction: column; gap: 10px; }
+#record form { max-height: 95vh; max-width: 95vw; overflow: auto; }
+#recordScores:not([hidden]) { display: flex; gap: 20px; justify-content: center; text-align: left; font-size: 13px; white-space: pre-line; }
+#recordScores > div { min-width: 0; overflow-wrap: anywhere; }
 #record h2 { margin: 0; color: var(--accent); }
 #record p { margin: 0; }
+#recordScoreMessage:empty { display: none; }
 #record input { width: 160px; padding: 6px 8px; font: inherit; color: var(--title); background: var(--input); border: 1px solid var(--border); border-radius: 4px; }
 #record button { padding: 6px 14px; font: inherit; font-weight: bold; color: #111; background: #f9a825; border: 0; border-radius: 4px; cursor: pointer; }
 
@@ -303,6 +308,8 @@ body.keys-wasd .k-arrows { display: none; }
 .photo { position: fixed; right: 16px; top: 16px; z-index: 6; width: min(45vw, 60vh); height: auto; aspect-ratio: 400 / 381; border-radius: 3px; box-shadow: 0 6px 24px rgba(0,0,0,.6); pointer-events: none; transform: rotate(2deg); transition: opacity .4s, transform .35s ease; } /* js/photo.js dodgePhoto slides each popup to a free corner */
 @media (pointer: coarse) { .photo { pointer-events: auto; } } /* touch: tap the picture to dismiss it */
 .photo.fade { opacity: 0; }
+.photo.heap-photo { pointer-events: none; }
+body.completion #touch, body.completion #tutorial, body.completion footer { visibility: hidden; }
 .photo.old { filter: sepia(.25); } /* a picture shown again, not a fresh one */
 
 #glError { position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; text-align: center; background: #111; color: #eee; }

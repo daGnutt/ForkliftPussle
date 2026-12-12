@@ -29,7 +29,7 @@ The warehouse requires WebGL2. Canvas 2D is used for the HUD and overlays.
 
 Solo and endless progress can be saved locally as checkpoints. Daily challenges keep a separate one-attempt-per-day save. Local high scores and settings are stored in browser storage; supported game servers can provide global leaderboards and party features. Scores and saves can be imported or exported from the menu.
 
-After finishing a level and saving any high score, enjoy the photo gallery until you press a key, touch the screen, or press a gamepad button to continue or end. The gallery also appears with reduced decorative effects enabled. Online observer-led rounds still advance on their existing readiness timer.
+After finishing a level, photos pile up over the warehouse behind the scores. A new local best asks for your name; choose **Save and end** to return to the start screen or **Save and continue** to keep watching. Other finishes offer **End** and **Continue** without a name. Continue shows the scores for three seconds, then leaves the photo pile and a prompt; a fresh key, touch, or gamepad button proceeds, including during those three seconds. The pile also appears with reduced decorative effects enabled. Online party scores are submitted by the host; Continue signals readiness, and observer-led rounds retain their existing timer.
 
 The site is installable as a PWA and caches the app for offline use after it has loaded.
 

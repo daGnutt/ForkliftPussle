@@ -115,18 +115,18 @@ export function placePhoto({ vw, vh, w, h, corner = 0, blocked = [], avoid = [],
   return { corner, fits: false, scale: scales.at(-1), ...rect(corner, scales.at(-1)) };
 }
 
-// Several pictures can be on screen at once (at most MAX_POPUPS, the oldest goes first); each is its own canvas with its own timers.
-const MAX_POPUPS = 4, GALLERY_MAX = 30, GALLERY_SCALE = 0.5;
+// Gameplay popups expire; gallery prints are retained until recycled or the gallery closes.
+const MAX_POPUPS = 4, GALLERY_MAX = 30;
 const popups = [];
 const hidePopup = (p) => { clearTimeout(p.timer); clearTimeout(p.fade); p.el.remove(); const i = popups.indexOf(p); if (i >= 0) popups.splice(i, 1); };
 
-// End-of-level gallery: the pictures (a function returning them, ordered longest-dormant stack first, with stable objects; more can turn up while it runs) pop in whenever a corner is free and rotate through
-// the list, each staying GALLERY_MS. The pictures may cover anything (forklift, controls, HUD); the results panel is above them when visible.
-const GALLERY_MS = 6000, GALLERY_GAP = 500;
+// The gallery repeats its photos in an overlapping, bounded pile above the level.
+const GALLERY_GAP = 1100;
 let gallery = null;
 export function startGallery(photos) {
   stopGallery();
-  gallery = { photos, next: 0, nextAt: 0 };
+  [...popups].forEach(hidePopup);
+  gallery = { photos, next: 0, nextAt: 0, edge: Math.floor(Math.random() * 4), width: innerWidth, height: innerHeight };
 }
 export function stopGallery() {
   if (!gallery) return;
@@ -154,57 +154,64 @@ const place = (q, p) => {
   q.el.style.transform = at(p.x, p.y);
 };
 
-// The first spot (scanning the screen row by row) where a w x h picture clears the blocked rects and the placed pictures (the level is over, so anything may be covered), or null.
-function freeSpot(w, h, blocked, placed) {
-  const m = MARGIN, g = 8, sx = Math.max(12, w / 4), sy = Math.max(12, h / 4);
-  for (let y = m; y + h <= innerHeight - m; y += sy) for (let x = m; x + w <= innerWidth - m; x += sx) {
-    if (blocked.some((b) => x < b.right + g && x + w > b.left - g && y < b.bottom + g && y + h > b.top - g)) continue;
-    if (placed.some((b) => x < b.x + b.w + g && x + w > b.x - g && y < b.y + b.h + g && y + h > b.y - g)) continue;
-    return { x, y };
-  }
-  return null;
+function placeHeap(q) {
+  q.el.style.left = `${q.x * Math.max(0, innerWidth - q.el.offsetWidth)}px`;
+  q.el.style.top = `${q.y * Math.max(0, innerHeight - q.el.offsetHeight)}px`;
 }
 
 // Keeps the popups off the forklift, the visible touch controls and each other: each slides to a free screen corner and shrinks when none is free.
 export function dodgePhoto() {
   if (typeof document === 'undefined' || (!popups.length && !gallery)) return;
+  if (gallery) {
+    if (gallery.width !== innerWidth || gallery.height !== innerHeight) {
+      gallery.width = innerWidth; gallery.height = innerHeight;
+      popups.forEach(placeHeap);
+    }
+    const now = performance.now();
+    if (now < gallery.nextAt) return;
+    const list = gallery.photos();
+    if (!list.length) return;
+    gallery.nextAt = now + GALLERY_GAP;
+    const q = showPhoto(list[gallery.next++ % list.length], undefined, false, true);
+    q.x = Math.random(); q.y = Math.random();
+    q.el.style.width = 'min(62vw, 60vh)';
+    q.el.style.right = 'auto';
+    placeHeap(q);
+    const angle = (Math.random() * 36 - 18).toFixed(1);
+    const edge = gallery.edge++ % 4;
+    const dx = edge === 0 ? -innerWidth : edge === 1 ? innerWidth : 0;
+    const dy = edge === 2 ? -innerHeight : edge === 3 ? innerHeight : 0;
+    q.el.style.transition = 'none';
+    q.el.style.transform = `translate(${dx}px, ${dy}px) rotate(${angle}deg)`;
+    q.el.style.visibility = '';
+    void q.el.offsetWidth;
+    q.el.style.transition = 'transform .65s cubic-bezier(.2,.8,.25,1)';
+    q.el.style.transform = `translate(0, 0) rotate(${angle}deg)`;
+    return;
+  }
   const c = document.getElementById('game')?.getBoundingClientRect() || { left: 0, top: 0 };
-  const blocked = gallery ? [] : [...document.querySelectorAll('#touch button, #stick')].map((b) => b.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
-  if (!gallery) blocked.push(...hud.map((r) => ({ left: r.left + c.left, top: r.top + c.top, right: r.right + c.left, bottom: r.bottom + c.top })));
+  const blocked = [...document.querySelectorAll('#touch button, #stick')].map((b) => b.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
+  blocked.push(...hud.map((r) => ({ left: r.left + c.left, top: r.top + c.top, right: r.right + c.left, bottom: r.bottom + c.top })));
   const truck = spot && { x: spot.x + c.left, y: spot.y + c.top, r: spot.r };
   const placed = [];
   for (const q of popups) {
-    if (q.fixed) { placed.push(q.rect); continue; } // gallery pictures keep the spot they were given
     const w = q.el.offsetWidth / q.scale, h = q.el.offsetHeight / q.scale; // already includes q.k
-    const p = placePhoto({ vw: innerWidth, vh: innerHeight, w, h, corner: q.corner, blocked, avoid: placed, truck, scales: matchMedia('(pointer: coarse)').matches && !gallery ? TOUCH_SCALES : PHOTO_SCALES });
+    const p = placePhoto({ vw: innerWidth, vh: innerHeight, w, h, corner: q.corner, blocked, avoid: placed, truck, scales: matchMedia('(pointer: coarse)').matches ? TOUCH_SCALES : PHOTO_SCALES });
     place(q, p);
     placed.push(p);
-  }
-  const now = performance.now();
-  if (!gallery || now < gallery.nextAt || popups.length >= GALLERY_MAX) return;
-  const list = gallery.photos(), n = list.length;
-  for (let i = 0; i < n; i++) {
-    const idx = (gallery.next + i) % n, photo = list[idx];
-    if (popups.some((q) => q.photo === photo)) continue;
-    const w = Math.min(innerWidth * 0.45, innerHeight * 0.6) * GALLERY_SCALE, h = (w * (H + stripHeight(photo))) / W;
-    const p = freeSpot(w, h, blocked, placed);
-    if (!p) return; // no space yet: try again next frame
-    gallery.next = idx + 1; gallery.nextAt = now + GALLERY_GAP;
-    const q = showPhoto(photo, GALLERY_MS);
-    q.fixed = true; place(q, { ...p, scale: GALLERY_SCALE, w, h, corner: 0 });
-    return;
   }
 }
 
 // Shows a picture for `ms` (tapping it hides it, touch only, see style.css); showing the same picture again just keeps it up for another `ms`. Returns the popup.
 // `old` marks a picture shown again (not just taken): drawn smaller and in sepia.
-export function showPhoto(photo, ms = SHOW_MS, old = false) {
+export function showPhoto(photo, ms = SHOW_MS, old = false, heap = false) {
   if (typeof document === 'undefined') return null;
-  let q = popups.find((o) => o.photo === photo);
+  if (gallery && !heap) return null;
+  let q = heap ? null : popups.find((o) => o.photo === photo);
   if (!q) {
     if (popups.length >= (gallery ? GALLERY_MAX : MAX_POPUPS)) hidePopup(popups[0]);
     const el = document.createElement('canvas');
-    el.className = 'photo'; el.setAttribute('aria-hidden', 'true');
+    el.className = heap ? 'photo heap-photo' : 'photo'; el.setAttribute('aria-hidden', 'true');
     el.width = W; el.height = H + stripHeight(photo); el.style.aspectRatio = `${el.width} / ${el.height}`;
     drawPhoto(el.getContext('2d'), photo);
     el.style.visibility = 'hidden'; // until dodgePhoto has picked its spot
@@ -212,9 +219,10 @@ export function showPhoto(photo, ms = SHOW_MS, old = false) {
     q = { el, photo, scale: 1, k: gallery ? 1 : popupScale(old, matchMedia('(pointer: coarse)').matches), entering: true, corner: 0, timer: 0, fade: 0 };
     if (old) el.classList.add('old');
     el.style.width = `calc(min(45vw, 60vh) * ${q.k})`;
-    el.addEventListener('pointerdown', () => hidePopup(q));
+    if (!heap) el.addEventListener('pointerdown', () => hidePopup(q));
     popups.push(q);
   }
+  if (heap) return q;
   clearTimeout(q.timer); clearTimeout(q.fade);
   q.el.classList.remove('fade');
   q.fade = setTimeout(() => q.el.classList.add('fade'), ms - 400);

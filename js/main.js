@@ -113,7 +113,7 @@ const boardLevel = () => (game.daily ? DAILY_BOARD : game.endless ? 0 : level);
 function refreshGlobal() {
   const board = `${seed || 0}:${boardLevel()}`;
   fetchTopList(board).then((list) => {
-    if (board !== `${seed || 0}:${boardLevel()}`) return;
+    if (board !== `${seed || 0}:${boardLevel()}` || (view.gallery && game.status === 'won' && !game.endless)) return;
     view.global = list === null ? 'offline' : list[0] || 'none';
     view.globalList = list;
   });
@@ -138,7 +138,7 @@ let roundTimer = null, roundDisplay = null;
 function showRound(state) {
   roundDisplay = state ? { ...state, deadline: performance.now() / 1000 + state.remaining } : null;
   view.round = !!state;
-  roundPanel.hidden = !state || !!galleryPhase;
+  roundPanel.hidden = !state || !!galleryPhase || !!view.gallery || recordOpen;
   roundReadyButton.hidden = !state?.eligible;
   roundReadyButton.disabled = !!state?.ready;
   if (!state) roundScoreMessage.textContent = '';
@@ -304,7 +304,7 @@ function honkTrucks() {
     playTruckHonk(o.honkN, hearVol(o.area.x + o.area.w / 2, o.area.y + o.area.h / 2));
   }
 }
-let recordOpen = false, recorded = false, manualEnd = false; // manualEnd: the endless run was ended from the menu, so always offer the name prompt
+let recordOpen = false, recordGame = null, recorded = false, manualEnd = false; // manualEnd: the endless run was ended from the menu, so always offer the name prompt
 let crashOpen = false; // crash-report consent popup
 const crashQueue = [];
 const crashPromptEl = document.getElementById('crashPrompt');
@@ -354,15 +354,27 @@ const recordName = document.getElementById('recordName');
 const recordSave = document.getElementById('recordSave');
 const recordSaveEnd = document.getElementById('recordSaveEnd');
 const recordSaveContinue = document.getElementById('recordSaveContinue');
+const recordTitle = document.getElementById('recordTitle');
+const recordNameLabel = document.getElementById('recordNameLabel');
+const recordScores = document.getElementById('recordScores');
+const recordLocal = document.getElementById('recordLocal');
+const recordGlobal = document.getElementById('recordGlobal');
+const recordScoreMessage = document.getElementById('recordScoreMessage');
 
-function showRecordActions(level) {
+function showRecordActions(level, needsName = true) {
   recordSave.hidden = level;
-  recordSaveEnd.hidden = !level;
+  recordSaveEnd.hidden = !level || mp?.role === 'host';
   recordSaveContinue.hidden = !level;
+  recordNameLabel.hidden = !needsName;
+  recordScores.hidden = !level;
+  recordTitle.textContent = needsName ? 'New high score!' : (game.daily ? 'Daily challenge complete!' : 'Level complete!');
+  recordSaveEnd.textContent = needsName ? 'Save and end' : 'End';
+  recordSaveContinue.textContent = needsName ? 'Save and continue' : 'Continue';
 }
 
 function closeRecord() {
   recordOpen = false;
+  recordGame = null;
   recordEl.classList.add('hide');
   recordName.blur();
   input.clear();
@@ -475,15 +487,17 @@ function nextLevel() {
 }
 
 function continueAfterGallery() {
-  if (mp?.role === 'guest' && roundDisplay?.eligible) roundReadyButton.click();
-  else if (mp?.role === 'guest' && mp.hostObserver && !roundDisplay && game.status === 'won') galleryReadyGame = game;
-  else nextLevel();
+  if (mp?.role === 'guest' || mp?.observer) {
+    view.gallery = 'waiting';
+    return;
+  }
+  nextLevel();
 }
 
 function beginGallery(action = continueAfterGallery) {
   gallerySeen = game;
-  galleryPhase = { game, action };
-  view.gallery = true;
+  galleryPhase = { game, action, until: performance.now() + 3000 };
+  view.gallery = 'scores';
   roundPanel.hidden = true;
   galleryPadPrev = new Map(standardPads().map(({ index, gp }) => [index, gp.buttons.map((b) => b.pressed)]));
   galleryPadBlocked = true;
@@ -498,25 +512,33 @@ function dismissGallery() {
   view.gallery = false;
   roundPanel.hidden = !roundDisplay;
   action();
+  if (view.gallery) roundPanel.hidden = true;
   return true;
 }
 
 function pollGalleryPads() {
   const pads = standardPads();
   const current = new Map(pads.map(({ index, gp }) => [index, gp.buttons.map((b) => b.pressed)]));
-  if (galleryPhase && [...current].some(([index, buttons]) => buttons.some((pressed, i) => pressed && !galleryPadPrev.get(index)?.[i]))) dismissGallery();
+  const pressed = [...current].some(([index, buttons]) => buttons.some((down, i) => down && !galleryPadPrev.get(index)?.[i]));
+  if ((galleryPhase || recordOpen) && pressed) {
+    galleryInput = 'gamepad';
+    if (galleryPhase) dismissGallery();
+  }
   galleryPadPrev = current;
   if (!galleryPhase && galleryPadBlocked && ![...current.values()].some((buttons) => buttons.some(Boolean))) galleryPadBlocked = false;
   input.setPadBlocked(galleryPadBlocked);
 }
 
+let galleryInput = 'keyboard';
 window.addEventListener('keydown', (e) => {
+  galleryInput = 'keyboard';
   if (e.repeat || e.altKey || e.ctrlKey || e.metaKey || !dismissGallery()) return;
   e.preventDefault();
   e.stopImmediatePropagation();
 }, true);
 let galleryTouch = false;
 window.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'touch') galleryInput = 'touch';
   if (e.pointerType !== 'touch' || !dismissGallery()) return;
   galleryTouch = true;
   e.preventDefault();
@@ -658,7 +680,7 @@ const input = createInput({
   pause: () => { if (!splashOn && !recordOpen && !crashOpen) toggleMenu(true); },
   menuToggle: () => { if (crashOpen) return; if (view.menuOpen) toggleMenu(false); else if (!splashOn && !recordOpen) toggleMenu(true); else if (splashOn && !splashPanel.classList.contains('loading') && !document.documentElement.classList.contains('autostart')) highlightedStart().click(); },
   menuNav: (dir) => padMenuNav(dir),
-  menuSelect: () => { if (crashOpen) { crashPromptEl.contains(document.activeElement) ? document.activeElement.click() : closeCrashPrompt('yesOnce'); return; } if (!mp && view.vote?.status === 'active') return; if (splashOn && !splashPanel.classList.contains('loading') && !document.documentElement.classList.contains('autostart')) highlightedStart().click(); else if (!splashOn && view.menuOpen) document.activeElement?.click?.(); },
+  menuSelect: () => { if (crashOpen) { crashPromptEl.contains(document.activeElement) ? document.activeElement.click() : closeCrashPrompt('yesOnce'); return; } if (recordOpen) { (document.activeElement?.tagName === 'BUTTON' ? document.activeElement : game.endless ? recordSave : recordSaveContinue).click(); return; } if (!mp && view.vote?.status === 'active') return; if (splashOn && !splashPanel.classList.contains('loading') && !document.documentElement.classList.contains('autostart')) highlightedStart().click(); else if (!splashOn && view.menuOpen) document.activeElement?.click?.(); },
   menuBack: () => { if (crashOpen) { closeCrashPrompt('noOnce'); return; } if (!mp && view.vote?.status === 'active') return; if (!view.menuOpen) return; if (menuEl.dataset.page !== 'main') showPage(parentPage()); else toggleMenu(false); },
   blocked: () => splashOn || recordOpen || crashOpen || !!view.menuOpen || !!galleryPhase,
 });
@@ -785,33 +807,90 @@ const cameraDragging = createCameraPointerInput(canvas, {
 });
 
 const pending = {};
-recordName.addEventListener('keydown', (e) => e.stopPropagation());
+let completionFetchId = 0;
+let completionBoard = null;
+recordEl.addEventListener('keydown', (e) => e.stopPropagation());
+
+function completionLists() {
+  const rows = (list) => list.map((e, i) => `${i + 1}. ${e.name} ${e.points ?? e.score} (${formatTime(e.time || 0)})`).join('\n');
+  recordLocal.textContent = view.localList === null ? '' : `Local top 10\n${rows(view.localList || []) || 'No local scores yet'}`;
+  recordGlobal.textContent = `Global top 10\n${view.globalList === null ? 'Offline' : view.globalList === undefined ? 'Loading…' : rows(view.globalList) || 'No global scores yet'}`;
+}
+
+function refreshCompletionScores() {
+  const current = game;
+  const fetchId = ++completionFetchId;
+  if (!completionBoard || completionBoard.game !== game) {
+    const count = mp?.observer ? mp.host.roundPlayers().length : liveTrucks(game).length;
+    const party = !!mp && (mp.observer || mp.hostObserver || count > 1);
+    completionBoard = { game, party, board: party ? partyBoard(seed, level, count) : `${seed || 0}:${boardLevel()}` };
+  }
+  const { party, board } = completionBoard;
+  view.localList = party ? null : getTop(localStorage, seed, boardLevel());
+  view.globalList = undefined;
+  completionLists();
+  fetchTopList(board).then((list) => {
+    if (game !== current || gallerySeen !== current || fetchId !== completionFetchId) return;
+    view.globalList = list;
+    completionLists();
+  });
+}
+
+function openCompletion(needsName = false) {
+  gallerySeen = game;
+  view.gallery = 'entry';
+  roundPanel.hidden = true;
+  recordScoreMessage.textContent = '';
+  pending.needsName = needsName;
+  showRecordActions(true, needsName);
+  const result = finalScore(score(game), game.time);
+  view.galleryScore = `Final score: ${result}`;
+  document.getElementById('recordInfo').textContent = `${game.daily ? `Daily ${game.daily}` : `Level ${level}`}: ${score(game)} − ${timePenalty(game.time)} time = ${result} points (${formatTime(game.time)})`;
+  recordName.value = localStorage.getItem('forklift-player') || '';
+  recordOpen = true;
+  recordGame = game;
+  recordEl.classList.remove('hide');
+  input.clear();
+  refreshCompletionScores();
+  const touch = window.matchMedia('(pointer: coarse)').matches;
+  if (needsName && !(touch && recordName.value)) recordName.focus();
+  else recordSaveContinue.focus();
+}
+
 document.getElementById('recordForm').addEventListener('submit', (e) => {
   e.preventDefault();
   const action = e.submitter?.dataset.afterSave || (game.endless ? 'save' : 'continue');
-  const name = recordName.value.trim() || 'Anonymous';
-  savePlayerName(name);
-  // addTop first: getTop falls back to the saved best, which would duplicate the new entry
-  addTop(localStorage, pending.seed, pending.level, { ...pending.result, name });
-  saveBest(localStorage, pending.seed, pending.level, { ...pending.result, name });
-  if (pending.level === boardLevel() && pending.seed === seed) {
-    view.best = getBest(localStorage, seed, boardLevel());
-    view.localList = getTop(localStorage, seed, boardLevel());
+  if (pending.needsName) {
+    const savedGame = game;
+    const name = recordName.value.trim() || 'Anonymous';
+    savePlayerName(name);
+    // addTop first: getTop falls back to the saved best, which would duplicate the new entry
+    addTop(localStorage, pending.seed, pending.level, { ...pending.result, name });
+    saveBest(localStorage, pending.seed, pending.level, { ...pending.result, name });
+    if (pending.level === boardLevel() && pending.seed === seed) {
+      view.best = getBest(localStorage, seed, boardLevel());
+      view.localList = getTop(localStorage, seed, boardLevel());
+    }
+    syncScores(localStorage).then(() => {
+      if (game === savedGame && game.status === 'won' && !game.endless && gallerySeen === game) refreshCompletionScores();
+      else refreshGlobal();
+      refreshDailyPositions();
+    });
   }
   closeRecord();
-  syncScores(localStorage).then(() => { refreshGlobal(); refreshDailyPositions(); });
-  const finish = () => {
-    if (action === 'end') {
-      const normalLevel = !game.daily && !game.endless;
-      if (normalLevel) {
-        localStorage.setItem('forklift-level', String(level + 1));
-        localStorage.removeItem('forklift-state');
-      }
-      returnToSplash(normalLevel);
-    } else if (action === 'continue') nextLevel();
-  };
-  if (game.status === 'won' && !game.endless) beginGallery(finish);
-  else finish();
+  if (action === 'end') {
+    if (mp) { leaveParty(); return; }
+    const normalLevel = !game.daily && !game.endless;
+    if (normalLevel) {
+      localStorage.setItem('forklift-level', String(level + 1));
+      localStorage.removeItem('forklift-state');
+    }
+    returnToSplash(normalLevel);
+  } else if (action === 'continue') {
+    if (mp?.role === 'guest' && roundDisplay?.eligible) roundReadyButton.click();
+    else if (mp?.role === 'guest' && mp.hostObserver && !roundDisplay) galleryReadyGame = game;
+    beginGallery();
+  }
 });
 
 // Game over in endless mode: the run's points go to the local and global lists (level 0 of the seed).
@@ -825,10 +904,13 @@ function recordEndless(force = false) {
     return;
   }
   Object.assign(pending, { seed, level: 0, result });
+  pending.needsName = true;
+  recordScoreMessage.textContent = '';
   document.getElementById('recordInfo').textContent = `Endless: ${game.endless.delivered} trucks, ${game.endless.boxes} boxes, ${result.score} points (${formatTime(result.time)})`;
   showRecordActions(false);
   recordName.value = localStorage.getItem('forklift-player') || '';
   recordOpen = true;
+  recordGame = game;
   recordEl.classList.remove('hide');
   input.clear();
   const touch = window.matchMedia('(pointer: coarse)').matches;
@@ -841,6 +923,7 @@ function checkRecord() {
   recorded = true;
   if (mp?.role === 'guest') return; // the host submits the shared score
   if (mp?.observer) {
+    const completed = game;
     const players = mp.host.roundPlayers();
     const points = game.endless ? endlessScore(game.endless) : finalScore(score(game), game.time);
     const board = game.endless ? 0 : level;
@@ -849,7 +932,10 @@ function checkRecord() {
     if (submission) {
       const roundId = mp.host.roundState().id;
       submitPartyScore(submission.board, submission.entry).then((rank) => {
-        if (rank == null && !isTesting() && mp?.observer && mp.host.roundState()?.id === roundId) roundScoreMessage.textContent = 'Could not submit the party score.';
+        if (rank == null && !isTesting() && mp?.observer && mp.host.roundState()?.id === roundId) {
+          recordScoreMessage.textContent = roundScoreMessage.textContent = 'Could not submit the party score.';
+        }
+        if (game === completed && gallerySeen === game) refreshCompletionScores();
       });
     }
     return;
@@ -857,7 +943,10 @@ function checkRecord() {
   if (game.endless) { recordEndless(manualEnd); manualEnd = false; return; }
   if (mp && liveTrucks(game).length > 1) {
     const players = game.trucks.filter((t) => !t.gone).map((t) => t.name || 'Player');
-    submitPartyScore(partyBoard(seed, level, players.length), { name: mp.name, points: finalScore(score(game), game.time), time: game.time, level, party: { players, partyCode: mp.code, hostToken: mp.host.token } });
+    const completed = game;
+    submitPartyScore(partyBoard(seed, level, players.length), { name: mp.name, points: finalScore(score(game), game.time), time: game.time, level, party: { players, partyCode: mp.code, hostToken: mp.host.token } }).then(() => {
+      if (game === completed && gallerySeen === game) refreshCompletionScores();
+    });
     return;
   }
   const result = { score: finalScore(score(game), game.time), time: game.time };
@@ -867,14 +956,7 @@ function checkRecord() {
     return;
   }
   Object.assign(pending, { seed, level: scoreLevel, result });
-  document.getElementById('recordInfo').textContent = `${game.daily ? `Daily ${game.daily}` : `Level ${level}`}: ${score(game)} − ${timePenalty(game.time)} time = ${result.score} points (${formatTime(result.time)})`;
-  showRecordActions(true);
-  recordName.value = localStorage.getItem('forklift-player') || '';
-  recordOpen = true;
-  recordEl.classList.remove('hide');
-  input.clear();
-  const touch = window.matchMedia('(pointer: coarse)').matches;
-  if (!(touch && recordName.value)) recordName.focus();
+  openCompletion(true);
 }
 
 syncScores(localStorage).then(() => { refreshGlobal(); refreshDailyPositions(); }); // upload bests that never reached the global list
@@ -1679,6 +1761,12 @@ function padMenuNav(dir) {
     items[(i + d + items.length) % items.length]?.focus();
     return;
   }
+  if (recordOpen) {
+    const items = [...recordEl.querySelectorAll('button')].filter((el) => !el.hidden && !el.disabled);
+    const i = items.indexOf(document.activeElement), d = dir === 'down' || dir === 'right' ? 1 : -1;
+    items[(i + d + items.length) % items.length]?.focus();
+    return;
+  }
   if (!view.menuOpen) return;
   const items = [...menuEl.querySelectorAll('button, input:not([type=hidden]), select, textarea')].filter((el) => !el.disabled && el.offsetParent !== null);
   const cur = document.activeElement;
@@ -2163,12 +2251,16 @@ let dailySavedAt = 0;
 function frame(now) {
   rafPending = false;
   if (view.paused) return;
+  if (recordOpen && recordGame !== game) closeRecord();
+  if (view.gallery && gallerySeen !== game) view.gallery = false;
   if (galleryPhase && galleryPhase.game !== game) {
     galleryPhase = null;
     view.gallery = false;
     roundPanel.hidden = !roundDisplay;
   }
   if (galleryReadyGame && galleryReadyGame !== game) galleryReadyGame = null;
+  if (galleryPhase && now >= galleryPhase.until) view.gallery = 'photos';
+  view.galleryHint = galleryInput === 'touch' ? 'Touch to continue' : galleryInput === 'gamepad' ? 'Press any button to continue' : 'Press any key to continue';
   pollGalleryPads();
   game.debugBots = !!debug && debugOverlays.bots;
   game.debugOverlays = debugOverlays;
@@ -2264,7 +2356,7 @@ function frame(now) {
   const t1 = performance.now();
   checkTutorial();
   checkRecord();
-  if (!splashOn && game.status === 'won' && !game.endless && !recordOpen && gallerySeen !== game) beginGallery();
+  if (!splashOn && game.status === 'won' && !game.endless && recorded && !recordOpen && gallerySeen !== game) openCompletion();
   updateRoundDisplay();
   const st = input.state();
   if (waitingForInput && (gameplayInputSeen || hasGameplayInput(st))) {
@@ -2329,6 +2421,7 @@ function frame(now) {
   if (game.status === 'won' && !game.endless) {
     if (galleryGame !== game) { galleryGame = game; startGallery(() => endPhotos(game)); }
   } else if (galleryGame) { galleryGame = null; stopGallery(); }
+  document.body.classList.toggle('completion', !!view.gallery);
   if (shouldDraw(now, lastDraw, limitFrameRateOn)) {
     lastDraw = now;
     const t2 = performance.now();

@@ -35,24 +35,23 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     const data = new Map([['forklift-level', '4'], ['forklift-state', 'old save']]);
     const localStorage = { getItem: (key) => data.get(key) ?? null, setItem: (key, value) => data.set(key, value), removeItem: (key) => data.delete(key) };
     const location = { href: 'https://example.test/?level=4&seed=abc&skip', reload() { this.reloaded = true; } };
-    let submitHandler, nextCalls = 0, finish;
+    let submitHandler, nextCalls = 0, galleries = 0, saves = 0;
     const context = {
       document: { getElementById: () => ({ addEventListener: (_, fn) => { submitHandler = fn; } }) },
       localStorage, location, URL,
       history: { replaceState: (_, __, url) => { location.href = url.href; } },
       game: daily ? { daily: '2026-12-08', status: 'won' } : { status: 'won' }, level: 4, seed: 1,
-      pending: { seed: 1, level: daily ? -1 : 4, result: {} }, recordName: { value: 'Player' },
-      savePlayerName() {}, addTop() {}, saveBest() {}, boardLevel: () => daily ? -1 : 4,
+      pending: { seed: 1, level: daily ? -1 : 4, result: {}, needsName: true }, recordName: { value: 'Player' },
+      mp: null, gallerySeen: null,
+      savePlayerName() {}, addTop() {}, saveBest() { saves++; }, boardLevel: () => daily ? -1 : 4,
       getBest() {}, getTop() {}, view: {}, closeRecord() {},
       syncScores: () => Promise.resolve(), refreshGlobal() {}, refreshDailyPositions() {},
       nextLevel: () => { nextCalls++; },
-      beginGallery: (action) => { finish = action; },
+      beginGallery: () => { galleries++; },
     };
     runInNewContext(`${splash}\n${submit}`, context);
     submitHandler({ preventDefault() {}, submitter: { dataset: { afterSave: 'end' } } });
-    assert.equal(location.reloaded, undefined, 'saving does not immediately leave the gallery');
-    assert.equal(data.get('forklift-level'), '4');
-    finish();
+    assert.ok(location.reloaded, 'saving and ending immediately returns to the splash');
     const url = new URL(location.href);
     assert.ok(location.reloaded);
     assert.equal(url.searchParams.get('seed'), 'abc');
@@ -66,10 +65,89 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     location.reloaded = false;
     submitHandler({ preventDefault() {}, submitter: { dataset: { afterSave: 'continue' } } });
     assert.equal(nextCalls, 0, 'saving does not immediately continue');
-    finish();
-    assert.equal(nextCalls, 1);
+    assert.equal(galleries, 1, 'saving and continuing enters the timed gallery');
     assert.equal(location.reloaded, false);
+    context.pending.needsName = false;
+    submitHandler({ preventDefault() {}, submitter: { dataset: { afterSave: 'continue' } } });
+    assert.equal(saves, 2, 'a non-record completion does not overwrite the best');
+    assert.equal(galleries, 2);
   }
+}
+
+// Party completion uses the existing ready protocol; an online host cannot end the party here.
+{
+  const source = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+  const submit = source.match(/document\.getElementById\('recordForm'\)\.addEventListener\('submit', \(e\) => \{[\s\S]*?\n\}\);/)[0];
+  const actions = source.match(/function showRecordActions\(level, needsName = true\) \{[\s\S]*?\n\}/)[0];
+  let handler, ready = 0, gallery = 0;
+  const context = {
+    document: { getElementById: () => ({ addEventListener: (_, fn) => { handler = fn; } }) },
+    game: { status: 'won' }, mp: { role: 'guest', hostObserver: true }, pending: { needsName: false },
+    roundDisplay: { eligible: true }, roundReadyButton: { click: () => ready++ }, galleryReadyGame: null,
+    closeRecord() {}, beginGallery: () => gallery++,
+    recordSave: {}, recordSaveEnd: {}, recordSaveContinue: {}, recordNameLabel: {}, recordScores: {}, recordTitle: {},
+  };
+  runInNewContext(`${actions}\n${submit}`, context);
+  context.showRecordActions(true, false);
+  assert.equal(context.recordSaveEnd.hidden, false, 'a guest can leave');
+  assert.equal(context.recordNameLabel.hidden, true, 'party scores do not prompt for a name');
+  handler({ preventDefault() {}, submitter: { dataset: { afterSave: 'continue' } } });
+  assert.equal(ready, 1, 'Continue immediately sends readiness');
+  assert.equal(gallery, 1);
+  context.roundDisplay = null;
+  handler({ preventDefault() {}, submitter: { dataset: { afterSave: 'continue' } } });
+  assert.equal(context.galleryReadyGame, context.game, 'readiness is deferred if the round message has not arrived');
+  context.mp = { role: 'host' };
+  context.showRecordActions(true, false);
+  assert.equal(context.recordSaveEnd.hidden, true, 'the host cannot end the party from this screen');
+}
+
+// Party leaderboards use the party board and ignore stale completion fetches.
+{
+  const source = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+  const setup = source.slice(source.indexOf('function completionLists()'), source.indexOf('function openCompletion('));
+  const requests = [], game = { status: 'won' };
+  const context = {
+    game, gallerySeen: game, completionFetchId: 0, completionBoard: null, mp: { role: 'guest', hostObserver: true },
+    seed: 7, level: 4, localStorage: {}, view: {}, recordLocal: {}, recordGlobal: {},
+    liveTrucks: () => [{}, {}], partyBoard: (seed, level, count) => `${seed}:${level}:p${count}`,
+    getTop: () => { throw new Error('party must not read solo scores'); },
+    fetchTopList: (board) => new Promise((resolve) => requests.push({ board, resolve })),
+    formatTime: (time) => `${time}s`,
+  };
+  runInNewContext(setup, context);
+  context.refreshCompletionScores();
+  context.refreshCompletionScores();
+  assert.equal(requests[0].board, '7:4:p2');
+  assert.equal(context.view.localList, null);
+  requests[1].resolve([{ name: 'Latest', points: 2, time: 1 }]);
+  await Promise.resolve();
+  requests[0].resolve([{ name: 'Stale', points: 1, time: 1 }]);
+  await Promise.resolve();
+  assert.equal(context.view.globalList[0].name, 'Latest');
+  context.refreshCompletionScores();
+  context.game = { status: 'won' };
+  requests[2].resolve([{ name: 'Old game', points: 3, time: 1 }]);
+  await Promise.resolve();
+  assert.equal(context.view.globalList, undefined, 'a previous game cannot update the new one');
+}
+
+// An observer-hosted submission failure remains visible on the completion form.
+{
+  const source = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+  const check = source.match(/function checkRecord\(\) \{[\s\S]*?\n\}/)[0];
+  const game = { status: 'won', time: 10 };
+  const context = {
+    game, recorded: false, gallerySeen: game, seed: 1, level: 2,
+    mp: { observer: true, host: { roundPlayers: () => ['Alice'], startRound() {}, roundState: () => ({ id: 1 }), token: 'token' }, code: 'code' },
+    score: () => 100, finalScore: (points) => points, observerPartyScore: () => ({ board: 'board', entry: {} }),
+    submitPartyScore: async () => null, isTesting: () => false, refreshCompletionScores() {},
+    recordScoreMessage: {}, roundScoreMessage: {},
+  };
+  runInNewContext(check, context);
+  context.checkRecord();
+  await Promise.resolve();
+  assert.equal(context.recordScoreMessage.textContent, 'Could not submit the party score.');
 }
 
 // Observer scores retain the full round roster and use the mode's party board.

@@ -248,11 +248,11 @@ function drawTopLists(ctx, view, cx, y, width) {
     ['Local top 10', '#b3e5fc', (view.localList || []).map((e, i) => topRow(i, e)), 'No local scores yet'],
     ['Global top 10', '#c5e1a5', (view.globalList || []).map((e, i) => topRow(i, e)),
       view.globalList === null ? 'Offline' : view.globalList ? 'No global scores yet' : 'Loading…'],
-  ];
+  ].filter((_, i) => i !== 0 || view.localList !== null);
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   cols.forEach(([title, color, rows, empty], c) => {
-    const x = cx + (c ? 10 : -colW - 10);
+    const x = cols.length === 1 ? cx - colW / 2 : cx + (c ? 10 : -colW - 10);
     ctx.fillStyle = color;
     ctx.font = 'bold 15px sans-serif';
     ctx.fillText(title, x, y + lh / 2, colW);
@@ -806,6 +806,7 @@ export function draw(ctx, g, view) {
       if (view.touch && !view.fullMap) view.miniHit = { x: mmX - 3, y: mmY - 3, w: mm.w + 6, h: mm.h + 6 };
     }
   }
+  if (view.gallery) return;
   // screen-space HUD
   const done = g.zones.filter((z) => zoneDone(g, z)).length;
   const best = view.best;
@@ -908,8 +909,21 @@ export function drawResults(ctx, g, view) {
   ctx.clearRect(0, 0, width, height);
   if (g.status !== 'won') return;
   if (view.gallery) {
+    if (view.gallery === 'entry') return;
+    if (view.gallery === 'photos' || view.gallery === 'waiting') {
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = 'bold 18px sans-serif';
+      ctx.fillStyle = 'rgba(0,0,0,0.75)';
+      ctx.fillRect(0, height - 44, width, 44);
+      ctx.fillStyle = '#fff';
+      ctx.fillText(view.gallery === 'waiting' ? 'Waiting for the next round' : view.galleryHint, width / 2, height - 22, width - 20);
+      ctx.restore();
+      return;
+    }
     const title = g.daily ? 'Daily challenge complete!' : 'Level complete!';
-    const h = 40 + 18 * 11 + 6;
+    const h = 60 + 18 * 11 + 6;
     const scale = Math.min(1, Math.max(0, (height - 24) / h));
     if (!scale) return;
     const cx = width / (2 * scale), w = Math.min(width * 0.94 / scale, 560);
@@ -923,7 +937,8 @@ export function drawResults(ctx, g, view) {
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#fff';
     ctx.fillText(title, cx, 20, w - 24);
-    drawTopLists(ctx, view, cx, 40, w);
+    if (view.galleryScore) ctx.fillText(view.galleryScore, cx, 42, w - 24);
+    drawTopLists(ctx, view, cx, 60, w);
     ctx.restore();
     return;
   }

@@ -45,9 +45,11 @@
   </div>
   <div id="record" class="hide">
     <form id="recordForm" autocomplete="off">
-      <h2>New high score!</h2>
+      <h2 id="recordTitle">New high score!</h2>
       <p id="recordInfo"></p>
-      <label>Name <input id="recordName" type="text" maxlength="24" spellcheck="false"></label>
+      <div id="recordScores" hidden><div id="recordLocal"></div><div id="recordGlobal"></div></div>
+      <p id="recordScoreMessage" role="status"></p>
+      <label id="recordNameLabel">Name <input id="recordName" type="text" maxlength="24" spellcheck="false"></label>
       <button type="submit" id="recordSave">Save</button>
       <button type="submit" id="recordSaveEnd" data-after-save="end" hidden>Save and end</button>
       <button type="submit" id="recordSaveContinue" data-after-save="continue" hidden>Save and continue</button>

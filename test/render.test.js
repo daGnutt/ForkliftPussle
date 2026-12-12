@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 import { BARREL_COLOR, COLORS, ZONE_COLORS, generateLevel, parseSeed, isReachable } from '../js/level.js';
 import { pointRectDist, FORK_CLEARANCE, LEVEL_H, TINE_H, PALLET_DECK_H } from '../js/geom.js';
 import { FL, toLocal, toWorld, maxSteerFor, truckColor } from '../js/forklift.js';
@@ -64,6 +66,69 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     assert.ok(!texts.some((text) => text.startsWith('Final score:')));
     assert.ok(calls.find(([kind]) => kind === 'scale')[1] < 1, 'short screens fit the complete lists');
   }
+  calls.length = 0;
+  drawResults(ctx, { status: 'won' }, { width: 320, height: 200, dpr: 1, gallery: 'entry' });
+  assert.ok(!calls.some(([kind]) => kind === 'text'), 'the form alone displays scores during entry');
+  calls.length = 0;
+  drawResults(ctx, { status: 'won' }, { width: 320, height: 200, dpr: 1, gallery: 'photos', galleryHint: 'Press any key to continue' });
+  const texts = calls.filter(([kind]) => kind === 'text').map(([, text]) => text);
+  assert.deepEqual(texts, ['Press any key to continue'], 'photo-only phase hides both score lists');
+  calls.length = 0;
+  drawResults(ctx, { status: 'won' }, { width: 320, height: 200, dpr: 1, gallery: 'waiting' });
+  assert.ok(calls.some(([kind, text]) => kind === 'text' && text === 'Waiting for the next round'));
+  calls.length = 0;
+  drawResults(ctx, { status: 'won' }, { width: 320, height: 200, dpr: 1, gallery: 'scores', localList: null, globalList: [] });
+  assert.ok(!calls.some(([kind, text]) => kind === 'text' && text === 'Local top 10'), 'a party board does not fabricate a local leaderboard');
+}
+
+// Gallery repeats large photographs in an overlapping bounded heap, entering from all four edges.
+{
+  const source = readFileSync(new URL('../js/photo.js', import.meta.url), 'utf8')
+    .replace(/^import .*;\n/gm, '').replace(/\bexport /g, '');
+  const elements = [], transitions = [];
+  let now = 0;
+  const context = {
+    innerWidth: 800, innerHeight: 600, BOX_H: 1, PAL: 0.1,
+    performance: { now: () => now }, repairable: () => false, drawPhotoGl: () => null,
+    matchMedia: () => ({ matches: false }), clearTimeout() {}, setTimeout() {},
+    document: {
+      body: { append: (el) => elements.push(el) },
+      createElement: () => {
+        const style = new Proxy({}, { set(obj, key, value) { if (key === 'transform') transitions.push(value); obj[key] = value; return true; } });
+        const ctx = new Proxy({ measureText: () => ({ width: 100 }) }, { get: (obj, key) => obj[key] || (() => {}) });
+        return {
+          style, classList: { add() {}, remove() {} }, setAttribute() {}, addEventListener() {},
+          getContext: () => ctx,
+          get offsetWidth() { return Math.min(context.innerWidth * 0.62, context.innerHeight * 0.6); },
+          get offsetHeight() { return this.offsetWidth; },
+          remove() { elements.splice(elements.indexOf(this), 1); },
+        };
+      },
+    },
+  };
+  runInNewContext(source, context);
+  const photo = { layers: [1], pens: [], ok: true };
+  context.startGallery(() => [photo]);
+  for (let i = 0; i < 35; i++) { now = i * 1100; context.dodgePhoto(); }
+  assert.equal(elements.length, 30, 'old prints are recycled rather than growing without bound');
+  assert.ok(elements.every((el) => el.style.width === 'min(62vw, 60vh)'));
+  const arrivals = transitions.filter((value) => !value.startsWith('translate(0, 0)'));
+  for (const offset of ['-800px, 0px', '800px, 0px', '0px, -600px', '0px, 600px']) {
+    assert.ok(arrivals.some((value) => value.includes(offset)), `photos enter from ${offset}`);
+  }
+  const angles = arrivals.map((value) => Number(value.match(/rotate\(([-.\d]+)deg\)/)[1]));
+  assert.ok(angles.every((angle) => Math.abs(angle) <= 18), 'prints remain generally upright');
+  assert.ok(new Set(angles).size > 1, 'prints have varied rotations');
+  const oldLeft = elements.at(-1).style.left;
+  context.innerWidth = 400;
+  context.dodgePhoto();
+  assert.notEqual(elements.at(-1).style.left, oldLeft, 'the heap repositions after a resize');
+  context.stopGallery();
+  assert.equal(elements.length, 0, 'leaving the gallery clears its prints');
+  context.startGallery(() => []);
+  context.dodgePhoto();
+  assert.equal(elements.length, 0, 'an empty photo list does not block the gallery');
+  context.stopGallery();
 }
 
 // Touch overview shows at least a quarter of the viewport outside each edge, including when rotated.

@@ -49,3 +49,5 @@ Changing any of the following requires tests for snapshots, saved state, or both
 ## UI ownership
 
 `main.js` owns the party menu, join URLs, QR/badge state, vote notices, round countdowns, and transition loading. `render.js` draws party badges and observer join cards. `net/*` remains browser-integration-friendly but should not own unrelated DOM pages.
+
+Completed party levels display the player-count-specific global leaderboard over the photo heap, without a fabricated local party leaderboard. The host submits the party score as before. A guest's Continue signals readiness immediately (or when the round message arrives); End leaves the party, while the host has no End action there. Observer-hosted round deadlines and remote transitions remain authoritative over the photo presentation.

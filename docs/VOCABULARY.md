@@ -91,6 +91,7 @@ Use these terms consistently in code, UI, tests, and documentation. Prefer the f
 | decal | Permanent warehouse marking or enabled decorative floor/wall detail. |
 | dent | Deterministic cosmetic shape produced from box damage. |
 | popup | Temporary score, damage, inspection, or warning label. |
+| photo heap | Repeating pile of inspection photos displayed over a completed level. |
 
 ## Modes, saves, and networking
 
