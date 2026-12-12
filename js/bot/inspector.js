@@ -280,50 +280,96 @@ function findAreaPhotoJobs(g, done, stackAt) {
   });
 }
 
+// An obstacle intersects a ray to the area iff it intersects this convex hull.
+function viewHull(lens, area) {
+  const points = [lens, { x: area.x, y: area.y }, { x: area.x + area.w, y: area.y },
+    { x: area.x + area.w, y: area.y + area.h }, { x: area.x, y: area.y + area.h }]
+    .sort((a, b) => a.x - b.x || a.y - b.y);
+  const cross = (a, b, c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+  const half = (items) => {
+    const result = [];
+    for (const p of items) {
+      while (result.length > 1 && cross(result.at(-2), result.at(-1), p) <= 0) result.pop();
+      result.push(p);
+    }
+    return result;
+  };
+  const lower = half(points), upper = half([...points].reverse());
+  return [...lower.slice(0, -1), ...upper.slice(0, -1)];
+}
+
+function polygonsOverlap(a, b) {
+  for (const poly of [a, b]) for (let i = 0; i < poly.length; i++) {
+    const p = poly[i], q = poly[(i + 1) % poly.length], nx = p.y - q.y, ny = q.x - p.x;
+    const project = (v) => v.x * nx + v.y * ny;
+    const pa = a.map(project), pb = b.map(project);
+    if (Math.max(...pa) < Math.min(...pb) || Math.max(...pb) < Math.min(...pa)) return false;
+  }
+  return true;
+}
+
 function pickAreaPhotoJob(g, bot, jobs) {
   const grid = buildGrid(g, 0.45, false, bot);
   let best = null;
   for (const job of jobs) {
     if (!job.stack) continue;
-    const center = job.center;
-    const clearView = (p) => {
+    const center = job.center, area = job.area;
+    const points = [];
+    const nx = Math.max(1, Math.ceil(area.w * 2)), ny = Math.max(1, Math.ceil(area.h * 2));
+    for (let x = 0; x <= nx; x++) for (let y = 0; y <= ny; y++) {
+      points.push({ x: area.x + area.w * x / nx, y: area.y + area.h * y / ny });
+    }
+    const rectangle = (x, y, hx, hy, a = 0) => {
+      const c = Math.cos(a), s = Math.sin(a);
+      return [[-hx, -hy], [hx, -hy], [hx, hy], [-hx, hy]]
+        .map(([dx, dy]) => ({ x: x + c * dx - s * dy, y: y + s * dx + c * dy }));
+    };
+    const obstacles = g.walls.map((w) => rectangle(w.x + w.w / 2, w.y + w.h / 2, w.w / 2, w.h / 2));
+    for (const stack of g.stacks) {
+      if (stack.x >= area.x && stack.x <= area.x + area.w
+        && stack.y >= area.y && stack.y <= area.y + area.h) continue;
+      stack.layers.forEach((_, i) => {
+        const off = stack.offs?.[i] || { x: 0, y: 0 };
+        obstacles.push(rectangle(stack.x + off.x, stack.y + off.y, BOX_HALF_X, halfY(stack.pen?.[i]),
+          stack.rots?.[i] ?? stack.a ?? 0));
+      });
+    }
+    const obscured = (p) => {
       const angle = Math.atan2(center.y - p.y, center.x - p.x);
       const lens = { x: p.x + Math.cos(angle) * 0.3, y: p.y + Math.sin(angle) * 0.3 };
-      return !g.walls.some((w) => sightHits(lens, center, w.x + w.w / 2, w.y + w.h / 2, w.w / 2, w.h / 2))
-        && !g.stacks.some((s) => {
-          if (s.x >= job.area.x && s.x <= job.area.x + job.area.w
-            && s.y >= job.area.y && s.y <= job.area.y + job.area.h) return false;
+      const count = points.reduce((count, point) => count + (g.walls.some((w) =>
+        sightHits(lens, point, w.x + w.w / 2, w.y + w.h / 2, w.w / 2, w.h / 2))
+        || g.stacks.some((s) => {
+          if (s.x >= area.x && s.x <= area.x + area.w
+            && s.y >= area.y && s.y <= area.y + area.h) return false;
           return s.layers.some((_, i) => {
             const off = s.offs?.[i] || { x: 0, y: 0 };
-            return sightHits(lens, center, s.x + off.x, s.y + off.y, BOX_HALF_X, halfY(s.pen?.[i]),
+            return sightHits(lens, point, s.x + off.x, s.y + off.y, BOX_HALF_X, halfY(s.pen?.[i]),
               s.rots?.[i] ?? s.a ?? 0);
           });
-        });
+        }) ? 1 : 0), 0);
+      if (count) return count;
+      const hull = viewHull(lens, area);
+      return obstacles.some((obstacle) => polygonsOverlap(hull, obstacle)) ? 0.5 : 0;
     };
-    const radius = Math.hypot(job.area.w / 2 + 0.3 + BOT_R, job.area.h / 2 + 0.3 + BOT_R) + 2.5;
-    for (const distance of [radius, radius + 2]) for (let i = 0; i < 8; i++) {
-      const angle = i * Math.PI / 4;
-      const p0 = { x: center.x + Math.cos(angle) * distance, y: center.y + Math.sin(angle) * distance };
-      const p = { x: (Math.floor(p0.x / CELL) + 0.5) * CELL, y: (Math.floor(p0.y / CELL) + 0.5) * CELL };
-      if (!clearBotSpot(g, bot, p) || !clearView(p)) continue;
-      const path = plan(grid, bot, 80, (x, y, cost) => Math.hypot(x - p.x, y - p.y) * 10 + cost * 0.02,
-        { ...p, radius: 0.2 });
-      const end = path.at(-1) || bot;
-      if (Math.hypot(end.x - p.x, end.y - p.y) >= 0.2 || !clearView(end)) continue;
-      const length = pathLength(bot, path);
-      if (!best || length < best.length) best = { ...job, path, goal: end, length };
-    }
-    if (!best) {
-      const minimum = Math.hypot(job.area.w / 2 + 0.3 + BOT_R, job.area.h / 2 + 0.3 + BOT_R) + 1.5;
-      const path = plan(grid, bot, 80, (x, y, cost) => {
-        const distance = Math.hypot(x - center.x, y - center.y);
-        return distance < minimum || !clearView({ x, y }) ? Infinity : Math.abs(distance - radius) * 5 + cost * 0.02;
-      });
-      const end = path.at(-1) || bot;
-      if (Math.hypot(end.x - center.x, end.y - center.y) >= minimum && clearView(end)) {
-        const length = pathLength(bot, path);
-        if (!best || length < best.length) best = { ...job, path, goal: end, length };
-      }
+    const perimeter = Math.hypot(area.w / 2 + 0.3 + BOT_R, area.h / 2 + 0.3 + BOT_R);
+    const radius = perimeter + 2.5;
+    const score = (x, y, cost, bestScore = Infinity) => {
+      const distance = Math.hypot(x - center.x, y - center.y);
+      if (distance < 1e-6) return Infinity;
+      const dx = (x - center.x) / distance, dy = (y - center.y) / distance;
+      const minimum = Math.abs(dx) * (area.w / 2 + 0.6) + Math.abs(dy) * (area.h / 2 + 0.6) + 1;
+      const distanceCost = Math.abs(distance - radius) * 5 + cost * 0.02;
+      if (distance < minimum || distanceCost >= bestScore || !clearBotSpot(g, bot, { x, y })) return Infinity;
+      const blocked = obscured({ x, y });
+      return (blocked ? 1000 + blocked / points.length * 10000 : 0)
+        + distanceCost;
+    };
+    const path = plan(grid, bot, 80, score);
+    const end = path.at(-1) || bot, length = pathLength(bot, path);
+    const quality = score(end.x, end.y, length);
+    if (Number.isFinite(quality) && (!best || quality < best.quality)) {
+      best = { ...job, path, goal: end, length, quality };
     }
   }
   return best;
@@ -406,6 +452,7 @@ function photographArea(g, bot, task, stack, stackAt) {
   const photo = makePhoto(stack, true, view, dist, (g.photo?.n || 0) + 1, g.clock, zones[0]);
   photo.areaKey = key;
   photo.frameRadius = Math.hypot(area.w / 2 + 0.3 + BOT_R, area.h / 2 + 0.3 + BOT_R) + 0.75;
+  photo.frameArea = { w: area.w, h: area.h, layers: Math.max(...zones.map((zone) => stackAt(zone).layers.length)) };
   photo.postRevision = g.tapes.find((t) => t.key === key)?.postRevision || 0;
   photo.stackSigs = Object.fromEntries(zones.map((zone) => [zoneKey(zone), stackSig(stackAt(zone))]));
   photo.scene = capturePhotoScene(g, stack, view, dist, inspectorFlashlight(bot, g), center);

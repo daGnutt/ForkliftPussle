@@ -5098,7 +5098,9 @@ for (const corner of [false, true]) {
   const g = newGame(1, 0), area = { color: 0, x: 8, y: 4, w: 4, h: 4 }, key = areaMarkKey(area);
   flatWorld(g);
   Object.assign(g, { w: 24, h: 18, walls: [], rooms: [{ x: 0, y: 0, w: 24, h: 18 }], doors: [] });
-  g.stacks = [];
+  g.zones = [{ x: 10, y: 6, color: 0, count: 1 }];
+  g.stacks = [{ x: 10, y: 6, layers: [0], rots: [0], pen: [{ crash: 0, sq: 0 }] }];
+  scanTapeZone(g, g.zones[0], g.stacks[0]);
   g.areas = [area];
   g.tapes = [{ ...area, key, postRevision: 0 }];
   Object.assign(g.fl, { x: 18, y: 13, speed: 0 });
@@ -5118,18 +5120,24 @@ for (const corner of [false, true]) {
   g.tapeBot.workKey = null;
   g.tapeBot.tapeJob = null;
   stepLoiter(g, g.bot, 0.05);
-  assert.ok(g.bot.tapeFollow, 'it holds its photo pose while the Inspector prepares the area photo');
+  assert.equal(g.bot.tapeFollowArea, key, 'it waits for the Inspector to prepare the area photo');
+  const nextArea = { color: 1, x: 16, y: 3, w: 3, h: 3 }, nextKey = areaMarkKey(nextArea);
+  g.areas.push(nextArea);
+  Object.assign(g.tapeBot, { workKey: nextKey, tapeJob: { key: nextKey, phase: 'draw' } });
+  g.clock += 0.3;
+  stepLoiter(g, g.bot, 0.05);
+  assert.equal(g.bot.tapeFollowArea, key, 'a new tape job cannot replace the pending photo');
   g.inspector.task = { type: 'zone-photo', key, goal: { x: 4, y: 6 }, center: { x: 10, y: 6 } };
   const companion = structuredClone(g.bot);
-  Object.assign(companion, { x: 5, y: 7, path: [], passing: null, repath: 0, tapeFollowArea: key, photoPoseArea: null });
+  Object.assign(companion, { x: 5, y: 7, path: [], passing: null, repath: 0, tapeFollowArea: null, photoPoseArea: null });
   g.extraCleaners = [companion];
   for (let i = 0; i < 400; i++) {
     g.clock += 0.05;
     stepLoiter(g, g.bot, 0.05);
-    stepLoiter(g, g.tapeBot, 0.05);
     stepLoiter(g, companion, 0.05);
   }
-  const posingBots = [g.bot, g.tapeBot, companion];
+  assert.equal(companion.tapeFollowArea, key, 'an idle bot that did not follow the tape joins the photo');
+  const posingBots = [g.bot, companion];
   assert.ok(posingBots.every((bot) => bot.x > 4 && bot.x < 10),
     'the followers and Tape bot pose between the Inspector and the zone');
   assert.ok(posingBots.every((bot) => Math.abs(bot.y - 6) > 0.8)
@@ -5146,12 +5154,23 @@ for (const corner of [false, true]) {
   stepLoiter(g, g.bot, 0.1);
   assert.ok(g.bot.x - startX > SPEED * 0.1 && g.bot.x - startX <= FL_SPEED * 0.1 + 1e-6,
     'traveling to its photo pose uses right-of-way speed');
-  g.inspections.areaPhotos[key] = { postRevision: 0 };
+  g.inspections.areaPhotos[key] = { postRevision: 0,
+    stackSigs: { [`${g.zones[0].x},${g.zones[0].y},${g.zones[0].color}`]: g.inspections.sigs[`${g.zones[0].x},${g.zones[0].y},${g.zones[0].color}`] } };
+  g.inspector.task = null;
   g.clock += 0.3;
   stepLoiter(g, g.bot, 0.05);
-  stepLoiter(g, g.tapeBot, 0.05);
   stepLoiter(g, companion, 0.05);
-  assert.equal(g.bot.tapeFollow, false, 'it resumes normal idle behavior after the tape job');
+  assert.equal(g.bot.tapeFollowArea, nextKey, 'it follows the next tape job after the photo');
+  g.inspector.task = { type: 'zone-photo', key, goal: { x: 4, y: 6 }, center: { x: 10, y: 6 } };
+  stepLoiter(g, g.bot, 0.05);
+  work(g, 'bot', 0.05, { x: 4, y: 3 });
+  assert.notEqual(g.bot.state, 'loiter', 'a real job preempts the photo pose');
+  g.inspector.task = null;
+  delete g.inspections.areaPhotos[key];
+  g.stacks = [];
+  Object.assign(g.bot, { state: 'loiter', tapeFollowArea: key, tapePoseUntil: 0, path: [], passing: null, repath: 0 });
+  stepLoiter(g, g.bot, 0.05);
+  assert.equal(g.bot.tapeFollowArea, nextKey, 'an invalidated area does not hold a pending pose');
 }
 
 // Tape followers wait in an adjacent room when the work room is too small.
@@ -5269,6 +5288,36 @@ for (const corner of [false, true]) {
     'the Inspector has line of sight to the zone');
   const usualDistance = Math.hypot(area.w / 2 + 0.3 + BOT_R, area.h / 2 + 0.3 + BOT_R) + 2.5;
   assert.ok(photo.dist < usualDistance, 'the Inspector moves closer when distant viewpoints are blocked');
+}
+
+// A clear centerline is not enough when a wall hides an edge of the area.
+for (const partialOnly of [false, true]) {
+  const g = solo('inspector'), area = { color: 0, x: 10, y: 4, w: 4, h: 4 }, key = areaMarkKey(area);
+  const zone = { x: 12, y: 6, color: 0, count: 1 };
+  const stack = { x: 12, y: 6, layers: [0], rots: [0], pen: [{ crash: 0, sq: 0 }] };
+  const wall = partialOnly ? { x: 10.8, y: 3.5, w: 0.2, h: 5 }
+    : { x: 8, y: 0, w: 0.2, h: 5.2 };
+  if (!partialOnly) {
+    const hits = (p) => sightHits({ x: 5, y: 6 }, p, wall.x + wall.w / 2, wall.y + wall.h / 2, wall.w / 2, wall.h / 2);
+    assert.ok(!hits({ x: 12, y: 6 }) && hits({ x: 10, y: 4 }), 'the old centerline test misses the obstruction');
+  }
+  Object.assign(g, { w: 24, h: 18, areas: [area], zones: [zone], stacks: [stack], walls: [wall],
+    tapes: [{ ...area, key, posts: [true, true, true, true], edges: [true, true, true, true], postRevision: 0 }] });
+  Object.assign(g.fl, { x: 22, y: 16, speed: 0 });
+  scanTapeZone(g, zone, stack);
+  out(g.inspector, { x: 5, y: 6, state: 'loiter', repath: 0 });
+  for (let i = 0; i < 6000 && !g.inspections.areaPhotos?.[key]; i++) {
+    g.clock += 0.05;
+    stepInspector(g, 0.05, [zone], () => stack, () => false);
+  }
+  const photo = g.inspections.areaPhotos[key];
+  assert.ok(photo, 'a photo is still taken when a full view is impossible');
+  const center = { x: 12, y: 6 };
+  const lens = { x: center.x - Math.cos(photo.view) * photo.dist, y: center.y - Math.sin(photo.view) * photo.dist };
+  const blocked = (p) => sightHits(lens, p, wall.x + wall.w / 2, wall.y + wall.h / 2, wall.w / 2, wall.h / 2);
+  const corners = [[10, 4], [14, 4], [10, 8], [14, 8]].map(([x, y]) => ({ x, y }));
+  if (partialOnly) assert.ok(blocked({ x: 10.9, y: 6 }), 'the partial-view fallback is used only when necessary');
+  else assert.ok(corners.every((p) => !blocked(p)), 'all area corners are visible, not just the center');
 }
 
 // Righting bot: reachable pallet first (set down on a free spot), then the box onto it, upright; unreachable ones are beamed from a distance.

@@ -282,6 +282,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   c.inspections.seen = ['2,3,0'];
   c.inspections.sigs = { '2,3,0': 'stack-sig' };
   c.inspections.photos = { '2,3,0': { ok: true } };
+  c.inspections.areaPhotos = { area: { frameArea: { w: 4, h: 2, layers: 3 } } };
   c.H = 1;
   c.hy = 1.4 + FORK_CLEARANCE;
   c.hf = c.hy;

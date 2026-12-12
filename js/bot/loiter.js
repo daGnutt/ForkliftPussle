@@ -1,4 +1,5 @@
 import { toWorld } from '../forklift.js';
+import { zoneDone } from '../game.js';
 import { BOX_HALF_X, halfY } from '../geom.js';
 import { BOT_R, FL_SPEED, SPEED, CELL, TURN_FIRST, turnTo, turnAfterPath, truckGap, rectDist, STACK_R, BOT_SPACE, bots, botLane, retract, requestHatch, areaMarkKey, zoneMarkKey, zonesInArea, tapeDeploying } from './common.js';
 import { buildGrid, plan, pathLength, REPLAN, KEEP_ROUTE, blockedAhead, clearBotSpot, followPath, pushOut, moveBot, watchStuck, reachableWithoutTrucks, startTruckWait, waitPlan, waitingPenalty, yieldToBots } from './nav.js';
@@ -78,6 +79,7 @@ function tapePosePending(g, key) {
   const tape = g.tapes?.find((candidate) => candidate.key === key), inspections = g.inspections;
   if (!area || !tape || !inspections) return false;
   const zones = zonesInArea(g, area), photo = inspections.areaPhotos?.[key];
+  if (!zones.length || zones.some((zone) => !zoneDone(g, zone))) return false;
   if (zones.some((zone) => inspections.seen?.includes(zoneMarkKey(zone))
       && inspections.photos?.[zoneMarkKey(zone)]?.ok === false)) return false;
   return !photo || photo.postRevision !== (tape.postRevision || 0) || zones.some((zone) => {
@@ -145,7 +147,7 @@ function tapeFollowPath(g, bot, areaKey) {
 
 function photoFollowerIndex(g, bot, areaKey) {
   return bots(g).filter((other) => other !== g.inspector
-    && other.show > 0 && other.tapeFollowArea === areaKey).indexOf(bot);
+    && other.show > 0 && other.state === 'loiter' && other.tapeFollowArea === areaKey).indexOf(bot);
 }
 
 function tapePhotoPath(g, bot, areaKey) {
@@ -189,23 +191,27 @@ function photoPoseAngle(g, bot, areaKey) {
 export function stepLoiter(g, bot, dt) {
   bot.goal = null;
   const trucks = g.trucks.filter((t) => !t.gone);
-  const activeTapeArea = tapeWorkArea(g), followTape = !!activeTapeArea;
-  const photoArea = bot === g.tapeBot && !followTape && g.inspector?.task?.type === 'zone-photo'
+  const activeTapeArea = tapeWorkArea(g);
+  const photoArea = bot !== g.inspector && g.inspector?.task?.type === 'zone-photo'
     ? g.inspector.task.key : null;
   if (photoArea) {
-    if (bot.tapeFollowArea !== photoArea) { bot.photoPoseArea = null; bot.photoPoseView = null; }
+    if (bot.tapeFollowArea !== photoArea) {
+      bot.photoPoseArea = null; bot.photoPoseView = null;
+      bot.path = []; bot.passing = null; bot.repath = 0;
+    }
     bot.tapeFollowArea = photoArea;
     bot.tapePoseUntil = g.clock + 0.25;
   }
+  const posing = !!photoArea || !!(bot.tapeFollowArea && bot.tapeFollowArea !== activeTapeArea
+    && (g.clock < (bot.tapePoseUntil || 0) || tapePosePending(g, bot.tapeFollowArea)));
+  const followTape = !!activeTapeArea && !posing;
   pushOut(g, bot);
-  if (followTape) {
-    bot.tapeFollowArea = activeTapeArea;
-    bot.tapePoseUntil = g.clock + 0.25;
+  if (posing) {
     bot.companion = null;
     bot.companionRoute = null;
-  } else if (bot.tapeFollowArea && (g.clock < (bot.tapePoseUntil || 0) || tapePosePending(g, bot.tapeFollowArea))) {
-    bot.companion = null;
-    bot.companionRoute = null;
+    if (bot.tapeFollow) {
+      bot.path = []; bot.passing = null; bot.tapeFollow = false; bot.repath = 0;
+    }
     const camera = g.inspector?.task?.goal || g.inspector || bot;
     const viewChanged = !bot.photoPoseView || Math.hypot(camera.x - bot.photoPoseView.x, camera.y - bot.photoPoseView.y) > 0.1;
     if (bot.photoPoseArea !== bot.tapeFollowArea || viewChanged || bot.repath <= 0 || blockedAhead(g, bot)) {
@@ -214,6 +220,10 @@ export function stepLoiter(g, bot, dt) {
         bot.path = target.path; bot.passing = null; bot.goal = target.goal;
         bot.photoPoseArea = bot.tapeFollowArea; bot.photoPoseView = { x: camera.x, y: camera.y };
         bot.loiter = true; bot.repath = LOITER_RETRY;
+      } else {
+        bot.path = []; bot.passing = null;
+        bot.photoPoseArea = bot.tapeFollowArea; bot.photoPoseView = { x: camera.x, y: camera.y };
+        bot.repath = LOITER_RETRY;
       }
     }
     if (bot.path.length || bot.passing) {
@@ -231,6 +241,15 @@ export function stepLoiter(g, bot, dt) {
     }
     pushOut(g, bot);
     return;
+  } else if (followTape) {
+    if (bot.tapeFollowArea !== activeTapeArea) {
+      bot.path = []; bot.passing = null; bot.repath = 0;
+      bot.photoPoseArea = null; bot.photoPoseView = null;
+    }
+    bot.tapeFollowArea = activeTapeArea;
+    bot.tapePoseUntil = g.clock + 0.25;
+    bot.companion = null;
+    bot.companionRoute = null;
   } else if (bot.tapeFollowArea) {
     bot.tapeFollowArea = null;
     bot.tapePoseUntil = 0;

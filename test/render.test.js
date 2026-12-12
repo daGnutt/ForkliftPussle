@@ -3118,6 +3118,16 @@ console.log('render tests passed');
   assert.ok(photoCamera({ ...photo, dist: 6 }, 400, 300).vfov
     < photoCamera({ ...photo, dist: 6, frameRadius: 4 }, 400, 300).vfov,
   'an area photo widens its view to frame the taped perimeter');
+  for (const [w, h] of [[400, 300], [300, 400]]) for (const view of [0, Math.PI / 4]) {
+    const areaPhoto = { ...photo, view, dist: 5.2, frameArea: { w: 4, h: 4, layers: 4 },
+      scene: { origin: { x: 0, y: 0 } } };
+    const cam = photoCamera(areaPhoto, w, h);
+    for (const x of [-2.6, 2.6]) for (const y of [-2.6, 2.6]) for (const z of [0, 4 * LEVEL_H]) {
+      const p = projectPoint(cam.vp, x, y, z, w, h);
+      assert.ok(p && p[0] >= 0 && p[0] <= w && p[1] >= 0 && p[1] <= h,
+        'the close wide-angle photo frames every area corner at the tallest stack height');
+    }
+  }
   assert.equal(symbols(photo), 1, 'one symbol, on the damaged box only');
   assert.equal(symbols({ ...photo, pens: photo.pens.map((q) => ({ ...q, crash: 0 })) }), 0, 'no symbol without damage');
   assert.equal(symbols({ ...photo, pens: [{ crash: 0 }, { crash: 10, wide: true }] }), 0, 'no symbol on a damaged wide box');
