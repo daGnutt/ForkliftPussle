@@ -906,7 +906,7 @@ export function drawResults(ctx, g, view) {
   const { width, height } = view;
   ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
   ctx.clearRect(0, 0, width, height);
-  if (g.status !== 'won') return;
+  if (g.status !== 'won' || view.gallery) return;
   const lost = lostBreakdown(g);
   const pts = score(g);
   const k = Math.min(1, Math.max(0.55, width / 620)); // shrink text and spacing on narrow (portrait) screens

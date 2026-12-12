@@ -1,8 +1,26 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 import { batterySaverOption, canvasDpr, shouldDraw, createScreenWakeLock } from '../js/power.js';
 import { startVisibleLoop } from '../js/visible-loop.js';
 
 const storage = (values = {}) => ({ getItem: (key) => values[key] ?? null });
+
+// Level-end galleries start with reduced decorative effects enabled.
+{
+  const source = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+  const start = source.indexOf("  if (game.status === 'won' && !game.endless) {", source.indexOf('function frame(now)'));
+  const end = source.indexOf('  if (shouldDraw(', start);
+  const game = { status: 'won' };
+  let started = 0;
+  const context = {
+    game, galleryGame: null, reduceEffectsOn: true,
+    startGallery: () => { started++; }, stopGallery() {}, endPhotos: () => [],
+  };
+  runInNewContext(source.slice(start, end), context);
+  assert.equal(started, 1);
+  assert.equal(context.galleryGame, game);
+}
 
 // Each option defaults independently; old all-in-one preferences remain respected.
 {

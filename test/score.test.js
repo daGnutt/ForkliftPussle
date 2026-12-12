@@ -35,20 +35,24 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     const data = new Map([['forklift-level', '4'], ['forklift-state', 'old save']]);
     const localStorage = { getItem: (key) => data.get(key) ?? null, setItem: (key, value) => data.set(key, value), removeItem: (key) => data.delete(key) };
     const location = { href: 'https://example.test/?level=4&seed=abc&skip', reload() { this.reloaded = true; } };
-    let submitHandler, nextCalls = 0;
+    let submitHandler, nextCalls = 0, finish;
     const context = {
       document: { getElementById: () => ({ addEventListener: (_, fn) => { submitHandler = fn; } }) },
       localStorage, location, URL,
       history: { replaceState: (_, __, url) => { location.href = url.href; } },
-      game: daily ? { daily: '2026-12-08' } : {}, level: 4, seed: 1,
+      game: daily ? { daily: '2026-12-08', status: 'won' } : { status: 'won' }, level: 4, seed: 1,
       pending: { seed: 1, level: daily ? -1 : 4, result: {} }, recordName: { value: 'Player' },
       savePlayerName() {}, addTop() {}, saveBest() {}, boardLevel: () => daily ? -1 : 4,
       getBest() {}, getTop() {}, view: {}, closeRecord() {},
       syncScores: () => Promise.resolve(), refreshGlobal() {}, refreshDailyPositions() {},
       nextLevel: () => { nextCalls++; },
+      beginGallery: (action) => { finish = action; },
     };
     runInNewContext(`${splash}\n${submit}`, context);
     submitHandler({ preventDefault() {}, submitter: { dataset: { afterSave: 'end' } } });
+    assert.equal(location.reloaded, undefined, 'saving does not immediately leave the gallery');
+    assert.equal(data.get('forklift-level'), '4');
+    finish();
     const url = new URL(location.href);
     assert.ok(location.reloaded);
     assert.equal(url.searchParams.get('seed'), 'abc');
@@ -59,6 +63,12 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     const nextStart = Number(url.searchParams.get('level')) || Number(localStorage.getItem('forklift-level')) || 1;
     assert.equal(nextStart, daily ? 4 : 5);
     assert.equal(nextCalls, 0);
+    location.reloaded = false;
+    submitHandler({ preventDefault() {}, submitter: { dataset: { afterSave: 'continue' } } });
+    assert.equal(nextCalls, 0, 'saving does not immediately continue');
+    finish();
+    assert.equal(nextCalls, 1);
+    assert.equal(location.reloaded, false);
   }
 }
 

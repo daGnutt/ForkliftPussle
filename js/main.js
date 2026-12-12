@@ -127,6 +127,7 @@ function refreshBest() {
 }
 // Party state: null when playing alone, else { role: 'host' | 'guest', code, name, host | guest, go }. A guest mirrors the host's game and never steps it.
 let mp = null;
+let galleryPhase = null, gallerySeen = null, galleryReadyGame = null, galleryPadPrev = new Map(), galleryPadBlocked = false;
 const screenWakeLock = createScreenWakeLock(navigator, document);
 const stateHistory = isTesting() ? createStateHistory() : null;
 const roundPanel = document.getElementById('roundReady');
@@ -137,10 +138,15 @@ let roundTimer = null, roundDisplay = null;
 function showRound(state) {
   roundDisplay = state ? { ...state, deadline: performance.now() / 1000 + state.remaining } : null;
   view.round = !!state;
-  roundPanel.hidden = !state;
+  roundPanel.hidden = !state || !!galleryPhase;
   roundReadyButton.hidden = !state?.eligible;
   roundReadyButton.disabled = !!state?.ready;
   if (!state) roundScoreMessage.textContent = '';
+  if (state?.eligible && !state.ready && galleryReadyGame === game && mp?.role === 'guest') {
+    galleryReadyGame = null;
+    mp.guest.ready(state.id);
+    roundReadyButton.disabled = true;
+  }
   updateRoundDisplay();
 }
 function updateRoundDisplay() {
@@ -468,6 +474,72 @@ function nextLevel() {
   else if (game.endless && game.status === 'over') loadEndless(true);
 }
 
+function continueAfterGallery() {
+  if (mp?.role === 'guest' && roundDisplay?.eligible) roundReadyButton.click();
+  else if (mp?.role === 'guest' && mp.hostObserver && !roundDisplay && game.status === 'won') galleryReadyGame = game;
+  else nextLevel();
+}
+
+function beginGallery(action = continueAfterGallery) {
+  gallerySeen = game;
+  galleryPhase = { game, action };
+  view.gallery = true;
+  roundPanel.hidden = true;
+  galleryPadPrev = new Map(standardPads().map(({ index, gp }) => [index, gp.buttons.map((b) => b.pressed)]));
+  galleryPadBlocked = true;
+  input.clear();
+  input.setPadBlocked(true);
+}
+
+function dismissGallery() {
+  if (!galleryPhase || galleryPhase.game !== game || splashOn || recordOpen || crashOpen || view.menuOpen) return false;
+  const { action } = galleryPhase;
+  galleryPhase = null;
+  view.gallery = false;
+  roundPanel.hidden = !roundDisplay;
+  action();
+  return true;
+}
+
+function pollGalleryPads() {
+  const pads = standardPads();
+  const current = new Map(pads.map(({ index, gp }) => [index, gp.buttons.map((b) => b.pressed)]));
+  if (galleryPhase && [...current].some(([index, buttons]) => buttons.some((pressed, i) => pressed && !galleryPadPrev.get(index)?.[i]))) dismissGallery();
+  galleryPadPrev = current;
+  if (!galleryPhase && galleryPadBlocked && ![...current.values()].some((buttons) => buttons.some(Boolean))) galleryPadBlocked = false;
+  input.setPadBlocked(galleryPadBlocked);
+}
+
+window.addEventListener('keydown', (e) => {
+  if (e.repeat || e.altKey || e.ctrlKey || e.metaKey || !dismissGallery()) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+}, true);
+let galleryTouch = false;
+window.addEventListener('pointerdown', (e) => {
+  if (e.pointerType !== 'touch' || !dismissGallery()) return;
+  galleryTouch = true;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+}, true);
+for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, (e) => {
+  if (!galleryTouch || e.pointerType !== 'touch') return;
+  e.stopImmediatePropagation();
+  setTimeout(() => { galleryTouch = false; }, 0);
+}, true);
+window.addEventListener('click', (e) => {
+  if (!galleryTouch) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+}, true);
+for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) window.addEventListener(type, (e) => {
+  if (!galleryTouch && (type !== 'touchstart' || !dismissGallery())) return;
+  galleryTouch = true;
+  if (e.cancelable) e.preventDefault();
+  e.stopImmediatePropagation();
+  if (!e.touches.length) setTimeout(() => { galleryTouch = false; }, 0);
+}, { capture: true, passive: false });
+
 function toggleChase() {
   if (mp?.observer) return;
   view.rotateReturn = false;
@@ -580,8 +652,7 @@ const input = createInput({
     if (res !== 'blocked' && game.H !== h) playFork(false);
   },
   next: () => {
-    if (mp?.role === 'guest' && roundDisplay?.eligible) roundReadyButton.click();
-    else nextLevel();
+    continueAfterGallery();
   },
   menu: () => { if (!splashOn && !recordOpen && !crashOpen) toggleMenu(true); },
   pause: () => { if (!splashOn && !recordOpen && !crashOpen) toggleMenu(true); },
@@ -589,7 +660,7 @@ const input = createInput({
   menuNav: (dir) => padMenuNav(dir),
   menuSelect: () => { if (crashOpen) { crashPromptEl.contains(document.activeElement) ? document.activeElement.click() : closeCrashPrompt('yesOnce'); return; } if (!mp && view.vote?.status === 'active') return; if (splashOn && !splashPanel.classList.contains('loading') && !document.documentElement.classList.contains('autostart')) highlightedStart().click(); else if (!splashOn && view.menuOpen) document.activeElement?.click?.(); },
   menuBack: () => { if (crashOpen) { closeCrashPrompt('noOnce'); return; } if (!mp && view.vote?.status === 'active') return; if (!view.menuOpen) return; if (menuEl.dataset.page !== 'main') showPage(parentPage()); else toggleMenu(false); },
-  blocked: () => splashOn || recordOpen || crashOpen || !!view.menuOpen,
+  blocked: () => splashOn || recordOpen || crashOpen || !!view.menuOpen || !!galleryPhase,
 });
 
 // On touch, tapping the "Level complete" board goes to the next level.
@@ -729,14 +800,18 @@ document.getElementById('recordForm').addEventListener('submit', (e) => {
   }
   closeRecord();
   syncScores(localStorage).then(() => { refreshGlobal(); refreshDailyPositions(); });
-  if (action === 'end') {
-    const normalLevel = !game.daily && !game.endless;
-    if (normalLevel) {
-      localStorage.setItem('forklift-level', String(level + 1));
-      localStorage.removeItem('forklift-state');
-    }
-    returnToSplash(normalLevel);
-  } else if (action === 'continue') nextLevel();
+  const finish = () => {
+    if (action === 'end') {
+      const normalLevel = !game.daily && !game.endless;
+      if (normalLevel) {
+        localStorage.setItem('forklift-level', String(level + 1));
+        localStorage.removeItem('forklift-state');
+      }
+      returnToSplash(normalLevel);
+    } else if (action === 'continue') nextLevel();
+  };
+  if (game.status === 'won' && !game.endless) beginGallery(finish);
+  else finish();
 });
 
 // Game over in endless mode: the run's points go to the local and global lists (level 0 of the seed).
@@ -1703,7 +1778,7 @@ batteryEffectsOpt.addEventListener('change', () => {
   setDecalsEnabled(decalsPreference && !reduceEffectsOn);
   setDiscoEnabled(discoPreference && !reduceEffectsOn);
   setParticlesEnabled(!reduceEffectsOn);
-  if (reduceEffectsOn && !wasOn) {
+  if (reduceEffectsOn && !wasOn && !(game.status === 'won' && !game.endless)) {
     clearPhotos();
     galleryGame = null;
   }
@@ -2086,6 +2161,13 @@ let dailySavedAt = 0;
 function frame(now) {
   rafPending = false;
   if (view.paused) return;
+  if (galleryPhase && galleryPhase.game !== game) {
+    galleryPhase = null;
+    view.gallery = false;
+    roundPanel.hidden = !roundDisplay;
+  }
+  if (galleryReadyGame && galleryReadyGame !== game) galleryReadyGame = null;
+  pollGalleryPads();
   game.debugBots = !!debug;
   game.debugOverlays = debugOverlays;
   if (!splashOn && (mp || localOpt.checked)) {
@@ -2160,7 +2242,7 @@ function frame(now) {
   }
   watchPops();
   if (mp?.role !== 'guest' && !mp?.observer) watchForkEvents(game.fk.ev);
-  if (!mp && !splashOn && !view.paused && !waitingForInput && localOpt.checked) local.step(game, performance.now() / 1000);
+  if (!mp && !splashOn && !view.paused && !waitingForInput && localOpt.checked && !galleryPadBlocked) local.step(game, performance.now() / 1000);
   view.shared = !mp && localOpt.checked && local.players > 0;
   while (mp?.role !== 'guest' && !splashOn && !view.paused && acc >= STEP) {
     const inp = input.state();
@@ -2180,6 +2262,7 @@ function frame(now) {
   const t1 = performance.now();
   checkTutorial();
   checkRecord();
+  if (!splashOn && game.status === 'won' && !game.endless && !recordOpen && gallerySeen !== game) beginGallery();
   updateRoundDisplay();
   const st = input.state();
   if (waitingForInput && (gameplayInputSeen || hasGameplayInput(st))) {
@@ -2242,8 +2325,7 @@ function frame(now) {
   else if (vibrateSupported()) rumble.frameVibrate(dtReal, false);
   if (!vibrateOn) rumble.frame(dtReal, standardPads()[0]?.gp ?? null, rumbleOn);
   if (game.status === 'won' && !game.endless) {
-    if (!reduceEffectsOn && galleryGame !== game) { galleryGame = game; startGallery(() => endPhotos(game)); }
-    else if (reduceEffectsOn && galleryGame) { galleryGame = null; stopGallery(); }
+    if (galleryGame !== game) { galleryGame = game; startGallery(() => endPhotos(game)); }
   } else if (galleryGame) { galleryGame = null; stopGallery(); }
   if (shouldDraw(now, lastDraw, limitFrameRateOn)) {
     lastDraw = now;

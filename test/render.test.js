@@ -17,7 +17,7 @@ import { floorGrateDecal, setDecalsEnabled } from '../js/decals.js';
 import { setThemeMode } from '../js/theme.js';
 import { setShadowQuality, shadowConfig } from '../js/gl/shadow.js';
 import { setVolume } from '../js/audio.js';
-import { draw, drawForkGauge, observerLayout, placeObserverCard, observerObstacles } from '../js/render.js';
+import { draw, drawResults, drawForkGauge, observerLayout, placeObserverCard, observerObstacles } from '../js/render.js';
 import { drawHintArrow, drawGpsDashboard, carriedGpsBounds, drawGpsStackArrow, gpsTargets, gpsArrowAngle, setGpsOptions, setRepairHint, setRepairTip } from '../js/repairhint.js';
 import { setDiscoEnabled } from '../js/disco.js';
 import { createDemo } from '../js/demo.js';
@@ -39,6 +39,14 @@ import { addBotHatch } from '../js/bot/common.js';
 import { explodeBot, TILE_OPEN_SECS, TILE_SECS } from '../js/bot/recovery.js';
 
 import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
+
+// The gallery removes any already-drawn results panel before showing photos.
+{
+  const calls = [];
+  const ctx = { setTransform() {}, clearRect: (...args) => calls.push(args) };
+  drawResults(ctx, { status: 'won' }, { width: 800, height: 600, dpr: 1, gallery: true });
+  assert.deepEqual(calls, [[0, 0, 800, 600]]);
+}
 
 // Touch overview shows at least a quarter of the viewport outside each edge, including when rotated.
 {

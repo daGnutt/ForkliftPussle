@@ -121,7 +121,7 @@ const popups = [];
 const hidePopup = (p) => { clearTimeout(p.timer); clearTimeout(p.fade); p.el.remove(); const i = popups.indexOf(p); if (i >= 0) popups.splice(i, 1); };
 
 // End-of-level gallery: the pictures (a function returning them, ordered longest-dormant stack first, with stable objects; more can turn up while it runs) pop in whenever a corner is free and rotate through
-// the list, each staying GALLERY_MS. The pictures may cover anything (forklift, controls, HUD); the results panel is drawn above them.
+// the list, each staying GALLERY_MS. The pictures may cover anything (forklift, controls, HUD); the results panel is above them when visible.
 const GALLERY_MS = 6000, GALLERY_GAP = 500;
 let gallery = null;
 export function startGallery(photos) {

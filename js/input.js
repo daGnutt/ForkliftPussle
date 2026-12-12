@@ -178,6 +178,7 @@ export function createInput(handlers) {
   // While the menu (or splash) is open the d-pad moves/adjusts, A selects and B goes back, via the menuNav/menuSelect/menuBack handlers.
   const DEAD = 0.3;
   let localMode = false; // local multiplayer: pads belong to local.js; only Start and the menu still use them
+  let padBlocked = false;
   const pad = { forkUp: false, thr: 0, str: 0, up: false, down: false, left: false, right: false, lookL: false, lookR: false, lookU: false, lookD: false, horn: false };
   let padPrev = [];
   let lastPadMotion = { thr: 0, str: 0 };
@@ -193,6 +194,7 @@ export function createInput(handlers) {
     const edge = (i) => !!gp && padPrev[i] && !was[i];
     pad.thr = pad.str = 0;
     pad.up = pad.down = pad.left = pad.right = pad.lookL = pad.lookR = pad.lookU = pad.lookD = pad.horn = pad.forkUp = false;
+    if (padBlocked) return;
     if (!gp) { lastPadMotion = { thr: 0, str: 0 }; return; }
     if (edge(0) || edge(9)) handlers.anyKey?.();
     if (edge(9)) { handlers.menuToggle?.(); return; }
@@ -237,6 +239,7 @@ export function createInput(handlers) {
   return {
     setScheme: (name) => { scheme = SCHEMES[name] ?? SCHEMES.arrows; down.clear(); },
     setLocalMode: (on) => { localMode = on; },
+    setPadBlocked: (on) => { padBlocked = on; },
     clear: () => { stickRelease(); twoFingerHorn = false; down.clear(); held.clear(); padTouches.clear(); touchKeys.clear(); buttons.forEach((b) => b.classList.remove('on')); },
     state: () => {
       pollPad();

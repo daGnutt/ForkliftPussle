@@ -21,6 +21,8 @@ Audio starts after a user gesture. Page visibility and menus control silencing/s
 - `js/photo-scene.js` — frozen state for inspection photos.
 - `js/gl/photoview.js` — WebGL photo rendering.
 
+After a completed level's score is handled, `main.js` hides the results and round panels and keeps the gallery visible until a new key, touch, or gamepad button invokes the pending completion action. Reduced decorative effects do not disable this gallery. Online observer rounds retain their readiness and timeout rules, so a remote transition can interrupt it; endless game-over remains unchanged.
+
 Photo scenes are snapshots. They must not mutate the live game and need not retain the same amount of bot or transient data as a live frame.
 The inspector's articulated shoulder spotlight tracks the stack during its scan. Its damped, speed-limited visual `lampPose` uses world-space yaw and pitch, so the barrel lags behind body turns; its beam follows the same pose. The pose is saved and synchronized but does not affect inspection rules. While idle, its unlit aim cycles between nearby stacks and visible bots, excluding forklifts. Its scan light is frozen into real inspection photo scenes, even though the inspector itself is hidden from the camera; synthetic gallery photos have no inspector light.
 

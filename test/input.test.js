@@ -24,6 +24,88 @@ assert.equal(hasGameplayInput({ lookL: true }), false, 'camera input does not re
 assert.equal(hasGameplayInput({ thr: 0.1 }), true, 'driving input resumes a saved game');
 assert.equal(hasGameplayInput({ forkUp: true }), true, 'fork input resumes a saved game');
 
+// Gallery dismissal consumes one fresh input and waits for held controller buttons to be released.
+{
+  const source = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+  const setup = source.slice(source.indexOf('function continueAfterGallery()'), source.indexOf('function toggleChase()'));
+  const listeners = {}, calls = [];
+  let pads = [];
+  const context = {
+    window: { addEventListener: (type, fn) => { (listeners[type] ||= []).push(fn); } },
+    game: { status: 'won' }, view: {}, mp: null, roundDisplay: null,
+    galleryPhase: null, gallerySeen: null, galleryReadyGame: null, galleryPadPrev: new Map(), galleryPadBlocked: false,
+    splashOn: false, recordOpen: false, crashOpen: false,
+    roundPanel: {}, roundReadyButton: { click: () => calls.push('ready') },
+    input: { clear() {}, setPadBlocked: (blocked) => calls.push(blocked ? 'blocked' : 'unblocked') },
+    standardPads: () => pads, nextLevel: () => calls.push('next'), setTimeout: (fn) => fn(),
+    performance: { now: () => 0 }, roundScoreMessage: {}, updateRoundDisplay() {},
+  };
+  runInNewContext(setup, context);
+  const event = (extra = {}) => ({ preventDefault() { this.prevented = true; }, stopImmediatePropagation() { this.stopped = true; }, ...extra });
+  const automatic = source.match(/  if \(!splashOn && game\.status === 'won' && !game\.endless && !recordOpen && gallerySeen !== game\) beginGallery\(\);/)[0];
+  runInNewContext(automatic, context);
+  assert.equal(context.view.gallery, true, 'a completed level without a score form opens the gallery');
+  runInNewContext(automatic, context);
+  const repeat = event({ repeat: true });
+  listeners.keydown[0](repeat);
+  assert.equal(context.view.gallery, true);
+  const key = event();
+  listeners.keydown[0](key);
+  assert.ok(key.prevented && key.stopped);
+  assert.equal(calls.filter((c) => c === 'next').length, 1);
+  listeners.keydown[0](event());
+  assert.equal(calls.filter((c) => c === 'next').length, 1, 'a second event cannot repeat the action');
+
+  context.beginGallery();
+  const touch = event({ pointerType: 'touch' });
+  listeners.pointerdown[0](touch);
+  assert.ok(touch.prevented && touch.stopped, 'a touch on a photo or control is consumed');
+  const touchStart = event({ cancelable: true, touches: [{}] });
+  listeners.touchstart[0](touchStart);
+  assert.ok(touchStart.stopped, 'the same touch does not reach on-screen controls');
+  listeners.touchend[0](event({ cancelable: true, touches: [] }));
+
+  pads = [{ index: 1, gp: mkPad({ pressed: [3] }) }];
+  context.beginGallery();
+  context.pollGalleryPads();
+  assert.equal(context.view.gallery, true, 'a button held before the gallery cannot dismiss it');
+  pads = [{ index: 1, gp: mkPad() }];
+  context.pollGalleryPads();
+  pads = [{ index: 1, gp: mkPad({ pressed: [3] }) }];
+  context.pollGalleryPads();
+  assert.equal(context.view.gallery, false);
+  assert.equal(context.galleryPadBlocked, true, 'the dismissing controller remains blocked while held');
+  pads = [{ index: 1, gp: mkPad() }];
+  context.pollGalleryPads();
+  assert.equal(context.galleryPadBlocked, false);
+
+  context.mp = { role: 'guest', hostObserver: true };
+  context.beginGallery();
+  context.dismissGallery();
+  assert.equal(context.galleryReadyGame, context.game, 'readiness waits for an observer round message');
+  context.mp.guest = { ready: (id) => calls.push(id) };
+  const showRound = source.match(/function showRound\(state\) \{[\s\S]*?\n\}/)[0];
+  runInNewContext(showRound, context);
+  context.showRound({ id: 17, remaining: 10, eligible: true, ready: false });
+  assert.equal(calls.at(-1), 17, 'the pending ready is sent when the round arrives');
+  assert.equal(context.roundReadyButton.disabled, true);
+}
+
+// Gallery blocking suppresses held gamepad controls until the main loop permits them again.
+{
+  const inp = createInput({});
+  pad = mkPad({ pressed: [0, 7] });
+  inp.setPadBlocked(true);
+  assert.equal(inp.state().forkUp, false);
+  assert.equal(inp.state().thr, 0);
+  pad = mkPad();
+  inp.state();
+  inp.setPadBlocked(false);
+  pad = mkPad({ pressed: [0] });
+  assert.equal(inp.state().forkUp, true);
+  pad = null;
+}
+
 // Camera-menu overview rotation is available to observers, persisted, and restored independently of game state.
 {
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
@@ -134,6 +216,7 @@ assert.equal(hasGameplayInput({ forkUp: true }), true, 'fork input resumes a sav
         mp: ['solo', 'local'].includes(mode) ? null : { role: mode === 'guest' ? 'guest' : 'host', observer: mode === 'observer' },
         dailySaveFailed: false, crashOpen: false, splashOn: false,
         waitingForInput: true, rafPending: false, debug: null, debugOverlays: {},
+        galleryPhase: null, galleryReadyGame: null, galleryPadBlocked: false, pollGalleryPads() {},
         last: 0, acc: 0, STEP: 1 / 120, START_BOARD_SECS: 10,
         performance: { now: () => 100 }, setSilenced() {}, scheduleFrame() {},
         local: { players: 1, step() { polls++; } }, input: { state: () => ({}) },
