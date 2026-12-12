@@ -638,17 +638,21 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   // Large frozen scenes travel reliably in chunks, not in every fast snapshot.
   const scene = { origin: { x: 1, y: 2 }, state: { data: 'x'.repeat(36000) } };
   host.inspections.photos = { test: { n: 1, t: 0.123456, sig: 'stack', ok: true, scene } };
+  host.inspections.areaPhotos = { tape: { n: 2, t: 0.234567, areaKey: 'tape', ok: true, scene } };
   assert.equal(snapshot(host, true, false).inspections.photos.test.scene, undefined);
+  assert.equal(snapshot(host, true, false).inspections.areaPhotos.tape.scene, undefined);
   h.broadcast(host, 1);
   for (let i = 0; i < 3; i++) await tick();
   guest.interp.apply(guestGame, performance.now() / 1000 + 1);
   assert.deepEqual(guestGame.inspections.photos.test.scene, scene, 'the guest reassembles the frozen scene');
+  assert.deepEqual(guestGame.inspections.areaPhotos.tape.scene, scene, 'the guest reassembles grouped area scenes');
   assert.ok(photoPackets.length > 1 && photoPackets.every((p) => p.data.length <= 12000), 'large scenes are chunked');
   const packetCount = photoPackets.length;
   h.broadcast(host, 2);
   for (let i = 0; i < 3; i++) await tick();
   assert.equal(photoPackets.length, packetCount, 'an unchanged scene is sent only once');
   delete host.inspections.photos;
+  delete host.inspections.areaPhotos;
 
   // inputs drive the guest's truck on the host, snapshots bring the result back
   guest.sendInput({ up: true });

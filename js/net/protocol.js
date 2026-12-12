@@ -38,8 +38,9 @@ export function normalizeCameraLook(look) {
 // Plain-data snapshot of the whole game state a guest needs; `stacks` is left out when `withStacks` is false.
 export function snapshot(g, withStacks = true, withPhotoScenes = true) {
   const r = g.root;
-  const inspections = r.inspections && !withPhotoScenes && r.inspections.photos
-    ? { ...r.inspections, photos: Object.fromEntries(Object.entries(r.inspections.photos).map(([key, { scene, ...photo }]) => [key, photo])) }
+  const withoutScenes = (photos = {}) => Object.fromEntries(Object.entries(photos).map(([key, { scene, ...photo }]) => [key, photo]));
+  const inspections = r.inspections && !withPhotoScenes
+    ? { ...r.inspections, photos: withoutScenes(r.inspections.photos), areaPhotos: withoutScenes(r.inspections.areaPhotos) }
     : r.inspections;
   const s = {
     trucks: r.trucks.map((t) => Object.fromEntries(TRUCK_FIELDS.map((k) => [k, t[k]]))),
@@ -148,9 +149,9 @@ export function createInterpolator(delay = 0.1) {
       while (i > 0 && buf[i].t > rt) i--;
       const a = buf[i], b = buf[i + 1];
       applySnapshot(g, a.snap);
-      if (g.inspections?.photos) {
-        for (const [key, photo] of Object.entries(g.inspections.photos)) {
-          const scene = scenes.get(`${key}:${photoId(photo)}`);
+      for (const [kind, photos] of [['', g.inspections?.photos], ['area:', g.inspections?.areaPhotos]]) {
+        for (const [key, photo] of Object.entries(photos || {})) {
+          const scene = scenes.get(`${kind}${key}:${photoId(photo)}`);
           if (scene) photo.scene = scene;
         }
       }

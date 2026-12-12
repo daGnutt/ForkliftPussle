@@ -59,7 +59,7 @@ export function buildGrid(g, margin, slim = false, avoidBots = null, ignoreTruck
     if (workSpace) circle(b, workSpace + 0.1);
     else if (botsCollide(g, avoidBots, b) && !canYield(g, avoidBots, b)) circle(b, BOT_SPACE + 0.1 + radius - BOT_R);
   }
-  return { nx, ny, blocked, fixed };
+  return { nx, ny, blocked, fixed, doors: g.doors || [] };
 }
 
 export const cellOf = (grid, p) => ({ i: Math.max(0, Math.min(grid.nx - 1, Math.floor(p.x / CELL))), j: Math.max(0, Math.min(grid.ny - 1, Math.floor(p.y / CELL))) });
@@ -275,7 +275,55 @@ export function plan(grid, from, maxCost, score, goal = null) {
   const path = [];
   for (let id = best; id !== start && id >= 0; id = prev[id]) path.push({ x: ((id % nx) + 0.5) * CELL, y: (Math.floor(id / nx) + 0.5) * CELL });
   path.reverse();
-  return first ? [first, ...path] : path;
+  return biasRightDoorways(grid, from, first ? [first, ...path] : path);
+}
+
+function biasRightDoorways(grid, from, path) {
+  if (!path.length || !grid.doors?.length) return path;
+  const { nx, ny, blocked } = grid;
+  const points = [from, ...path];
+  const free = (p) => {
+    const i = Math.floor(p.x / CELL), j = Math.floor(p.y / CELL);
+    return i >= 0 && j >= 0 && i < nx && j < ny && !blocked[j * nx + i];
+  };
+  const clear = (a, b) => {
+    const steps = Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / (CELL / 4));
+    for (let i = 1; i <= steps; i++) {
+      if (!free({ x: a.x + (b.x - a.x) * i / steps, y: a.y + (b.y - a.y) * i / steps })) return false;
+    }
+    return true;
+  };
+  for (const door of grid.doors) {
+    const inside = (p) => p.x >= door.x - 1e-6 && p.x <= door.x + door.w + 1e-6
+      && p.y >= door.y - 1e-6 && p.y <= door.y + door.h + 1e-6;
+    let start = -1, end = -1;
+    for (let i = 1; i < points.length; i++) {
+      if (inside(points[i])) {
+        if (start < 0) start = i;
+        end = i;
+      } else if (start >= 0) break;
+    }
+    if (start <= 0 || end >= points.length - 1) continue;
+
+    const before = points[start - 1], after = points[end + 1];
+    const vertical = door.w < door.h, crossing = vertical ? after.x - before.x : after.y - before.y;
+    if (Math.abs(crossing) < 0.05) continue;
+    const span = vertical ? door.h : door.w;
+    const offset = Math.min(0.2, span / 2 - BOT_R - 0.05);
+    if (offset <= 0.04) continue;
+    const side = vertical ? Math.sign(crossing) : -Math.sign(crossing);
+    const candidate = points.slice();
+    for (let i = start; i <= end; i++) {
+      if (vertical) candidate[i] = { ...points[i], y: points[i].y + side * offset };
+      else candidate[i] = { ...points[i], x: points[i].x + side * offset };
+    }
+    if (candidate.slice(start, end + 1).every(free)
+      && candidate.slice(start, end + 1).every((p, i) => clear(candidate[start + i - 1], p))
+      && clear(candidate[end], candidate[end + 1])) {
+      for (let i = start; i <= end; i++) points[i] = candidate[i];
+    }
+  }
+  return points.slice(1);
 }
 
 // Collapse grid steps into the longest clear segments while keeping obstacle clearance.

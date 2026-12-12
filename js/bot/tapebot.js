@@ -141,11 +141,13 @@ export function tapeWallSides(g, t) {
 export function initTape(t, g) {
   if (!Array.isArray(t.posts)) t.posts = [true, true, true, true];
   if (!Array.isArray(t.edges)) t.edges = Array(4).fill(!t.broken);
+  t.postRevision ??= 0;
   t.wallSides = tapeWallSides(g, t);
   for (let i = 0; i < 4; i++) if (t.wallSides[i] !== null) t.edges[i] = false;
 }
 
 export const tapeComplete = (t) => t.posts.every(Boolean) && t.edges.every((edge, i) => edge || t.wallSides[i] !== null);
+const postChanged = (t) => { t.postRevision = (t.postRevision || 0) + 1; };
 export const touching = (poly, shapes) => poly && shapes.some((shape) => sat(poly, shape));
 export const POST_R = 0.08;
 export const postPoly = (p) => rectPoly(p.x, p.y, POST_R, POST_R);
@@ -207,6 +209,7 @@ export function stepTapeCollisions(g, shapes, sources = []) {
         t.sourceTruck = sources[hit] ?? null;
         record('post', corners[i]);
         t.posts[i] = false;
+        postChanged(t);
         if (t.postPoints?.[i]) (t.recheckPosts ||= [false, false, false, false])[i] = true;
         breakAt(corners[i]);
       }
@@ -217,6 +220,7 @@ export function stepTapeCollisions(g, shapes, sources = []) {
         t.sourceTruck = sources[hit] ?? null;
         record('post', p);
         p.present = false;
+        postChanged(t);
         breakAt(p);
       }
     }
@@ -410,6 +414,7 @@ registerCommit('post', (g, bot, s, phase) => {
     const routes = tape.detours ||= [null, null, null, null];
     const route = routes[d.edge] ||= { from: d.from, points: [], endLink: false };
     route.points.push({ x: s.at.x, y: s.at.y, present: true, link: true });
+    postChanged(tape);
     bot.path = []; bot.planKey = null; bot.repath = 0;
     return;
   }
@@ -417,6 +422,7 @@ registerCommit('post', (g, bot, s, phase) => {
     const route = tape.detours?.[d.edge], point = route?.points[d.index];
     if (!point) return;
     point.present = false; point.link = false;
+    postChanged(tape);
     if (route.points[d.index + 1]) route.points[d.index + 1].link = false;
     else route.endLink = false;
     tape.edges[d.edge] = false; tape.broken = true;
@@ -425,6 +431,7 @@ registerCommit('post', (g, bot, s, phase) => {
   }
   if (phase === 'despawn') {
     tape.posts[d.from] = false;
+    postChanged(tape);
     tape.edges[d.from] = false;
     tape.edges[(d.from + 3) % 4] = false;
     tape.broken = !tapeComplete(tape);
@@ -434,10 +441,12 @@ registerCommit('post', (g, bot, s, phase) => {
   }
   if (d.mode === 'start') {
     tape.posts[d.from] = true;
+    postChanged(tape);
     if (bot.tapeJob?.key === d.key) bot.tapeJob.phase = 'draw';
     return;
   }
   tape.posts[d.mode === 'end' ? d.to : d.from] = true;
+  postChanged(tape);
   if (d.mode === 'end') {
     tape.edges[d.edge] = true;
     if (tape.detours?.[d.edge]) tape.detours[d.edge].endLink = true;
@@ -498,7 +507,9 @@ function stepTapeWork(g, bot, dt, doneZones, stackAt, shapes, grid) {
     const tape = g.tapes.find((t) => t.key === task.areaKey);
     if (safe && tape) {
       bot.task = null;
-      (tape.postPoints ||= [null, null, null, null])[task.id] = safe;
+      const points = tape.postPoints ||= [null, null, null, null], old = points[task.id];
+      points[task.id] = safe;
+      if (!old || Math.hypot(old.x - safe.x, old.y - safe.y) > 1e-6) postChanged(tape);
       bot.path = []; bot.planKey = null; bot.repath = 0;
       return;
     }

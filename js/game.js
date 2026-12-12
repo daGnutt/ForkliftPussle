@@ -5,7 +5,7 @@ import { FL, MAX_H, MAX_LAYERS, MAX_PLAYERS, makeForklift, drive, toWorld, toLoc
 import { addDent, dentIndex, toLocalDir } from './dents.js';
 import { BARREL_COLOR, OIL_DRAIN_SIZE, generateLevel } from './level.js';
 import { makeStation, stepRepair, repairable, recordDropAngle, REPAIR_MAST_H } from './repair.js';
-import { BOT_R, botDrawPos, botHeight, bots, makeHatch, makeBot, makeInspector, makeConeBot, makeTapeBot, makeFixBot, makeSorterBot, makeSorterPads, scaleCleaners, stepBot, stepInspector, stepConeBot, stepTapeBot, stepFixBot, stepSorterBot, stepConeCollisions, stepTapeCollisions, stackSig, makePhoto, currentInspection } from './bot.js';
+import { BOT_R, botDrawPos, botHeight, bots, makeHatch, makeBot, makeInspector, makeConeBot, makeTapeBot, makeFixBot, makeSorterBot, makeSorterPads, scaleCleaners, stepBot, stepInspector, stepConeBot, stepTapeBot, stepFixBot, stepSorterBot, stepConeCollisions, stepTapeCollisions, stackSig, makePhoto, currentInspection, currentAreaPhoto } from './bot.js';
 import { closingSpeed, contactCorrection, palletSupported, solveContacts, tinesInPallet, supported } from './hard-physics.js';
 import { capturePhotoScene } from './photo-scene.js';
 import { explodeBot, stepBotExplosions, stepBotImpacts } from './bot/recovery.js';
@@ -847,7 +847,7 @@ export function gameFromLayout(lvl, levelNumber, seed = 0, hard = false) {
     doors: lvl.doors,
     rooms: lvl.rooms,
     stacks: lvl.stacks.map((s) => wonkyStack(s)),
-    inspections: { seen: [], sigs: {}, photos: {}, checkedAreas: [] },
+    inspections: { seen: [], sigs: {}, photos: {}, areaPhotos: {}, checkedAreas: [] },
     parking: { ...toWorld(lvl.start, (FL.back + FL.front) / 2, 0), a: lvl.start.a },
     start: { x: lvl.start.x, y: lvl.start.y, a: lvl.start.a },
     trucks: [makeTruck(lvl.start)],
@@ -2763,7 +2763,23 @@ export function zonePoints(g, z, reportedOnly = false) {
 const endCache = new WeakMap();
 export function endPhotos(g) {
   const out = [];
+  const grouped = new Set();
+  for (const area of g.areas || []) {
+    const photo = currentAreaPhoto(g, area);
+    if (!photo) continue;
+    const zones = g.zones.filter((z) => z.color === area.color
+      && z.x >= area.x - 0.1 && z.x <= area.x + area.w + 0.1
+      && z.y >= area.y - 0.1 && z.y <= area.y + area.h + 0.1);
+    const scores = zones.map((z) => zonePoints(g, z)).filter(Boolean);
+    if (!scores.length) continue;
+    const score = ['base', 'crash', 'square', 'total'].reduce((sum, key) =>
+      ({ ...sum, [key]: scores.reduce((n, item) => n + item[key], 0) }), {});
+    if (!endCache.has(photo)) endCache.set(photo, { ...photo, score });
+    out.push(endCache.get(photo));
+    zones.forEach((z) => grouped.add(inspectionKey(z)));
+  }
   for (const z of g.zones) {
+    if (grouped.has(inspectionKey(z))) continue;
     const S = stackForZone(g, z), pts = zonePoints(g, z);
     if (!S || !pts) continue;
     const photo = (!g.hard || hasReport(g, S, z)) && g.inspections?.photos?.[inspectionKey(z)], src = photo || S;

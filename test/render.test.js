@@ -3014,6 +3014,9 @@ console.log('render tests passed');
   const photo = { n: 1, ok: false, layers: [0, 1], rots: [0, 0], offs: [{ x: 0, y: 0 }, { x: 0, y: 0 }], pens: [{ crash: 0 }, { crash: 10 }], view: 0, dist: 2 };
   const proj = (p) => { const cam = photoCamera(p, 400, 300); return (x, y, z) => projectPoint(cam.vp, x, y, z, 400, 300); };
   const symbols = (p) => damageSpots(p, proj(p)).length;
+  assert.ok(photoCamera({ ...photo, dist: 6 }, 400, 300).vfov
+    < photoCamera({ ...photo, dist: 6, frameRadius: 4 }, 400, 300).vfov,
+  'an area photo widens its view to frame the taped perimeter');
   assert.equal(symbols(photo), 1, 'one symbol, on the damaged box only');
   assert.equal(symbols({ ...photo, pens: photo.pens.map((q) => ({ ...q, crash: 0 })) }), 0, 'no symbol without damage');
   assert.equal(symbols({ ...photo, pens: [{ crash: 0 }, { crash: 10, wide: true }] }), 0, 'no symbol on a damaged wide box');

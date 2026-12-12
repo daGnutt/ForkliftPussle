@@ -12,7 +12,8 @@ const FLOOR = '#8b867b', LINE = '#6d695f', WALL = '#b9a27a', CEIL = '#3a4658', L
 
 // Pure: camera pose (`vp`, `eye`, `pitch`, `vfov`) that frames the whole stack, whatever its height.
 export function photoCamera(photo, w, h) {
-  const layers = Math.max(1, photo.layers.length), height = layers * (BOX_H + PAL), view = photo.view || 0;
+  const layers = Math.max(1, photo.layers.length), stackHeight = layers * (BOX_H + PAL);
+  const height = Math.max(stackHeight, (photo.frameRadius || 0) * 2), view = photo.view || 0;
   const d = photo.scene ? Math.max(0.01, photo.dist) : Math.max(1.1, photo.dist || 1.4), near = Math.max(0.05, d - 0.7);
   const top = Math.atan2(height - CAM_H, near), bottom = Math.atan2(-CAM_H, near);
   const pitch = (top + bottom) / 2, vfov = Math.min(1.9, Math.max(0.7, (top - bottom) * 1.25 + 0.15));

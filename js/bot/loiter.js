@@ -1,6 +1,6 @@
 import { toWorld } from '../forklift.js';
 import { BOX_HALF_X, halfY } from '../geom.js';
-import { SPEED, CELL, TURN_FIRST, turnTo, turnAfterPath, truckGap, rectDist, STACK_R, BOT_SPACE, bots, botLane, retract, requestHatch } from './common.js';
+import { BOT_R, SPEED, CELL, TURN_FIRST, turnTo, turnAfterPath, truckGap, rectDist, STACK_R, BOT_SPACE, bots, botLane, retract, requestHatch, areaMarkKey, zoneMarkKey, zonesInArea } from './common.js';
 import { buildGrid, plan, pathLength, REPLAN, KEEP_ROUTE, blockedAhead, clearBotSpot, followPath, pushOut, moveBot, watchStuck, reachableWithoutTrucks, startTruckWait, waitPlan, waitingPenalty, yieldToBots } from './nav.js';
 import { roomAt, reserveCompanionAttempt } from './companion.js';
 import { routeReady, routeResult, hatchBlocked } from './recovery.js';
@@ -66,16 +66,127 @@ function companionPath(g, bot, request) {
 
 // Idle bots keep a local parking spot until traffic or a companion request changes it.
 export const LOITER_RETRY = 1;
+function tapeWorkArea(g) {
+  const tape = g.tapeBot;
+  if (!tape || tape.show <= 0 || tape.state === 'flee') return null;
+  return tape.workKey || tape.tapeJob?.key || tape.task?.areaKey || null;
+}
+
+function tapePosePending(g, key) {
+  const area = (g.areas || []).find((candidate) => areaMarkKey(candidate) === key);
+  const tape = g.tapes?.find((candidate) => candidate.key === key), inspections = g.inspections;
+  if (!area || !tape || !inspections) return false;
+  const zones = zonesInArea(g, area), photo = inspections.areaPhotos?.[key];
+  if (zones.some((zone) => inspections.seen?.includes(zoneMarkKey(zone))
+      && inspections.photos?.[zoneMarkKey(zone)]?.ok === false)) return false;
+  return !photo || photo.postRevision !== (tape.postRevision || 0) || zones.some((zone) => {
+    const zoneKey = zoneMarkKey(zone), stack = g.stacks.find((s) => Math.hypot(s.x - zone.x, s.y - zone.y) < 0.5);
+    return !inspections.seen?.includes(zoneKey) || inspections.photos?.[zoneKey]?.ok !== true
+      || photo.stackSigs?.[zoneKey] !== inspections.sigs?.[zoneKey] || stack?.touched;
+  });
+}
+
+function tapeFollowPath(g, bot, areaKey) {
+  const tape = g.tapeBot, area = (g.areas || []).find((candidate) => areaMarkKey(candidate) === areaKey);
+  if (!area) return null;
+  const grid = buildGrid(g, 0.45, false, bot);
+  const forward = { x: Math.cos(tape.a), y: Math.sin(tape.a) };
+  const side = { x: -forward.y, y: forward.x };
+  let best = null;
+  const distances = [2.2, 2.8, 3.4, Math.hypot(area.w, area.h) / 2 + 1.5];
+  const perimeterClearance = 0.3 + BOT_R + 0.05;
+  for (const distance of distances) for (const offset of [0, -0.9, 0.9, -1.7, 1.7]) {
+    const p0 = { x: tape.x - forward.x * distance + side.x * offset, y: tape.y - forward.y * distance + side.y * offset };
+    const p = { x: (Math.floor(p0.x / CELL) + 0.5) * CELL, y: (Math.floor(p0.y / CELL) + 0.5) * CELL };
+    if (p.x >= area.x - perimeterClearance && p.x <= area.x + area.w + perimeterClearance
+      && p.y >= area.y - perimeterClearance && p.y <= area.y + area.h + perimeterClearance) continue;
+    if (!parkingSpot(g, bot, p) || Math.hypot(p.x - tape.x, p.y - tape.y) < 1.6) continue;
+    const path = plan(grid, bot, 80, (x, y, cost) => Math.hypot(x - p.x, y - p.y) * 10 + cost * 0.02,
+      { ...p, radius: 0.2 });
+    const end = path.at(-1) || bot;
+    if (Math.hypot(end.x - p.x, end.y - p.y) >= 0.2) continue;
+    const length = pathLength(bot, path);
+    if (!best || length < best.length) best = { path, goal: p, length };
+  }
+  return best;
+}
+
+function tapePhotoPath(g, bot, areaKey) {
+  const task = g.inspector?.task, area = (g.areas || []).find((candidate) => areaMarkKey(candidate) === areaKey);
+  if (task?.type !== 'zone-photo' || task.key !== areaKey || !area) return null;
+  const followers = bots(g).filter((other) => other !== g.inspector && other !== g.tapeBot
+    && other.show > 0 && other.tapeFollowArea === areaKey);
+  const index = followers.indexOf(bot);
+  if (index < 0) return null;
+  const center = { x: area.x + area.w / 2, y: area.y + area.h / 2 };
+  const camera = task.goal || g.inspector;
+  const cameraAngle = Math.atan2(camera.y - center.y, camera.x - center.x);
+  const rank = Math.floor(index / 2), side = index % 2 ? 1 : -1;
+  const spread = (34 + rank % 4 * 12) * Math.PI / 180;
+  const tier = Math.floor(rank / 4);
+  const radius = Math.hypot(area.w / 2 + 0.3 + BOT_R, area.h / 2 + 0.3 + BOT_R) + tier * 0.5;
+  const clearance = 0.3 + BOT_R + 0.05, points = [];
+  for (const angleOffset of [0, -0.12, 0.12]) for (const extra of [0, 0.5]) {
+    const angle = cameraAngle + side * spread + angleOffset;
+    const p0 = { x: center.x + Math.cos(angle) * (radius + extra), y: center.y + Math.sin(angle) * (radius + extra) };
+    const p = { x: (Math.floor(p0.x / CELL) + 0.5) * CELL, y: (Math.floor(p0.y / CELL) + 0.5) * CELL };
+    const forward = Math.cos(angle - cameraAngle);
+    if (p.x >= area.x - clearance && p.x <= area.x + area.w + clearance
+      && p.y >= area.y - clearance && p.y <= area.y + area.h + clearance) continue;
+    if (forward <= 0.1 || !parkingSpot(g, bot, p) || points.some((other) => Math.hypot(p.x - other.x, p.y - other.y) < 0.1)) continue;
+    points.push(p);
+  }
+  if (!points.length) return null;
+  const grid = buildGrid(g, 0.45, false, bot);
+  const score = (x, y, cost) => Math.min(...points.map((p) => Math.hypot(x - p.x, y - p.y))) * 10 + cost * 0.02;
+  const path = plan(grid, bot, 80, score, { points, radius: 0.01, maxNodes: 8000 });
+  const end = path.at(-1) || bot, goal = points.find((p) => Math.hypot(end.x - p.x, end.y - p.y) < 0.01);
+  return goal ? { path, goal } : null;
+}
+
 export function stepLoiter(g, bot, dt) {
   bot.goal = null;
   const trucks = g.trucks.filter((t) => !t.gone);
+  const activeTapeArea = tapeWorkArea(g), followTape = !!activeTapeArea;
   pushOut(g, bot);
-  if (bot.companionRoute && !bot.companion && !bot.path.length && !bot.passing) {
+  if (followTape) {
+    bot.tapeFollowArea = activeTapeArea;
+    bot.tapePoseUntil = g.clock + 0.25;
+    bot.companion = null;
+    bot.companionRoute = null;
+  } else if (bot.tapeFollowArea && (g.clock < (bot.tapePoseUntil || 0) || tapePosePending(g, bot.tapeFollowArea))) {
+    bot.companion = null;
+    bot.companionRoute = null;
+    const camera = g.inspector?.task?.goal || g.inspector || bot;
+    const viewChanged = !bot.photoPoseView || Math.hypot(camera.x - bot.photoPoseView.x, camera.y - bot.photoPoseView.y) > 0.1;
+    if (bot.photoPoseArea !== bot.tapeFollowArea || viewChanged || bot.repath <= 0 || blockedAhead(g, bot)) {
+      const target = tapePhotoPath(g, bot, bot.tapeFollowArea);
+      if (target) {
+        bot.path = target.path; bot.passing = null; bot.goal = target.goal;
+        bot.photoPoseArea = bot.tapeFollowArea; bot.photoPoseView = { x: camera.x, y: camera.y };
+        bot.loiter = true; bot.repath = LOITER_RETRY;
+      }
+    }
+    if (bot.path.length || bot.passing) followPath(g, bot, SPEED * dt, dt);
+    else {
+      const area = (g.areas || []).find((candidate) => areaMarkKey(candidate) === bot.tapeFollowArea);
+      if (area) turnTo(bot, Math.atan2(area.y + area.h / 2 - bot.y, area.x + area.w / 2 - bot.x), dt);
+    }
+    pushOut(g, bot);
+    return;
+  } else if (bot.tapeFollowArea) {
+    bot.tapeFollowArea = null;
+    bot.tapePoseUntil = 0;
+    bot.photoPoseArea = null; bot.photoPoseView = null;
+    bot.tapeFollow = false;
+    bot.path = []; bot.passing = null; bot.repath = 0;
+  }
+  if (!followTape && bot.companionRoute && !bot.companion && !bot.path.length && !bot.passing) {
     const route = bot.companionRoute;
     if (g.clock >= route.until || roomAt(g, bot) === route.room && parkingSpot(g, bot, bot)) bot.companionRoute = null;
     else bot.companion = { room: route.room, door: route.door, at: g.clock + 1 };
   }
-  if (bot.companion && g.clock >= bot.companion.at) {
+  if (!followTape && bot.companion && g.clock >= bot.companion.at) {
     const later = reserveCompanionAttempt(g);
     if (later != null) bot.companion.at = later;
     else {
@@ -96,11 +207,19 @@ export function stepLoiter(g, bot, dt) {
   if (bot.repath <= 0) {
     const room = roomAt(g, bot);
     if (bot.path.length && ((!bot.loiter && pathLength(bot, bot.path) > 3.5)
-      || !bot.companionRoute && room >= 0 && roomAt(g, bot.path.at(-1)) !== room
+      || !bot.companionRoute && !bot.tapeFollow && room >= 0 && roomAt(g, bot.path.at(-1)) !== room
       || blockedAhead(g, bot) || !parkingSpot(g, bot, bot.path.at(-1)))) {
       bot.path = []; bot.passing = null; bot.loiter = null;
     }
-    if (!bot.path.length && !bot.passing && !bot.companionRoute && (!bot.loiter || !parkingSpot(g, bot, bot))) {
+    if (followTape) {
+      const target = tapeFollowPath(g, bot, activeTapeArea);
+      if (target) {
+        bot.path = target.path; bot.goal = target.goal; bot.tapeFollow = true;
+        bot.loiter = true; bot.repath = LOITER_RETRY;
+      } else {
+        bot.path = []; bot.tapeFollow = false; bot.repath = LOITER_RETRY;
+      }
+    } else if (!bot.path.length && !bot.passing && !bot.companionRoute && (!bot.loiter || !parkingSpot(g, bot, bot))) {
       const grid = buildGrid(g, 0.45, bot === g.tapeBot, bot);
       if (room >= 0) {
         const r = g.rooms[room];
