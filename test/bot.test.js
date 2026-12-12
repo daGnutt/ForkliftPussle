@@ -5170,6 +5170,32 @@ for (const corner of [false, true]) {
   assert.equal(g.inspections.photos[zoneKeys[1]], undefined, 'the old group-covered stack picture is discarded');
 }
 
+// A zone photo uses a closer clear viewpoint when a surrounding wall blocks the usual distant spots.
+{
+  const g = solo('inspector'), area = { color: 0, x: 10, y: 4, w: 4, h: 4 }, key = areaMarkKey(area);
+  const zone = { x: 12, y: 6, color: 0, count: 1 };
+  const stack = { x: 12, y: 6, layers: [0], rots: [0], pen: [{ crash: 0, sq: 0 }] };
+  Object.assign(g, { w: 24, h: 18, areas: [area], zones: [zone], stacks: [stack], walls: [
+    { x: 6.5, y: 0, w: 0.2, h: 4.5 }, { x: 6.5, y: 5.6, w: 0.2, h: 12.4 },
+    { x: 17.3, y: 0, w: 0.2, h: 18 }, { x: 6.5, y: 0, w: 11, h: 0.2 }, { x: 6.5, y: 11.5, w: 11, h: 0.2 },
+    ], tapes: [{ ...area, key, posts: [true, true, true, true], edges: [true, true, true, true], postRevision: 0 }] });
+  Object.assign(g.fl, { x: 22, y: 16, speed: 0 });
+  scanTapeZone(g, zone, stack);
+  out(g.inspector, { x: 3, y: 6, state: 'loiter', repath: 0 });
+  const stackAt = () => stack;
+  for (let i = 0; i < 6000 && !g.inspections.areaPhotos?.[key]; i++) {
+    g.clock += 0.05;
+    stepInspector(g, 0.05, [zone], stackAt, () => false);
+  }
+  const photo = g.inspections.areaPhotos[key], view = { x: area.x + area.w / 2, y: area.y + area.h / 2 };
+  assert.ok(photo, 'the Inspector completes the obstructed zone photo');
+  const lens = { x: view.x - Math.cos(photo.view) * photo.dist, y: view.y - Math.sin(photo.view) * photo.dist };
+  assert.ok(!g.walls.some((w) => sightHits(lens, view, w.x + w.w / 2, w.y + w.h / 2, w.w / 2, w.h / 2)),
+    'the Inspector has line of sight to the zone');
+  const usualDistance = Math.hypot(area.w / 2 + 0.3 + BOT_R, area.h / 2 + 0.3 + BOT_R) + 2.5;
+  assert.ok(photo.dist < usualDistance, 'the Inspector moves closer when distant viewpoints are blocked');
+}
+
 // Righting bot: reachable pallet first (set down on a free spot), then the box onto it, upright; unreachable ones are beamed from a distance.
 {
   const mk = (x, y, lx, ly) => ({ x, y, a: 0, layers: [1], rots: [0], offs: [{ x: 0, y: 0 }], pen: [{ crash: 0, sq: 0, tip: 1, loose: { x: lx, y: ly, a: 0.3 } }] });

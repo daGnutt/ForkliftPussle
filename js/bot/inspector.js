@@ -286,16 +286,30 @@ function pickAreaPhotoJob(g, bot, jobs) {
   for (const job of jobs) {
     if (!job.stack) continue;
     const center = job.center;
+    const clearView = (p) => {
+      const angle = Math.atan2(center.y - p.y, center.x - p.x);
+      const lens = { x: p.x + Math.cos(angle) * 0.3, y: p.y + Math.sin(angle) * 0.3 };
+      return !g.walls.some((w) => sightHits(lens, center, w.x + w.w / 2, w.y + w.h / 2, w.w / 2, w.h / 2))
+        && !g.stacks.some((s) => {
+          if (s.x >= job.area.x && s.x <= job.area.x + job.area.w
+            && s.y >= job.area.y && s.y <= job.area.y + job.area.h) return false;
+          return s.layers.some((_, i) => {
+            const off = s.offs?.[i] || { x: 0, y: 0 };
+            return sightHits(lens, center, s.x + off.x, s.y + off.y, BOX_HALF_X, halfY(s.pen?.[i]),
+              s.rots?.[i] ?? s.a ?? 0);
+          });
+        });
+    };
     const radius = Math.hypot(job.area.w / 2 + 0.3 + BOT_R, job.area.h / 2 + 0.3 + BOT_R) + 2.5;
     for (const distance of [radius, radius + 2]) for (let i = 0; i < 8; i++) {
       const angle = i * Math.PI / 4;
       const p0 = { x: center.x + Math.cos(angle) * distance, y: center.y + Math.sin(angle) * distance };
       const p = { x: (Math.floor(p0.x / CELL) + 0.5) * CELL, y: (Math.floor(p0.y / CELL) + 0.5) * CELL };
-      if (!clearBotSpot(g, bot, p)) continue;
+      if (!clearBotSpot(g, bot, p) || !clearView(p)) continue;
       const path = plan(grid, bot, 80, (x, y, cost) => Math.hypot(x - p.x, y - p.y) * 10 + cost * 0.02,
         { ...p, radius: 0.2 });
       const end = path.at(-1) || bot;
-      if (Math.hypot(end.x - p.x, end.y - p.y) >= 0.2) continue;
+      if (Math.hypot(end.x - p.x, end.y - p.y) >= 0.2 || !clearView(end)) continue;
       const length = pathLength(bot, path);
       if (!best || length < best.length) best = { ...job, path, goal: end, length };
     }
@@ -303,10 +317,10 @@ function pickAreaPhotoJob(g, bot, jobs) {
       const minimum = Math.hypot(job.area.w / 2 + 0.3 + BOT_R, job.area.h / 2 + 0.3 + BOT_R) + 1.5;
       const path = plan(grid, bot, 80, (x, y, cost) => {
         const distance = Math.hypot(x - center.x, y - center.y);
-        return distance < minimum ? Infinity : Math.abs(distance - radius) * 5 + cost * 0.02;
+        return distance < minimum || !clearView({ x, y }) ? Infinity : Math.abs(distance - radius) * 5 + cost * 0.02;
       });
       const end = path.at(-1) || bot;
-      if (Math.hypot(end.x - center.x, end.y - center.y) >= minimum) {
+      if (Math.hypot(end.x - center.x, end.y - center.y) >= minimum && clearView(end)) {
         const length = pathLength(bot, path);
         if (!best || length < best.length) best = { ...job, path, goal: end, length };
       }
