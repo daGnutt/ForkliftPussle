@@ -5052,6 +5052,11 @@ for (const corner of [false, true]) {
   assert.ok(posingBots.every((bot) => Math.abs(bot.y - 6) > 0.8)
     && posingBots.some((bot) => bot.y > 6) && posingBots.some((bot) => bot.y < 6),
   'they fan to both sides and leave the photo centerline clear');
+  for (const bot of posingBots) {
+    const towardInspector = Math.atan2(g.inspector.y - bot.y, g.inspector.x - bot.x);
+    const offset = Math.atan2(Math.sin(bot.a - towardInspector), Math.cos(bot.a - towardInspector));
+    assert.ok(Math.abs(Math.abs(offset) - Math.PI / 6) < 0.08, 'each posing bot faces the Inspector at plus or minus 30 degrees');
+  }
   Object.assign(g.bot, { x: 5, y: 3, a: 0, path: [{ x: 6, y: 3 }], passing: null,
     photoPoseArea: key, photoPoseView: { x: 4, y: 6 }, repath: 1 });
   const startX = g.bot.x;

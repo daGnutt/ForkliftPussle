@@ -111,12 +111,15 @@ function tapeFollowPath(g, bot, areaKey) {
   return best;
 }
 
+function photoFollowerIndex(g, bot, areaKey) {
+  return bots(g).filter((other) => other !== g.inspector
+    && other.show > 0 && other.tapeFollowArea === areaKey).indexOf(bot);
+}
+
 function tapePhotoPath(g, bot, areaKey) {
   const task = g.inspector?.task, area = (g.areas || []).find((candidate) => areaMarkKey(candidate) === areaKey);
   if (task?.type !== 'zone-photo' || task.key !== areaKey || !area) return null;
-  const followers = bots(g).filter((other) => other !== g.inspector
-    && other.show > 0 && other.tapeFollowArea === areaKey);
-  const index = followers.indexOf(bot);
+  const index = photoFollowerIndex(g, bot, areaKey);
   if (index < 0) return null;
   const center = { x: area.x + area.w / 2, y: area.y + area.h / 2 };
   const camera = task.goal || g.inspector;
@@ -142,6 +145,13 @@ function tapePhotoPath(g, bot, areaKey) {
   const path = plan(grid, bot, 80, score, { points, radius: 0.01, maxNodes: 8000 });
   const end = path.at(-1) || bot, goal = points.find((p) => Math.hypot(end.x - p.x, end.y - p.y) < 0.01);
   return goal ? { path, goal } : null;
+}
+
+function photoPoseAngle(g, bot, areaKey) {
+  const inspector = g.inspector, index = photoFollowerIndex(g, bot, areaKey);
+  if (!inspector || index < 0) return null;
+  const towardInspector = Math.atan2(inspector.y - bot.y, inspector.x - bot.x);
+  return towardInspector + (index % 2 ? 1 : -1) * Math.PI / 6;
 }
 
 export function stepLoiter(g, bot, dt) {
@@ -180,8 +190,12 @@ export function stepLoiter(g, bot, dt) {
       followPath(g, bot, (photoTransit ? FL_SPEED : SPEED) * dt, dt);
     }
     else {
-      const area = (g.areas || []).find((candidate) => areaMarkKey(candidate) === bot.tapeFollowArea);
-      if (area) turnTo(bot, Math.atan2(area.y + area.h / 2 - bot.y, area.x + area.w / 2 - bot.x), dt);
+      const angle = photoPoseAngle(g, bot, bot.tapeFollowArea);
+      if (angle != null) turnTo(bot, angle, dt);
+      else {
+        const area = (g.areas || []).find((candidate) => areaMarkKey(candidate) === bot.tapeFollowArea);
+        if (area) turnTo(bot, Math.atan2(area.y + area.h / 2 - bot.y, area.x + area.w / 2 - bot.x), dt);
+      }
     }
     pushOut(g, bot);
     return;
