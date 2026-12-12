@@ -1,6 +1,6 @@
 import { toWorld } from '../forklift.js';
 import { BOX_HALF_X, halfY } from '../geom.js';
-import { BOT_R, SPEED, CELL, TURN_FIRST, turnTo, turnAfterPath, truckGap, rectDist, STACK_R, BOT_SPACE, bots, botLane, retract, requestHatch, areaMarkKey, zoneMarkKey, zonesInArea } from './common.js';
+import { BOT_R, FL_SPEED, SPEED, CELL, TURN_FIRST, turnTo, turnAfterPath, truckGap, rectDist, STACK_R, BOT_SPACE, bots, botLane, retract, requestHatch, areaMarkKey, zoneMarkKey, zonesInArea } from './common.js';
 import { buildGrid, plan, pathLength, REPLAN, KEEP_ROUTE, blockedAhead, clearBotSpot, followPath, pushOut, moveBot, watchStuck, reachableWithoutTrucks, startTruckWait, waitPlan, waitingPenalty, yieldToBots } from './nav.js';
 import { roomAt, reserveCompanionAttempt } from './companion.js';
 import { routeReady, routeResult, hatchBlocked } from './recovery.js';
@@ -167,7 +167,11 @@ export function stepLoiter(g, bot, dt) {
         bot.loiter = true; bot.repath = LOITER_RETRY;
       }
     }
-    if (bot.path.length || bot.passing) followPath(g, bot, SPEED * dt, dt);
+    if (bot.path.length || bot.passing) {
+      const photoTransit = g.inspector?.task?.type === 'zone-photo'
+        && g.inspector.task.key === bot.tapeFollowArea && bot.photoPoseArea === bot.tapeFollowArea;
+      followPath(g, bot, (photoTransit ? FL_SPEED : SPEED) * dt, dt);
+    }
     else {
       const area = (g.areas || []).find((candidate) => areaMarkKey(candidate) === bot.tapeFollowArea);
       if (area) turnTo(bot, Math.atan2(area.y + area.h / 2 - bot.y, area.x + area.w / 2 - bot.x), dt);

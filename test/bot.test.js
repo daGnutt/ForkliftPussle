@@ -17,6 +17,7 @@ import { goHome, sightHits, viewingSpot, stepLoiter } from '../js/bot/loiter.js'
 import { stepCompanions, roomAt, markPlayerPens, playerOf } from '../js/bot/companion.js';
 import { BOX_SECS, AREA_SECS, LAMP_MAX_SPEED, inspectorFlashlight, inspectorLampPose, scanBeam, pendingZones } from '../js/bot/inspector.js';
 import { snapshot, applySnapshot } from '../js/net/protocol.js';
+import { SPEED } from '../js/bot/common.js';
 
 const hasBarrel = (g) => g.stacks.some((s) => s.layers.includes(6));
 const botGame = () => {
@@ -5048,6 +5049,12 @@ for (const corner of [false, true]) {
     'the followers pose between the Inspector and the zone');
   assert.ok(Math.abs(g.bot.y - 6) > 0.8 && Math.abs(companion.y - 6) > 0.8
     && (g.bot.y - 6) * (companion.y - 6) < 0, 'they fan to both sides and leave the photo centerline clear');
+  Object.assign(g.bot, { x: 5, y: 3, a: 0, path: [{ x: 6, y: 3 }], passing: null,
+    photoPoseArea: key, photoPoseView: { x: 4, y: 6 }, repath: 1 });
+  const startX = g.bot.x;
+  stepLoiter(g, g.bot, 0.1);
+  assert.ok(g.bot.x - startX > SPEED * 0.1 && g.bot.x - startX <= FL_SPEED * 0.1 + 1e-6,
+    'traveling to its photo pose uses right-of-way speed');
   g.inspections.areaPhotos[key] = { postRevision: 0 };
   g.clock += 0.3;
   stepLoiter(g, g.bot, 0.05);
