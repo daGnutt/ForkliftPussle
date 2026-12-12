@@ -2,7 +2,7 @@ import { toWorld } from '../forklift.js';
 import { zoneDone } from '../game.js';
 import { BOX_HALF_X, halfY } from '../geom.js';
 import { BOT_R, FL_SPEED, SPEED, CELL, TURN_FIRST, turnTo, turnAfterPath, truckGap, rectDist, STACK_R, BOT_SPACE, bots, botLane, retract, requestHatch, areaMarkKey, zoneMarkKey, zonesInArea, tapeDeploying } from './common.js';
-import { buildGrid, plan, pathLength, REPLAN, KEEP_ROUTE, blockedAhead, clearBotSpot, followPath, pushOut, moveBot, watchStuck, reachableWithoutTrucks, startTruckWait, waitPlan, waitingPenalty, yieldToBots } from './nav.js';
+import { buildGrid, plan, pathLength, pathDistance, botAhead, REPLAN, KEEP_ROUTE, blockedAhead, clearBotSpot, followPath, pushOut, moveBot, watchStuck, reachableWithoutTrucks, startTruckWait, waitPlan, waitingPenalty, yieldToBots } from './nav.js';
 import { roomAt, reserveCompanionAttempt } from './companion.js';
 import { routeReady, routeResult, hatchBlocked } from './recovery.js';
 
@@ -145,9 +145,13 @@ function tapeFollowPath(g, bot, areaKey) {
   return best;
 }
 
-function photoFollowerIndex(g, bot, areaKey) {
-  return bots(g).filter((other) => other !== g.inspector
-    && other.show > 0 && other.state === 'loiter' && other.tapeFollowArea === areaKey).indexOf(bot);
+const photoFollowers = (g, areaKey) => bots(g).filter((other) => other !== g.inspector
+  && other.show > 0 && other.state === 'loiter' && other.tapeFollowArea === areaKey);
+const photoFollowerIndex = (g, bot, areaKey) => photoFollowers(g, areaKey).indexOf(bot);
+
+function photoTravelLeader(g, bot, areaKey) {
+  const followers = photoFollowers(g, areaKey), index = followers.indexOf(bot);
+  return index < 0 ? null : index ? followers[index - 1] : g.inspector;
 }
 
 function tapePhotoPath(g, bot, areaKey) {
@@ -188,6 +192,49 @@ function photoPoseAngle(g, bot, areaKey) {
   return towardInspector + (index % 2 ? 1 : -1) * Math.PI / 6;
 }
 
+function photoTravelPath(g, bot, areaKey) {
+  const leader = photoTravelLeader(g, bot, areaKey);
+  if (!leader) return null;
+  const forward = { x: Math.cos(leader.a), y: Math.sin(leader.a) };
+  const side = { x: -forward.y, y: forward.x }, points = [];
+  for (const distance of [1.5, 2, 2.5]) for (const offset of [0, -0.5, 0.5]) {
+    const x = leader.x - forward.x * distance + side.x * offset;
+    const y = leader.y - forward.y * distance + side.y * offset;
+    const p = { x: (Math.floor(x / CELL) + 0.5) * CELL, y: (Math.floor(y / CELL) + 0.5) * CELL };
+    if (parkingSpot(g, bot, p) && !points.some((other) => other.x === p.x && other.y === p.y)) points.push(p);
+  }
+  if (!points.length) return null;
+  const grid = buildGrid(g, 0.45, false, bot);
+  const path = plan(grid, bot, 80,
+    (x, y, cost) => Math.min(...points.map((p) => Math.hypot(x - p.x, y - p.y))) * 10 + cost * 0.02,
+    { points, radius: 0.01, maxNodes: 8000 });
+  const end = path.at(-1) || bot;
+  const goal = points.find((p) => Math.hypot(end.x - p.x, end.y - p.y) < 0.2);
+  return goal ? { path, goal } : null;
+}
+
+function photoYieldPath(g, bot) {
+  const inspector = g.inspector, route = inspector.path?.length ? inspector.path : [inspector.task.goal || inspector];
+  const grid = buildGrid(g, 0.45, false, bot);
+  const aside = plan(grid, bot, 3, (x, y, cost) => {
+    const p = { x, y };
+    if (cost < 0.5 || pathDistance(p, inspector, route) < BOT_SPACE + 0.4
+      || Math.hypot(x - inspector.x, y - inspector.y) < 1.2 || !parkingSpot(g, bot, p)) return Infinity;
+    return cost + waitingPenalty(g, bot, p);
+  });
+  if (aside.length) return aside;
+  const goal = inspector.task.goal || route.at(-1), remaining = Math.hypot(bot.x - goal.x, bot.y - goal.y);
+  const gap = Math.hypot(bot.x - inspector.x, bot.y - inspector.y);
+  return plan(grid, bot, 3, (x, y, cost) => {
+    const p = { x, y };
+    if (cost < 0.5 || Math.hypot(x - goal.x, y - goal.y) > remaining - 0.5
+      || Math.hypot(x - inspector.x, y - inspector.y) < gap + 0.5
+      || pathDistance(p, inspector, route) > BOT_SPACE + 0.4 || !clearBotSpot(g, bot, p)
+      || truckGap(g, p, false, bot) < 2.5) return Infinity;
+    return cost + waitingPenalty(g, bot, p);
+  });
+}
+
 export function stepLoiter(g, bot, dt) {
   bot.goal = null;
   const trucks = g.trucks.filter((t) => !t.gone);
@@ -205,12 +252,58 @@ export function stepLoiter(g, bot, dt) {
   const posing = !!photoArea || !!(bot.tapeFollowArea && bot.tapeFollowArea !== activeTapeArea
     && (g.clock < (bot.tapePoseUntil || 0) || tapePosePending(g, bot.tapeFollowArea)));
   const followTape = !!activeTapeArea && !posing;
+  if (!photoArea && bot.planKey === 'photo-yield') {
+    bot.planKey = null; bot.path = []; bot.passing = null; bot.repath = 0;
+  }
   pushOut(g, bot);
   if (posing) {
     bot.companion = null;
     bot.companionRoute = null;
     if (bot.tapeFollow) {
       bot.path = []; bot.passing = null; bot.tapeFollow = false; bot.repath = 0;
+    }
+    if (bot.planKey === 'photo-yield') {
+      if (photoArea && bot.repath > 0 && bot.path.length && !blockedAhead(g, bot)) {
+        followPath(g, bot, SPEED * dt, dt);
+        pushOut(g, bot);
+        return;
+      }
+      if (photoArea && bot.repath > 0 && !bot.path.length) return;
+      bot.planKey = null; bot.path = []; bot.passing = null; bot.repath = 0;
+    }
+    const inspector = g.inspector;
+    const requested = photoArea && g.hard && (botAhead(g, inspector, inspector.path?.[0], true) === bot
+      || bot.yelledBy === 'inspector' && bot.yelledUntil > g.clock);
+    if (requested) {
+      const path = photoYieldPath(g, bot);
+      if (path.length) {
+        bot.path = path; bot.passing = null; bot.planKey = 'photo-yield'; bot.repath = 2;
+        bot.photoPoseArea = null; bot.photoPoseView = null;
+        followPath(g, bot, SPEED * dt, dt);
+        pushOut(g, bot);
+        return;
+      }
+      bot.path = []; bot.passing = null; bot.planKey = 'photo-yield'; bot.repath = REPLAN;
+      bot.photoPoseArea = null; bot.photoPoseView = null;
+      return;
+    }
+    const destination = inspector?.task?.goal || inspector;
+    const traveling = photoArea && Math.hypot(inspector.x - destination.x, inspector.y - destination.y) > 2.5;
+    if (traveling) {
+      if (bot.photoPoseArea) {
+        bot.path = []; bot.passing = null; bot.photoPoseArea = null; bot.photoPoseView = null; bot.repath = 0;
+      }
+      const leader = photoTravelLeader(g, bot, photoArea) || inspector;
+      const moved = !bot.photoPoseView || Math.hypot(leader.x - bot.photoPoseView.x, leader.y - bot.photoPoseView.y) > 0.75;
+      if (moved || bot.repath <= 0 || blockedAhead(g, bot)) {
+        const target = photoTravelPath(g, bot, photoArea);
+        bot.path = target?.path || []; bot.passing = null; bot.goal = target?.goal || null;
+        bot.photoPoseView = { x: leader.x, y: leader.y };
+        bot.loiter = true; bot.repath = LOITER_RETRY;
+      }
+      if (bot.path.length || bot.passing) followPath(g, bot, FL_SPEED * dt, dt);
+      pushOut(g, bot);
+      return;
     }
     const camera = g.inspector?.task?.goal || g.inspector || bot;
     const viewChanged = !bot.photoPoseView || Math.hypot(camera.x - bot.photoPoseView.x, camera.y - bot.photoPoseView.y) > 0.1;

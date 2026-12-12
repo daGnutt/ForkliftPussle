@@ -12,7 +12,7 @@ import { BOT_WORK_SPACE, WORK_SPEED, FLEE_TURN_RATE, SCARE, CALM, approachGap, b
 import { laserAllCones, clearConeSpot, conePlacement, coneDoorsOpen, crashSiteContours, CONE_FORKLIFT_RETRY_SECS } from '../js/bot/conebot.js';
 import { FIX_LEAVE_DIST } from '../js/bot/fixbot.js';
 import { MAX_ROUTE_FAILURES, BOT_OIL_RADIUS, TILE_SECS, hatchBlocked, floorArrivalSpot, routeResult, explodeBot, stepBotImpacts, startBotExplosions, stepBotExplosions, spawnAllBots, setBotCrashHook } from '../js/bot/recovery.js';
-import { stepHead, threatOf } from '../js/bot/state.js';
+import { stepHead, threatOf, settle, yellIfBlocked } from '../js/bot/state.js';
 import { goHome, sightHits, viewingSpot, stepLoiter } from '../js/bot/loiter.js';
 import { stepCompanions, roomAt, markPlayerPens, playerOf } from '../js/bot/companion.js';
 import { BOX_SECS, AREA_SECS, LAMP_MAX_SPEED, inspectorFlashlight, inspectorLampPose, scanBeam, pendingZones } from '../js/bot/inspector.js';
@@ -5127,6 +5127,7 @@ for (const corner of [false, true]) {
   g.clock += 0.3;
   stepLoiter(g, g.bot, 0.05);
   assert.equal(g.bot.tapeFollowArea, key, 'a new tape job cannot replace the pending photo');
+  Object.assign(g.inspector, { x: 4, y: 6 });
   g.inspector.task = { type: 'zone-photo', key, goal: { x: 4, y: 6 }, center: { x: 10, y: 6 } };
   const companion = structuredClone(g.bot);
   Object.assign(companion, { x: 5, y: 7, path: [], passing: null, repath: 0, tapeFollowArea: null, photoPoseArea: null });
@@ -5171,6 +5172,106 @@ for (const corner of [false, true]) {
   Object.assign(g.bot, { state: 'loiter', tapeFollowArea: key, tapePoseUntil: 0, path: [], passing: null, repath: 0 });
   stepLoiter(g, g.bot, 0.05);
   assert.equal(g.bot.tapeFollowArea, nextKey, 'an invalidated area does not hold a pending pose');
+}
+
+// The photo group cooperates with the Inspector without ignoring real threats.
+{
+  const g = solo('inspector', 'bot', 'fixBot');
+  g.hard = true;
+  Object.assign(g.fl, { x: 18, y: 12, speed: 0 });
+  const b = out(g.bot, { x: 6, y: 6, state: 'loiter', repath: 0 });
+  const inspector = out(g.inspector, { x: 5, y: 6, state: 'right-of-way',
+    path: [{ x: 10, y: 6 }], task: { type: 'zone-photo', key: 'photo', goal: { x: 10, y: 6 } } });
+  b.yelledBy = 'inspector'; b.yelledUntil = g.clock + 1;
+  assert.equal(threatOf(g, b).kind, null, 'the photo group ignores the Inspector’s right of way and yield requests');
+  settle(g, inspector, true, false);
+  assert.equal(inspector.state, 'going-to-work', 'the Inspector does not use right of way for an area photo');
+  b.yelledUntil = 0;
+  inspector.state = 'working';
+  yellIfBlocked(g, inspector);
+  assert.equal(b.yelledUntil, 0, 'the photographing Inspector does not yell at its group');
+  const other = out(g.fixBot, { x: 6, y: 7, state: 'right-of-way', path: [] });
+  assert.equal(threatOf(g, b).kind, 'bot', 'another worker can still request right of way');
+  other.show = 0;
+  Object.assign(g.fl, { x: 5, y: 6, a: 0, speed: FL_SPEED });
+  assert.equal(threatOf(g, b).kind, 'truck', 'an approaching forklift is still a threat');
+}
+
+// Photo participants move aside calmly if they block the Inspector's route.
+{
+  const g = solo('inspector', 'bot');
+  g.hard = true;
+  Object.assign(g.fl, { x: 18, y: 12, speed: 0 });
+  const area = { color: 0, x: 12, y: 4, w: 4, h: 4 }, key = areaMarkKey(area);
+  g.areas = [area];
+  const inspector = out(g.inspector, { x: 5, y: 6, state: 'going-to-work',
+    path: [{ x: 10, y: 6 }], task: { type: 'zone-photo', key, goal: { x: 10, y: 6 } } });
+  const b = out(g.bot, { x: 6, y: 6, state: 'loiter', repath: 0 });
+  for (let i = 0; i < 30; i++) { g.clock += 0.05; stepWorker(g, b, 0.05, false, null, null); }
+  assert.notEqual(b.state, 'flee', 'the blocking poser does not flee');
+  assert.ok(Math.abs(b.y - inspector.y) > 0.7, 'the poser clears the route at normal speed');
+}
+
+// In a narrow corridor the blocker can move forward when there is no room to step aside.
+{
+  const g = solo('inspector', 'bot');
+  Object.assign(g, { hard: true, w: 24, h: 12, walls: [
+    { x: 3, y: 0, w: 12, h: 5.5 }, { x: 3, y: 6.5, w: 12, h: 5.5 },
+  ] });
+  Object.assign(g.fl, { x: 22, y: 10, speed: 0 });
+  const area = { color: 0, x: 17, y: 4, w: 4, h: 4 }, key = areaMarkKey(area);
+  g.areas = [area];
+  out(g.inspector, { x: 5, y: 6, state: 'going-to-work',
+    path: [{ x: 15, y: 6 }], task: { type: 'zone-photo', key, goal: { x: 15, y: 6 } } });
+  const b = out(g.bot, { x: 6, y: 6, state: 'loiter', repath: 0 });
+  for (let i = 0; i < 30; i++) { g.clock += 0.05; stepWorker(g, b, 0.05, false, null, null); }
+  assert.ok(b.x > 6.5 && b.state !== 'flee', 'the bot advances along the corridor without fleeing');
+}
+
+// Idle photo participants follow the Inspector through a doorway before fanning out.
+for (const startsAhead of [false, true]) {
+  const g = solo('inspector', 'bot'), area = { color: 0, x: 18, y: 4, w: 4, h: 4 }, key = areaMarkKey(area);
+  const zone = { x: 20, y: 6, color: 0, count: 1 };
+  const stack = { x: 20, y: 6, layers: [0], rots: [0], pen: [{ crash: 0, sq: 0 }] };
+  Object.assign(g, { hard: true, w: 26, h: 12, areas: [area], zones: [zone], stacks: [stack],
+    walls: [{ x: 10, y: 0, w: 1, h: 5.5 }, { x: 10, y: 6.5, w: 1, h: 5.5 }],
+    doors: [{ x: 10, y: 5.5, w: 1, h: 1 }],
+    rooms: [{ x: 0, y: 0, w: 10, h: 12 }, { x: 11, y: 0, w: 15, h: 12 }],
+    tapes: [{ ...area, key, posts: [true, true, true, true], edges: [true, true, true, true], postRevision: 0 }] });
+  Object.assign(g.fl, { x: 24, y: 10, speed: 0 });
+  scanTapeZone(g, zone, stack);
+  const inspector = out(g.inspector, { x: 5, y: 6, state: 'going-to-work', repath: 1e9,
+    task: { type: 'zone-photo', key, area, zones: [zone], center: { x: 20, y: 6 },
+      target: { x: 20, y: 6 }, goal: { x: 15, y: 6 } },
+    job: { key, area, phase: 'zone-photo' } });
+  const b = out(g.bot, { x: startsAhead ? 6.2 : 3, y: 6, state: 'loiter', repath: 0 });
+  const extra = structuredClone(b);
+  Object.assign(extra, { x: startsAhead ? 3 : 1.6, y: 6, path: [], repath: 0 });
+  g.extraCleaners = [extra];
+  inspector.path = plan(buildGrid(g, 0.45, false, inspector), inspector, 80,
+    (x, y, cost) => Math.hypot(x - 15, y - 6) * 10 + cost * 0.02, { x: 15, y: 6, radius: 0.2 });
+  let followed = false, chained = false, yielded = false, fled = false, rushed = false, overlap = false;
+  for (let i = 0; i < 700 && inspector.task; i++) {
+    g.clock += 0.05;
+    stepInspector(g, 0.05, [zone], () => stack, () => false);
+    for (const follower of [b, extra]) stepWorker(g, follower, 0.05, false, null, null);
+    if (inspector.x < 10 && b.goal && b.photoPoseArea !== key && b.goal.x < inspector.x) followed = true;
+    if (inspector.x < 10 && extra.goal && extra.photoPoseArea !== key && extra.photoPoseView
+      && Math.hypot(extra.photoPoseView.x - b.x, extra.photoPoseView.y - b.y) < 1) chained = true;
+    if (b.planKey === 'photo-yield') yielded = true;
+    if ([b, extra].some((follower) => follower.state === 'flee')) fled = true;
+    if (inspector.state === 'right-of-way') rushed = true;
+    if (Math.hypot(b.x - extra.x, b.y - extra.y) < BOT_R * 2 - 1e-6) overlap = true;
+  }
+  if (startsAhead) assert.ok(yielded, 'a follower initially in the Inspector’s way yields calmly');
+  else {
+    assert.ok(followed, 'a follower travels behind the Inspector instead of directly to a pose');
+    assert.ok(chained, 'additional followers trail the bot immediately ahead');
+  }
+  assert.ok(!fled && !rushed, 'the group travels without the Inspector scattering it');
+  assert.ok(!overlap, 'the followers retain collision spacing through the narrow doorway');
+  assert.ok(b.x > 11 && extra.x > 11, 'both followers pass through the doorway');
+  assert.ok(g.inspections.areaPhotos[key], 'the Inspector completes the photo without waiting indefinitely');
 }
 
 // Tape followers wait in an adjacent room when the work room is too small.

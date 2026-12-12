@@ -1,4 +1,4 @@
-import { BOT_SPACE, BOT_WORK_SPACE, FLEE_SPEED, FLEE_BOT_SPEED, SPEED, SCARE, CALM, hatchExitPending, botLane, requestHatch, truckCircles, approachGap, bots, botKey, botByKey, outranks, emerge, retract, tapeDeploying } from './common.js';
+import { BOT_SPACE, BOT_WORK_SPACE, FLEE_SPEED, FLEE_BOT_SPEED, SPEED, SCARE, CALM, hatchExitPending, botLane, requestHatch, truckCircles, approachGap, bots, botKey, botByKey, outranks, emerge, retract, tapeDeploying, photoGroupMember } from './common.js';
 import { followPath, pushOut, fleePlan, pathDistance, botAhead, stepRouteLoiter, buildGrid, hatchExitPlan, blockedAhead, watchStuck, REPLAN } from './nav.js';
 import { SPOOK_SECS } from './cleanbot.js';
 import { stepLoiter } from './loiter.js';
@@ -63,11 +63,14 @@ export function threatOf(g, bot) {
   }
   if (g.hard && !layingTape) for (const o of bots(g)) {
     if (o === bot || o.show !== 1 || o.state !== 'right-of-way') continue;
+    if (o === g.inspector && photoGroupMember(g, bot)) continue;
     if (outranks(g, bot, o) && !(bot.state === 'loiter' && (o.blockWait || 0) > 4)) continue; // a higher-priority bot stays, unless it is idle and the requester is stuck
     if (bot.state === 'right-of-way' && !((bot.blockWait || 0) > 4 && outranks(g, o, bot))) continue; // a stuck lower-priority bot makes way
     if (Math.hypot(o.x - bot.x, o.y - bot.y) < ROW_NEAR || pathDistance(bot, o, o.path || []) < BOT_SPACE + 0.4) out.keys.push(botKey(g, o));
   }
-  if (g.hard && !layingTape && bot.yelledUntil > g.clock && botByKey(g, bot.yelledBy)?.show > 0) out.keys.push(bot.yelledBy);
+  const yeller = botByKey(g, bot.yelledBy);
+  if (g.hard && !layingTape && bot.yelledUntil > g.clock && yeller?.show > 0
+    && !(yeller === g.inspector && photoGroupMember(g, bot))) out.keys.push(bot.yelledBy);
   if (out.keys.length) {
     out.speed = FLEE_BOT_SPEED; out.kind = out.kind || 'bot';
     bot.fleeUntil = g.clock + FLEE_BOT_HOLD; bot.fleeKeys = out.keys;
@@ -178,12 +181,13 @@ export function stepHead(g, bot, dt, hasWork) {
 export function settle(g, bot, hasWork, atJob) {
   if (bot.state === 'flee' || bot.show < 1) return;
   const layingTape = bot === g.tapeBot && tapeDeploying(bot);
+  const photo = bot === g.inspector && bot.task?.type === 'zone-photo';
   let next = 'going-to-work';
   if (!hasWork) next = 'loiter';
   else if (atJob) next = 'working';
   else if (g.hard && layingTape && botAhead(g, bot, bot.path[0])) next = 'right-of-way';
-  else if (g.hard && !layingTape && bot.state === 'right-of-way') next = 'right-of-way';
-  else if (g.hard && !layingTape && bot.state === 'going-to-work' && g.clock >= (bot.rowRetryAt ?? 0) && bot.path.length && botAhead(g, bot, bot.path[0])) next = 'right-of-way';
+  else if (g.hard && !layingTape && !photo && bot.state === 'right-of-way') next = 'right-of-way';
+  else if (g.hard && !layingTape && !photo && bot.state === 'going-to-work' && g.clock >= (bot.rowRetryAt ?? 0) && bot.path.length && botAhead(g, bot, bot.path[0])) next = 'right-of-way';
   if (next === 'right-of-way' && bot.state !== 'right-of-way') {
     bot.rowUntil = g.clock + ROW_SECS;
     speak(g, bot, 'right-of-way');
@@ -202,6 +206,7 @@ export function yellIfBlocked(g, bot) {
   const ahead = layingTape ? botAhead(g, bot, bot.path?.[0]) : null;
   for (const o of bots(g)) {
     if (o === bot || o.show !== 1 || o.state === 'flee') continue;
+    if (bot === g.inspector && photoGroupMember(g, o)) continue;
     const distance = Math.hypot(o.x - bot.x, o.y - bot.y);
     if (distance >= BOT_WORK_SPACE && o !== ahead) continue;
     if (!layingTape && o.state === 'working' && outranks(g, o, bot)) continue;

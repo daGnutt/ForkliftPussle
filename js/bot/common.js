@@ -126,6 +126,8 @@ export const botsCollide = (g, a, b) => g.hard
   && (b.state !== 'right-of-way' || b === g.tapeBot && tapeDeploying(b));
 export const BOT_KEYS = ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot'];
 export const bots = (g) => [...BOT_KEYS.map((k) => g[k]), ...(g.extraCleaners || [])].filter(Boolean);
+export const photoGroupMember = (g, bot) => g.inspector?.task?.type === 'zone-photo'
+  && bot !== g.inspector && bot.show === 1 && bot.state === 'loiter';
 export const botKey = (g, bot) => BOT_KEYS.find((key) => g[key] === bot)
   ?? (g.extraCleaners?.includes(bot) ? `extraCleaners.${g.extraCleaners.indexOf(bot)}` : undefined);
 export const botByKey = (g, key) => key?.startsWith('extraCleaners.')
