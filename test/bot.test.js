@@ -3748,6 +3748,41 @@ for (const kind of ['wall', 'stack']) {
   assert.equal(g.cones.length, 0, 'the cone bot collects the cone after installation');
 }
 
+// Cone replacement pauses in the active tape area, but fallen cones are still collected.
+{
+  const g = solo('coneBot', 'tapeBot'), area = { color: 0, x: 4, y: 4, w: 4, h: 4 }, key = areaMarkKey(area);
+  g.areas = [area];
+  const stackAt = fillTapeAreas(g, [area]), zone = g.zones[0];
+  g.inspector = null; g.tapes = []; g.cones = [];
+  scanTapeZone(g, zone, stackAt(zone));
+  Object.assign(g.fl, { x: 1, y: 1, speed: 0 });
+  Object.assign(g.coneBot, { x: 3, y: 3, show: 1, mode: 'out', state: 'loiter', path: [], repath: 0 });
+  Object.assign(g.tapeBot, { show: 1, state: 'working', workKey: null, tapeJob: null });
+  const step = () => { g.clock += 0.05; stepConeBot(g, 0.05, [zone], stackAt); };
+  step();
+  assert.equal(g.coneBot.task?.type, 'place', 'a missing cone is normally replaced before tape starts');
+
+  g.tapes = [{ ...area, key, broken: true }];
+  g.tapeBot.workKey = key;
+  g.tapeBot.tapeJob = { key, phase: 'draw' };
+  step();
+  assert.notEqual(g.coneBot.task?.type, 'place', 'an in-progress replacement is cancelled when taping starts');
+
+  const target = coneTargets(g, [zone], stackAt, [zone]).find((candidate) => candidate.stackCenter);
+  assert.ok(target, 'the zone has a cone target');
+  g.cones.push({ id: 'fallen-during-taping', goalId: target.id, x: target.x, y: target.y,
+    placedX: target.x, placedY: target.y, tipped: true, squished: false });
+  for (let i = 0; i < 2400 && g.cones.length; i++) step();
+  assert.equal(g.cones.length, 0, 'fallen cones remain collectible while the area is being taped');
+  for (let i = 0; i < 100; i++) {
+    step();
+    assert.notEqual(g.coneBot.task?.type, 'place', 'no replacement starts while the tape job is active');
+  }
+  g.tapeBot.workKey = null; g.tapeBot.tapeJob = null;
+  for (let i = 0; i < 300 && g.coneBot.task?.type !== 'place'; i++) step();
+  assert.equal(g.coneBot.task?.type, 'place', 'replacement resumes after the tape job releases the area');
+}
+
 // Drop-point targets cancel pending spawns; completed areas still protect pickups.
 {
   const g = newGame(1, 0), b = g.coneBot;
@@ -5022,18 +5057,26 @@ for (const corner of [false, true]) {
 {
   const g = newGame(1, 0), area = { color: 0, x: 8, y: 4, w: 4, h: 4 }, key = areaMarkKey(area);
   flatWorld(g);
+  Object.assign(g, { w: 24, h: 18, walls: [], rooms: [{ x: 0, y: 0, w: 24, h: 18 }], doors: [] });
   g.stacks = [];
   g.areas = [area];
   g.tapes = [{ ...area, key, postRevision: 0 }];
   Object.assign(g.fl, { x: 18, y: 13, speed: 0 });
-  Object.assign(g.tapeBot, { mode: 'out', show: 1, state: 'working', x: 10, y: 6, a: 0, workKey: key });
+  Object.assign(g.tapeBot, { mode: 'out', show: 1, state: 'working', x: 10, y: 6, a: 0, workKey: key,
+    tapeJob: { key, phase: 'start' } });
   Object.assign(g.bot, { mode: 'out', show: 1, state: 'loiter', x: 5, y: 6, repath: 0 });
+  stepLoiter(g, g.bot, 0.05);
+  assert.equal(g.bot.tapeFollowArea, undefined, 'bots do not move toward the work area before tape drawing starts');
+  g.tapeBot.tapeJob.phase = 'draw';
+  g.bot.path = []; g.bot.passing = null; g.bot.repath = 0;
   for (let i = 0; i < 300; i++) { g.clock += 0.05; stepLoiter(g, g.bot, 0.05); }
   assert.ok(g.bot.tapeFollow, 'the idle bot follows the active tape job');
   assert.ok(Math.hypot(g.bot.x - g.tapeBot.x, g.bot.y - g.tapeBot.y) >= 1.6, 'it keeps a respectful gap');
   assert.ok(g.bot.x < area.x - 0.65 || g.bot.x > area.x + area.w + 0.65
     || g.bot.y < area.y - 0.65 || g.bot.y > area.y + area.h + 0.65, 'it poses outside the taped perimeter');
+  assert.equal(roomAt(g, g.bot), 0, 'in a large work room, the follower finds a calm spot inside that room');
   g.tapeBot.workKey = null;
+  g.tapeBot.tapeJob = null;
   stepLoiter(g, g.bot, 0.05);
   assert.ok(g.bot.tapeFollow, 'it holds its photo pose while the Inspector prepares the area photo');
   g.inspector.task = { type: 'zone-photo', key, goal: { x: 4, y: 6 }, center: { x: 10, y: 6 } };
@@ -5069,6 +5112,24 @@ for (const corner of [false, true]) {
   stepLoiter(g, g.tapeBot, 0.05);
   stepLoiter(g, companion, 0.05);
   assert.equal(g.bot.tapeFollow, false, 'it resumes normal idle behavior after the tape job');
+}
+
+// Tape followers wait in an adjacent room when the work room is too small.
+{
+  const g = newGame(1, 0), area = { color: 0, x: 2, y: 4, w: 4, h: 4 }, key = areaMarkKey(area);
+  flatWorld(g);
+  Object.assign(g, { w: 20, h: 12, walls: [], rooms: [
+    { x: 0, y: 0, w: 8, h: 12 }, { x: 9, y: 0, w: 11, h: 12 },
+  ], doors: [{ x: 8, y: 4, w: 1, h: 4 }] });
+  g.stacks = []; g.areas = [area]; g.tapes = [{ ...area, key, postRevision: 0 }];
+  Object.assign(g.fl, { x: 18, y: 10, speed: 0 });
+  Object.assign(g.tapeBot, { mode: 'out', show: 1, state: 'working', x: 5.5, y: 6, a: 0,
+    tapeJob: { key, phase: 'draw' } });
+  Object.assign(g.bot, { mode: 'out', show: 1, state: 'loiter', x: 3, y: 6, repath: 0 });
+  g.clock += 0.05; stepLoiter(g, g.bot, 0.05);
+  assert.equal(roomAt(g, g.bot.path.at(-1)), 1, 'the selected calm waiting spot is in the adjacent room');
+  for (let i = 1; i < 400; i++) { g.clock += 0.05; stepLoiter(g, g.bot, 0.05); }
+  assert.equal(roomAt(g, g.bot), 1, 'the idle bot routes into the adjacent room');
 }
 
 // A nearby cone bot poses instead of retrieving obsolete cones, but keeps priority on placing missing cones.
@@ -5142,6 +5203,32 @@ for (const corner of [false, true]) {
   assert.ok(g.inspections.seen.includes(zoneKeys[0]), 'the failed stack keeps its rescan');
   assert.ok(!g.inspections.seen.includes(zoneKeys[1]), 'the other stacks in the area are queued for individual photos');
   assert.equal(g.inspections.photos[zoneKeys[1]], undefined, 'the old group-covered stack picture is discarded');
+}
+
+// A zone photo uses a closer clear viewpoint when a surrounding wall blocks the usual distant spots.
+{
+  const g = solo('inspector'), area = { color: 0, x: 10, y: 4, w: 4, h: 4 }, key = areaMarkKey(area);
+  const zone = { x: 12, y: 6, color: 0, count: 1 };
+  const stack = { x: 12, y: 6, layers: [0], rots: [0], pen: [{ crash: 0, sq: 0 }] };
+  Object.assign(g, { w: 24, h: 18, areas: [area], zones: [zone], stacks: [stack], walls: [
+    { x: 6.5, y: 0, w: 0.2, h: 4.5 }, { x: 6.5, y: 5.6, w: 0.2, h: 12.4 },
+    { x: 17.3, y: 0, w: 0.2, h: 18 }, { x: 6.5, y: 0, w: 11, h: 0.2 }, { x: 6.5, y: 11.5, w: 11, h: 0.2 },
+    ], tapes: [{ ...area, key, posts: [true, true, true, true], edges: [true, true, true, true], postRevision: 0 }] });
+  Object.assign(g.fl, { x: 22, y: 16, speed: 0 });
+  scanTapeZone(g, zone, stack);
+  out(g.inspector, { x: 3, y: 6, state: 'loiter', repath: 0 });
+  const stackAt = () => stack;
+  for (let i = 0; i < 6000 && !g.inspections.areaPhotos?.[key]; i++) {
+    g.clock += 0.05;
+    stepInspector(g, 0.05, [zone], stackAt, () => false);
+  }
+  const photo = g.inspections.areaPhotos[key], view = { x: area.x + area.w / 2, y: area.y + area.h / 2 };
+  assert.ok(photo, 'the Inspector completes the obstructed zone photo');
+  const lens = { x: view.x - Math.cos(photo.view) * photo.dist, y: view.y - Math.sin(photo.view) * photo.dist };
+  assert.ok(!g.walls.some((w) => sightHits(lens, view, w.x + w.w / 2, w.y + w.h / 2, w.w / 2, w.h / 2)),
+    'the Inspector has line of sight to the zone');
+  const usualDistance = Math.hypot(area.w / 2 + 0.3 + BOT_R, area.h / 2 + 0.3 + BOT_R) + 2.5;
+  assert.ok(photo.dist < usualDistance, 'the Inspector moves closer when distant viewpoints are blocked');
 }
 
 // Righting bot: reachable pallet first (set down on a free spot), then the box onto it, upright; unreachable ones are beamed from a distance.

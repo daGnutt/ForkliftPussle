@@ -1,6 +1,6 @@
 import { toWorld } from '../forklift.js';
 import { BOX_HALF_X, halfY } from '../geom.js';
-import { BOT_R, FL_SPEED, SPEED, CELL, TURN_FIRST, turnTo, turnAfterPath, truckGap, rectDist, STACK_R, BOT_SPACE, bots, botLane, retract, requestHatch, areaMarkKey, zoneMarkKey, zonesInArea } from './common.js';
+import { BOT_R, FL_SPEED, SPEED, CELL, TURN_FIRST, turnTo, turnAfterPath, truckGap, rectDist, STACK_R, BOT_SPACE, bots, botLane, retract, requestHatch, areaMarkKey, zoneMarkKey, zonesInArea, tapeDeploying } from './common.js';
 import { buildGrid, plan, pathLength, REPLAN, KEEP_ROUTE, blockedAhead, clearBotSpot, followPath, pushOut, moveBot, watchStuck, reachableWithoutTrucks, startTruckWait, waitPlan, waitingPenalty, yieldToBots } from './nav.js';
 import { roomAt, reserveCompanionAttempt } from './companion.js';
 import { routeReady, routeResult, hatchBlocked } from './recovery.js';
@@ -66,10 +66,11 @@ function companionPath(g, bot, request) {
 
 // Idle bots keep a local parking spot until traffic or a companion request changes it.
 export const LOITER_RETRY = 1;
+const TAPE_ROOM_MIN_AREA = 12 * 12;
 function tapeWorkArea(g) {
   const tape = g.tapeBot;
-  if (!tape || tape.show <= 0 || tape.state === 'flee') return null;
-  return tape.workKey || tape.tapeJob?.key || tape.task?.areaKey || null;
+  if (!tape || tape.show <= 0 || !tapeDeploying(tape)) return null;
+  return tape.tapeJob.key;
 }
 
 function tapePosePending(g, key) {
@@ -89,18 +90,49 @@ function tapePosePending(g, key) {
 function tapeFollowPath(g, bot, areaKey) {
   const tape = g.tapeBot, area = (g.areas || []).find((candidate) => areaMarkKey(candidate) === areaKey);
   if (!area) return null;
+  const center = { x: area.x + area.w / 2, y: area.y + area.h / 2 };
+  const workRoom = roomAt(g, center);
+  let targetRoom = workRoom, door = null;
+  const room = g.rooms?.[workRoom];
+  if (room && room.w * room.h < TAPE_ROOM_MIN_AREA) {
+    const links = (g.doors || []).flatMap((candidate) => {
+      const vertical = candidate.w < candidate.h, x = candidate.x + candidate.w / 2, y = candidate.y + candidate.h / 2;
+      const first = roomAt(g, vertical ? { x: candidate.x - 0.01, y } : { x, y: candidate.y - 0.01 });
+      const second = roomAt(g, vertical ? { x: candidate.x + candidate.w + 0.01, y } : { x, y: candidate.y + candidate.h + 0.01 });
+      if (first === workRoom && second >= 0 && second !== workRoom) return [{ room: second, door: candidate }];
+      if (second === workRoom && first >= 0 && first !== workRoom) return [{ room: first, door: candidate }];
+      return [];
+    }).sort((a, b) => {
+      const distance = (d) => Math.hypot(d.x + d.w / 2 - center.x, d.y + d.h / 2 - center.y);
+      return distance(a.door) - distance(b.door);
+    });
+    if (links.length) ({ room: targetRoom, door } = links[0]);
+  }
   const grid = buildGrid(g, 0.45, false, bot);
   const forward = { x: Math.cos(tape.a), y: Math.sin(tape.a) };
   const side = { x: -forward.y, y: forward.x };
   let best = null;
-  const distances = [2.2, 2.8, 3.4, Math.hypot(area.w, area.h) / 2 + 1.5];
+  const distances = door ? [2.4, 3.2, 4.2, 5.2] : [2.2, 2.8, 3.4, Math.hypot(area.w, area.h) / 2 + 1.5];
   const perimeterClearance = 0.3 + BOT_R + 0.05;
   for (const distance of distances) for (const offset of [0, -0.9, 0.9, -1.7, 1.7]) {
-    const p0 = { x: tape.x - forward.x * distance + side.x * offset, y: tape.y - forward.y * distance + side.y * offset };
+    let p0;
+    if (door) {
+      const vertical = door.w < door.h, center = { x: door.x + door.w / 2, y: door.y + door.h / 2 };
+      const work = g.rooms[workRoom], wait = g.rooms[targetRoom];
+      const workSide = vertical
+        ? Math.sign(wait.x + wait.w / 2 - work.x - work.w / 2)
+        : Math.sign(wait.y + wait.h / 2 - work.y - work.h / 2);
+      p0 = vertical
+        ? { x: center.x + workSide * distance, y: center.y + offset }
+        : { x: center.x + offset, y: center.y + workSide * distance };
+    } else {
+      p0 = { x: tape.x - forward.x * distance + side.x * offset, y: tape.y - forward.y * distance + side.y * offset };
+    }
     const p = { x: (Math.floor(p0.x / CELL) + 0.5) * CELL, y: (Math.floor(p0.y / CELL) + 0.5) * CELL };
-    if (p.x >= area.x - perimeterClearance && p.x <= area.x + area.w + perimeterClearance
-      && p.y >= area.y - perimeterClearance && p.y <= area.y + area.h + perimeterClearance) continue;
-    if (!parkingSpot(g, bot, p) || Math.hypot(p.x - tape.x, p.y - tape.y) < 1.6) continue;
+    if (roomAt(g, p) !== targetRoom) continue;
+    if (!door && (p.x >= area.x - perimeterClearance && p.x <= area.x + area.w + perimeterClearance
+      && p.y >= area.y - perimeterClearance && p.y <= area.y + area.h + perimeterClearance)) continue;
+    if (!parkingSpot(g, bot, p) || !door && Math.hypot(p.x - tape.x, p.y - tape.y) < 1.6) continue;
     const path = plan(grid, bot, 80, (x, y, cost) => Math.hypot(x - p.x, y - p.y) * 10 + cost * 0.02,
       { ...p, radius: 0.2 });
     const end = path.at(-1) || bot;
