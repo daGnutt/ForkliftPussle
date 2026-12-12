@@ -24,7 +24,7 @@ export function effectsEnabled() { return particlesEnabled; }
 
 function stateFor(g) {
   let s = states.get(g.root);
-  if (!s) states.set(g.root, (s = { ps: [], flashes: [], clock: null, bonks: new Map(), carried: new Map(), hitCount: g.root.hitCount || 0, popN: Math.max(0, ...(g.root.pops || []).map((p) => p.n)), tapeBreakN: Math.max(0, ...(g.root.tapeBreaks || []).map((p) => p.n)), landingN: Math.max(0, ...(g.root.cargoLandings || []).filter((p) => p.t <= g.root.clock).map((p) => p.n)), zones: null, acc: new Map() }));
+  if (!s) states.set(g.root, (s = { ps: [], flashes: [], clock: null, bonks: new Map(), carried: new Map(), hitCount: g.root.hitCount || 0, popN: Math.max(0, ...(g.root.pops || []).map((p) => p.n)), tapeBreakN: Math.max(0, ...(g.root.tapeBreaks || []).map((p) => p.n)), landingN: Math.max(0, ...(g.root.cargoLandings || []).filter((p) => p.t <= g.root.clock).map((p) => p.n)), fireN: Math.max(0, ...(g.root.fires || []).map((p) => p.n)), zones: null, acc: new Map() }));
   return s;
 }
 
@@ -134,6 +134,23 @@ function watchPops(s, g) {
   }
 }
 
+// A cone under the laser (0.5 s) burns: flames and dark smoke rise from it, the smoke lingering afterwards.
+function watchFires(s, g, dt) {
+  for (const f of g.fires || []) {
+    const age = g.clock - f.t;
+    if (age < 0 || age > 2.5) continue;
+    const id = `fire-${f.n}`, n = (s.acc.get(id) || 0) + (age < 0.5 ? 60 : 18) * dt;
+    s.acc.set(id, n % 1);
+    for (let i = Math.floor(n); i > 0; i--) {
+      if (age < 0.6) {
+        const a = rnd(0, Math.PI * 2), r = rnd(0, 0.08), hot = Math.random();
+        emit(s, { kind: 'chip', x: f.x + Math.cos(a) * r, y: f.y + Math.sin(a) * r, z: 0.08, vx: Math.cos(a) * 0.1, vy: Math.sin(a) * 0.1, vz: rnd(0.8, 1.8), life: rnd(0.25, 0.5), size: rnd(0.05, 0.1), grav: -1, drag: 1, col: [1, 0.35 + hot * 0.55, 0.05, 1], lit: true });
+      }
+      puff(s, f.x, f.y, 0.2, { size: 0.1, grow: 0.7, life: 1.5, a0: 0.5, col: [0.18, 0.17, 0.17], vz: 0 });
+    }
+  }
+}
+
 function watchTapeBreaks(s, g) {
   for (const event of g.tapeBreaks || []) {
     if (event.n <= s.tapeBreakN) continue;
@@ -209,6 +226,7 @@ function step(s, g, dt) {
   watchHits(s, g);
   watchPops(s, g.root);
   watchTapeBreaks(s, root);
+  watchFires(s, root, dt);
   watchCargoLandings(s, root);
   watchZones(s, root);
   for (const p of s.ps) {
@@ -274,7 +292,7 @@ export function addParticles(om, tm, g, eye) {
     s.landingN = Math.max(s.landingN, ...(g.root.cargoLandings || []).filter((p) => p.t <= now).map((p) => p.n));
     return [];
   }
-  if (s.clock === null || now < s.clock || now - s.clock > 1) { s.ps.length = 0; s.flashes.length = 0; s.clock = now; s.tapeBreakN = Math.max(0, ...(g.root.tapeBreaks || []).map((p) => p.n)); s.landingN = Math.max(0, ...(g.root.cargoLandings || []).filter((p) => p.t <= now).map((p) => p.n)); if (s.zones === null) watchZones(s, g.root); }
+  if (s.clock === null || now < s.clock || now - s.clock > 1) { s.ps.length = 0; s.flashes.length = 0; s.clock = now; s.tapeBreakN = Math.max(0, ...(g.root.tapeBreaks || []).map((p) => p.n)); s.acc.clear(); s.landingN = Math.max(0, ...(g.root.cargoLandings || []).filter((p) => p.t <= now).map((p) => p.n)); if (s.zones === null) watchZones(s, g.root); }
   else if (now > s.clock) { const dt = Math.min(MAX_STEP, now - s.clock); s.clock = now; step(s, g, dt); }
   const dark = theme().dark ? 0.55 : 1;
   for (const p of s.ps) {

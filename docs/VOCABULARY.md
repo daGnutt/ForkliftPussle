@@ -77,7 +77,7 @@ Use these terms consistently in code, UI, tests, and documentation. Prefer the f
 | cleaner bot | Removes oil and fresh skid marks. |
 | inspector bot | Checks hard-mode placement and captures photos. |
 | inspector flashlight | The inspector bot's head-mounted, stack-directed light during a scan and in its photo. |
-| cone bot | Places and manages safety cones. |
+| cone bot | Places and manages safety cones; burns unreachable cones with its rear laser gun. |
 | tape bot | Places perimeter tape and posts. |
 | fix bot | Handles repairable cargo jobs. |
 | sorter bot | Groups cargo by color and reassembles it in level-frequency order, staging repairably damaged plain boxes for a second pass after the sound stack. |

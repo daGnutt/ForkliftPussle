@@ -481,6 +481,23 @@ export function playPop(vol = 1) {
   noise(sfxBus, t, 0.1, { gain: 0.12 * vol, cutoff: 3000, type: 'highpass' });
 }
 
+// Laser gun burning a cone: a rising charge-up zap that dives into a 0.5 s sizzling beam with a crackle.
+export function playLaser(vol = 1) {
+  if (!ctx || ctx.state !== 'running' || vol <= 0) return;
+  const t = ctx.currentTime;
+  const o = tone(sfxBus, 1, t, 0.55, { type: 'sawtooth', gain: 0.12 * vol, attack: 0.01, release: 0.12, cutoff: 3500 });
+  o.frequency.cancelScheduledValues(t);
+  o.frequency.setValueAtTime(300, t);
+  o.frequency.exponentialRampToValueAtTime(1900, t + 0.06);
+  o.frequency.exponentialRampToValueAtTime(700, t + 0.5);
+  const w = tone(sfxBus, 1, t, 0.55, { type: 'square', gain: 0.05 * vol, attack: 0.01, release: 0.12, cutoff: 5000 });
+  w.frequency.cancelScheduledValues(t);
+  w.frequency.setValueAtTime(150, t);
+  w.frequency.exponentialRampToValueAtTime(950, t + 0.06);
+  w.frequency.linearRampToValueAtTime(350 , t + 0.5);
+  noise(sfxBus, t + 0.05, 0.5, { gain: 0.1 * vol, cutoff: 4500, type: 'bandpass' });
+}
+
 // Dull thud of hitting a wall head-on; power 0..1.
 export function playBonk(power = 0.5, vol = 1) {
   if (!ctx || ctx.state !== 'running' || vol <= 0) return;

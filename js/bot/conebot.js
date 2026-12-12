@@ -1,6 +1,6 @@
 import { repairable } from '../repair.js';
 import { BOX_HALF_X, halfY, zoneExt } from '../geom.js';
-import { BOT_R, CELL, hash, botHome, place, rectDist, circlesOf, truckCircles, clearOfTrucks, JOB_TRUCK_CLEARANCE, STACK_R, zoneMarkKey, areaMarkKey, zonesInArea, bots, botKey, beaconState } from './common.js';
+import { BOT_R, CELL, hash, turnTo, botHome, place, rectDist, circlesOf, truckCircles, clearOfTrucks, JOB_TRUCK_CLEARANCE, STACK_R, zoneMarkKey, areaMarkKey, zonesInArea, bots, botKey, beaconState } from './common.js';
 import { nearBox, buildGrid, plan, reachableCells, pathLength, waitPlan, SKIP_SECS, REPLAN, preferLive, clearWorkingSpot } from './nav.js';
 import { sightHits } from './loiter.js';
 import { playerOf } from './companion.js';
@@ -18,6 +18,7 @@ export const CONE_RETRY_SECS = 10, CONE_FORKLIFT_RETRY_SECS = 5, CONE_PLAN_SECS 
 export const CONE_TRUCK_CLEARANCE = JOB_TRUCK_CLEARANCE;
 const TARGET_RADIUS = 0.25, PHOTO_POSE_NEAR = 4, PHOTO_POSE_RECHECK = 0.5;
 const CONE_ATTEMPT_INTERVAL = 0.1, CONE_HOLD_RETRY = 5;
+export const LASER_OPEN = 0.4, LASER_BURN = 0.5, LASER_CLOSE = 0.35, LASER_MIN = 1.5, LASER_MAX = 5;
 const deferred = new WeakMap();
 const navigation = new WeakMap();
 
@@ -55,9 +56,22 @@ export function makeConeBot(g) {
 // 2. SHAPE & MESH
 // ============================================================================
 
-export const coneDoorsOpen = (bot) => bot?.state === 'working' && bot.seq?.commit === 'cone'
+export const coneDoorsOpen = (bot) => !!bot?.laser && bot.laser.phase !== 'turn' || bot?.state === 'working' && bot.seq?.commit === 'cone'
   && (bot.seq.kind === 'spawn' && ['wait', 'free', 'leave'].includes(bot.seq.phase)
     || bot.seq.kind === 'despawn' && ['reverse', 'rest'].includes(bot.seq.phase));
+
+// 0..1 extension of the articulated laser gun that unfolds from the open rear doors.
+const laserExtension = (laser) => !laser ? 0 : laser.phase === 'open' ? Math.min(1, laser.t / LASER_OPEN)
+  : laser.phase === 'close' ? Math.max(0, 1 - laser.t / LASER_CLOSE) : laser.phase === 'burn' ? 1 : 0;
+
+function laserLinks(laser) {
+  const ext = laserExtension(laser);
+  if (ext <= 0) return [];
+  const S = [-0.30, 0, 0.45], E = [S[0] - 0.16 * ext, 0.10 * ext, 0.52 * ext + 0.45 * (1 - ext)], M = [E[0] - 0.16 * ext, 0, 0.45];
+  const links = [[S, E, 0.022, '#6c7478'], [E, M, 0.02, '#c6cbca'], [M, [M[0] - 0.05, 0, 0.45], 0.032, '#a62c2b']];
+  if (laser.phase === 'burn') links.push([M, [M[0] - laser.dist, 0, 0.15], 0.012 + 0.006 * Math.sin(laser.t * 90), '#ff3b2a', true]);
+  return links;
+}
 
 // Cuboids use local centre, half sizes, height range, colour and optional emissive flag.
 export function coneBotShape(bot, beacon = null, lit = true) {
@@ -107,7 +121,7 @@ export function coneBotShape(bot, beacon = null, lit = true) {
     wheels.push([u, v, 0.1, 0.1, 0.045, '#24292c']);
     wheels.push([u, v, 0.1, 0.045, 0.047, '#a63b34']);
   }
-  return { cuboids, wheels, lenses };
+  return { cuboids, wheels, lenses, links: laserLinks(bot.laser) };
 }
 
 export function addConeBotMeshes(om, tm, g, beaconKeys) {
@@ -630,6 +644,59 @@ function pickConeJob(g, bot, jobs) {
 }
 
 // ============================================================================
+// 3b. LASER BURN-DOWN (unreachable cones)
+// ============================================================================
+
+function laserSight(g, bot, cone) {
+  return !g.walls.some((w) => sightHits(bot, cone, w.x + w.w / 2, w.y + w.h / 2, w.w / 2, w.h / 2))
+    && !g.stacks.some((s) => s.layers.some((_, i) => {
+      const off = s.offs?.[i] || { x: 0, y: 0 };
+      return sightHits(bot, cone, s.x + off.x, s.y + off.y, BOX_HALF_X, halfY(s.pen?.[i]), s.rots?.[i] ?? s.a ?? 0);
+    }));
+}
+
+// Nearest reachable clear floor point within laser range that sees the cone.
+function firingSpot(g, bot, cone) {
+  const nav = coneGrid(g, bot, false), grid = nav.grid;
+  nav.reachable ||= reachableCells(grid, bot);
+  let best = null, bestD = Infinity;
+  for (let r = LASER_MIN; r <= LASER_MAX; r += 0.5) {
+    for (let k = 0; k < 16; k++) {
+      const a = k * Math.PI / 8, p = { x: cone.x + Math.cos(a) * r, y: cone.y + Math.sin(a) * r };
+      if (p.x < BOT_R || p.y < BOT_R || p.x > g.w - BOT_R || p.y > g.h - BOT_R) continue;
+      const cell = Math.floor(p.y / CELL) * grid.nx + Math.floor(p.x / CELL);
+      if (grid.blocked[cell] || !nav.reachable[cell] || !clearWorkingSpot(g, bot, p) || !laserSight(g, p, cone)) continue;
+      const d = Math.hypot(p.x - bot.x, p.y - bot.y);
+      if (d < bestD) { bestD = d; best = p; }
+    }
+  }
+  return best;
+}
+
+function stepLaser(g, bot, dt) {
+  const L = bot.laser, cone = g.cones.find((c) => c.id === L.id);
+  if (!cone || bot.show !== 1) { bot.laser = null; return; }
+  bot.debugTask = 'burning cone';
+  L.dist = Math.hypot(cone.x - bot.x, cone.y - bot.y);
+  if (L.phase === 'turn') {
+    if (Math.abs(turnTo(bot, Math.atan2(cone.y - bot.y, cone.x - bot.x) + Math.PI, dt)) < 0.05) { L.phase = 'open'; L.t = 0; }
+    return;
+  }
+  L.t += dt;
+  if (L.phase === 'open' && L.t >= LASER_OPEN) {
+    L.phase = 'burn'; L.t = 0;
+    const fires = g.fires = (g.fires || []).filter((f) => g.clock - f.t < 4);
+    fires.push({ n: (g.fireSeq = (g.fireSeq || 0) + 1), x: cone.x, y: cone.y, t: g.clock });
+  } else if (L.phase === 'burn' && L.t >= LASER_BURN) {
+    g.cones.splice(g.cones.indexOf(cone), 1);
+    bot.lastJobTruck = L.sourceTruck ?? null;
+    L.phase = 'close'; L.t = 0;
+  } else if (L.phase === 'close' && L.t >= LASER_CLOSE) {
+    bot.laser = null; bot.workKey = null; bot.debugTask = null;
+  }
+}
+
+// ============================================================================
 // 4. ABORT & WORK EXECUTION
 // ============================================================================
 
@@ -665,20 +732,28 @@ function stepConeWork(g, bot, doneZones, stackAt, task) {
   if (bot.show !== 1 || bot.path.length || bot.routeLoiter) return;
 
   const distance = Math.hypot(bot.x - task.goal.x, bot.y - task.goal.y);
-  if (distance >= (task.type === 'retrieve' ? 0.7 : 0.2)) {
-    if (task.type === 'retrieve' && bot.repath <= REPLAN) abortConeJob(g, bot, SKIP_SECS, task);
+  if (distance >= (task.type === 'retrieve' ? 0.7 : task.type === 'laser' ? 0.3 : 0.2)) {
+    if (task.type !== 'place' && bot.repath <= REPLAN) {
+      const cone = task.type !== 'place' && g.cones.find((item) => item.id === task.id);
+      const spot = cone && firingSpot(g, bot, cone);
+      if (!spot) abortConeJob(g, bot, SKIP_SECS, task);
+      else { // unreachable: burn it from a distance instead
+        bot.task = { ...task, type: 'laser', goal: spot };
+        bot.path = []; bot.passing = null; bot.repath = 0;
+      }
+    }
     return;
   }
 
-  const cone = task.type === 'retrieve' && g.cones.find((item) => item.id === task.id);
-  const id = task.type === 'retrieve' ? cone?.goalId : task.id;
+  const cone = task.type !== 'place' && g.cones.find((item) => item.id === task.id);
+  const id = task.type !== 'place' ? cone?.goalId : task.id;
   const seen = new Set(g.inspections?.seen || []);
   const targets = coneTargets(g, doneZones, stackAt, doneZones.filter((z) => seen.has(zoneMarkKey(z))));
   const target = id && targets.find((item) => item.id === id);
   const useful = (item) => targets.some((t) => coneCovers(item, t));
   const firstGood = target && g.cones.find((item) => coneCovers(item, target));
   const areas = completedAreas(g, doneZones);
-  const valid = task.type === 'retrieve'
+  const valid = task.type !== 'place'
     ? cone && !protectedCone(g, cone, areas) && Math.hypot(cone.x - task.target.x, cone.y - task.target.y) < 0.22 && !useful(cone)
     : target && Math.hypot(target.x - task.target.x, target.y - task.target.y) < 0.22
       && !inDropPoint(g, target) && !firstGood;
@@ -688,7 +763,10 @@ function stepConeWork(g, bot, doneZones, stackAt, task) {
   }
 
   bot.task = null;
-  if (task.type === 'retrieve') {
+  if (task.type === 'laser') {
+    if (!laserSight(g, bot, cone)) { (bot.skip ||= {})[task.key] = g.clock + SKIP_SECS; return; }
+    bot.laser = { id: cone.id, phase: 'turn', t: 0, dist: Math.hypot(cone.x - bot.x, cone.y - bot.y), sourceTruck: task.sourceTruck };
+  } else if (task.type === 'retrieve') {
     startDespawn(bot, { commit: 'cone', data: { id: task.id, sourceTruck: task.sourceTruck }, at: task.target });
   } else if (clearConeSpot(g, task.goal)) {
     bot.coneSeq = (bot.coneSeq || 0) + 1;
@@ -772,10 +850,12 @@ export function stepConeBot(g, dt, doneZones, stackAt) {
   g.cones ||= [];
 
   if (bot.state === 'flee') {
+    bot.laser = null;
     abortConeJob(g, bot);
     stepWorker(g, bot, dt, false, null, null);
     return;
   }
+  if (bot.laser) { stepLaser(g, bot, dt); return; }
 
   if (tapingArea && bot.task?.type === 'place' && inCompletedArea(bot.task.target, [tapingArea])) {
     abortConeJob(g, bot);
@@ -892,7 +972,7 @@ export function stepConeBot(g, dt, doneZones, stackAt) {
   const task = bot.task;
   const cache = deferred.get(bot), preplanned = cache?.preplanned;
   if (cache) cache.preplanned = null;
-  bot.debugTask = task.type === 'retrieve' ? 'retrieving cone' : 'placing cone';
+  bot.debugTask = task.type === 'retrieve' ? 'retrieving cone' : task.type === 'laser' ? 'seeking laser spot' : 'placing cone';
   stepWorker(g, bot, dt, true, task.goal, task.key, undefined, null, null, null, preplanned);
   stepConeWork(g, bot, doneZones, stackAt, task);
 }

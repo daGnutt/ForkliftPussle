@@ -3860,6 +3860,30 @@ for (const kind of ['wall', 'stack']) {
   assert.equal(g.coneBot.task?.type, 'retrieve', 'the cone bot starts rearranging the outer cones');
 }
 
+// An obsolete cone the cone bot cannot reach is burned down with the laser from a spot that sees it, taking 0.5 s.
+{
+  const g = newGame(1, 0);
+  g.stacks = []; g.zones = []; g.areas = []; g.bot = null; g.inspector = null; g.oil = [];
+  const cx = g.w / 2, cy = g.h / 2, gap = 0.4, t = 0.2, h = 1.5;
+  g.walls.push({ x: cx - h, y: cy - h, w: 2 * h, h: t }, { x: cx - h, y: cy + h - t, w: 2 * h, h: t },
+    { x: cx - h, y: cy - h, w: t, h: 2 * h },
+    { x: cx + h - t, y: cy - h, w: t, h: h - gap / 2 }, { x: cx + h - t, y: cy + gap / 2, w: t, h: h - gap / 2 });
+  g.cones = [{ id: 'trapped', goalId: 'obsolete:1', x: cx, y: cy, a: 0, tipped: false, squished: false }];
+  Object.assign(g.fl, { x: 1, y: 1, speed: 0 });
+  Object.assign(g.coneBot, { x: cx + 6, y: cy + 6, show: 1, mode: 'out', path: [], repath: 0, state: 'loiter' });
+  let doors = false, burnStart = null, burnEnd = null;
+  for (let i = 0; i < 120 * 120 && g.cones.length; i++) {
+    g.clock += 1 / 120; stepConeBot(g, 1 / 120, []);
+    const L = g.coneBot.laser;
+    if (L?.phase === 'burn' && burnStart == null) { burnStart = g.clock; doors = coneDoorsOpen(g.coneBot); }
+    burnEnd = g.clock;
+  }
+  assert.equal(g.cones.length, 0, 'the unreachable cone is burned');
+  assert.ok(doors, 'the rear doors are open while burning');
+  assert.ok(Math.abs(burnEnd - burnStart - 0.5) < 0.02, 'burning takes half a second');
+  assert.equal(g.fires.length, 1, 'a fire event is queued for smoke, flames and sound');
+}
+
 // The cone bot physically places cones, retrieves them when their reason disappears, and restores tipped cones.
 {
   const g = newGame(1, 0);
