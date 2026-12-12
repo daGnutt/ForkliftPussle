@@ -28,9 +28,14 @@ export function createHost({ relay, getGame, levelInfo, isStarted, name, meta, o
   const payload = (g) => ({ ...levelInfo(), observer, hardPhysicsVersion: HARD_PHYSICS_VERSION, snap: snapshot(g, true, false) });
   const live = (m) => m.slot >= 0 && m.link.open;
   function sendPhotoScenes(g, m) {
-    const photos = g.inspections?.photos || {}, sent = m.photoScenes ||= new Map();
-    for (const key of sent.keys()) if (!photos[key]) sent.delete(key);
-    for (const [key, photo] of Object.entries(photos)) {
+    const sent = m.photoScenes ||= new Map();
+    const photos = [
+      ...Object.entries(g.inspections?.photos || {}),
+      ...Object.entries(g.inspections?.areaPhotos || {}).map(([key, photo]) => [`area:${key}`, photo]),
+    ];
+    const liveKeys = new Set(photos.map(([key]) => key));
+    for (const key of sent.keys()) if (!liveKeys.has(key)) sent.delete(key);
+    for (const [key, photo] of photos) {
       if (!photo.scene) continue;
       const id = photoId(photo);
       if (sent.get(key) === id) continue;

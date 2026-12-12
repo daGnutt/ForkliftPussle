@@ -1,6 +1,6 @@
 import { repairable } from '../repair.js';
-import { FL_SPEED, SPEED, turnTo, botHome, botDrawPos, bots, truckCircles, clearOfTrucks, beaconState } from './common.js';
-import { buildGrid, plan, pathLength, REPLAN, KEEP_ROUTE, blockedAhead, followPath, pushOut, watchStuck, skipped, reachableWithoutTrucks, startTruckWait, reachableWithoutBots, yieldToBots } from './nav.js';
+import { BOT_R, CELL, FL_SPEED, SPEED, turnTo, botHome, botDrawPos, bots, truckCircles, clearOfTrucks, beaconState, areaMarkKey, zonesInArea } from './common.js';
+import { buildGrid, plan, pathLength, REPLAN, KEEP_ROUTE, blockedAhead, followPath, pushOut, watchStuck, skipped, reachableWithoutTrucks, startTruckWait, reachableWithoutBots, yieldToBots, clearBotSpot } from './nav.js';
 import { stepHead, settle, beaconPulse } from './state.js';
 import { capturePhotoScene } from '../photo-scene.js';
 import { BOX_HALF_X, BOX_H, PAL, halfY, pointRectDist } from '../geom.js';
@@ -19,6 +19,8 @@ export const CORNER_WEIGHT = 12;
 export const PHOTO_CLEARANCE = 1, PHOTO_MAX_DIST = 3.5;
 // Time, in seconds, to scan a stack from bottom to top.
 export const BOX_SECS = 1.2;
+// Grouped area photos take twice as long as an individual stack scan.
+export const AREA_SECS = BOX_SECS * 2;
 // Duration of the inspection flash after a photo is taken.
 export const FLASH_SECS = 0.35;
 // Radius of the inspection bot's wheels, used to convert travel into wheel rotation.
@@ -249,6 +251,70 @@ export function pendingZones(g, done, stackAt = (z) => g.stacks.find((s) => Math
   return done.filter((z) => !insp.seen.includes(zoneKey(z)));
 }
 
+const areaCenter = (area) => ({ x: area.x + area.w / 2, y: area.y + area.h / 2 });
+const areaZones = (g, area) => zonesInArea(g, area);
+
+export function currentAreaPhoto(g, area, stackAt = (z) => g.stacks.find((s) => Math.hypot(s.x - z.x, s.y - z.y) < 0.5)) {
+  const key = areaMarkKey(area), photo = g.inspections?.areaPhotos?.[key], tape = g.tapes?.find((t) => t.key === key);
+  const zones = areaZones(g, area);
+  return photo && tape && zones.length
+    && photo.postRevision === (tape.postRevision || 0)
+    && zones.every((z) => {
+      const stack = stackAt(z);
+      return currentInspection(g, z, stack)?.ok === true && photo.stackSigs?.[zoneKey(z)] === stackSig(stack);
+    }) ? photo : null;
+}
+
+function findAreaPhotoJobs(g, done, stackAt) {
+  const doneKeys = new Set(done.map(zoneKey)), trucks = truckCircles(g);
+  return (g.areas || []).flatMap((area) => {
+    const key = areaMarkKey(area), zones = areaZones(g, area), tape = g.tapes?.find((t) => t.key === key);
+    const tapeBot = g.tapeBot;
+    if (!zones.length || !tape || zones.some((z) => !doneKeys.has(zoneKey(z))
+      || currentInspection(g, z, stackAt(z))?.ok !== true)) return [];
+    if (tapeBot?.workKey === key || tapeBot?.tapeJob?.key === key || tapeBot?.task?.areaKey === key || tapeBot?.seq?.data?.key === key) return [];
+    if (currentAreaPhoto(g, area, stackAt)) return [];
+    const center = areaCenter(area);
+    if (!clearOfTrucks(center, trucks)) return [];
+    return [{ key, area, zones, center, stack: stackAt(zones[0]) }];
+  });
+}
+
+function pickAreaPhotoJob(g, bot, jobs) {
+  const grid = buildGrid(g, 0.45, false, bot);
+  let best = null;
+  for (const job of jobs) {
+    if (!job.stack) continue;
+    const center = job.center;
+    const radius = Math.hypot(job.area.w / 2 + 0.3 + BOT_R, job.area.h / 2 + 0.3 + BOT_R) + 2.5;
+    for (const distance of [radius, radius + 2]) for (let i = 0; i < 8; i++) {
+      const angle = i * Math.PI / 4;
+      const p0 = { x: center.x + Math.cos(angle) * distance, y: center.y + Math.sin(angle) * distance };
+      const p = { x: (Math.floor(p0.x / CELL) + 0.5) * CELL, y: (Math.floor(p0.y / CELL) + 0.5) * CELL };
+      if (!clearBotSpot(g, bot, p)) continue;
+      const path = plan(grid, bot, 80, (x, y, cost) => Math.hypot(x - p.x, y - p.y) * 10 + cost * 0.02,
+        { ...p, radius: 0.2 });
+      const end = path.at(-1) || bot;
+      if (Math.hypot(end.x - p.x, end.y - p.y) >= 0.2) continue;
+      const length = pathLength(bot, path);
+      if (!best || length < best.length) best = { ...job, path, goal: end, length };
+    }
+    if (!best) {
+      const minimum = Math.hypot(job.area.w / 2 + 0.3 + BOT_R, job.area.h / 2 + 0.3 + BOT_R) + 1.5;
+      const path = plan(grid, bot, 80, (x, y, cost) => {
+        const distance = Math.hypot(x - center.x, y - center.y);
+        return distance < minimum ? Infinity : Math.abs(distance - radius) * 5 + cost * 0.02;
+      });
+      const end = path.at(-1) || bot;
+      if (Math.hypot(end.x - center.x, end.y - center.y) >= minimum) {
+        const length = pathLength(bot, path);
+        if (!best || length < best.length) best = { ...job, path, goal: end, length };
+      }
+    }
+  }
+  return best;
+}
+
 function findInspectorJobs(g, bot, done, stackAt) {
   const trucks = truckCircles(g);
   return pendingZones(g, done, stackAt)
@@ -319,6 +385,53 @@ function abortInspectorJob(g, bot, skipSecs = 0) {
   clearInspectorJob(bot);
 }
 
+function photographArea(g, bot, task, stack, stackAt) {
+  const { area, zones, center, key } = task;
+  const lens = { x: bot.x + Math.cos(bot.a) * 0.3, y: bot.y + Math.sin(bot.a) * 0.3 };
+  const view = Math.atan2(center.y - lens.y, center.x - lens.x), dist = Math.hypot(center.x - lens.x, center.y - lens.y);
+  const photo = makePhoto(stack, true, view, dist, (g.photo?.n || 0) + 1, g.clock, zones[0]);
+  photo.areaKey = key;
+  photo.frameRadius = Math.hypot(area.w / 2 + 0.3 + BOT_R, area.h / 2 + 0.3 + BOT_R) + 0.75;
+  photo.postRevision = g.tapes.find((t) => t.key === key)?.postRevision || 0;
+  photo.stackSigs = Object.fromEntries(zones.map((zone) => [zoneKey(zone), stackSig(stackAt(zone))]));
+  photo.scene = capturePhotoScene(g, stack, view, dist, inspectorFlashlight(bot, g), center);
+  g.photo = photo;
+  (g.inspections.areaPhotos ||= {})[key] = photo;
+  (g.hits ||= []).push({ x: bot.x, y: bot.y, z: 0.5, t: g.clock, owner: null, check: 'perfect' });
+  bot.flash = 1;
+  abortInspectorJob(g, bot);
+}
+
+function stepAreaPhotoWork(g, bot, dt, task, done, stackAt) {
+  const { center } = task, stack = stackAt(task.zones[0]);
+  const ready = findAreaPhotoJobs(g, done, stackAt).some((job) => job.key === task.key);
+  if (!ready || !stack) {
+    abortInspectorJob(g, bot);
+    settle(g, bot, false, false);
+    return false;
+  }
+  bot.aim = { x: center.x, y: center.y, h: stack.layers.length };
+  if (Math.abs(turnTo(bot, Math.atan2(center.y - bot.y, center.x - bot.x), dt)) >= 0.15) return true;
+  bot.shooting += dt;
+  if (bot.shooting < AREA_SECS) return true;
+  photographArea(g, bot, task, stack, stackAt);
+  return false;
+}
+
+function expandFailedAreaPhoto(g, zone, failedKey) {
+  const area = (g.areas || []).find((candidate) => areaZones(g, candidate).some((member) => zoneKey(member) === failedKey));
+  if (!area) return;
+  const key = areaMarkKey(area), inspections = g.inspections;
+  if (!inspections.areaPhotos?.[key]) return;
+  delete inspections.areaPhotos[key];
+  for (const member of areaZones(g, area)) {
+    const memberKey = zoneKey(member);
+    if (memberKey === failedKey) continue;
+    inspections.seen = inspections.seen.filter((seen) => seen !== memberKey);
+    if (inspections.photos) delete inspections.photos[memberKey];
+  }
+}
+
 // The snapshot of stack `st` that the photo popup draws (js/photo.js): `ok` is the verdict, `view` the angle it is seen from and `dist` the distance. Also used to fake a picture at the end of a level.
 export const makePhoto = (st, ok, view, dist, n, t, zone) => ({
   n, t, ok, layers: st ? [...st.layers] : [], rots: st?.rots ? [...st.rots] : [], offs: st?.offs ? st.offs.map((o) => ({ ...o })) : [],
@@ -347,6 +460,7 @@ export function photoTampered(g) {
 // ============================================================================
 
 function stepInspectorWork(g, bot, dt, task, done, stackAt, wonky) {
+  if (task.type === 'zone-photo') return stepAreaPhotoWork(g, bot, dt, task, done, stackAt);
   const key = task.key;
   const zone = done.find((z) => zoneKey(z) === key);
   const stack = zone && stackAt(zone);
@@ -377,6 +491,7 @@ function stepInspectorWork(g, bot, dt, task, done, stackAt, wonky) {
     zone,
   );
   if (photo) {
+    if (!photo.ok) expandFailedAreaPhoto(g, zone, key);
     bot.lastJobTruck = playerOf(stack.pen)?.id ?? null;
     photo.scene = capturePhotoScene(g, stack, photo.view, photo.dist, inspectorFlashlight(bot));
     g.photo = photo;
@@ -406,6 +521,10 @@ export function stepInspector(g, dt, done, stackAt, wonky) {
   if (!bot) return;
   const x = bot.x, y = bot.y;
   if (g.photo && (photoTampered(g) || (g.hard && g.photo.pens?.[0]?.shift === undefined))) g.photo = null;
+  if (g.photo?.areaKey) {
+    const area = (g.areas || []).find((item) => areaMarkKey(item) === g.photo.areaKey);
+    if (!area || currentAreaPhoto(g, area, stackAt) !== g.photo) g.photo = null;
+  }
   inspectorStep(g, dt, done, stackAt, wonky);
   bot.roll = ((bot.roll || 0) + ((bot.x - x) * Math.cos(bot.a) + (bot.y - y) * Math.sin(bot.a)) / WHEEL_R) % (Math.PI * 2);
   stepLamp(g, bot, dt);
@@ -422,23 +541,34 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
   }
   bot.flash = Math.max(0, bot.flash - dt / FLASH_SECS);
   bot.goal = null;
-  const jobs = bot.task || bot.state === 'flee' ? [] : findInspectorJobs(g, bot, done, stackAt);
+  const stackJobs = bot.task || bot.state === 'flee' ? [] : findInspectorJobs(g, bot, done, stackAt);
+  const areaJobs = bot.task || bot.state === 'flee' ? [] : findAreaPhotoJobs(g, done, stackAt);
+  const jobs = areaJobs.length ? areaJobs : stackJobs;
   if (stepHead(g, bot, dt, !!bot.task || jobs.length > 0)) {
     if (bot.state === 'flee') abortInspectorJob(g, bot);
     return;
   }
   if (!bot.task && bot.repath <= 0) {
-    const { best, truckBlocked, botBlocked, grid } = pickInspectorJob(g, bot, jobs);
+    const picked = areaJobs.length ? { best: pickAreaPhotoJob(g, bot, areaJobs), truckBlocked: false, botBlocked: null, grid: null }
+      : stackJobs.length ? pickInspectorJob(g, bot, stackJobs)
+        : { best: null, truckBlocked: false, botBlocked: null, grid: null };
+    const { best, truckBlocked, botBlocked, grid } = picked;
     if (!best && botBlocked && yieldToBots(g, bot, botBlocked.score, botBlocked.reached, grid)) return;
     if (jobs.length && (best || !truckBlocked)) routeResult(g, bot, !!best);
     if (bot.routeFailed) return;
     if (best) {
       bot.waiting = false;
-      const end = best.path.at(-1) || bot, { zone, key } = best;
-      bot.job = { key, zone, phase: 'inspect' };
-      bot.task = { type: 'inspect', key, id: key,
-        target: { x: zone.x, y: zone.y, color: zone.color },
-        goal: { x: end.x, y: end.y } };
+      const end = best.path.at(-1) || bot, { zone, key, area } = best;
+      if (area) {
+        bot.job = { key, area, phase: 'zone-photo' };
+        bot.task = { type: 'zone-photo', key, area, zones: best.zones, center: best.center,
+          target: best.center, goal: { x: end.x, y: end.y } };
+      } else {
+        bot.job = { key, zone, phase: 'inspect' };
+        bot.task = { type: 'inspect', key, id: key,
+          target: { x: zone.x, y: zone.y, color: zone.color },
+          goal: { x: end.x, y: end.y } };
+      }
       bot.target = bot.task.key; bot.planKey = bot.task.key; bot.path = best.path; bot.shooting = 0;
     } else if (truckBlocked) {
       startTruckWait(g, bot, grid, truckBlocked.score);
@@ -481,7 +611,8 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
   const target = task.target;
   if (target) {
     const d = Math.hypot(target.x - bot.x, target.y - bot.y);
-    if (!bot.path.length && Math.hypot(task.goal.x - bot.x, task.goal.y - bot.y) < 0.35 && d < PHOTO_MAX_DIST) {
+    const close = task.type === 'zone-photo' || d < PHOTO_MAX_DIST;
+    if (!bot.path.length && Math.hypot(task.goal.x - bot.x, task.goal.y - bot.y) < 0.35 && close) {
       atJob = true;
       if (!stepInspectorWork(g, bot, dt, task, done, stackAt, wonky)) return;
     }

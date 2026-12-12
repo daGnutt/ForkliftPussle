@@ -72,9 +72,11 @@ function restoreInspections(g, data) {
       seen: legacy.seen || [],
       sigs: legacy.sigs || {},
       photos: legacy.photos || {},
+      areaPhotos: legacy.areaPhotos || {},
       checkedAreas: legacy.checkedAreas || [],
     };
   }
+  if (g.inspections) g.inspections.areaPhotos ||= {};
   if (g.inspector) {
     delete g.inspector.seen;
     delete g.inspector.sigs;
@@ -85,7 +87,7 @@ function restoreInspections(g, data) {
     for (const p of pens) delete p.inspected;
   }
   if (g.hard && ![2, INSPECTION_VERSION].includes(data.inspectionVersion)) {
-    g.inspections = { seen: [], sigs: {}, photos: {}, checkedAreas: [] };
+    g.inspections = { seen: [], sigs: {}, photos: {}, areaPhotos: {}, checkedAreas: [] };
     g.photo = null;
     return;
   }

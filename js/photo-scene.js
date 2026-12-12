@@ -25,8 +25,9 @@ function hiddenStack(g, st, eye) {
 }
 
 // Freeze render inputs, excluding previous reports and bot navigation state.
-export function capturePhotoScene(g, stack, view, dist, photoLight = null) {
-  const eye = { x: stack.x - Math.cos(view) * dist, y: stack.y - Math.sin(view) * dist };
+export function capturePhotoScene(g, stack, view, dist, photoLight = null, origin = null) {
+  const center = origin || { x: stack.x, y: stack.y };
+  const eye = { x: center.x - Math.cos(view) * dist, y: center.y - Math.sin(view) * dist };
   const cleanBot = (b) => b && { ...b, photos: undefined, sigs: undefined, seen: undefined, path: undefined, task: undefined };
   const root = g.root;
   const state = {
@@ -40,7 +41,7 @@ export function capturePhotoScene(g, stack, view, dist, photoLight = null) {
   };
   if (state.inspector) state.inspector.show = 0;
   return {
-    origin: { x: stack.x, y: stack.y },
+    origin: { ...center },
     state: JSON.parse(JSON.stringify(state)),
   };
 }
