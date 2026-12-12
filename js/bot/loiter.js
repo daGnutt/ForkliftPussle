@@ -114,7 +114,7 @@ function tapeFollowPath(g, bot, areaKey) {
 function tapePhotoPath(g, bot, areaKey) {
   const task = g.inspector?.task, area = (g.areas || []).find((candidate) => areaMarkKey(candidate) === areaKey);
   if (task?.type !== 'zone-photo' || task.key !== areaKey || !area) return null;
-  const followers = bots(g).filter((other) => other !== g.inspector && other !== g.tapeBot
+  const followers = bots(g).filter((other) => other !== g.inspector
     && other.show > 0 && other.tapeFollowArea === areaKey);
   const index = followers.indexOf(bot);
   if (index < 0) return null;
@@ -148,6 +148,13 @@ export function stepLoiter(g, bot, dt) {
   bot.goal = null;
   const trucks = g.trucks.filter((t) => !t.gone);
   const activeTapeArea = tapeWorkArea(g), followTape = !!activeTapeArea;
+  const photoArea = bot === g.tapeBot && !followTape && g.inspector?.task?.type === 'zone-photo'
+    ? g.inspector.task.key : null;
+  if (photoArea) {
+    if (bot.tapeFollowArea !== photoArea) { bot.photoPoseArea = null; bot.photoPoseView = null; }
+    bot.tapeFollowArea = photoArea;
+    bot.tapePoseUntil = g.clock + 0.25;
+  }
   pushOut(g, bot);
   if (followTape) {
     bot.tapeFollowArea = activeTapeArea;

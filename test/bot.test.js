@@ -5043,12 +5043,15 @@ for (const corner of [false, true]) {
   for (let i = 0; i < 400; i++) {
     g.clock += 0.05;
     stepLoiter(g, g.bot, 0.05);
+    stepLoiter(g, g.tapeBot, 0.05);
     stepLoiter(g, companion, 0.05);
   }
-  assert.ok(g.bot.x > 4 && g.bot.x < 10 && companion.x > 4 && companion.x < 10,
-    'the followers pose between the Inspector and the zone');
-  assert.ok(Math.abs(g.bot.y - 6) > 0.8 && Math.abs(companion.y - 6) > 0.8
-    && (g.bot.y - 6) * (companion.y - 6) < 0, 'they fan to both sides and leave the photo centerline clear');
+  const posingBots = [g.bot, g.tapeBot, companion];
+  assert.ok(posingBots.every((bot) => bot.x > 4 && bot.x < 10),
+    'the followers and Tape bot pose between the Inspector and the zone');
+  assert.ok(posingBots.every((bot) => Math.abs(bot.y - 6) > 0.8)
+    && posingBots.some((bot) => bot.y > 6) && posingBots.some((bot) => bot.y < 6),
+  'they fan to both sides and leave the photo centerline clear');
   Object.assign(g.bot, { x: 5, y: 3, a: 0, path: [{ x: 6, y: 3 }], passing: null,
     photoPoseArea: key, photoPoseView: { x: 4, y: 6 }, repath: 1 });
   const startX = g.bot.x;
@@ -5058,6 +5061,7 @@ for (const corner of [false, true]) {
   g.inspections.areaPhotos[key] = { postRevision: 0 };
   g.clock += 0.3;
   stepLoiter(g, g.bot, 0.05);
+  stepLoiter(g, g.tapeBot, 0.05);
   stepLoiter(g, companion, 0.05);
   assert.equal(g.bot.tapeFollow, false, 'it resumes normal idle behavior after the tape job');
 }
