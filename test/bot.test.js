@@ -9,7 +9,7 @@ import { FL } from '../js/forklift.js';
 import { run, NONE, flatWorld, driveUntil } from './common.js';
 import { floorDecals } from '../js/decals.js';
 import { BOT_WORK_SPACE, WORK_SPEED, FLEE_TURN_RATE, SCARE, CALM, approachGap, botSpeedAtLeast, botKey, botByKey, outranks, laneAt, makeHatch, rectDist, truckCircles, hatchGap, HATCH_CLEARANCE, requestHatch } from '../js/bot/common.js';
-import { clearConeSpot, conePlacement, coneDoorsOpen, crashSiteContours, CONE_FORKLIFT_RETRY_SECS } from '../js/bot/conebot.js';
+import { laserAllCones, clearConeSpot, conePlacement, coneDoorsOpen, crashSiteContours, CONE_FORKLIFT_RETRY_SECS } from '../js/bot/conebot.js';
 import { FIX_LEAVE_DIST } from '../js/bot/fixbot.js';
 import { MAX_ROUTE_FAILURES, BOT_OIL_RADIUS, TILE_SECS, hatchBlocked, floorArrivalSpot, routeResult, explodeBot, stepBotImpacts, startBotExplosions, stepBotExplosions, spawnAllBots, setBotCrashHook } from '../js/bot/recovery.js';
 import { stepHead, threatOf } from '../js/bot/state.js';
@@ -3882,6 +3882,21 @@ for (const kind of ['wall', 'stack']) {
   assert.ok(doors, 'the rear doors are open while burning');
   assert.ok(Math.abs(burnEnd - burnStart - 0.5) < 0.02, 'burning takes half a second');
   assert.equal(g.fires.length, 1, 'a fire event is queued for smoke, flames and sound');
+}
+
+// The debug command makes the cone bot laser every existing cone, even useful ones.
+{
+  const g = newGame(1, 0);
+  g.stacks = []; g.zones = []; g.areas = []; g.bot = null; g.inspector = null;
+  g.oil = [{ id: 's', x: g.w / 2, y: g.h / 2, r: 0.3, drops: 1 }];
+  g.coneBot.show = 1; g.coneBot.mode = 'out';
+  for (let i = 0; i < 120 * 90 && g.cones.length < 4; i++) { g.clock += 1 / 120; update(g, NONE, 1 / 120); }
+  assert.equal(g.cones.length, 4);
+  laserAllCones(g);
+  let fires = 0;
+  for (let i = 0; i < 120 * 60 && g.cones.length; i++) { g.clock += 1 / 120; stepConeBot(g, 1 / 120, []); fires = Math.max(fires, g.fires?.length || 0); }
+  assert.equal(g.cones.length, 0, 'all cones are lasered');
+  assert.ok(fires >= 1);
 }
 
 // The cone bot physically places cones, retrieves them when their reason disappears, and restores tipped cones.

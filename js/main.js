@@ -19,6 +19,7 @@ import { restoreHardPlayed, rememberLevel, rememberGame, splashMode } from './sp
 import { draw, drawResults } from './render.js';
 import { showPhoto, dodgePhoto, startGallery, stopGallery, clearPhotos } from './photo.js';
 import { debugEnabled, createDebug } from './debug.js';
+import { laserAllCones } from './bot/conebot.js';
 import { startBotExplosions, spawnAllBots, setBotCrashHook } from './bot/recovery.js';
 import { botSpeedAtLeast } from './bot/common.js';
 import { getConsent, setConsent, resolveAnswer, buildBotCrash, buildUserReport, reportCrash, submitUserReport } from './crashreport.js';
@@ -2052,6 +2053,11 @@ document.getElementById('menuExplodeBots').addEventListener('click', () => {
 document.getElementById('menuSpawnBots').addEventListener('click', () => {
   if (!debug || mp?.role === 'guest') return;
   spawnAllBots(game.root);
+  toggleMenu(false);
+});
+document.getElementById('menuLaserCones').addEventListener('click', () => {
+  if (!debug || mp?.role === 'guest') return;
+  laserAllCones(game.root);
   toggleMenu(false);
 });
 initTestingBanner();

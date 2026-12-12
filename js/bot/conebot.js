@@ -696,6 +696,23 @@ function stepLaser(g, bot, dt) {
   }
 }
 
+// Debug: have the bot laser every existing cone, one after another.
+export function laserAllCones(g) {
+  if (g.coneBot && g.cones?.length) g.coneBot.laserAll = { skipped: [] };
+}
+
+function startForcedLaser(g, bot) {
+  const L = bot.laserAll, left = g.cones.filter((c) => !L.skipped.includes(c.id));
+  if (!left.length) { bot.laserAll = null; return false; }
+  if (bot.show !== 1) { stepWorker(g, bot, 1 / 120, true, null, null); return true; }
+  const cone = left.reduce((a, b) => Math.hypot(a.x - bot.x, a.y - bot.y) <= Math.hypot(b.x - bot.x, b.y - bot.y) ? a : b);
+  const spot = laserSight(g, bot, cone) && Math.hypot(cone.x - bot.x, cone.y - bot.y) <= LASER_MAX ? { x: bot.x, y: bot.y } : firingSpot(g, bot, cone);
+  if (!spot) { L.skipped.push(cone.id); return true; }
+  bot.task = { type: 'laser', force: true, key: `cone:${cone.id}`, id: cone.id, target: { x: cone.x, y: cone.y }, goal: spot, sourceTruck: null };
+  bot.workKey = bot.task.key;
+  return false;
+}
+
 // ============================================================================
 // 4. ABORT & WORK EXECUTION
 // ============================================================================
@@ -754,7 +771,7 @@ function stepConeWork(g, bot, doneZones, stackAt, task) {
   const firstGood = target && g.cones.find((item) => coneCovers(item, target));
   const areas = completedAreas(g, doneZones);
   const valid = task.type !== 'place'
-    ? cone && !protectedCone(g, cone, areas) && Math.hypot(cone.x - task.target.x, cone.y - task.target.y) < 0.22 && !useful(cone)
+    ? cone && (task.force || !protectedCone(g, cone, areas) && Math.hypot(cone.x - task.target.x, cone.y - task.target.y) < 0.22 && !useful(cone))
     : target && Math.hypot(target.x - task.target.x, target.y - task.target.y) < 0.22
       && !inDropPoint(g, target) && !firstGood;
   if (!valid) {
@@ -889,6 +906,7 @@ export function stepConeBot(g, dt, doneZones, stackAt) {
     abortConeJob(g, bot, bot.task.type === 'retrieve' ? SKIP_SECS : 0);
     bot.path = []; bot.passing = null; bot.repath = 0;
   }
+  if (!bot.task && bot.laserAll && startForcedLaser(g, bot)) return;
   if (!bot.task) {
     let cache = deferred.get(bot);
     if (!cache) { cache = { holds: new Map(), forkliftCooldowns: new Map(), idleUntil: 0, idleLimit: 0 }; deferred.set(bot, cache); }
