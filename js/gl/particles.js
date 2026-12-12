@@ -139,14 +139,14 @@ function watchFires(s, g, dt) {
   for (const f of g.fires || []) {
     const age = g.clock - f.t;
     if (age < 0 || age > 2.5) continue;
-    const id = `fire-${f.n}`, n = (s.acc.get(id) || 0) + (age < 0.5 ? 60 : 18) * dt;
+    const id = `fire-${f.n}`, n = (s.acc.get(id) || 0) + (age < 0.5 ? 60 : 4) * dt;
     s.acc.set(id, n % 1);
     for (let i = Math.floor(n); i > 0; i--) {
       if (age < 0.6) {
         const a = rnd(0, Math.PI * 2), r = rnd(0, 0.08), hot = Math.random();
         emit(s, { kind: 'chip', x: f.x + Math.cos(a) * r, y: f.y + Math.sin(a) * r, z: 0.08, vx: Math.cos(a) * 0.1, vy: Math.sin(a) * 0.1, vz: rnd(0.8, 1.8), life: rnd(0.25, 0.5), size: rnd(0.05, 0.1), grav: -1, drag: 1, col: [1, 0.35 + hot * 0.55, 0.05, 1], lit: true });
       }
-      puff(s, f.x, f.y, 0.2, { size: 0.1, grow: 0.7, life: 1.5, a0: 0.5, col: [0.18, 0.17, 0.17], vz: 0 });
+      puff(s, f.x, f.y, 0.2, { size: 0.04, grow: 0.3, life: 0.9, a0: 0.4, col: [0.18, 0.17, 0.17] });
     }
   }
 }

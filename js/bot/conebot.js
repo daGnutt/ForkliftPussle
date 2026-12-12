@@ -18,7 +18,7 @@ export const CONE_RETRY_SECS = 10, CONE_FORKLIFT_RETRY_SECS = 5, CONE_PLAN_SECS 
 export const CONE_TRUCK_CLEARANCE = JOB_TRUCK_CLEARANCE;
 const TARGET_RADIUS = 0.25, PHOTO_POSE_NEAR = 4, PHOTO_POSE_RECHECK = 0.5;
 const CONE_ATTEMPT_INTERVAL = 0.1, CONE_HOLD_RETRY = 5;
-export const LASER_OPEN = 0.4, LASER_BURN = 0.5, LASER_CLOSE = 0.35, LASER_MIN = 1.5, LASER_MAX = 5;
+export const LASER_OPEN = 0.4, LASER_BURN = 0.5, LASER_CLOSE = 0.35, LASER_MIN = 0.5, LASER_MAX = 5;
 const deferred = new WeakMap();
 const navigation = new WeakMap();
 
@@ -706,7 +706,7 @@ function startForcedLaser(g, bot) {
   if (!left.length) { bot.laserAll = null; return false; }
   if (bot.show !== 1) { stepWorker(g, bot, 1 / 120, true, null, null); return true; }
   const cone = left.reduce((a, b) => Math.hypot(a.x - bot.x, a.y - bot.y) <= Math.hypot(b.x - bot.x, b.y - bot.y) ? a : b);
-  const spot = laserSight(g, bot, cone) && Math.hypot(cone.x - bot.x, cone.y - bot.y) <= LASER_MAX ? { x: bot.x, y: bot.y } : firingSpot(g, bot, cone);
+  const spot = laserSight(g, bot, cone) && Math.hypot(cone.x - bot.x, cone.y - bot.y) >= LASER_MIN && Math.hypot(cone.x - bot.x, cone.y - bot.y) <= LASER_MAX ? { x: bot.x, y: bot.y } : firingSpot(g, bot, cone);
   if (!spot) { L.skipped.push(cone.id); return true; }
   bot.task = { type: 'laser', force: true, key: `cone:${cone.id}`, id: cone.id, target: { x: cone.x, y: cone.y }, goal: spot, sourceTruck: null };
   bot.workKey = bot.task.key;
