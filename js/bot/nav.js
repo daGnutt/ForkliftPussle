@@ -309,13 +309,16 @@ function biasRightDoorways(grid, from, path) {
     const vertical = door.w < door.h, crossing = vertical ? after.x - before.x : after.y - before.y;
     if (Math.abs(crossing) < 0.05) continue;
     const span = vertical ? door.h : door.w;
-    const offset = Math.min(0.2, span / 2 - BOT_R - 0.05);
+    const offset = Math.min(0.5, span / 2 - BOT_R - 0.05);
     if (offset <= 0.04) continue;
     const side = vertical ? Math.sign(crossing) : -Math.sign(crossing);
+    const center = vertical ? door.y + door.h / 2 : door.x + door.w / 2;
     const candidate = points.slice();
     for (let i = start; i <= end; i++) {
-      if (vertical) candidate[i] = { ...points[i], y: points[i].y + side * offset };
-      else candidate[i] = { ...points[i], x: points[i].x + side * offset };
+      if (vertical) candidate[i] = { ...points[i], y: side > 0
+        ? Math.max(points[i].y, center + offset) : Math.min(points[i].y, center - offset) };
+      else candidate[i] = { ...points[i], x: side > 0
+        ? Math.max(points[i].x, center + offset) : Math.min(points[i].x, center - offset) };
     }
     if (candidate.slice(start, end + 1).every(free)
       && candidate.slice(start, end + 1).every((p, i) => clear(candidate[start + i - 1], p))

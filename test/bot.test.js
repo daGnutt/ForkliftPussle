@@ -82,6 +82,26 @@ const idleStep = (g, kind, dt) => {
   const west = route(8, 4).find((p) => p.x > 6 && p.x < 6.25);
   assert.ok(east && east.y > 5, 'eastbound bots use the south/right half');
   assert.ok(west && west.y < 5, 'westbound bots use the north/right half');
+  const eastLane = route(4, 8).filter((p) => p.x >= 6 && p.x <= 6.25);
+  const westLane = route(8, 4).filter((p) => p.x >= 6 && p.x <= 6.25);
+  assert.ok(eastLane.length && eastLane.every((p) => p.y > 5), 'the whole eastbound crossing stays right of the centerline');
+  assert.ok(westLane.length && westLane.every((p) => p.y < 5), 'the whole westbound crossing stays right of the centerline');
+
+  const horizontal = newGame(1, 0);
+  horizontal.w = 10; horizontal.h = 12;
+  horizontal.walls = [{ x: 0, y: 5, w: 4, h: 0.25 }, { x: 6, y: 5, w: 4, h: 0.25 }];
+  horizontal.doors = [{ x: 4, y: 5, w: 2, h: 0.25 }];
+  horizontal.stacks = []; horizontal.areas = []; horizontal.zones = [];
+  Object.assign(horizontal.fl, { x: 9, y: 11 });
+  const verticalRoute = (y0, y1) => {
+    const bot = { x: 5, y: y0, show: 1, state: 'going-to-work', path: [] };
+    return plan(buildGrid(horizontal, 0.45, false, bot), bot, 80,
+      (x, y, cost) => Math.hypot(x - 5, y - y1) * 10 + cost * 0.02,
+      { x: 5, y: y1, radius: 0.2 }).filter((p) => p.y >= 5 && p.y <= 5.25);
+  };
+  const north = verticalRoute(8, 2), south = verticalRoute(2, 8);
+  assert.ok(north.length && north.every((p) => p.x > 5), 'northbound bots use the east/right half');
+  assert.ok(south.length && south.every((p) => p.x < 5), 'southbound bots use the west/right half');
 }
 
 // A cleaner retries its original job after escaping rather than parking at the escape endpoint.
