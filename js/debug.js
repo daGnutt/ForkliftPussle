@@ -229,7 +229,8 @@ export function drawAlertMarks(ctx, g, proj, unit = 1) {
   }
 }
 
-export const debugEnabled = (search) => new URLSearchParams(search).has('debug');
+export const debugEnabled = (search, testing = false) =>
+  testing || new URLSearchParams(search).has('debug');
 
 const WINDOW = 120;
 const avg = (a) => (a.length ? a.reduce((s, v) => s + v, 0) / a.length : 0);

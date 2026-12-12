@@ -1522,7 +1522,7 @@ const batteryResolutionOpt = document.getElementById('batteryResolutionOpt');
 const batteryFrameRateOpt = document.getElementById('batteryFrameRateOpt');
 const batteryEffectsOpt = document.getElementById('batteryEffectsOpt');
 startSplash3d(document.getElementById('splashGl'), () => splashOn, () => lowerResolutionOn, () => limitFrameRateOn,
-  () => debugEnabled(location.search) && localStorage.getItem('forklift-debug-stats') !== '0');
+  () => !isTesting() && debugEnabled(location.search) && localStorage.getItem('forklift-debug-stats') !== '0');
 let decalsPreference = localStorage.getItem('forklift-decals-off') !== '1';
 setDecalsEnabled(decalsPreference && !reduceEffectsOn);
 const themeSel = document.getElementById('themeSel');
@@ -2108,12 +2108,14 @@ setPageHidden(document.hidden);
 pauseOnBlur();
 applyPause();
 
-const debug = debugEnabled(location.search) ? createDebug() : null;
+const testing = isTesting();
+const debug = debugEnabled(location.search, testing) ? createDebug() : null;
 const debugOverlays = {};
 for (const input of document.querySelectorAll('[data-debug-overlay]')) {
   const key = input.dataset.debugOverlay, storageKey = `forklift-debug-${key}`;
-  input.checked = localStorage.getItem(storageKey) !== '0';
+  input.checked = testing ? false : localStorage.getItem(storageKey) !== '0';
   debugOverlays[key] = input.checked;
+  if (testing) localStorage.setItem(storageKey, '0');
   input.addEventListener('change', () => {
     debugOverlays[key] = input.checked;
     localStorage.setItem(storageKey, input.checked ? '1' : '0');
@@ -2168,7 +2170,7 @@ function frame(now) {
   }
   if (galleryReadyGame && galleryReadyGame !== game) galleryReadyGame = null;
   pollGalleryPads();
-  game.debugBots = !!debug;
+  game.debugBots = !!debug && debugOverlays.bots;
   game.debugOverlays = debugOverlays;
   if (!splashOn && (mp || localOpt.checked)) {
     waitingForInput = false;

@@ -1961,6 +1961,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.strictEqual(debugEnabled('?debug'), true);
   assert.strictEqual(debugEnabled('?x=1&debug=1'), true);
   assert.strictEqual(debugEnabled(''), false);
+  assert.strictEqual(debugEnabled('?testing', true), true);
   const d = createDebug();
   for (let i = 0; i < 10; i++) { d.frame(i * 16.7, 2, 0.5, 1); d.overhead(0.5); }
   const g = newGame(1), view = { width: 800, height: 600, dpr: 1 };
@@ -2129,8 +2130,9 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   const { drawWorldDebug } = await import('../js/debug.js');
   const { coneTargets, coneDebugTargets, stepConeBot } = await import('../js/bot/conebot.js');
   const { readFileSync } = await import('node:fs');
-  assert.match(readFileSync(new URL('../index.html', import.meta.url), 'utf8'),
-    /data-debug-overlay="coneTargets" checked/, 'the cone-target checkbox uses the persisted debug-overlay controls');
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  assert.doesNotMatch(html, /data-debug-overlay="[^"]+"[^>]*checked/, 'debug checkboxes have no static checked defaults');
+  assert.match(html, /data-debug-overlay="coneTargets"/, 'the cone-target checkbox uses the persisted debug-overlay controls');
   const setup = () => {
     const g = newGame(1, 0);
     flatWorld(g); g.stacks = []; g.areas = []; g.tapes = []; g.cones = [];
