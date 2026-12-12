@@ -5022,18 +5022,26 @@ for (const corner of [false, true]) {
 {
   const g = newGame(1, 0), area = { color: 0, x: 8, y: 4, w: 4, h: 4 }, key = areaMarkKey(area);
   flatWorld(g);
+  Object.assign(g, { w: 24, h: 18, walls: [], rooms: [{ x: 0, y: 0, w: 24, h: 18 }], doors: [] });
   g.stacks = [];
   g.areas = [area];
   g.tapes = [{ ...area, key, postRevision: 0 }];
   Object.assign(g.fl, { x: 18, y: 13, speed: 0 });
-  Object.assign(g.tapeBot, { mode: 'out', show: 1, state: 'working', x: 10, y: 6, a: 0, workKey: key });
+  Object.assign(g.tapeBot, { mode: 'out', show: 1, state: 'working', x: 10, y: 6, a: 0, workKey: key,
+    tapeJob: { key, phase: 'start' } });
   Object.assign(g.bot, { mode: 'out', show: 1, state: 'loiter', x: 5, y: 6, repath: 0 });
+  stepLoiter(g, g.bot, 0.05);
+  assert.equal(g.bot.tapeFollowArea, undefined, 'bots do not move toward the work area before tape drawing starts');
+  g.tapeBot.tapeJob.phase = 'draw';
+  g.bot.path = []; g.bot.passing = null; g.bot.repath = 0;
   for (let i = 0; i < 300; i++) { g.clock += 0.05; stepLoiter(g, g.bot, 0.05); }
   assert.ok(g.bot.tapeFollow, 'the idle bot follows the active tape job');
   assert.ok(Math.hypot(g.bot.x - g.tapeBot.x, g.bot.y - g.tapeBot.y) >= 1.6, 'it keeps a respectful gap');
   assert.ok(g.bot.x < area.x - 0.65 || g.bot.x > area.x + area.w + 0.65
     || g.bot.y < area.y - 0.65 || g.bot.y > area.y + area.h + 0.65, 'it poses outside the taped perimeter');
+  assert.equal(roomAt(g, g.bot), 0, 'in a large work room, the follower finds a calm spot inside that room');
   g.tapeBot.workKey = null;
+  g.tapeBot.tapeJob = null;
   stepLoiter(g, g.bot, 0.05);
   assert.ok(g.bot.tapeFollow, 'it holds its photo pose while the Inspector prepares the area photo');
   g.inspector.task = { type: 'zone-photo', key, goal: { x: 4, y: 6 }, center: { x: 10, y: 6 } };
@@ -5069,6 +5077,24 @@ for (const corner of [false, true]) {
   stepLoiter(g, g.tapeBot, 0.05);
   stepLoiter(g, companion, 0.05);
   assert.equal(g.bot.tapeFollow, false, 'it resumes normal idle behavior after the tape job');
+}
+
+// Tape followers wait in an adjacent room when the work room is too small.
+{
+  const g = newGame(1, 0), area = { color: 0, x: 2, y: 4, w: 4, h: 4 }, key = areaMarkKey(area);
+  flatWorld(g);
+  Object.assign(g, { w: 20, h: 12, walls: [], rooms: [
+    { x: 0, y: 0, w: 8, h: 12 }, { x: 9, y: 0, w: 11, h: 12 },
+  ], doors: [{ x: 8, y: 4, w: 1, h: 4 }] });
+  g.stacks = []; g.areas = [area]; g.tapes = [{ ...area, key, postRevision: 0 }];
+  Object.assign(g.fl, { x: 18, y: 10, speed: 0 });
+  Object.assign(g.tapeBot, { mode: 'out', show: 1, state: 'working', x: 5.5, y: 6, a: 0,
+    tapeJob: { key, phase: 'draw' } });
+  Object.assign(g.bot, { mode: 'out', show: 1, state: 'loiter', x: 3, y: 6, repath: 0 });
+  g.clock += 0.05; stepLoiter(g, g.bot, 0.05);
+  assert.equal(roomAt(g, g.bot.path.at(-1)), 1, 'the selected calm waiting spot is in the adjacent room');
+  for (let i = 1; i < 400; i++) { g.clock += 0.05; stepLoiter(g, g.bot, 0.05); }
+  assert.equal(roomAt(g, g.bot), 1, 'the idle bot routes into the adjacent room');
 }
 
 // A nearby cone bot poses instead of retrieving obsolete cones, but keeps priority on placing missing cones.

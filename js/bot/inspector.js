@@ -48,7 +48,7 @@ export function makeInspector(g) {
 
 export function inspectorBotShape(bot, boxH, pal, beacon = null, lit = true, g = null) {
   if (!bot || bot.show <= 0) return null;
-  const sc = scanBeam(bot);
+  const sc = bot.task?.type === 'zone-photo' ? null : scanBeam(bot);
   const face = bot.a + Math.PI / 2;
   const spin = -(bot.roll || 0);
   const wheels = [];
