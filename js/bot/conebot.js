@@ -16,10 +16,29 @@ import { beaconColor, beaconPulse, proximityBeaconOn } from './state.js';
 
 export const CONE_RETRY_SECS = 10, CONE_FORKLIFT_RETRY_SECS = 5, CONE_PLAN_SECS = 3, CONE_R = 0.13;
 export const CONE_TRUCK_CLEARANCE = JOB_TRUCK_CLEARANCE;
-const TARGET_RADIUS = 0.25;
+const TARGET_RADIUS = 0.25, PHOTO_POSE_NEAR = 4, PHOTO_POSE_RECHECK = 0.5;
 const CONE_ATTEMPT_INTERVAL = 0.1, CONE_HOLD_RETRY = 5;
 const deferred = new WeakMap();
 const navigation = new WeakMap();
+
+function coneCache(bot) {
+  let cache = deferred.get(bot);
+  if (!cache) {
+    cache = { holds: new Map(), forkliftCooldowns: new Map(), idleUntil: 0, idleLimit: 0 };
+    deferred.set(bot, cache);
+  }
+  return cache;
+}
+
+function nearbyPhotoArea(g, bot) {
+  const task = g.inspector?.task;
+  if (bot.show !== 1 || task?.type !== 'zone-photo') return null;
+  const area = task.area || (g.areas || []).find((candidate) => areaMarkKey(candidate) === task.key);
+  if (!area) return null;
+  const dx = Math.max(area.x - bot.x, 0, bot.x - area.x - area.w);
+  const dy = Math.max(area.y - bot.y, 0, bot.y - area.y - area.h);
+  return Math.hypot(dx, dy) <= PHOTO_POSE_NEAR ? task.key : null;
+}
 
 function cleanerAtSpill(g, spill) {
   return [g.bot, ...(g.extraCleaners || [])].some((cleaner) => cleaner?.cleaning
@@ -745,6 +764,29 @@ export function stepConeBot(g, dt, doneZones, stackAt) {
     abortConeJob(g, bot);
     stepWorker(g, bot, dt, false, null, null);
     return;
+  }
+
+  const photoCache = coneCache(bot), photoArea = nearbyPhotoArea(g, bot);
+  if (photoArea && bot.task?.type !== 'place') {
+    if (photoCache.photoPoseKey !== photoArea || g.clock >= photoCache.photoPoseCheckAt) {
+      photoCache.photoPoseKey = photoArea;
+      photoCache.photoPoseCheckAt = g.clock + PHOTO_POSE_RECHECK;
+      photoCache.photoPoseHasPlace = findConeJobs(g, bot, doneZones, stackAt).some((job) => job.type === 'place');
+    }
+    if (!photoCache.photoPoseHasPlace) {
+      if (bot.task?.type === 'retrieve') abortConeJob(g, bot);
+      if (bot.tapeFollowArea !== photoArea) {
+        bot.tapeFollowArea = photoArea;
+        bot.photoPoseArea = null; bot.photoPoseView = null;
+        bot.path = []; bot.passing = null; bot.repath = 0;
+      }
+      bot.tapePoseUntil = g.clock + 0.25;
+      bot.workKey = null; bot.goal = null;
+      stepWorker(g, bot, dt, false, null, null);
+      return;
+    }
+  } else {
+    photoCache.photoPoseKey = null;
   }
 
   if (bot.task && !clearWorkingSpot(g, bot, bot.task.goal)) {

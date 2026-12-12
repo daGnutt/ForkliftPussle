@@ -5071,6 +5071,32 @@ for (const corner of [false, true]) {
   assert.equal(g.bot.tapeFollow, false, 'it resumes normal idle behavior after the tape job');
 }
 
+// A nearby cone bot poses instead of retrieving obsolete cones, but keeps priority on placing missing cones.
+{
+  const g = newGame(1, 0), area = { color: 0, x: 8, y: 4, w: 4, h: 4 }, key = areaMarkKey(area);
+  flatWorld(g);
+  g.stacks = []; g.areas = [area]; g.tapes = [{ ...area, key, broken: false, postRevision: 0 }];
+  g.cones = [{ id: 'old-cone', goalId: 'obsolete', x: 6.5, y: 6, placedX: 6.5, placedY: 6 }];
+  Object.assign(g.fl, { x: g.w - 2, y: g.h - 2, speed: 0 });
+  Object.assign(g.coneBot, { mode: 'out', show: 1, state: 'going-to-work', x: 7, y: 6,
+    task: { type: 'retrieve', key: 'retrieve:old-cone', id: 'old-cone', goal: { x: 6.5, y: 6 } }, path: [], repath: 0 });
+  g.inspector.task = { type: 'zone-photo', key, area, goal: { x: 4, y: 6 }, center: { x: 10, y: 6 } };
+  stepConeBot(g, 0.05, []);
+  assert.equal(g.coneBot.task, null, 'the nearby bot interrupts a retrieval job for the photo pose');
+  assert.equal(g.coneBot.tapeFollowArea, key, 'it joins the area-photo pose');
+  assert.equal(g.cones.length, 1, 'posing does not remove the cleanup cone');
+
+  g.coneBot.tapeFollowArea = null;
+  g.coneBot.photoPoseArea = null;
+  g.coneBot.path = [];
+  g.coneBot.state = 'loiter';
+  g.cones = [];
+  g.oil = [{ id: 'spill', x: 4, y: 3, r: 1 }];
+  g.clock += 0.6;
+  stepConeBot(g, 0.05, []);
+  assert.equal(g.coneBot.task?.type, 'place', 'placing a new cone takes priority over posing');
+}
+
 // A settled taped area gets one group photo; post replacement refreshes it, and a failed rescan restores individual coverage.
 {
   const g = newGame(1, 0), area = { color: 0, x: 5, y: 5, w: 5, h: 2 }, key = areaMarkKey(area);
