@@ -521,6 +521,13 @@ function inCompletedArea(point, areas) {
   });
 }
 
+function activeTapeArea(g) {
+  const bot = g.tapeBot;
+  if (!bot || bot.show <= 0 || bot.state === 'flee') return null;
+  const key = bot.workKey || bot.tapeJob?.key || bot.task?.areaKey || bot.seq?.data?.key;
+  return (g.areas || []).find((area) => areaMarkKey(area) === key) || null;
+}
+
 function protectedCone(g, cone, areas) {
   if (cone.tipped || cone.squished || (cone.placedX != null
     && Math.hypot(cone.x - cone.placedX, cone.y - cone.placedY) >= 0.22)) return false;
@@ -573,6 +580,7 @@ export function coneDebugTargets(g, doneZones, stackAt) {
 function findConeJobs(g, bot, doneZones, stackAt) {
   const seen = new Set(g.inspections?.seen || []);
   const areas = completedAreas(g, doneZones);
+  const tapingArea = activeTapeArea(g);
   const targets = coneTargets(g, doneZones, stackAt, doneZones.filter((z) => seen.has(zoneMarkKey(z))));
   const byId = new Map(targets.map((target) => [target.id, target]));
   const accepted = new Set();
@@ -587,7 +595,8 @@ function findConeJobs(g, bot, doneZones, stackAt) {
   }
 
   const invalid = g.cones.filter((cone) => !accepted.has(cone) && !protectedCone(g, cone, areas));
-  const missing = targets.filter((target) => !inDropPoint(g, target) && !g.cones.some((cone) => coneCovers(cone, target)));
+  const missing = targets.filter((target) => !inDropPoint(g, target) && !g.cones.some((cone) => coneCovers(cone, target))
+    && !(tapingArea && inCompletedArea(target, [tapingArea])));
   const cursor = byId.get(bot.crashLap?.id);
   const trucks = truckCircles(g);
   const safe = (job) => clearOfTrucks(job.item, trucks) && (!job.cone || clearOfTrucks(job.cone, trucks));
@@ -739,6 +748,7 @@ export function stepConeBot(g, dt, doneZones, stackAt) {
   if (!bot) return;
   updateSpillConeRadii(g, bot);
   if (bot.carried) bot.carried = null;
+  const tapingArea = activeTapeArea(g);
   const seq = bot.seq;
   if (seq?.commit === 'cone' && (seq.kind === 'spawn' && ['aim', 'wait', 'free'].includes(seq.phase)
       || seq.kind === 'despawn' && ['face', 'reverse'].includes(seq.phase))) {
@@ -749,7 +759,8 @@ export function stepConeBot(g, dt, doneZones, stackAt) {
       doneZones.filter((z) => seen.has(zoneMarkKey(z))), seq.data.goalId)[0]);
     if (cone && protectedCone(g, cone, areas)
         || seq.kind === 'spawn' && target && (inDropPoint(g, target)
-          || (g.cones || []).some((item) => coneCovers(item, target)))) {
+          || (g.cones || []).some((item) => coneCovers(item, target))
+          || tapingArea && inCompletedArea(target, [tapingArea]))) {
       bot.seq = null;
       bot.ghost = null;
     }
@@ -764,6 +775,11 @@ export function stepConeBot(g, dt, doneZones, stackAt) {
     abortConeJob(g, bot);
     stepWorker(g, bot, dt, false, null, null);
     return;
+  }
+
+  if (tapingArea && bot.task?.type === 'place' && inCompletedArea(bot.task.target, [tapingArea])) {
+    abortConeJob(g, bot);
+    bot.path = []; bot.passing = null; bot.repath = 0;
   }
 
   const photoCache = coneCache(bot), photoArea = nearbyPhotoArea(g, bot);

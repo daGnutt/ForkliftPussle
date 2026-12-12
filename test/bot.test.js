@@ -3748,6 +3748,41 @@ for (const kind of ['wall', 'stack']) {
   assert.equal(g.cones.length, 0, 'the cone bot collects the cone after installation');
 }
 
+// Cone replacement pauses in the active tape area, but fallen cones are still collected.
+{
+  const g = solo('coneBot', 'tapeBot'), area = { color: 0, x: 4, y: 4, w: 4, h: 4 }, key = areaMarkKey(area);
+  g.areas = [area];
+  const stackAt = fillTapeAreas(g, [area]), zone = g.zones[0];
+  g.inspector = null; g.tapes = []; g.cones = [];
+  scanTapeZone(g, zone, stackAt(zone));
+  Object.assign(g.fl, { x: 1, y: 1, speed: 0 });
+  Object.assign(g.coneBot, { x: 3, y: 3, show: 1, mode: 'out', state: 'loiter', path: [], repath: 0 });
+  Object.assign(g.tapeBot, { show: 1, state: 'working', workKey: null, tapeJob: null });
+  const step = () => { g.clock += 0.05; stepConeBot(g, 0.05, [zone], stackAt); };
+  step();
+  assert.equal(g.coneBot.task?.type, 'place', 'a missing cone is normally replaced before tape starts');
+
+  g.tapes = [{ ...area, key, broken: true }];
+  g.tapeBot.workKey = key;
+  g.tapeBot.tapeJob = { key, phase: 'draw' };
+  step();
+  assert.notEqual(g.coneBot.task?.type, 'place', 'an in-progress replacement is cancelled when taping starts');
+
+  const target = coneTargets(g, [zone], stackAt, [zone]).find((candidate) => candidate.stackCenter);
+  assert.ok(target, 'the zone has a cone target');
+  g.cones.push({ id: 'fallen-during-taping', goalId: target.id, x: target.x, y: target.y,
+    placedX: target.x, placedY: target.y, tipped: true, squished: false });
+  for (let i = 0; i < 2400 && g.cones.length; i++) step();
+  assert.equal(g.cones.length, 0, 'fallen cones remain collectible while the area is being taped');
+  for (let i = 0; i < 100; i++) {
+    step();
+    assert.notEqual(g.coneBot.task?.type, 'place', 'no replacement starts while the tape job is active');
+  }
+  g.tapeBot.workKey = null; g.tapeBot.tapeJob = null;
+  for (let i = 0; i < 300 && g.coneBot.task?.type !== 'place'; i++) step();
+  assert.equal(g.coneBot.task?.type, 'place', 'replacement resumes after the tape job releases the area');
+}
+
 // Drop-point targets cancel pending spawns; completed areas still protect pickups.
 {
   const g = newGame(1, 0), b = g.coneBot;
