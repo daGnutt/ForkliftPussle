@@ -3,7 +3,7 @@ import { inHallway } from '../js/hallways.js';
 import { startTruckWait, stepRouteLoiter } from '../js/bot/nav.js';
 import { parkingGoalPlan } from '../js/bot/nav.js';
 import { safeDoorwayPassing } from '../js/bot/common.js';
-import { doorwayFrame, pairedDoorDirections, doorwayArrows } from '../js/doorways.js';
+import { doorwayFrame, pairedDoorDirections, doorwayArrows, doorwayFlowArrow } from '../js/doorways.js';
 import { hallwayOverlap } from '../js/hallways.js';
 import { drive } from '../js/forklift.js';
 import { newGame, update, addTruck, removeTruck, truckView, forkUp, forkDown, zoneDone, zoneWonky, flaggedStacks, flagSymbol, endPhotos, score, OIL_DROP_AREA } from '../js/game.js';
@@ -136,11 +136,36 @@ const idleStep = (g, kind, dt) => {
   assert.equal(directions.get(0), -1, 'the north doorway carries westbound traffic');
   assert.equal(directions.get(1), 1, 'the south/right-hand doorway carries eastbound traffic');
   const decals = floorDecals(g);
+  const hasCenterlineSample = (list, door) => {
+    const mid = door.h / 2 - 0.07, expected = [door.x - 1.8, door.x - 1.4, door.y + mid, door.y + mid + 0.14];
+    return list.some(({ pts }) => {
+      if (pts.length !== 4) return false;
+      const xs = pts.map(([x]) => x), ys = pts.map(([, y]) => y);
+      const actual = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+      return actual.every((value, i) => Math.abs(value - expected[i]) < 1e-9);
+    });
+  };
   for (const [index, door] of g.doors.entries()) {
-    const arrows = [doorwayArrows(door, [directions.get(index)])[0], doorwayArrows(door, [-directions.get(index)])[0]];
-    assert.ok(decals.some((decal) => JSON.stringify(decal.pts) === JSON.stringify(arrows[0])), 'the decal shows the assigned flow');
-    assert.ok(!decals.some((decal) => JSON.stringify(decal.pts) === JSON.stringify(arrows[1])), 'the decal omits the opposing arrow');
+    const direction = directions.get(index), arrow = doorwayFlowArrow(door, direction);
+    const opposing = doorwayFlowArrow(door, -direction);
+    const center = { x: door.x + door.w / 2, y: door.y + door.h / 2 };
+    const xs = arrow.map(([x]) => x), ys = arrow.map(([, y]) => y);
+    assert.ok(decals.some((decal) => JSON.stringify(decal.pts) === JSON.stringify(arrow)), 'the decal shows the assigned flow');
+    assert.ok(!decals.some((decal) => JSON.stringify(decal.pts) === JSON.stringify(opposing)), 'the decal omits the opposing arrow');
+    assert.ok(Math.abs((Math.min(...xs) + Math.max(...xs)) / 2 - center.x) < 1e-9
+      && Math.abs((Math.min(...ys) + Math.max(...ys)) / 2 - center.y) < 1e-9, 'the arrow is centered in the opening');
+    assert.ok(doorwayFrame(door).along({ x: arrow[3][0], y: arrow[3][1] }) * direction > 0, 'the arrowhead points with traffic');
+    assert.ok(!decals.some((decal) => doorwayArrows(door, [direction]).some((points) =>
+      JSON.stringify(points) === JSON.stringify(decal.pts))), 'paired doors omit approach arrows');
+    assert.equal(hasCenterlineSample(decals, door), false, 'paired doors omit the centerline');
+    const stripe = [[door.x, door.y + 0.6], [door.x + 0.3, door.y + 0.6],
+      [door.x + 0.3, door.y + 0.9], [door.x, door.y + 0.9]];
+    assert.ok(decals.some((decal) => JSON.stringify(decal.pts) === JSON.stringify(stripe)), 'hazard stripes remain at the threshold');
   }
+  const singleDoor = { ...g, doors: [g.doors[0]] }, singleDecals = floorDecals(singleDoor);
+  assert.ok(doorwayArrows(g.doors[0]).every((arrow) => singleDecals.some((decal) =>
+    JSON.stringify(decal.pts) === JSON.stringify(arrow))), 'unpaired doors retain both approach arrows');
+  assert.equal(hasCenterlineSample(singleDecals, g.doors[0]), true, 'unpaired doors retain the centerline');
 
   const crossings = (from, path) => {
     const out = [];

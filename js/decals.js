@@ -1,5 +1,5 @@
 // Factory fluff: deterministic decals (tire marks, oil stains, yellow floor markings, wall signs).
-import { doorwayArrows, pairedDoorDirections } from './doorways.js';
+import { doorwayArrows, doorwayFlowArrow, pairedDoorDirections } from './doorways.js';
 // Pure data, no drawing, so all renderers can share it. Purely cosmetic; never touches game state.
 import { OIL_DRAIN_SIZE } from './level.js';
 
@@ -206,7 +206,7 @@ export function floorDecals(g) {
     made++;
   }
 
-  // Doorways ("portals"): hazard-striped thresholds on both mouths and a dashed centre lane line through and beyond.
+  // Doorways ("portals"): hazard-striped thresholds; paired doors use centered flow arrows, others keep the dashed lane markings.
   const doorDirections = pairedDoorDirections(g.rooms || [], g.doors || []);
   for (const [doorIndex, d] of (g.doors || []).entries()) {
     const vert = d.h > d.w, len = vert ? d.h : d.w, th = vert ? d.w : d.h;
@@ -216,10 +216,13 @@ export function floorDecals(g) {
     for (const v0 of [0, th - 0.3]) {
       for (let i = 0; i < n; i++) add(at(i * 0.3, v0, 0.3, 0.3), i & 1 ? 'rgba(20,20,20,0.5)' : YELLOW);
     }
-    // Dashed centre line through and beyond the doorway, separating the left and right driving sides.
-    const mid = len / 2 - 0.07;
-    for (let v = -1.8; v < th + 1.8; v += 0.7) add(at(mid, v, 0.14, 0.4), YELLOW);
-    for (const pts of doorwayArrows(d, doorDirections.has(doorIndex) ? [doorDirections.get(doorIndex)] : undefined)) {
+    const direction = doorDirections.get(doorIndex);
+    if (direction === undefined) {
+      const mid = len / 2 - 0.07;
+      for (let v = -1.8; v < th + 1.8; v += 0.7) add(at(mid, v, 0.14, 0.4), YELLOW);
+    }
+    const arrows = direction === undefined ? doorwayArrows(d) : [doorwayFlowArrow(d, direction)].filter(Boolean);
+    for (const pts of arrows) {
       const [x0, y0, x1, y1] = ptsBox(pts);
       if (inside(pts) && clearOfPads(pts, 0)
         && !(g.walls || []).some((w) => bboxHit(x0, y0, x1, y1, w, 0.05))) out.push({ pts, fill: YELLOW });
