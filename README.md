@@ -51,6 +51,8 @@ The site is installable as a PWA and caches the app for offline use after it has
 
 Parameters can be combined when their modes are compatible.
 
+Bots prefer to park and wait outside straight hallways connecting doors on different room walls, but may stop there when no eligible reachable alternative exists. Travel and active jobs are unchanged. With `?debug`, the independent **Hallways** checkbox shows these regions; like other overlays, its setting is remembered.
+
 ## Development
 
 The project uses vanilla JavaScript ES modules, Canvas 2D, and WebGL2. It has no build step or runtime package dependencies.

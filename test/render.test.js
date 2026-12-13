@@ -2099,6 +2099,31 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.deepEqual(labels.map((l) => l.text.split(':')[0]), ['cleaner', 'inspector'], 'hidden and missing bots are omitted');
 }
 
+// Hallways use the shared room geometry and have an independent debug switch.
+{
+  const { drawWorldDebug } = await import('../js/debug.js');
+  const g = { rooms: [{ x: 1, y: 1, w: 10, h: 10 }],
+    doors: [{ x: 0, y: 4, w: 1, h: 3 }, { x: 11, y: 4, w: 1, h: 3 }] };
+  const calls = [];
+  const ctx = new Proxy({}, {
+    get: (t, k) => t[k] || ((...args) => calls.push([k, ...args])),
+    set: (t, k, v) => { t[k] = v; return true; },
+  });
+  const options = { hallways: true, doors: false, bots: false, probes: false, marks: false, crashSites: false, coneTargets: false };
+  const before = JSON.stringify(g);
+  drawWorldDebug(ctx, g, (x, y) => [x * 10, y * 10], options);
+  assert.deepEqual(calls.filter(([op]) => op === 'moveTo' || op === 'lineTo'),
+    [['moveTo', 10, 40], ['lineTo', 110, 40], ['lineTo', 110, 70], ['lineTo', 10, 70]]);
+  assert.ok(calls.some(([op]) => op === 'fill'));
+  assert.equal(JSON.stringify(g), before, 'drawing does not mutate game data');
+  calls.length = 0;
+  drawWorldDebug(ctx, g, () => null, options);
+  assert.ok(!calls.some(([op]) => op === 'fill' || op === 'stroke'));
+  calls.length = 0;
+  drawWorldDebug(ctx, g, (x, y) => [x, y], { ...options, hallways: false });
+  assert.equal(calls.length, 0);
+}
+
 // Doorway geometry and the other world overlays can be switched independently.
 {
   const { drawWorldDebug } = await import('../js/debug.js');

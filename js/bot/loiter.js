@@ -5,6 +5,7 @@ import { BOT_R, FL_SPEED, SPEED, CELL, TURN_FIRST, turnTo, turnAfterPath, truckG
 import { buildGrid, plan, pathLength, pathDistance, botAhead, REPLAN, KEEP_ROUTE, blockedAhead, clearBotSpot, followPath, pushOut, moveBot, watchStuck, reachableWithoutTrucks, startTruckWait, waitPlan, waitingPenalty, yieldToBots } from './nav.js';
 import { roomAt, reserveCompanionAttempt } from './companion.js';
 import { routeReady, routeResult, hatchBlocked } from './recovery.js';
+import { inHallway, preferHallwayClear } from '../hallways.js';
 
 export function sightHits(p, end, x, y, hx, hy, a = 0) {
   const c = Math.cos(a), s = Math.sin(a), dx = end.x - p.x, dy = end.y - p.y;
@@ -29,7 +30,7 @@ export function truckSight(g, p, truck) {
     && !g.stacks.some((s) => s.layers.some((_, i) => {
       const off = s.offs?.[i] || { x: 0, y: 0 };
       return sightHits(p, aim, s.x + off.x, s.y + off.y, BOX_HALF_X, halfY(s.pen?.[i]), s.rots?.[i] ?? s.a ?? 0);
-    }));
+    }), () => parkingSpot(g, bot, bot, false));
 }
 
 export function viewingSpot(g, bot, p, truck) {
@@ -39,14 +40,15 @@ export function viewingSpot(g, bot, p, truck) {
     && truckSight(g, p, truck);
 }
 
-const parkingSpot = (g, bot, p) => clearBotSpot(g, bot, p)
+const parkingSpot = (g, bot, p, allowHallway = true) => (allowHallway || !inHallway(g, p, bot.navRadius ?? BOT_R))
+  && clearBotSpot(g, bot, p)
   && truckGap(g, p, false, bot) >= 2.5 && waitingPenalty(g, bot, p) === 0
   && !bots(g).some((other) => other !== bot && other.show > 0 && other.loiter && other.path?.length
     && Math.hypot(p.x - other.path.at(-1).x, p.y - other.path.at(-1).y) < BOT_SPACE + 0.6);
 
-function companionPath(g, bot, request) {
+function companionPath(g, bot, request, allowHallway) {
   const room = g.rooms?.[request.room], door = g.doors?.[request.door];
-  if (!room || !door || roomAt(g, bot) === request.room && parkingSpot(g, bot, bot)) return null;
+  if (!room || !door || roomAt(g, bot) === request.room && parkingSpot(g, bot, bot, allowHallway)) return null;
   const vertical = door.w < door.h, center = { x: door.x + door.w / 2, y: door.y + door.h / 2 };
   const side = vertical ? Math.sign(room.x + room.w / 2 - center.x) : Math.sign(room.y + room.h / 2 - center.y);
   const candidates = [];
@@ -54,7 +56,7 @@ function companionPath(g, bot, request) {
     let p = vertical ? { x: center.x + side * distance, y: center.y + offset }
       : { x: center.x + offset, y: center.y + side * distance };
     p = { x: (Math.floor(p.x / CELL) + 0.5) * CELL, y: (Math.floor(p.y / CELL) + 0.5) * CELL };
-    if (roomAt(g, p) === request.room && parkingSpot(g, bot, p)) candidates.push(p);
+    if (roomAt(g, p) === request.room && parkingSpot(g, bot, p, allowHallway)) candidates.push(p);
   }
   if (!candidates.length) return null;
   const grid = buildGrid(g, 0.45, bot === g.tapeBot, bot);
@@ -89,7 +91,7 @@ function tapePosePending(g, key) {
   });
 }
 
-function tapeFollowPath(g, bot, areaKey) {
+function tapeFollowPath(g, bot, areaKey, allowHallway) {
   const tape = g.tapeBot, area = (g.areas || []).find((candidate) => areaMarkKey(candidate) === areaKey);
   if (!area) return null;
   const center = { x: area.x + area.w / 2, y: area.y + area.h / 2 };
@@ -134,7 +136,7 @@ function tapeFollowPath(g, bot, areaKey) {
     if (roomAt(g, p) !== targetRoom) continue;
     if (!door && (p.x >= area.x - perimeterClearance && p.x <= area.x + area.w + perimeterClearance
       && p.y >= area.y - perimeterClearance && p.y <= area.y + area.h + perimeterClearance)) continue;
-    if (!parkingSpot(g, bot, p) || !door && Math.hypot(p.x - tape.x, p.y - tape.y) < 1.6) continue;
+    if (!parkingSpot(g, bot, p, allowHallway) || !door && Math.hypot(p.x - tape.x, p.y - tape.y) < 1.6) continue;
     const path = plan(grid, bot, 80, (x, y, cost) => Math.hypot(x - p.x, y - p.y) * 10 + cost * 0.02,
       { ...p, radius: 0.2 });
     const end = path.at(-1) || bot;
@@ -154,7 +156,7 @@ function photoTravelLeader(g, bot, areaKey) {
   return index < 0 ? null : index ? followers[index - 1] : g.inspector;
 }
 
-function tapePhotoPath(g, bot, areaKey) {
+function tapePhotoPath(g, bot, areaKey, allowHallway) {
   const task = g.inspector?.task, area = (g.areas || []).find((candidate) => areaMarkKey(candidate) === areaKey);
   if (task?.type !== 'zone-photo' || task.key !== areaKey || !area) return null;
   const index = photoFollowerIndex(g, bot, areaKey);
@@ -174,7 +176,7 @@ function tapePhotoPath(g, bot, areaKey) {
     const forward = Math.cos(angle - cameraAngle);
     if (p.x >= area.x - clearance && p.x <= area.x + area.w + clearance
       && p.y >= area.y - clearance && p.y <= area.y + area.h + clearance) continue;
-    if (forward <= 0.1 || !parkingSpot(g, bot, p) || points.some((other) => Math.hypot(p.x - other.x, p.y - other.y) < 0.1)) continue;
+    if (forward <= 0.1 || !parkingSpot(g, bot, p, allowHallway) || points.some((other) => Math.hypot(p.x - other.x, p.y - other.y) < 0.1)) continue;
     points.push(p);
   }
   if (!points.length) return null;
@@ -211,7 +213,7 @@ export function photoPoseAlmostReady(g, areaKey, threatened) {
   });
 }
 
-function photoTravelPath(g, bot, areaKey) {
+function photoTravelPath(g, bot, areaKey, allowHallway) {
   const leader = photoTravelLeader(g, bot, areaKey);
   if (!leader) return null;
   const forward = { x: Math.cos(leader.a), y: Math.sin(leader.a) };
@@ -220,7 +222,7 @@ function photoTravelPath(g, bot, areaKey) {
     const x = leader.x - forward.x * distance + side.x * offset;
     const y = leader.y - forward.y * distance + side.y * offset;
     const p = { x: (Math.floor(x / CELL) + 0.5) * CELL, y: (Math.floor(y / CELL) + 0.5) * CELL };
-    if (parkingSpot(g, bot, p) && !points.some((other) => other.x === p.x && other.y === p.y)) points.push(p);
+    if (parkingSpot(g, bot, p, allowHallway) && !points.some((other) => other.x === p.x && other.y === p.y)) points.push(p);
   }
   if (!points.length) return null;
   const grid = buildGrid(g, 0.45, false, bot);
@@ -232,13 +234,13 @@ function photoTravelPath(g, bot, areaKey) {
   return goal ? { path, goal } : null;
 }
 
-function photoYieldPath(g, bot) {
+function photoYieldPath(g, bot, allowHallway) {
   const inspector = g.inspector, route = inspector.path?.length ? inspector.path : [inspector.task.goal || inspector];
   const grid = buildGrid(g, 0.45, false, bot);
   const aside = plan(grid, bot, 3, (x, y, cost) => {
     const p = { x, y };
     if (cost < 0.5 || pathDistance(p, inspector, route) < BOT_SPACE + 0.4
-      || Math.hypot(x - inspector.x, y - inspector.y) < 1.2 || !parkingSpot(g, bot, p)) return Infinity;
+      || Math.hypot(x - inspector.x, y - inspector.y) < 1.2 || !parkingSpot(g, bot, p, allowHallway)) return Infinity;
     return cost + waitingPenalty(g, bot, p);
   });
   if (aside.length) return aside;
@@ -249,7 +251,7 @@ function photoYieldPath(g, bot) {
     if (cost < 0.5 || Math.hypot(x - goal.x, y - goal.y) > remaining - 0.5
       || Math.hypot(x - inspector.x, y - inspector.y) < gap + 0.5
       || pathDistance(p, inspector, route) > BOT_SPACE + 0.4 || !clearBotSpot(g, bot, p)
-      || truckGap(g, p, false, bot) < 2.5) return Infinity;
+      || truckGap(g, p, false, bot) < 2.5 || !allowHallway && inHallway(g, p, bot.navRadius ?? BOT_R)) return Infinity;
     return cost + waitingPenalty(g, bot, p);
   });
 }
@@ -295,7 +297,7 @@ export function stepLoiter(g, bot, dt) {
     const requested = photoArea && g.hard && (botAhead(g, inspector, inspector.path?.[0], true) === bot
       || bot.yelledBy === 'inspector' && bot.yelledUntil > g.clock);
     if (requested) {
-      const path = photoYieldPath(g, bot);
+      const path = preferHallwayClear(g, bot, (allow) => photoYieldPath(g, bot, allow));
       if (path.length) {
         bot.path = path; bot.passing = null; bot.planKey = 'photo-yield'; bot.repath = 2;
         bot.photoPoseArea = null; bot.photoPoseView = null; bot.photoPoseGoal = null;
@@ -316,7 +318,7 @@ export function stepLoiter(g, bot, dt) {
       const leader = photoTravelLeader(g, bot, photoArea) || inspector;
       const moved = !bot.photoPoseView || Math.hypot(leader.x - bot.photoPoseView.x, leader.y - bot.photoPoseView.y) > 0.75;
       if (moved || bot.repath <= 0 || blockedAhead(g, bot)) {
-        const target = photoTravelPath(g, bot, photoArea);
+        const target = preferHallwayClear(g, bot, (allow) => photoTravelPath(g, bot, photoArea, allow));
         bot.path = target?.path || []; bot.passing = null; bot.goal = target?.goal || null;
         bot.photoPoseView = { x: leader.x, y: leader.y };
         bot.loiter = true; bot.repath = LOITER_RETRY;
@@ -328,7 +330,7 @@ export function stepLoiter(g, bot, dt) {
     const camera = g.inspector?.task?.goal || g.inspector || bot;
     const viewChanged = !bot.photoPoseView || Math.hypot(camera.x - bot.photoPoseView.x, camera.y - bot.photoPoseView.y) > 0.1;
     if (bot.photoPoseArea !== bot.tapeFollowArea || bot.photoPoseGoal === undefined || viewChanged || bot.repath <= 0 || blockedAhead(g, bot)) {
-      const target = tapePhotoPath(g, bot, bot.tapeFollowArea);
+      const target = preferHallwayClear(g, bot, (allow) => tapePhotoPath(g, bot, bot.tapeFollowArea, allow));
       if (target) {
         bot.path = target.path; bot.passing = null; bot.goal = target.goal;
         bot.photoPoseArea = bot.tapeFollowArea; bot.photoPoseView = { x: camera.x, y: camera.y }; bot.photoPoseGoal = target.goal;
@@ -379,7 +381,7 @@ export function stepLoiter(g, bot, dt) {
     const later = reserveCompanionAttempt(g);
     if (later != null) bot.companion.at = later;
     else {
-      const request = bot.companion, path = companionPath(g, bot, request);
+      const request = bot.companion, path = preferHallwayClear(g, bot, (allow) => companionPath(g, bot, request, allow));
       bot.companion = null;
       bot.companionNext = g.clock + 4;
       if (path) {
@@ -401,14 +403,15 @@ export function stepLoiter(g, bot, dt) {
       bot.path = []; bot.passing = null; bot.loiter = null;
     }
     if (followTape) {
-      const target = tapeFollowPath(g, bot, activeTapeArea);
+      const target = preferHallwayClear(g, bot, (allow) => tapeFollowPath(g, bot, activeTapeArea, allow));
       if (target) {
         bot.path = target.path; bot.goal = target.goal; bot.tapeFollow = true;
         bot.loiter = true; bot.repath = LOITER_RETRY;
       } else {
         bot.path = []; bot.tapeFollow = false; bot.repath = LOITER_RETRY;
       }
-    } else if (!bot.path.length && !bot.passing && !bot.companionRoute && (!bot.loiter || !parkingSpot(g, bot, bot))) {
+    } else if (!bot.passing && !bot.companionRoute && (!bot.path.length && (!bot.loiter || !parkingSpot(g, bot, bot))
+      || inHallway(g, bot.path.at(-1) || bot, bot.navRadius ?? BOT_R))) {
       const grid = buildGrid(g, 0.45, bot === g.tapeBot, bot);
       if (room >= 0) {
         const r = g.rooms[room];
@@ -417,15 +420,18 @@ export function stepLoiter(g, bot, dt) {
           if (x < r.x || x > r.x + r.w || y < r.y || y > r.y + r.h) grid.blocked[j * grid.nx + i] = 1;
         }
       }
-      bot.path = plan(grid, bot, 3, (x, y, cost, best) => {
+      const previous = bot.path;
+      const path = preferHallwayClear(g, bot, (allow) => plan(grid, bot, 3, (x, y, cost, best) => {
         if (cost * 0.4 >= best) return Infinity;
         const p = { x, y };
-        if (!parkingSpot(g, bot, p)) return Infinity;
+        if (!parkingSpot(g, bot, p, allow)) return Infinity;
         let edge = 2;
         for (const w of g.walls) edge = Math.min(edge, rectDist(x, y, w));
         for (const s of g.stacks) edge = Math.min(edge, Math.hypot(x - s.x, y - s.y) - STACK_R);
         return cost * 0.4 + Math.max(0, edge);
-      });
+      }));
+      bot.path = inHallway(g, path.at(-1) || bot, bot.navRadius ?? BOT_R)
+        && parkingSpot(g, bot, previous.at(-1) || bot) ? previous : path;
       bot.loiter = true;
       bot.repath = bot.path.length ? LOITER_RETRY : 3;
     } else {
@@ -450,8 +456,11 @@ export function goHome(g, bot, dt) {
     const blocked = blockedAhead(g, bot);
     if (!bot.waiting || bot.repath <= 0 || blocked) {
       const end = bot.path.at(-1) || bot;
-      if (!bot.waiting || blocked || !clearBotSpot(g, bot, end) || waitingPenalty(g, bot, end) > 0) {
-        bot.path = waitPlan(g, bot, buildGrid(g, 0.45, bot === g.tapeBot, bot));
+      if (!bot.waiting || blocked || !clearBotSpot(g, bot, end) || waitingPenalty(g, bot, end) > 0
+        || inHallway(g, end, bot.navRadius ?? BOT_R)) {
+        const path = waitPlan(g, bot, buildGrid(g, 0.45, bot === g.tapeBot, bot));
+        if (!bot.waiting || blocked || !clearBotSpot(g, bot, end) || waitingPenalty(g, bot, end) > 0
+          || !inHallway(g, path.at(-1) || bot, bot.navRadius ?? BOT_R)) bot.path = path;
         bot.passing = null;
       }
       bot.repath = LOITER_RETRY;

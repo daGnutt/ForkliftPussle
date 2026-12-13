@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { inHallway } from '../js/hallways.js';
+import { startTruckWait, stepRouteLoiter } from '../js/bot/nav.js';
 import { newGame, update, addTruck, removeTruck, truckView, forkUp, forkDown, zoneDone, zoneWonky, flaggedStacks, flagSymbol, endPhotos, score, OIL_DROP_AREA } from '../js/game.js';
 import { issues } from '../js/photo.js';
 import { buildGrid, plan, fleePlan, pathLength, blockedAhead, routeDistance, routeDistances, moveBot, followPath, pushOut, watchStuck, STUCK_SECS, waitPlan, hatchExitPlan, pathDistance, BOT_TRAFFIC_SECS } from '../js/bot/nav.js';
@@ -2572,6 +2574,63 @@ for (const [kind, state] of [['inspector', 'working'], ['fixBot', 'right-of-way'
   }
 }
 
+// Idle and queued bots clear door-to-door hallways, but retain cramped-room fallback.
+{
+  const g = solo('coneBot');
+  g.rooms = [{ x: 1, y: 1, w: 14, h: 10 }];
+  g.doors = [{ x: 0, y: 4, w: 1, h: 3 }, { x: 15, y: 4, w: 1, h: 3 }];
+  g.hatch = { x: 0, y: 10, nx: 1, ny: 0, a: 0 };
+  Object.assign(g.fl, { x: 14, y: 10, speed: 0 });
+  const b = out(g.coneBot, { x: 6.125, y: 5.625, state: 'loiter', loiter: true, repath: 0 });
+  assert.ok(inHallway(g, b));
+  stepLoiter(g, b, 0.05);
+  assert.ok(b.path.length && !inHallway(g, b.path.at(-1), BOT_R), 'park outside the hallway');
+  const wait = waitPlan(g, b, buildGrid(g, 0.45, false, b));
+  assert.ok(wait.length && !inHallway(g, wait.at(-1), BOT_R), 'waiting also prefers clear floor');
+  for (let i = 0; i < 200; i++) loiterStep(g, 'coneBot', 0.05);
+  assert.ok(!inHallway(g, b, BOT_R), 'bot actually leaves the hallway');
+
+  g.doors = [{ x: 0, y: 1, w: 1, h: 10 }, { x: 15, y: 1, w: 1, h: 10 }];
+  const at = { x: b.x, y: b.y };
+  for (let i = 0; i < 160; i++) loiterStep(g, 'coneBot', 0.05);
+  assert.ok(Math.hypot(b.x - at.x, b.y - at.y) < 0.01, 'all-hallway room does not cause pacing');
+  assert.ok(waitPlan(g, b, buildGrid(g, 0.45, false, b), 1).length, 'waiting retains reachable fallback');
+}
+
+// Forklift-blocked waits step aside and reconsider hallway fallback when cargo clears.
+{
+  const g = solo('coneBot'), b = out(g.coneBot, { x: 6.125, y: 5.625, state: 'going-to-work' });
+  g.rooms = [{ x: 0, y: 0, w: g.w, h: g.h }];
+  g.doors = [{ x: -1, y: 4, w: 1, h: 3 }, { x: g.w, y: 4, w: 1, h: 3 }];
+  Object.assign(g.fl, { x: 11, y: 5.625, speed: 0 });
+  const score = (x, y, cost) => Math.hypot(x - 13, y - 5.625) * 10 + cost * 0.02;
+  startTruckWait(g, b, buildGrid(g, 0.45, false, b), score);
+  assert.ok(b.path.length && !inHallway(g, b.path.at(-1), BOT_R));
+  const blockers = structuredClone(b.routeLoiter.truckWait.blockers);
+  const count = g.walls.length;
+  g.walls.push({ x: 0, y: 0, w: g.w, h: 4 }, { x: 0, y: 7, w: g.w, h: g.h - 7 });
+  startTruckWait(g, b, buildGrid(g, 0.45, false, b), score);
+  assert.ok(inHallway(g, b.path.at(-1) || b, BOT_R), 'blocked room allows hallway fallback');
+  g.walls.length = count;
+  stepRouteLoiter(g, b, 1.05);
+  assert.ok(!inHallway(g, b.path.at(-1) || b, BOT_R), 'cleared floor permits stepping aside');
+  assert.deepEqual(b.routeLoiter.truckWait.blockers, blockers, 'original blocker/retry tracking is retained');
+}
+
+// Companion trips may cross hallways but reserve parking outside them.
+{
+  const g = solo('coneBot'), b = out(g.coneBot, { x: 15, y: 3, state: 'loiter', repath: 0 });
+  g.rooms = [{ x: 0, y: 0, w: 9, h: 12 }, { x: 10, y: 0, w: g.w - 10, h: 12 }];
+  g.doors = [{ x: 9, y: 4.2, w: 1, h: 3.6 }, { x: -1, y: 4.2, w: 1, h: 3.6 }];
+  g.walls.push({ x: 9, y: 0, w: 1, h: 4.2 }, { x: 9, y: 7.8, w: 1, h: g.h - 7.8 });
+  Object.assign(g.fl, { x: 17, y: 12, speed: 0 });
+  b.companion = { room: 0, door: 0, at: 0 };
+  stepLoiter(g, b, 0.025);
+  assert.ok(b.path.length && !inHallway(g, b.path.at(-1), BOT_R));
+  assert.ok(b.path.some((p) => inHallway(g, p)), 'the hallway remains traversable');
+  assert.equal(roomAt(g, b.path.at(-1)), 0);
+}
+
 // Idle bots leave the hatch lane, keep their distance and remain parked.
 {
   for (const kind of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot']) {
@@ -5098,6 +5157,29 @@ for (const corner of [false, true]) {
   g.inspections.photos = { [key]: { ok: true, pens: [{ shift: 0 }] } };
   step();
   assert.equal(g.tapes.length, 1, 'a current hard-mode scan permits installation');
+}
+
+// Tape and photo followers select off-hallway poses without changing the work target.
+{
+  const g = newGame(1, 0), area = { color: 0, x: 8, y: 4, w: 4, h: 4 }, key = areaMarkKey(area);
+  flatWorld(g);
+  Object.assign(g, { w: 24, h: 18, walls: [], rooms: [{ x: 0, y: 0, w: 24, h: 18 }],
+    doors: [{ x: -1, y: 5, w: 1, h: 2 }, { x: 24, y: 5, w: 1, h: 2 }] });
+  g.areas = [area];
+  g.zones = [{ x: 10, y: 6, color: 0, count: 1 }];
+  g.stacks = [{ x: 10, y: 6, layers: [0], rots: [0], pen: [{ crash: 0, sq: 0 }] }];
+  g.tapes = [{ ...area, key, postRevision: 0 }];
+  Object.assign(g.fl, { x: 18, y: 13, speed: 0 });
+  Object.assign(g.tapeBot, { mode: 'out', show: 1, state: 'working', x: 10, y: 6, a: 0, workKey: key,
+    tapeJob: { key, phase: 'draw' } });
+  const b = out(g.bot, { x: 5, y: 6, state: 'loiter', repath: 0 });
+  stepLoiter(g, b, 0.05);
+  assert.ok(b.tapeFollow && b.goal && !inHallway(g, b.goal, BOT_R), 'tape waiting goal clears the hallway');
+  Object.assign(g.inspector, { x: 4, y: 6, task: { type: 'zone-photo', key, goal: { x: 4, y: 6 } } });
+  b.repath = 0;
+  stepLoiter(g, b, 0.05);
+  assert.ok(b.photoPoseGoal && !inHallway(g, b.photoPoseGoal, BOT_R), 'photo pose clears the hallway');
+  assert.deepEqual(g.inspector.task.goal, { x: 4, y: 6 }, 'active work position is unchanged');
 }
 
 // Idle bots trail an active Tape bot without crowding its work position.

@@ -15,6 +15,7 @@
 - `js/forklift.js` — forklift dimensions, maximum layers, truck colours, rear-wheel-steering bicycle model, gears, speed and steering.
 - `js/level.js` — seeded deterministic generator, room/wall generation, stacks, zones, bays, parking, hatch constraints, reachability checks, special cargo, and seed parsing.
 - `js/geom.js` — polygon, rectangle, SAT/collision, route, zone, pallet, and support geometry helpers.
+- `js/hallways.js` — transient layout-derived door-to-door convex polygons, footprint overlap queries, and off-hallway-first discretionary destination selection. Door openings are intersected with each room boundary; same-wall pairs are excluded. Geometry is shared by bots and debug drawing, not serialized.
 - `js/hard-physics.js` — hard-mode contacts, support, and collision correction; changing it requires hard-mode, save, and network checks.
 
 ## Input and presentation state

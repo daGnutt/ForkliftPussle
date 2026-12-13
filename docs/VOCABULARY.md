@@ -31,6 +31,7 @@ Use these terms consistently in code, UI, tests, and documentation. Prefer the f
 | bay | Endless-mode loading or unloading area. |
 | hatch | Bot entry/exit structure and home route; arrivals and returns queue while keeping its approach clear. |
 | doorway | A generated gap between rooms, also used to detect bot companion crossings. |
+| hallway | The room-clipped convex hull connecting full openings of two doors on different walls. Bots prefer not to park or wait here; the Hallways debug overlay shows these regions. |
 
 ## Physics and scoring
 

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { roomHallways, inHallway } from '../js/hallways.js';
 import { BARREL_COLOR, generateLevel, parseSeed, isReachable } from '../js/level.js';
 import { pointRectDist, zoneExt } from '../js/geom.js';
 import { FL, toLocal, toWorld, maxSteerFor } from '../js/forklift.js';
@@ -20,6 +21,33 @@ import { TRUCK_BONUS, lorryHonks, newEndless, stepEndless, endEndless, rampDecal
 import { newGame, gameFromLayout, update, addTruck, removeTruck, truckView, isGhost, ghostBetween, forkUp, forkDown, stackInZone, isParked, isFinished, score, maxScore, lostBreakdown, zoneWonky, zoneDone, zonePoints, zoneLabelPos, stackZ, wonkyStack, fallView } from '../js/game.js';
 
 import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
+
+// Hallways connect full openings on different walls, including partial shared doors.
+{
+  const g = { rooms: [{ x: 1, y: 1, w: 10, h: 10 }], doors: [
+    { x: 0, y: 4, w: 1, h: 3 }, { x: 11, y: 4, w: 1, h: 3 },
+    { x: 0, y: 8, w: 1, h: 2 }, { x: 7, y: 0, w: 3, h: 1 },
+  ] };
+  const halls = roomHallways(g);
+  assert.equal(halls.length, 5, 'all different-wall pairs, but not the two left-wall doors');
+  assert.ok(inHallway(g, { x: 5, y: 5 }));
+  assert.ok(!inHallway(g, { x: 2, y: 2 }));
+  const straight = { rooms: g.rooms, doors: g.doors.slice(0, 2) };
+  assert.ok(inHallway(straight, { x: 5, y: 3.9 }, 0.2), 'body edge overlaps the hallway');
+  assert.ok(!inHallway(straight, { x: 5, y: 3.7 }, 0.2));
+  assert.equal(roomHallways(g), halls, 'unchanged geometry is reused');
+  for (const { points } of halls) for (const p of points) {
+    assert.ok(p.x >= 1 && p.x <= 11 && p.y >= 1 && p.y <= 11);
+  }
+  g.doors[1].y = 2;
+  assert.notEqual(roomHallways(g), halls, 'in-place layout edits invalidate geometry');
+  g.rooms = [{ x: 1, y: 5, w: 10, h: 6 }];
+  assert.ok(roomHallways(g).every(({ points }) => points.every((p) => p.y >= 5)));
+  g.doors = [{ x: 0, y: 2, w: 1, h: 3 }, { x: 11, y: 7, w: 1, h: 2 }];
+  assert.equal(roomHallways(g).length, 0, 'corner-only contact is not an opening');
+  assert.deepEqual(roomHallways({}), []);
+  assert.deepEqual(roomHallways({ rooms: g.rooms, doors: [] }), []);
+}
 
 // Every zone sits inside a drop-off area of its colour (wide zones have an area of their own), clear of other areas.
 for (let n = 1; n <= 40; n++) {

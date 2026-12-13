@@ -37,6 +37,7 @@ index.html
 - `game.js` is the authoritative local simulation: trucks, forks, stacks, impacts, damage, scoring, completion, oil, and photo triggers.
 - `forklift.js` supplies the bicycle-model vehicle and shared forklift geometry.
 - `level.js` deterministically generates layouts and validates placement/reachability.
+- `hallways.js` derives cached room-clipped convex hulls between door openings on different walls, shared by bot parking and debug drawing; no save or network fields are added.
 - `hard-physics.js` owns versioned hard-mode contact/support behavior.
 - `geom.js` contains shared collision and spatial helpers.
 - `input.js`, `gamepad.js`, and `local.js` normalize controls and local players.
@@ -62,6 +63,7 @@ index.html
 - A stuck bot's initial escape route is limited to three tiles rather than sending it across the warehouse; legacy saved routes that clearly move away from a job are replanned.
 - If forklifts make an otherwise reachable bot route unavailable, the bot approaches a nearby safe point and waits without route-failure penalties; it retries after a blocking forklift has moved at least one tile. This wait is saved with `routeLoiter`.
 - Idle bots search locally for parking near walls or cargo, clear of forklifts, bot routes, sorter work areas and the hatch; they keep suitable spots without requiring a sightline.
+- Discretionary bot parking and waiting (including companion/tape/photo destinations) prefer reachable spots outside door-to-door hallways, allowing fallback inside cramped rooms. Travel and active job positions are unchanged. The independent Hallways debug overlay shows the same polygons.
 - Idle bots stay out indefinitely and park within their current room. They follow the player attributed to their last job, or a randomly chosen live truck if none is attributed, into the room that player left. If crossing history is unavailable after a restore, distant idle bots catch up to the adjacent room on a route toward their player. If that player enters the bot's room, it stays there and cancels any companion trip. Destinations are reserved, disrupted routes retry for a bounded time, and real work takes priority.
 - The cleaner follows open oil spills' edges, then drives its rotating brush back and forth once the shrinking spill is within brush reach of its center, periodically changing its scrubbing direction. It defers targets inside active sorter work areas, refreshes whether cargo covers its current target, and temporarily skips inaccessible cleaning jobs without counting them as navigation failures.
 - Level inspection history lives in `g.inspections` (zone keys, stack fingerprints, individual reports, and grouped `areaPhotos`), independently of both stacks and the inspector bot; saves and party snapshots preserve it when the bot is replaced. A completed taped area gets one frozen group photo after its best-effort tape job settles; post replacements invalidate and refresh that photo. If a stack's rescan fails, its group photo is discarded and the other stacks in that area are photographed individually.

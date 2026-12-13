@@ -4,6 +4,7 @@ import { unloadRate, interval, DOCKS } from './endless.js';
 import { truckCircles, BOT_R, cleaningJobCount } from './bot.js';
 import { crashSiteContours, coneDebugTargets } from './bot/conebot.js';
 import { COLORS } from './level.js';
+import { roomHallways } from './hallways.js';
 
 function botTask(b, name) {
   if (b.state === 'flee') return `fleeing (${b.fleeKind === 'truck' ? 'forklift' : 'bot'})`;
@@ -178,7 +179,24 @@ export function drawConeTargets(ctx, g, proj, unit = 1) {
   ctx.restore();
 }
 
+export function drawHallways(ctx, g, proj) {
+  const hallways = roomHallways(g);
+  if (!hallways.length) return;
+  ctx.save();
+  ctx.fillStyle = 'rgba(180,120,255,0.18)';
+  ctx.strokeStyle = '#b478ff'; ctx.lineWidth = 2;
+  for (const { points } of hallways) {
+    const projected = points.map((p) => proj(p.x, p.y));
+    if (projected.some((p) => !p)) continue;
+    ctx.beginPath();
+    projected.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]));
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+  }
+  ctx.restore();
+}
+
 export function drawWorldDebug(ctx, g, proj, options = {}) {
+  if (options.hallways === true) drawHallways(ctx, g, proj);
   if (options.doors !== false) drawDoors(ctx, g, proj);
   if (options.crashSites !== false) drawCrashSites(ctx, g, proj);
   if (options.coneTargets !== false) drawConeTargets(ctx, g, proj);
