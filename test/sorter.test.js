@@ -187,6 +187,91 @@ const total = (game) => game.stacks.reduce((n, s) => n + s.layers.length, 0)
   assert.ok(Math.hypot(sound.x - pad.x, sound.y - pad.y) < 0.2);
 }
 
+// Damaged open tops stay above all other damaged boxes throughout staging.
+{
+  const game = world(true), bot = game.sorterBot, pad = { id: 'pad:0', x: 12, y: 12 };
+  const stack = box(12, 12, [1, 0, 2]);
+  stack.pen[0].crash = 1; stack.pen[2].crash = 1; stack.pen[2].open = true;
+  game.sorterPads = [pad]; game.stacks = [stack, box(27, 20, [3, 3, 3])];
+  const check = (g) => {
+    for (const s of [...g.stacks, ...(g.sorterBot.carry ? [g.sorterBot.carry] : [])]) {
+      assert.ok(s.pen.every((p, i) => !p.open || i === s.layers.length - 1), 'no box covers an open top');
+    }
+  };
+  assert.ok(advance(game, () => { check(game); return bot.jobs[0]?.phase === 'open-face'; }, 5000));
+  const saved = deserializeGame(serializeGame(game)), guest = world(true);
+  applySnapshot(guest, JSON.parse(JSON.stringify(snapshot(game))));
+  Object.assign(saved, { w: 32, h: 24, walls: [], zones: [], repair: null });
+  for (const g of [game, saved, guest]) {
+    assert.ok(advance(g, () => { check(g); return g.sorterBot.event?.type === 'sort-complete'; }, 5000),
+      'staged cargo completes after restoration');
+    assert.equal(total(g), 6);
+    const damaged = g.stacks.find((s) => s.pen.some((p) => p.open));
+    assert.deepEqual(damaged.layers, [1, 2]);
+    assert.ok(damaged.pen.every((p) => p.crash > 0));
+  }
+}
+
+// A pad job waits until its expanded fan has safe space, then completes.
+{
+  const game = world(true), bot = game.sorterBot, pad = { id: 'pad:0', x: 12, y: 12 };
+  const stack = box(12, 12, [1, 0, 2]);
+  stack.pen[0].crash = 1; stack.pen[2].crash = 1; stack.pen[2].open = true;
+  game.sorterPads = [pad]; game.stacks = [stack];
+  game.walls = [{ x: 0, y: 0, w: 32, h: 24 }];
+  assert.ok(advance(game, () => pad.blocked));
+  assert.equal(bot.jobs[0].phase, 'plan');
+  assert.equal(total(game), 3);
+  game.walls = [];
+  assert.ok(advance(game, () => bot.event?.type === 'sort-complete', 5000));
+  assert.equal(game.stacks.find((s) => s.pen.some((p) => p.open)).pen.at(-1).open, true);
+}
+
+// A damaged open-topped group needs no merge when it contains all damaged boxes.
+{
+  const game = world(true), stack = box(12, 12, [1, 0, 2, 2]);
+  stack.pen[2].crash = stack.pen[3].crash = 1; stack.pen[3].open = true;
+  game.sorterPads = [{ id: 'pad:0', x: 12, y: 12 }]; game.stacks = [stack];
+  assert.ok(advance(game, () => game.sorterBot.event?.type === 'sort-complete', 5000));
+  assert.deepEqual(game.stacks.find((s) => s.pen.some((p) => p.open)).layers, [2, 2]);
+  assert.equal(total(game), 4);
+}
+
+// A resumed legacy job must not append to an already open damaged buffer.
+{
+  const game = world(true), bot = game.sorterBot, stack = box(12, 12, [1, 0, 2]);
+  stack.pen[0].crash = 1; stack.pen[2].crash = 1; stack.pen[2].open = true;
+  game.sorterPads = [{ id: 'pad:0', x: 12, y: 12 }]; game.stacks = [stack];
+  assert.ok(advance(game, () => bot.jobs[0]?.slots.some((s) => s.damageBuffer && s.buffer && s.token)));
+  const job = bot.jobs[0], open = job.slots.pop(), damage = job.slots.find((s) => s.damageBuffer);
+  const staged = game.stacks.find((s) => s.sorterToken === open.token);
+  Object.assign(staged, { x: damage.x, y: damage.y, sorterToken: `${job.id}:damaged` });
+  Object.assign(damage, { token: staged.sorterToken, height: staged.layers.length });
+  job.plan.slots.pop();
+  assert.ok(advance(game, () => bot.event?.type === 'obstructed', 5000));
+  assert.equal(total(game), 3);
+  assert.ok(game.stacks.every((s) => s.pen.every((p, i) => !p.open || i === s.layers.length - 1)));
+}
+
+// A scare during the damaged open-top transfer restores it to its separate slot.
+{
+  const game = world(true), bot = game.sorterBot, stack = box(12, 12, [1, 0, 2]);
+  stack.pen[0].crash = 1; stack.pen[2].crash = 1; stack.pen[2].open = true;
+  game.sorterPads = [{ id: 'pad:0', x: 12, y: 12 }]; game.stacks = [stack];
+  assert.ok(advance(game, () => bot.jobs[0]?.carryKind === 'open' && !!bot.carry, 5000));
+  Object.assign(game.fl, { x: bot.x - 3, y: bot.y, a: 0, speed: 2 });
+  for (let i = 0; i < 30 && bot.state !== 'flee'; i++) update(game, { up: true }, 1 / 120);
+  assert.equal(bot.state, 'flee');
+  Object.assign(game.fl, { x: 1, y: 1, speed: 0 });
+  assert.ok(advance(game, () => {
+    for (const s of [...game.stacks, ...(bot.carry ? [bot.carry] : [])]) {
+      assert.ok(s.pen.every((p, i) => !p.open || i === s.layers.length - 1));
+    }
+    return bot.event?.type === 'sort-complete';
+  }, 5000));
+  assert.deepEqual(game.stacks.find((s) => s.pen.some((p) => p.open)).layers, [1, 2]);
+}
+
 // Damage-buffer metadata and ordinary staged layers survive save validation.
 {
   const game = newGame(27, 0, false), stack = game.stacks.find((s) => s.layers.length === 3);

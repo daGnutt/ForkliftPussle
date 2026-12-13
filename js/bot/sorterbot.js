@@ -165,7 +165,8 @@ function putPieceBack(g, bot, job) {
     source = { x: job.sourceAt.x, y: job.sourceAt.y, a: piece.a, layers: [], rots: [], offs: [], pen: [], sorterToken: job.source };
     g.stacks.push(source);
   }
-  const restored = !!source && sorterDistance(source, job.sourceAt) < 0.2 && source.layers.length + piece.layers.length <= 5;
+  const restored = !!source && !source.pen?.at(-1)?.open
+    && sorterDistance(source, job.sourceAt) < 0.2 && source.layers.length + piece.layers.length <= 5;
   if (restored) {
     for (const k of ['layers', 'rots', 'offs', 'pen']) source[k].push(...piece[k]);
     job.expected = signature(source); job.sourceGone = false;
@@ -301,9 +302,13 @@ function planSorterJob(g, source, job, anchor = source) {
   const sound = job.separateDamage ? soundStack(source) : source;
   const damageColor = job.separateDamage
     ? source.layers.find((_, i) => repairablyDamaged(source.pen?.[i])) : undefined;
-  return planSorterFan(g, source, anchor, job.separateDamage
-    ? { layers: sound.layers, pen: sound.pen, extraSlots: 1, damageColor }
+  const damageOpen = job.separateDamage && source.pen?.at(-1)?.open
+    && repairablyDamaged(source.pen.at(-1)) && source.pen.slice(0, -1).some(repairablyDamaged);
+  const plan = planSorterFan(g, source, anchor, job.separateDamage
+    ? { layers: sound.layers, pen: sound.pen, extraSlots: damageOpen ? 2 : 1, damageColor }
     : undefined);
+  if (plan && damageOpen) plan.slots.at(-1).buffer = true;
+  return plan;
 }
 
 function relocationPlan(g, source, job) {
@@ -394,7 +399,8 @@ function detachPiece(g, bot, job) {
   else job.expected = signature(source);
   const damaged = job.separateDamage && repairablyDamaged(piece.pen[0]);
   bot.carry = piece; bot.carryZ = i * LEVEL_H; job.carryKind = damaged ? 'damage' : 'piece';
-  job.destination = damaged ? job.slots.findIndex((slot) => slot.damageBuffer)
+  job.destination = damaged ? job.slots.findIndex((slot) => slot.damageBuffer
+    && !!slot.buffer === !!(piece.pen.at(-1)?.open && job.slots.some((s) => s.damageBuffer && s.buffer)))
     : job.slots.findIndex((slot) => !slot.damageBuffer && slot.color === piece.layers[0]
     && !!slot.buffer === !!(piece.pen.at(-1)?.open && job.slots.some((s) => s.buffer)));
   if (job.slots[job.destination].buffer) job.slots[job.destination].count = piece.layers.length;
@@ -424,8 +430,9 @@ function deliverPiece(g, bot, job) {
   const slot = job.slots[job.destination], piece = bot.carry;
   if (slot.damageBuffer) {
     let target = slot.token && tagged(g, slot.token);
+    if (target?.pen.at(-1)?.open) { abortSorterJob(g, bot, job, 'obstructed'); return; }
     if (!target) {
-      slot.token = `${job.id}:damaged`;
+      slot.token = `${job.id}:damaged${slot.buffer ? ':open' : ''}`;
       target = { x: slot.x, y: slot.y, a: piece.a, layers: [], rots: [], offs: [], pen: [], sorterToken: slot.token };
       placeCargo(g, target);
     }
@@ -439,6 +446,7 @@ function deliverPiece(g, bot, job) {
   }
   const base = pieceAssembly(g, job);
   let target = base || slot.token && tagged(g, slot.token);
+  if (target?.pen.at(-1)?.open) { abortSorterJob(g, bot, job, 'obstructed'); return; }
   const start = target?.layers.length || 0;
   if (!target) {
     slot.token = `${job.id}:slot:${job.destination}`;
@@ -876,7 +884,9 @@ function sorterStep(g, dt) {
         g.stacks.splice(g.stacks.indexOf(target), 1);
         bot.carry = target; bot.carryZ = 0; delete target.sorterToken;
         slot.token = null; slot.height = 0; job.openSlot = index;
-        job.destination = job.slots.findIndex((s) => !s.buffer && s.color === target.layers[0]);
+        job.destination = slot.damageBuffer
+          ? job.slots.findIndex((s) => s.damageBuffer && !s.buffer)
+          : job.slots.findIndex((s) => !s.buffer && !s.damageBuffer && s.color === target.layers[0]);
         job.carryKind = 'open'; job.phase = 'lift';
       }
     }
@@ -943,6 +953,7 @@ function sorterStep(g, dt) {
     if (bot.carryZ === height) {
       const slot = job.slots[job.returnSlot];
       const last = bot.carry.sorterToken === slot.token, start = assembled?.layers.length || 0;
+      if (assembled?.pen.at(-1)?.open) { abortSorterJob(g, bot, job, 'obstructed'); return; }
       if (!assembled) {
         job.assembled = `${job.id}:assembled`; job.assembledAt = { ...job.plan.anchor };
         assembled = { ...bot.carry, ...job.plan.anchor, sorterToken: job.assembled };
@@ -972,6 +983,8 @@ function sorterStep(g, dt) {
     }
     if (job.alignIndex >= stack.layers.length) {
       if (job.alignNext === 'restack-select' || job.alignNext === 'face') job.phase = job.alignNext;
+      else if (job.slots.some((s) => s.damageBuffer && s.buffer && s.token)
+        && job.slots.some((s) => s.damageBuffer && !s.buffer && s.token)) job.phase = 'open-face';
       else if (sorterDistance(job.assembledAt, job.origin) < 0.2) finishJob(g, bot, job);
       else job.phase = 'pickup-return';
       return;
