@@ -69,14 +69,25 @@ export function doorwayFrame(d) {
 
 export const doorwayLane = (frame, radius = 0) => Math.max(0, Math.min(frame.span / 4, frame.span / 2 - radius - 0.1));
 
+const ARROW_POINTS = [[-0.35, -0.09], [0.05, -0.09], [0.05, -0.2], [0.4, 0],
+  [0.05, 0.2], [0.05, 0.09], [-0.35, 0.09]];
+
+export function doorwayFlowArrow(d, direction) {
+  const frame = doorwayFrame(d), sign = Math.sign(direction);
+  if (!sign || frame.span < 1.6) return null;
+  const scale = Math.min(1, frame.depth / 0.75);
+  return ARROW_POINTS.map(([along, across]) => {
+    const p = frame.at((along - 0.025) * scale * sign, across);
+    return [p.x, p.y];
+  });
+}
+
 export function doorwayArrows(d, directions = [-1, 1]) {
   const frame = doorwayFrame(d);
   if (frame.span < 1.6) return [];
-  const points = [[-0.35, -0.09], [0.05, -0.09], [0.05, -0.2], [0.4, 0],
-    [0.05, 0.2], [0.05, 0.09], [-0.35, 0.09]];
   const arrows = [];
   for (const direction of directions) {
-    arrows.push(points.map(([along, across]) => {
+    arrows.push(ARROW_POINTS.map(([along, across]) => {
       const p = frame.at(-direction * (frame.depth / 2 + 0.9) + along * direction,
         doorwayLane(frame) * direction + across);
       return [p.x, p.y];

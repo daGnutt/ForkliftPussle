@@ -1,5 +1,5 @@
 // Factory fluff: deterministic decals (tire marks, oil stains, yellow floor markings, wall signs).
-import { doorwayArrows, pairedDoorDirections } from './doorways.js';
+import { doorwayArrows, doorwayFlowArrow, pairedDoorDirections } from './doorways.js';
 // Pure data, no drawing, so all renderers can share it. Purely cosmetic; never touches game state.
 import { OIL_DRAIN_SIZE } from './level.js';
 
@@ -126,6 +126,7 @@ export function floorDecals(g) {
   const out = [];
   const walls = g.pillars || [];
   const doors = g.doors || [];
+  const doorDirections = pairedDoorDirections(g.rooms || [], doors);
   const padClear = [
     ...(g.sorterPads || []).map((p) => ({ x: p.x - 1.2, y: p.y - 1.2, w: 2.4, h: 2.4 })),
     ...(repair ? [
@@ -137,7 +138,7 @@ export function floorDecals(g) {
     const [a, b, c, d] = ptsBox(pts);
     return !padClear.some((r) => bboxHit(a, b, c, d, r, m));
   };
-  // Yellow markings never run through a doorway (only its own hazard stripes and centre lane line do); bay outlines keep 1.2 away.
+  // Yellow filler avoids doorway mouths; paired arrows interrupt only the nearby hazard stripes.
   const inDoor = (pts, m = 0.3) => { const [a, b, c, d] = ptsBox(pts); return doors.some((r) => bboxHit(a, b, c, d, r, m)); };
   const inside = (pts, m = 0.05) => pts.every(([x, y]) => x >= m && y >= m && x <= g.w - m && y <= g.h - m);
   const clearOfWalls = (pts, m) => { const [a, b, c, d] = ptsBox(pts); return !walls.some((r) => bboxHit(a, b, c, d, r, m)); };
@@ -152,7 +153,8 @@ export function floorDecals(g) {
   const free = (pts, m) => { const [a, b, c, d] = ptsBox(pts); return !keepClear.some((r) => bboxHit(a, b, c, d, r, m)); };
   for (let cx = 0; cx <= Math.floor(g.w / CELL); cx++) {
     for (let cy = 0; cy <= Math.floor(g.h / CELL); cy++) {
-      for (const d of cellDecals(cx, cy)) if (!(d.fill === YELLOW && inDoor(d.pts, 2.5)) && inside(d.pts) && free(d.pts, 0.15) && clearOfWalls(d.pts, 0.1)) out.push(d);
+      for (const d of cellDecals(cx, cy)) if (!(d.fill === YELLOW && inDoor(d.pts, 2.5))
+        && inside(d.pts) && free(d.pts, 0.15) && clearOfWalls(d.pts, 0.1)) out.push(d);
     }
   }
 
@@ -206,20 +208,32 @@ export function floorDecals(g) {
     made++;
   }
 
-  // Doorways ("portals"): hazard-striped thresholds on both mouths and a dashed centre lane line through and beyond.
-  const doorDirections = pairedDoorDirections(g.rooms || [], g.doors || []);
+  // Doorways ("portals"): hazard-striped thresholds; paired doors use centered flow arrows, others keep the dashed lane markings.
   for (const [doorIndex, d] of (g.doors || []).entries()) {
     const vert = d.h > d.w, len = vert ? d.h : d.w, th = vert ? d.w : d.h;
     const at = (u, v, du, dv) => (vert ? rect(d.x + v, d.y + u, dv, du, '') : rect(d.x + u, d.y + v, du, dv, ''));
     const add = (r, fill) => { if (inside(r.pts) && clearOfWalls(r.pts, 0.05) && clearOfPads(r.pts, 0)) out.push({ pts: r.pts, fill }); };
+    const direction = doorDirections.get(doorIndex);
+    const flowArrow = direction === undefined ? null : doorwayFlowArrow(d, direction);
+    let arrowClearance = null;
+    if (flowArrow) {
+      const [x0, y0, x1, y1] = ptsBox(flowArrow), margin = 0.1;
+      arrowClearance = { x: x0 - margin, y: y0 - margin, w: x1 - x0 + margin * 2, h: y1 - y0 + margin * 2 };
+    }
     const n = Math.floor(len / 0.3);
     for (const v0 of [0, th - 0.3]) {
-      for (let i = 0; i < n; i++) add(at(i * 0.3, v0, 0.3, 0.3), i & 1 ? 'rgba(20,20,20,0.5)' : YELLOW);
+      for (let i = 0; i < n; i++) {
+        const stripe = at(i * 0.3, v0, 0.3, 0.3), [x0, y0, x1, y1] = ptsBox(stripe.pts);
+        if (!arrowClearance || !bboxHit(x0, y0, x1, y1, arrowClearance, 0))
+          add(stripe, i & 1 ? 'rgba(20,20,20,0.5)' : YELLOW);
+      }
     }
-    // Dashed centre line through and beyond the doorway, separating the left and right driving sides.
-    const mid = len / 2 - 0.07;
-    for (let v = -1.8; v < th + 1.8; v += 0.7) add(at(mid, v, 0.14, 0.4), YELLOW);
-    for (const pts of doorwayArrows(d, doorDirections.has(doorIndex) ? [doorDirections.get(doorIndex)] : undefined)) {
+    if (direction === undefined) {
+      const mid = len / 2 - 0.07;
+      for (let v = -1.8; v < th + 1.8; v += 0.7) add(at(mid, v, 0.14, 0.4), YELLOW);
+    }
+    const arrows = direction === undefined ? doorwayArrows(d) : flowArrow ? [flowArrow] : [];
+    for (const pts of arrows) {
       const [x0, y0, x1, y1] = ptsBox(pts);
       if (inside(pts) && clearOfPads(pts, 0)
         && !(g.walls || []).some((w) => bboxHit(x0, y0, x1, y1, w, 0.05))) out.push({ pts, fill: YELLOW });
