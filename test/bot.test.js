@@ -129,13 +129,24 @@ const idleStep = (g, kind, dt) => {
     rooms: [{ x: 0, y: 0, w: 9, h: 16 }, { x: 10, y: 0, w: 10, h: 16 }],
     doors: [{ x: 9, y: 2, w: 1, h: 3.6 }, { x: 9, y: 10, w: 1, h: 3.6 }],
     walls: [{ x: 9, y: 0, w: 1, h: 2 }, { x: 9, y: 5.6, w: 1, h: 4.4 }, { x: 9, y: 13.6, w: 1, h: 2.4 }],
-    stacks: [], zones: [], areas: [], bays: [], sorterPads: [],
+    stacks: [], zones: [], areas: [], bays: [], sorterPads: [], parking: { x: 9.5, y: 3.8 },
   });
   Object.assign(g.fl, { x: 18, y: 15, speed: 0 });
   const directions = pairedDoorDirections(g.rooms, g.doors);
   assert.equal(directions.get(0), -1, 'the north doorway carries westbound traffic');
   assert.equal(directions.get(1), 1, 'the south/right-hand doorway carries eastbound traffic');
   const decals = floorDecals(g);
+  const bounds = (pts) => {
+    const xs = pts.map(([x]) => x), ys = pts.map(([, y]) => y);
+    return { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
+  };
+  const overlaps = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+  const isHazardStripe = (decal) => g.doors.some((door) => {
+    const n = Math.floor(door.h / 0.3), actual = bounds(decal.pts);
+    return [0, door.w - 0.3].some((xOffset) => Array.from({ length: n }, (_, i) => ({
+      x: door.x + xOffset, y: door.y + i * 0.3, w: 0.3, h: 0.3,
+    })).some((expected) => ['x', 'y', 'w', 'h'].every((key) => Math.abs(actual[key] - expected[key]) < 1e-9)));
+  });
   const hasCenterlineSample = (list, door) => {
     const mid = door.h / 2 - 0.07, expected = [door.x - 1.8, door.x - 1.4, door.y + mid, door.y + mid + 0.14];
     return list.some(({ pts }) => {
@@ -150,6 +161,9 @@ const idleStep = (g, kind, dt) => {
     const opposing = doorwayFlowArrow(door, -direction);
     const center = { x: door.x + door.w / 2, y: door.y + door.h / 2 };
     const xs = arrow.map(([x]) => x), ys = arrow.map(([, y]) => y);
+    const arrowBounds = bounds(arrow);
+    const quiet = { x: arrowBounds.x - 0.35, y: arrowBounds.y - 0.35,
+      w: arrowBounds.w + 0.7, h: arrowBounds.h + 0.7 };
     assert.ok(decals.some((decal) => JSON.stringify(decal.pts) === JSON.stringify(arrow)), 'the decal shows the assigned flow');
     assert.ok(!decals.some((decal) => JSON.stringify(decal.pts) === JSON.stringify(opposing)), 'the decal omits the opposing arrow');
     assert.ok(Math.abs((Math.min(...xs) + Math.max(...xs)) / 2 - center.x) < 1e-9
@@ -158,6 +172,9 @@ const idleStep = (g, kind, dt) => {
     assert.ok(!decals.some((decal) => doorwayArrows(door, [direction]).some((points) =>
       JSON.stringify(points) === JSON.stringify(decal.pts))), 'paired doors omit approach arrows');
     assert.equal(hasCenterlineSample(decals, door), false, 'paired doors omit the centerline');
+    assert.ok(decals.filter((decal) => overlaps(bounds(decal.pts), quiet)
+      && JSON.stringify(decal.pts) !== JSON.stringify(arrow) && !isHazardStripe(decal)).length === 0,
+    'the arrow has a clear buffer from other floor markings');
     const stripe = [[door.x, door.y + 0.6], [door.x + 0.3, door.y + 0.6],
       [door.x + 0.3, door.y + 0.9], [door.x, door.y + 0.9]];
     assert.ok(decals.some((decal) => JSON.stringify(decal.pts) === JSON.stringify(stripe)), 'hazard stripes remain at the threshold');

@@ -4,6 +4,7 @@ import { doorwayArrows, doorwayFlowArrow, pairedDoorDirections } from './doorway
 import { OIL_DRAIN_SIZE } from './level.js';
 
 const CELL = 4; // floor decals live in CELL×CELL tile cells
+const FLOW_ARROW_CLEARANCE = 0.35;
 
 // Cheap deterministic hash -> [0, 1).
 // Global on/off switch for all decals (menu option); drawing code checks it.
@@ -126,6 +127,17 @@ export function floorDecals(g) {
   const out = [];
   const walls = g.pillars || [];
   const doors = g.doors || [];
+  const doorDirections = pairedDoorDirections(g.rooms || [], doors);
+  const flowArrowClearances = [...doorDirections].flatMap(([index, direction]) => {
+    const arrow = doorwayFlowArrow(doors[index], direction);
+    if (!arrow) return [];
+    const [x0, y0, x1, y1] = ptsBox(arrow), margin = FLOW_ARROW_CLEARANCE;
+    return [{ x: x0 - margin, y: y0 - margin, w: x1 - x0 + margin * 2, h: y1 - y0 + margin * 2 }];
+  });
+  const clearOfFlowArrowClearance = (pts, padding = 0) => {
+    const [x0, y0, x1, y1] = ptsBox(pts);
+    return !flowArrowClearances.some((r) => bboxHit(x0, y0, x1, y1, r, padding));
+  };
   const padClear = [
     ...(g.sorterPads || []).map((p) => ({ x: p.x - 1.2, y: p.y - 1.2, w: 2.4, h: 2.4 })),
     ...(repair ? [
@@ -137,11 +149,11 @@ export function floorDecals(g) {
     const [a, b, c, d] = ptsBox(pts);
     return !padClear.some((r) => bboxHit(a, b, c, d, r, m));
   };
-  // Yellow markings never run through a doorway (only its own hazard stripes and centre lane line do); bay outlines keep 1.2 away.
+  // Yellow filler avoids doorway mouths; paired arrows reserve a quiet buffer from other floor markings.
   const inDoor = (pts, m = 0.3) => { const [a, b, c, d] = ptsBox(pts); return doors.some((r) => bboxHit(a, b, c, d, r, m)); };
   const inside = (pts, m = 0.05) => pts.every(([x, y]) => x >= m && y >= m && x <= g.w - m && y <= g.h - m);
   const clearOfWalls = (pts, m) => { const [a, b, c, d] = ptsBox(pts); return !walls.some((r) => bboxHit(a, b, c, d, r, m)); };
-  const trackOk = (list) => list.every((pts) => inside(pts) && clearOfPads(pts, 0.15)
+  const trackOk = (list) => list.every((pts) => inside(pts) && clearOfPads(pts, 0.15) && clearOfFlowArrowClearance(pts, 0.1)
     && pts.every(([x, y]) => !walls.some((r) => bboxHit(x, y, x, y, r, 0.45))));
   const addTracks = (list) => { if (trackOk(list)) for (const pts of list) out.push(...strip(pts, 0.16, RUBBER)); };
 
@@ -152,7 +164,8 @@ export function floorDecals(g) {
   const free = (pts, m) => { const [a, b, c, d] = ptsBox(pts); return !keepClear.some((r) => bboxHit(a, b, c, d, r, m)); };
   for (let cx = 0; cx <= Math.floor(g.w / CELL); cx++) {
     for (let cy = 0; cy <= Math.floor(g.h / CELL); cy++) {
-      for (const d of cellDecals(cx, cy)) if (!(d.fill === YELLOW && inDoor(d.pts, 2.5)) && inside(d.pts) && free(d.pts, 0.15) && clearOfWalls(d.pts, 0.1)) out.push(d);
+      for (const d of cellDecals(cx, cy)) if (!(d.fill === YELLOW && inDoor(d.pts, 2.5))
+        && clearOfFlowArrowClearance(d.pts) && inside(d.pts) && free(d.pts, 0.15) && clearOfWalls(d.pts, 0.1)) out.push(d);
     }
   }
 
@@ -207,7 +220,6 @@ export function floorDecals(g) {
   }
 
   // Doorways ("portals"): hazard-striped thresholds; paired doors use centered flow arrows, others keep the dashed lane markings.
-  const doorDirections = pairedDoorDirections(g.rooms || [], g.doors || []);
   for (const [doorIndex, d] of (g.doors || []).entries()) {
     const vert = d.h > d.w, len = vert ? d.h : d.w, th = vert ? d.w : d.h;
     const at = (u, v, du, dv) => (vert ? rect(d.x + v, d.y + u, dv, du, '') : rect(d.x + u, d.y + v, du, dv, ''));
