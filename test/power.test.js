@@ -14,8 +14,9 @@ const storage = (values = {}) => ({ getItem: (key) => values[key] ?? null });
   const game = { status: 'won' };
   let started = 0;
   const context = {
-    game, galleryGame: null, reduceEffectsOn: true,
+    game, view: { gallery: false }, galleryGame: null, reduceEffectsOn: true,
     startGallery: () => { started++; }, stopGallery() {}, endPhotos: () => [],
+    document: { body: { classList: { toggle() {} } } },
   };
   runInNewContext(source.slice(start, end), context);
   assert.equal(started, 1);
