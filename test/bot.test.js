@@ -4001,6 +4001,13 @@ for (const corner of [false, true]) {
   for (let i = 0; i < 300; i++) step();
   assert.ok(!g.cones.some((c) => c.goalId === target.id), 'the unreachable target gets no distant fallback');
   assert.equal(g.coneBot.state, 'loiter', 'the bot idles while all missing targets are held');
+  let travel = 0;
+  for (let i = 0; i < 160; i++) {
+    const before = { x: g.coneBot.x, y: g.coneBot.y };
+    step();
+    travel += Math.hypot(g.coneBot.x - before.x, g.coneBot.y - before.y);
+  }
+  assert.ok(travel < 0.1, 'the bot stays parked instead of pacing while the target remains blocked');
   g.walls.splice(g.walls.indexOf(wall), 1);
   for (let i = 0; i < 1200 && !g.cones.some((c) => c.goalId === target.id); i++) step();
   const placed = g.cones.find((c) => c.goalId === target.id);

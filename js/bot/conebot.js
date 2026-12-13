@@ -1,7 +1,7 @@
 import { repairable } from '../repair.js';
 import { BOX_HALF_X, halfY, zoneExt } from '../geom.js';
 import { BOT_R, CELL, hash, turnTo, botHome, place, rectDist, circlesOf, truckCircles, clearOfTrucks, JOB_TRUCK_CLEARANCE, STACK_R, zoneMarkKey, areaMarkKey, zonesInArea, bots, botKey, beaconState } from './common.js';
-import { nearBox, buildGrid, plan, reachableCells, pathLength, waitPlan, SKIP_SECS, REPLAN, preferLive, clearWorkingSpot } from './nav.js';
+import { nearBox, buildGrid, plan, reachableCells, waitPlan, SKIP_SECS, REPLAN, preferLive, clearWorkingSpot } from './nav.js';
 import { sightHits } from './loiter.js';
 import { playerOf } from './companion.js';
 import { tapeCorners } from './tapebot.js';
@@ -919,6 +919,7 @@ export function stepConeBot(g, dt, doneZones, stackAt) {
       return;
     }
     const jobs = findConeJobs(g, bot, doneZones, stackAt);
+    if (!jobs.length) cache.blockedWait = false;
     if (jobs.length && bot.show !== 1) {
       stepWorker(g, bot, dt, true, null, null);
       return;
@@ -978,11 +979,17 @@ export function stepConeBot(g, dt, doneZones, stackAt) {
       if (!otherWork && jobs.length && bot.show === 1 && bot.state === 'loiter') {
         cache.idleUntil = g.clock + 1;
         cache.idleLimit = g.clock + 10;
-        if (pathLength(bot, bot.path) < 1) bot.path = waitPlan(g, bot, buildGrid(g, 0.45, false, bot), 1);
-        bot.passing = null; bot.loiter = true; bot.repath = 1;
+        if (!cache.blockedWait) {
+          if (!bot.path.length && !bot.passing) {
+            bot.path = waitPlan(g, bot, buildGrid(g, 0.45, false, bot), 1);
+            bot.loiter = true; bot.repath = 1;
+          }
+          cache.blockedWait = true;
+        }
       }
       return;
     }
+    cache.blockedWait = false;
     startConeJob(g, bot, selected, placement);
     if (placement?.path?.length) cache.preplanned = { path: placement.path, x: bot.x, y: bot.y, state: bot.state };
   }
