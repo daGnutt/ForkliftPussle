@@ -31,7 +31,8 @@ Use these terms consistently in code, UI, tests, and documentation. Prefer the f
 | bay | Endless-mode loading or unloading area. |
 | hatch | Bot entry/exit structure and home route; arrivals and returns queue while keeping its approach clear. |
 | doorway | A generated gap between rooms, also used to detect bot companion crossings. |
-| right-hand lane | The half of a doorway to the traveler's right, indicated by a dashed centerline and directional floor arrows. Bots favor it; safely separated opposing traffic does not cause fleeing. |
+| right-hand lane | The half of a doorway to the traveler's right, indicated by a dashed centerline and directional floor arrows. Ordinary bot routes favor it; fleeing bots may use either lane. Safely separated opposing traffic does not cause fleeing. |
+| paired doorway flow | Opposite preferred travel directions assigned to exactly two doorways connecting the same rooms. Decals indicate each direction; ordinary bots favor their assigned doorway, while fleeing bots may travel against the flow. |
 | hallway | The room-clipped convex hull connecting full openings of two doors on different walls. Bots prefer not to park or wait here; the Hallways debug overlay shows these regions. |
 | hallway overlap | The number of door-pair hallway polygons intersecting a bot's footprint; a soft parking cost when no off-hallway destination is available. |
 

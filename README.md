@@ -53,7 +53,7 @@ Parameters can be combined when their modes are compatible.
 
 Bots prefer to park and wait outside straight hallways connecting doors on different room walls. When no eligible reachable alternative exists, they balance travel distance against how many hallways overlap a parking spot. With `?debug`, the independent **Hallways** checkbox shows these regions; like other overlays, its setting is remembered.
 
-Doorways have a dashed centerline and one floor arrow on each incoming right-hand approach, pointing toward the doorway. Bots favor the right-hand lane through approaches and crossings, and do not flee from safely separated opposing forklifts. Wrong-side travel, turning, converging paths, narrow openings, and obstructing low cargo still trigger normal safety behavior. Floor guidance follows the decal visibility setting.
+Doorways have a dashed centerline and directional floor arrows. When two doorways connect the same rooms, their arrows assign opposite directions and ordinary bot routes favor the right-hand doorway for their direction, with a safe fallback when needed. Fleeing bots may go against that flow and ignore the doorway's right-hand lane preference; loitering bots favor escaping into an adjacent room. Bots do not flee from safely separated opposing forklifts. Wrong-side forklift travel, turning, converging paths, narrow openings, and obstructing low cargo still trigger normal safety behavior. Floor guidance follows the decal visibility setting.
 
 ## Development
 

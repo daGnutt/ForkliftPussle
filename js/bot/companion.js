@@ -1,12 +1,13 @@
 import { bots } from './common.js';
 import { FL, toWorld } from '../forklift.js';
+import { roomAtPoint } from '../doorways.js';
 
 const crossings = new WeakMap();
 const nextAttempt = new WeakMap();
 const nextCatchup = new WeakMap();
 const inside = (p, r) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
 
-export const roomAt = (g, p) => (g.rooms || []).findIndex((room) => inside(p, room));
+export const roomAt = (g, p) => roomAtPoint(g.rooms || [], p);
 
 export function markPlayerPens(pens, truck, clock) {
   for (const pen of pens || []) {

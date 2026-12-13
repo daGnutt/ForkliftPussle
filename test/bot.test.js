@@ -3,7 +3,7 @@ import { inHallway } from '../js/hallways.js';
 import { startTruckWait, stepRouteLoiter } from '../js/bot/nav.js';
 import { parkingGoalPlan } from '../js/bot/nav.js';
 import { safeDoorwayPassing } from '../js/bot/common.js';
-import { doorwayFrame } from '../js/doorways.js';
+import { doorwayFrame, pairedDoorDirections, doorwayArrows } from '../js/doorways.js';
 import { hallwayOverlap } from '../js/hallways.js';
 import { drive } from '../js/forklift.js';
 import { newGame, update, addTruck, removeTruck, truckView, forkUp, forkDown, zoneDone, zoneWonky, flaggedStacks, flagSymbol, endPhotos, score, OIL_DROP_AREA } from '../js/game.js';
@@ -119,6 +119,77 @@ const idleStep = (g, kind, dt) => {
   g.walls.push({ x: 4.5, y: 5.2, w: 3, h: 0.8 });
   const blocked = route(4, 10);
   assert.ok(blocked.some((p) => p.x > 6 && p.x < 6.25 && p.y < 5), 'blocked right lane retains safe opposing-lane fallback');
+}
+
+// Two doorways between the same rooms carry opposing normal traffic; fleeing may use either direction and lane.
+{
+  const g = newGame(4, 0);
+  Object.assign(g, {
+    w: 20, h: 16,
+    rooms: [{ x: 0, y: 0, w: 9, h: 16 }, { x: 10, y: 0, w: 10, h: 16 }],
+    doors: [{ x: 9, y: 2, w: 1, h: 3.6 }, { x: 9, y: 10, w: 1, h: 3.6 }],
+    walls: [{ x: 9, y: 0, w: 1, h: 2 }, { x: 9, y: 5.6, w: 1, h: 4.4 }, { x: 9, y: 13.6, w: 1, h: 2.4 }],
+    stacks: [], zones: [], areas: [], bays: [], sorterPads: [],
+  });
+  Object.assign(g.fl, { x: 18, y: 15, speed: 0 });
+  const directions = pairedDoorDirections(g.rooms, g.doors);
+  assert.equal(directions.get(0), -1, 'the north doorway carries westbound traffic');
+  assert.equal(directions.get(1), 1, 'the south/right-hand doorway carries eastbound traffic');
+  const decals = floorDecals(g);
+  for (const [index, door] of g.doors.entries()) {
+    const arrows = [doorwayArrows(door, [directions.get(index)])[0], doorwayArrows(door, [-directions.get(index)])[0]];
+    assert.ok(decals.some((decal) => JSON.stringify(decal.pts) === JSON.stringify(arrows[0])), 'the decal shows the assigned flow');
+    assert.ok(!decals.some((decal) => JSON.stringify(decal.pts) === JSON.stringify(arrows[1])), 'the decal omits the opposing arrow');
+  }
+
+  const crossings = (from, path) => {
+    const out = [];
+    for (const [index, door] of g.doors.entries()) {
+      const frame = doorwayFrame(door);
+      let a = from;
+      for (const b of path) {
+        const aa = frame.along(a), bb = frame.along(b);
+        if ((aa < 0 && bb >= 0) || (aa > 0 && bb <= 0)) {
+          const t = -aa / (bb - aa), across = frame.across(a) * (1 - t) + frame.across(b) * t;
+          if (Math.abs(across) < frame.span / 2) out.push({ index, sign: Math.sign(bb - aa), across });
+        }
+        a = b;
+      }
+    }
+    return out;
+  };
+  const normalRoute = (from, target) => {
+    const bot = { ...from, show: 1, state: 'going-to-work', path: [] };
+    const path = plan(buildGrid(g, 0.2, false, bot), bot, 80,
+      (x, y, cost) => Math.hypot(x - target.x, y - target.y) * 10 + cost * 0.02,
+      { ...target, radius: 0.2 });
+    return crossings(from, path);
+  };
+  assert.deepEqual(normalRoute({ x: 4, y: 8 }, { x: 16, y: 8 }).map(({ index, sign }) => ({ index, sign })), [{ index: 1, sign: 1 }],
+    'eastbound normal traffic uses only its assigned doorway');
+  assert.deepEqual(normalRoute({ x: 16, y: 8 }, { x: 4, y: 8 }).map(({ index, sign }) => ({ index, sign })), [{ index: 0, sign: -1 }],
+    'westbound normal traffic uses the other doorway');
+
+  const bot = Object.assign(g.bot, { x: 10.8, y: 11.8, show: 1, mode: 'out', state: 'loiter', path: [], repath: 0 });
+  Object.assign(g.fl, { x: 12.3, y: 11.8, a: Math.PI, speed: 2 });
+  stepHead(g, bot, 0.05, false);
+  assert.equal(bot.state, 'flee');
+  assert.equal(bot.fleeFromLoiter, true, 'the flee route remembers that the bot was loitering');
+  assert.equal(bot.fleeFromRoom, 1, 'the flee route keeps its origin room while crossing');
+  const saveGame = newGame(4, 0);
+  Object.assign(saveGame.bot, bot);
+  const saved = deserializeGame(JSON.parse(JSON.stringify(serializeGame(saveGame))));
+  assert.equal(saved.bot.fleeFromRoom, 1, 'the refuge room survives a save');
+  const guest = newGame(4, 0);
+  applySnapshot(guest, JSON.parse(JSON.stringify(snapshot(g))));
+  assert.equal(guest.bot.fleeFromRoom, 1, 'the refuge room survives a party snapshot');
+  Object.assign(g.fl, { x: 18, y: 11.8, speed: 0 });
+  const fleePath = fleePlan(g, bot);
+  const fleeCrossing = crossings({ x: bot.x, y: bot.y }, fleePath);
+  assert.ok(fleeCrossing.some(({ index, sign }) => index === 1 && sign === -1),
+    'a loitering bot flees into the adjacent room against the assigned one-way direction');
+  assert.ok(fleeCrossing.some(({ index, across }) => index === 1 && Math.abs(across) < 0.3),
+    'fleeing does not bias the doorway crossing to the right-hand lane');
 }
 
 // Routes anticipate the right lane before reaching the immediate doorway approach.

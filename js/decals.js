@@ -1,5 +1,5 @@
 // Factory fluff: deterministic decals (tire marks, oil stains, yellow floor markings, wall signs).
-import { doorwayArrows } from './doorways.js';
+import { doorwayArrows, pairedDoorDirections } from './doorways.js';
 // Pure data, no drawing, so all renderers can share it. Purely cosmetic; never touches game state.
 import { OIL_DRAIN_SIZE } from './level.js';
 
@@ -207,7 +207,8 @@ export function floorDecals(g) {
   }
 
   // Doorways ("portals"): hazard-striped thresholds on both mouths and a dashed centre lane line through and beyond.
-  for (const d of g.doors || []) {
+  const doorDirections = pairedDoorDirections(g.rooms || [], g.doors || []);
+  for (const [doorIndex, d] of (g.doors || []).entries()) {
     const vert = d.h > d.w, len = vert ? d.h : d.w, th = vert ? d.w : d.h;
     const at = (u, v, du, dv) => (vert ? rect(d.x + v, d.y + u, dv, du, '') : rect(d.x + u, d.y + v, du, dv, ''));
     const add = (r, fill) => { if (inside(r.pts) && clearOfWalls(r.pts, 0.05) && clearOfPads(r.pts, 0)) out.push({ pts: r.pts, fill }); };
@@ -218,7 +219,7 @@ export function floorDecals(g) {
     // Dashed centre line through and beyond the doorway, separating the left and right driving sides.
     const mid = len / 2 - 0.07;
     for (let v = -1.8; v < th + 1.8; v += 0.7) add(at(mid, v, 0.14, 0.4), YELLOW);
-    for (const pts of doorwayArrows(d)) {
+    for (const pts of doorwayArrows(d, doorDirections.has(doorIndex) ? [doorDirections.get(doorIndex)] : undefined)) {
       const [x0, y0, x1, y1] = ptsBox(pts);
       if (inside(pts) && clearOfPads(pts, 0)
         && !(g.walls || []).some((w) => bboxHit(x0, y0, x1, y1, w, 0.05))) out.push({ pts, fill: YELLOW });

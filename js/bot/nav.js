@@ -2,7 +2,7 @@ import { BOX_HALF_X, halfY } from '../geom.js';
 import { BOT_R, CELL, SPEED, TURN_RATE, TURN_FIRST, FLEE_TURN_RATE, MOVING_SPEED, CALM, botHeight, circlesOf, angDiff, turnTo, BOT_SPACE, BOT_WORK_SPACE, HATCH_CLEARANCE, hatchGap, rectDist, truckCircles, truckGap, STACK_R, bots, botKey, botsCollide, outranks, tapeDeploying } from './common.js';
 import { routeResult, MAX_ROUTE_FAILURES } from './recovery.js';
 import { inHallway, hallwayParkingCost, preferHallwayClear } from '../hallways.js';
-import { DOOR_APPROACH, doorwayFrame, doorwayLane } from '../doorways.js';
+import { DOOR_APPROACH, adjacentRoomIndices, doorwayFrame, doorwayLane, pairedDoorDirections, roomAtPoint } from '../doorways.js';
 // Drawing tape also requests passage from higher-priority bots.
 export const canYield = (g, me, other) => other.show === 1 && (me === g.tapeBot && tapeDeploying(me) || outranks(g, me, other));
 
@@ -61,7 +61,8 @@ export function buildGrid(g, margin, slim = false, avoidBots = null, ignoreTruck
     if (workSpace) circle(b, workSpace + 0.1);
     else if (botsCollide(g, avoidBots, b) && !canYield(g, avoidBots, b)) circle(b, BOT_SPACE + 0.1 + radius - BOT_R);
   }
-  return { nx, ny, blocked, fixed, doors: g.doors || [], radius };
+  const doors = g.doors || [];
+  return { nx, ny, blocked, fixed, doors, doorDirections: pairedDoorDirections(g.rooms || [], doors), radius };
 }
 
 export const cellOf = (grid, p) => ({ i: Math.max(0, Math.min(grid.nx - 1, Math.floor(p.x / CELL))), j: Math.max(0, Math.min(grid.ny - 1, Math.floor(p.y / CELL))) });
@@ -237,6 +238,23 @@ function doorwayRoutePenalty(doors, point, distance) {
   return penalty;
 }
 
+function doorwayDirectionPenalty(grid, from, to) {
+  if (grid.fleeing || !grid.doorDirections?.size) return 0;
+  let penalty = 0;
+  for (const [index, direction] of grid.doorDirections) {
+    const door = grid.doors[index];
+    if (!door) continue;
+    const frame = doorwayFrame(door), a = frame.along(from), b = frame.along(to);
+    const crossing = a < 0 && b >= 0 || a === 0 && b > 0 ? 1
+      : a > 0 && b <= 0 || a === 0 && b < 0 ? -1 : 0;
+    if (!crossing) continue;
+    const t = Math.max(0, Math.min(1, -a / (b - a)));
+    const across = frame.across(from) * (1 - t) + frame.across(to) * t;
+    if (Math.abs(across) < frame.span / 2 && crossing !== direction) penalty += 1.5;
+  }
+  return penalty;
+}
+
 // A goal enables A* and early completion; unreachable goals retain the best-scored fallback.
 export function plan(grid, from, maxCost, score, goal = null, traffic = null) {
   const { nx, ny, blocked } = grid, n = nx * ny;
@@ -301,7 +319,10 @@ export function plan(grid, from, maxCost, score, goal = null, traffic = null) {
       if (ni < 0 || nj < 0 || ni >= nx || nj >= ny || blocked[nj * nx + ni]) continue;
       if (di && dj && (blocked[j * nx + ni] || blocked[nj * nx + i])) continue;
       const distance = w * CELL;
-      const nc = c + distance + (traffic ? doorwayRoutePenalty(traffic, { x: (ni + 0.5) * CELL, y: (nj + 0.5) * CELL }, distance) : 0);
+      const from = { x: (i + 0.5) * CELL, y: (j + 0.5) * CELL };
+      const to = { x: (ni + 0.5) * CELL, y: (nj + 0.5) * CELL };
+      const nc = c + distance + doorwayDirectionPenalty(grid, from, to)
+        + (traffic ? doorwayRoutePenalty(traffic, to, distance) : 0);
       if (nc > maxCost || nc >= cost[nj * nx + ni]) continue;
       cost[nj * nx + ni] = nc; prev[nj * nx + ni] = id;
       push([nc + heuristic(ni, nj), nj * nx + ni, nc]);
@@ -311,7 +332,7 @@ export function plan(grid, from, maxCost, score, goal = null, traffic = null) {
   for (let id = best; id !== start && id >= 0; id = prev[id]) path.push({ x: ((id % nx) + 0.5) * CELL, y: (Math.floor(id / nx) + 0.5) * CELL });
   path.reverse();
   const original = first ? [first, ...path] : path;
-  if (traffic) return original;
+  if (traffic || grid.fleeing) return original;
   const doors = routeDoorways(grid, from, original);
   if (doors.length) {
     const end = original.at(-1), limit = Math.min(maxCost, pathLength(from, original) + 2);
@@ -908,7 +929,27 @@ export function fleePlan(g, bot, threats = []) {
     const side = previous && (previous.x - t.fl.x) * dy - (previous.y - t.fl.y) * dx;
     lanes.push({ x: t.fl.x, y: t.fl.y, dx, dy, width, side });
   }
-  return plan(buildGrid(g, 0, bot === g.tapeBot, bot), bot, 7, (x, y, c) => {
+  const grid = buildGrid(g, 0, bot === g.tapeBot, bot);
+  grid.fleeing = true;
+  const adjacent = bot.fleeFromLoiter && Number.isInteger(bot.fleeFromRoom)
+    ? adjacentRoomIndices(g.rooms || [], g.doors || [], bot.fleeFromRoom) : new Set();
+  const reachable = adjacent.size ? reachableCells(grid, bot) : null;
+  const refugeRooms = new Set();
+  if (reachable) for (let id = 0; id < reachable.length; id++) {
+    if (!reachable[id]) continue;
+    const room = roomAtPoint(g.rooms || [], { x: ((id % grid.nx) + 0.5) * CELL, y: (Math.floor(id / grid.nx) + 0.5) * CELL });
+    if (adjacent.has(room)) refugeRooms.add(room);
+  }
+  const refugeDistance = (x, y) => {
+    let best = Infinity;
+    for (const index of refugeRooms) {
+      const room = g.rooms[index];
+      best = Math.min(best, Math.hypot(Math.max(room.x - x, 0, x - room.x - room.w),
+        Math.max(room.y - y, 0, y - room.y - room.h)));
+    }
+    return best;
+  };
+  return plan(grid, bot, 7, (x, y, c) => {
     let clear = Infinity;
     for (const t of trucks) clear = Math.min(clear, Math.hypot(x - t.x, y - t.y) - t.r);
     for (const o of threats) clear = Math.min(clear, Math.hypot(x - o.x, y - o.y) - BOT_SPACE, pathDistance({ x, y }, o, o.path || []) - BOT_SPACE);
@@ -921,7 +962,9 @@ export function fleePlan(g, bot, threats = []) {
       lanePenalty += 9 * Math.max(0, 1 - Math.abs(lateral) / lane.width);
       if (Math.abs(lane.side) > 0.5 && lateral * lane.side < 0) lanePenalty += 1;
     }
-    return -Math.min(clear, 4) * 3 + (1.5 - room) * 4 + c * 0.2 + lanePenalty;
+    const refuge = refugeDistance(x, y);
+    return -Math.min(clear, 4) * 3 + (1.5 - room) * 4 + c * 0.2 + lanePenalty
+      + (Number.isFinite(refuge) ? refuge * 10 - (refuge === 0 ? 16 : 0) : 0);
   });
 }
 

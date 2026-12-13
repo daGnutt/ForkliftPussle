@@ -4,6 +4,7 @@ import { SPOOK_SECS } from './cleanbot.js';
 import { stepLoiter } from './loiter.js';
 import { speak } from './speech.js';
 import { stepRecovery, hatchBlocked, startFloorArrival, routeReady } from './recovery.js';
+import { roomAtPoint } from '../doorways.js';
 
 export { bots, botKey, outranks };
 
@@ -38,6 +39,7 @@ export function setState(bot, next) {
   if (next === 'flee') { bot.task = null; bot.workKey = null; }
   if (prev === next) return;
   bot.state = next;
+  if (prev === 'flee' && next !== 'flee') { delete bot.fleeFromLoiter; delete bot.fleeFromRoom; }
   if (prev === 'flee' || prev === 'loiter' || next === 'loiter') {
     bot.path = []; bot.repath = 0; bot.planKey = null; bot.passing = null; bot.loiter = null; bot.blockWait = 0;
     bot.photoPoseGoal = null;
@@ -45,8 +47,12 @@ export function setState(bot, next) {
 }
 
 function enterFlee(g, bot) {
+  const fleeFromRoom = bot.state === 'loiter' ? roomAtPoint(g.rooms || [], bot) : -1;
   const truckWait = bot.routeLoiter?.truckWait;
   setState(bot, 'flee');
+  bot.fleeFromLoiter = fleeFromRoom >= 0;
+  if (bot.fleeFromLoiter) bot.fleeFromRoom = fleeFromRoom;
+  else delete bot.fleeFromRoom;
   bot.path = []; bot.repath = 0; bot.fleePath = false; bot.target = null; bot.shooting = 0; bot.passing = null;
   bot.routeLoiter = truckWait ? { x: bot.x, y: bot.y, time: 0, elapsed: 0, truckWait } : null;
   bot.waiting = !!truckWait;
