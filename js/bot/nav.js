@@ -207,6 +207,7 @@ export function routeDistances(grid, bot, points, radius = 1.5, maxCost = 80, ac
 }
 
 const DOOR_ROUTE_APPROACH = 3.5;
+const DOOR_FLOW_PREFERENCE = 1.5;
 
 function routeDoorways(grid, from, path) {
   const points = [from, ...path], crossings = [];
@@ -250,7 +251,7 @@ function doorwayDirectionPenalty(grid, from, to) {
     if (!crossing) continue;
     const t = Math.max(0, Math.min(1, -a / (b - a)));
     const across = frame.across(from) * (1 - t) + frame.across(to) * t;
-    if (Math.abs(across) < frame.span / 2 && crossing !== direction) penalty += 1.5;
+    if (Math.abs(across) < frame.span / 2 && crossing !== direction) penalty += DOOR_FLOW_PREFERENCE;
   }
   return penalty;
 }
