@@ -368,12 +368,12 @@ export function preferLive(g, bot, items, keyOf) {
 }
 
 // Check only the next half tile of the route, so distant obstacles are dealt with when reached.
-export function blockedAhead(g, bot, ignoreTrucks = false) {
-  if (!bot.path.length) return false;
+export function blockedAhead(g, bot, ignoreTrucks = false, path = bot.path) {
+  if (!path.length) return false;
   const radius = bot.navRadius ?? BOT_R;
   const pts = [], limit = 0.5;
   let from = bot, left = limit;
-  for (const w of bot.path) {
+  for (const w of path) {
     const d = Math.hypot(w.x - from.x, w.y - from.y);
     if (d < 1e-8) continue;
     const length = Math.min(d, left), steps = Math.ceil(length / 0.1);

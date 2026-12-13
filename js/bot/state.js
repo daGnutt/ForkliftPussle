@@ -40,6 +40,7 @@ export function setState(bot, next) {
   bot.state = next;
   if (prev === 'flee' || prev === 'loiter' || next === 'loiter') {
     bot.path = []; bot.repath = 0; bot.planKey = null; bot.passing = null; bot.loiter = null; bot.blockWait = 0;
+    bot.photoPoseGoal = null;
   }
 }
 
@@ -54,12 +55,13 @@ function enterFlee(g, bot) {
 }
 
 // What a bot is running from: a moving forklift, a bot in right-of-way (unless this one outranks it or is itself in right-of-way), or a worker it is blocking.
-export function threatOf(g, bot) {
+export function threatOf(g, bot, preview = false) {
   const was = bot.state === 'flee';
   const layingTape = bot === g.tapeBot && tapeDeploying(bot);
   const out = { speed: 0, kind: null, keys: [] };
   if (approachGap(g, bot) < (was && bot.fleePath && bot.fleeKind === 'truck' ? bot.calmDistance ?? CALM : bot.scareDistance ?? SCARE)) {
-    out.speed = FLEE_SPEED; out.kind = 'truck'; bot.spookedUntil = g.clock + SPOOK_SECS;
+    out.speed = FLEE_SPEED; out.kind = 'truck';
+    if (!preview) bot.spookedUntil = g.clock + SPOOK_SECS;
   }
   if (g.hard && !layingTape) for (const o of bots(g)) {
     if (o === bot || o.show !== 1 || o.state !== 'right-of-way') continue;
@@ -73,7 +75,7 @@ export function threatOf(g, bot) {
     && !(yeller === g.inspector && photoGroupMember(g, bot))) out.keys.push(bot.yelledBy);
   if (out.keys.length) {
     out.speed = FLEE_BOT_SPEED; out.kind = out.kind || 'bot';
-    bot.fleeUntil = g.clock + FLEE_BOT_HOLD; bot.fleeKeys = out.keys;
+    if (!preview) { bot.fleeUntil = g.clock + FLEE_BOT_HOLD; bot.fleeKeys = out.keys; }
   } else if (g.hard && !out.kind && was && bot.fleeKind === 'bot' && g.clock < bot.fleeUntil) {
     out.speed = FLEE_BOT_SPEED; out.kind = 'bot'; out.keys = bot.fleeKeys || [];
   }

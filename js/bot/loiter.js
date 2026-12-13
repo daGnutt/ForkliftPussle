@@ -192,6 +192,25 @@ function photoPoseAngle(g, bot, areaKey) {
   return towardInspector + (index % 2 ? 1 : -1) * Math.PI / 6;
 }
 
+export function photoPoseAlmostReady(g, areaKey, threatened) {
+  const camera = g.inspector?.task?.goal || g.inspector;
+  return photoFollowers(g, areaKey).some((bot) => {
+    const goal = bot.photoPoseGoal, view = bot.photoPoseView;
+    if (bot.show !== 1 || bot.task || bot.workKey || bot.tapeJob || threatened(bot)
+      || bot.photoPoseArea !== areaKey || !goal || !view || !camera
+      || Math.hypot(view.x - camera.x, view.y - camera.y) > 0.1 || bot.planKey === 'photo-yield') return false;
+    const route = [...(bot.passing ? [bot.passing, ...(bot.passing.next ? [bot.passing.next] : [])] : []), ...(bot.path || [])];
+    if (route.length) {
+      const end = route.at(-1);
+      return Math.hypot(end.x - goal.x, end.y - goal.y) < 0.2
+        && pathLength(bot, route) <= 2 && clearBotSpot(g, bot, goal) && !blockedAhead(g, bot, false, route);
+    }
+    if (Math.hypot(bot.x - goal.x, bot.y - goal.y) >= 0.2) return false;
+    const angle = photoPoseAngle(g, bot, areaKey);
+    return angle != null && Math.abs(Math.atan2(Math.sin(angle - bot.a), Math.cos(angle - bot.a))) > 0.1;
+  });
+}
+
 function photoTravelPath(g, bot, areaKey) {
   const leader = photoTravelLeader(g, bot, areaKey);
   if (!leader) return null;
@@ -243,12 +262,13 @@ export function stepLoiter(g, bot, dt) {
     ? g.inspector.task.key : null;
   if (photoArea) {
     if (bot.tapeFollowArea !== photoArea) {
-      bot.photoPoseArea = null; bot.photoPoseView = null;
+      bot.photoPoseArea = null; bot.photoPoseView = null; bot.photoPoseGoal = null;
       bot.path = []; bot.passing = null; bot.repath = 0;
     }
     bot.tapeFollowArea = photoArea;
     bot.tapePoseUntil = g.clock + 0.25;
   }
+  if (!photoArea) bot.photoPoseGoal = null;
   const posing = !!photoArea || !!(bot.tapeFollowArea && bot.tapeFollowArea !== activeTapeArea
     && (g.clock < (bot.tapePoseUntil || 0) || tapePosePending(g, bot.tapeFollowArea)));
   const followTape = !!activeTapeArea && !posing;
@@ -278,20 +298,20 @@ export function stepLoiter(g, bot, dt) {
       const path = photoYieldPath(g, bot);
       if (path.length) {
         bot.path = path; bot.passing = null; bot.planKey = 'photo-yield'; bot.repath = 2;
-        bot.photoPoseArea = null; bot.photoPoseView = null;
+        bot.photoPoseArea = null; bot.photoPoseView = null; bot.photoPoseGoal = null;
         followPath(g, bot, SPEED * dt, dt);
         pushOut(g, bot);
         return;
       }
       bot.path = []; bot.passing = null; bot.planKey = 'photo-yield'; bot.repath = REPLAN;
-      bot.photoPoseArea = null; bot.photoPoseView = null;
+      bot.photoPoseArea = null; bot.photoPoseView = null; bot.photoPoseGoal = null;
       return;
     }
     const destination = inspector?.task?.goal || inspector;
     const traveling = photoArea && Math.hypot(inspector.x - destination.x, inspector.y - destination.y) > 2.5;
     if (traveling) {
       if (bot.photoPoseArea) {
-        bot.path = []; bot.passing = null; bot.photoPoseArea = null; bot.photoPoseView = null; bot.repath = 0;
+        bot.path = []; bot.passing = null; bot.photoPoseArea = null; bot.photoPoseView = null; bot.photoPoseGoal = null; bot.repath = 0;
       }
       const leader = photoTravelLeader(g, bot, photoArea) || inspector;
       const moved = !bot.photoPoseView || Math.hypot(leader.x - bot.photoPoseView.x, leader.y - bot.photoPoseView.y) > 0.75;
@@ -307,15 +327,15 @@ export function stepLoiter(g, bot, dt) {
     }
     const camera = g.inspector?.task?.goal || g.inspector || bot;
     const viewChanged = !bot.photoPoseView || Math.hypot(camera.x - bot.photoPoseView.x, camera.y - bot.photoPoseView.y) > 0.1;
-    if (bot.photoPoseArea !== bot.tapeFollowArea || viewChanged || bot.repath <= 0 || blockedAhead(g, bot)) {
+    if (bot.photoPoseArea !== bot.tapeFollowArea || bot.photoPoseGoal === undefined || viewChanged || bot.repath <= 0 || blockedAhead(g, bot)) {
       const target = tapePhotoPath(g, bot, bot.tapeFollowArea);
       if (target) {
         bot.path = target.path; bot.passing = null; bot.goal = target.goal;
-        bot.photoPoseArea = bot.tapeFollowArea; bot.photoPoseView = { x: camera.x, y: camera.y };
+        bot.photoPoseArea = bot.tapeFollowArea; bot.photoPoseView = { x: camera.x, y: camera.y }; bot.photoPoseGoal = target.goal;
         bot.loiter = true; bot.repath = LOITER_RETRY;
       } else {
         bot.path = []; bot.passing = null;
-        bot.photoPoseArea = bot.tapeFollowArea; bot.photoPoseView = { x: camera.x, y: camera.y };
+        bot.photoPoseArea = bot.tapeFollowArea; bot.photoPoseView = { x: camera.x, y: camera.y }; bot.photoPoseGoal = null;
         bot.repath = LOITER_RETRY;
       }
     }
@@ -337,7 +357,7 @@ export function stepLoiter(g, bot, dt) {
   } else if (followTape) {
     if (bot.tapeFollowArea !== activeTapeArea) {
       bot.path = []; bot.passing = null; bot.repath = 0;
-      bot.photoPoseArea = null; bot.photoPoseView = null;
+      bot.photoPoseArea = null; bot.photoPoseView = null; bot.photoPoseGoal = null;
     }
     bot.tapeFollowArea = activeTapeArea;
     bot.tapePoseUntil = g.clock + 0.25;
@@ -346,7 +366,7 @@ export function stepLoiter(g, bot, dt) {
   } else if (bot.tapeFollowArea) {
     bot.tapeFollowArea = null;
     bot.tapePoseUntil = 0;
-    bot.photoPoseArea = null; bot.photoPoseView = null;
+    bot.photoPoseArea = null; bot.photoPoseView = null; bot.photoPoseGoal = null;
     bot.tapeFollow = false;
     bot.path = []; bot.passing = null; bot.repath = 0;
   }

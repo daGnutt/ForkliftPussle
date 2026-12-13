@@ -5174,6 +5174,199 @@ for (const corner of [false, true]) {
   assert.equal(g.bot.tapeFollowArea, nextKey, 'an invalidated area does not hold a pending pose');
 }
 
+const poseWaitGame = () => {
+  const g = solo('inspector', 'bot'), area = { color: 0, x: 8, y: 4, w: 4, h: 4 }, key = areaMarkKey(area);
+  const zone = { x: 10, y: 6, color: 0, count: 1 };
+  const stack = { x: 10, y: 6, layers: [0], rots: [0], pen: [{ crash: 0, sq: 0 }] };
+  Object.assign(g, { w: 24, h: 18, walls: [], rooms: [{ x: 0, y: 0, w: 24, h: 18 }], doors: [],
+    areas: [area], zones: [zone], stacks: [stack],
+    tapes: [{ ...area, key, sig: '', broken: false, posts: [true, true, true, true],
+      edges: [true, true, true, true], postRevision: 0 }] });
+  Object.assign(g.fl, { x: 18, y: 13, speed: 0 });
+  scanTapeZone(g, zone, stack);
+  out(g.inspector, { x: 4, y: 6, state: 'working', shooting: 0,
+    task: { type: 'zone-photo', key, area, zones: [zone], center: { x: 10, y: 6 },
+      target: { x: 10, y: 6 }, goal: { x: 4, y: 6 } }, job: { key, area, phase: 'zone-photo' } });
+  out(g.bot, { x: 5.5, y: 8.375, state: 'loiter', tapeFollowArea: key, photoPoseArea: key,
+    photoPoseView: { x: 4, y: 6 }, photoPoseGoal: { x: 6.375, y: 8.375 }, path: [{ x: 6.375, y: 8.375 }] });
+  return g;
+};
+const poseWaitStep = (g, dt = 0.05) => {
+  g.clock += dt;
+  stepInspector(g, dt, g.zones, (zone) => g.stacks.find((s) => s.x === zone.x && s.y === zone.y), () => false);
+};
+
+// A nearby participant reaches its genuine planned pose and turns before the group photo.
+{
+  const g = poseWaitGame(), b = g.bot, key = g.inspector.task.key;
+  b.repath = 0;
+  stepLoiter(g, b, 0.05);
+  assert.ok(b.photoPoseGoal && pathLength(b, b.path) <= 2, 'the bot has a reachable nearby pose');
+  for (let i = 0; i < 49; i++) poseWaitStep(g);
+  assert.equal(g.inspections.areaPhotos[key], undefined, 'the Inspector waits past the normal scan');
+  const start = { x: b.x, y: b.y };
+  for (let i = 0; i < 50 && !g.inspections.areaPhotos[key]; i++) {
+    stepWorker(g, b, 0.05, false, null, null);
+    poseWaitStep(g);
+  }
+  const photo = g.inspections.areaPhotos[key];
+  assert.ok(photo && photo.t < 5, 'the photo is taken as soon as the participant is ready');
+  assert.ok(Math.hypot(b.x - start.x, b.y - start.y) > 0.1, 'the participant moved into its pose');
+  assert.equal(photo.scene.state.bot.x, b.x, 'the frozen photo contains the arriving bot');
+  assert.equal(b.photoPoseGoal, null, 'the completed photo clears its pose assignment');
+  const target = Math.atan2(g.inspector.y - b.y, g.inspector.x - b.x) - Math.PI / 6;
+  assert.ok(Math.abs(Math.atan2(Math.sin(target - b.a), Math.cos(target - b.a))) <= 0.1, 'the participant faces the Inspector');
+}
+
+// Ineligible or unreachable bots cannot extend the ordinary scan.
+for (const [label, change] of [
+  ['hidden', (g) => { g.bot.show = 0; }],
+  ['busy', (g) => { g.bot.state = 'working'; }],
+  ['assigned work', (g) => { g.bot.task = { type: 'clean' }; }],
+  ['fleeing', (g) => { g.bot.state = 'flee'; }],
+  ['distant', (g) => { g.bot.x = 2; }],
+  ['failed planning', (g) => { g.bot.photoPoseGoal = null; g.bot.path = []; }],
+  ['unfinished route', (g) => { g.bot.path = [{ x: 6, y: 8.375 }]; }],
+  ['blocked route', (g) => { g.walls.push({ x: 5.9, y: 8, w: 0.1, h: 1 }); }],
+  ['blocked detour', (g) => {
+    g.bot.passing = { x: 5.5, y: 8.875, next: { x: 6, y: 8.875 } };
+    g.walls.push({ x: 5.25, y: 8.8, w: 0.4, h: 0.2 });
+  }],
+  ['yielding', (g) => { g.bot.planKey = 'photo-yield'; }],
+  ['changed viewpoint', (g) => { g.bot.photoPoseView.x = 2; }],
+]) {
+  const g = poseWaitGame(), key = g.inspector.task.key;
+  change(g);
+  for (let i = 0; i < 50 && !g.inspections.areaPhotos[key]; i++) poseWaitStep(g);
+  assert.ok(g.inspections.areaPhotos[key]?.t <= 2.45 + 1e-8, `${label} does not delay the photo`);
+}
+
+// A real right-of-way threat disqualifies a participant without changing its threat state.
+{
+  const g = poseWaitGame(), key = g.inspector.task.key;
+  g.hard = true;
+  g.fixBot = structuredClone(g.bot);
+  Object.assign(g.fixBot, { x: 5.5, y: 7.2, state: 'right-of-way', path: [] });
+  assert.equal(threatOf(g, g.bot, true).kind, 'bot');
+  for (let i = 0; i < 50 && !g.inspections.areaPhotos[key]; i++) poseWaitStep(g);
+  assert.ok(g.inspections.areaPhotos[key]?.t <= 2.45 + 1e-8, 'a threatened participant cannot delay the photo');
+  assert.equal(g.bot.fleeUntil, undefined, 'checking readiness has no threat-state side effects');
+}
+
+// Older pose state is replanned even when its retry timer has not expired.
+{
+  const g = poseWaitGame(), b = g.bot;
+  delete b.photoPoseGoal;
+  b.repath = 1e9;
+  stepLoiter(g, b, 0.05);
+  assert.ok(b.photoPoseGoal, 'legacy pose state gets a genuine assigned goal');
+  work(g, 'bot', 0.05);
+  assert.equal(b.photoPoseGoal, null, 'a new job clears the pose assignment');
+}
+
+// Several candidates can hold the photo, but leaving or becoming busy ends their wait.
+{
+  const g = poseWaitGame(), key = g.inspector.task.key, b = g.bot;
+  const extra = structuredClone(b);
+  Object.assign(extra, { x: 5.5, y: 3.625, photoPoseGoal: { x: 6.375, y: 3.625 },
+    path: [{ x: 6.375, y: 3.625 }] });
+  g.extraCleaners = [extra];
+  for (let i = 0; i < 49; i++) poseWaitStep(g);
+  Object.assign(b, b.photoPoseGoal, { path: [], a: Math.atan2(6 - b.photoPoseGoal.y, 4 - b.photoPoseGoal.x) - Math.PI / 6 });
+  poseWaitStep(g);
+  assert.equal(g.inspections.areaPhotos[key], undefined, 'another nearby participant still holds the photo');
+  extra.state = 'working';
+  poseWaitStep(g);
+  assert.ok(g.inspections.areaPhotos[key], 'the photo proceeds when the remaining participant gets a job');
+}
+
+// A participant at its pose can finish turning, but late arrivals cannot restart the deadline.
+{
+  const g = poseWaitGame(), key = g.inspector.task.key, b = g.bot;
+  Object.assign(b, b.photoPoseGoal, { path: [], a: 0 });
+  for (let i = 0; i < 49; i++) poseWaitStep(g);
+  assert.equal(g.inspections.areaPhotos[key], undefined, 'turning in place holds the photo');
+  const extra = structuredClone(b);
+  Object.assign(extra, { x: 5.5, y: 3.625, photoPoseGoal: { x: 6.375, y: 3.625 },
+    path: [{ x: 6.375, y: 3.625 }] });
+  g.extraCleaners = [extra];
+  b.state = 'flee';
+  for (let i = 0; i < 60 && !g.inspections.areaPhotos[key]; i++) poseWaitStep(g);
+  assert.ok(Math.abs(g.inspections.areaPhotos[key].t - 5) < 1e-7, 'a later candidate cannot extend the five-second cap');
+}
+
+// An aiming interruption cannot restart the scan or extend its deadline.
+{
+  const g = poseWaitGame(), key = g.inspector.task.key;
+  for (let i = 0; i < 98; i++) poseWaitStep(g);
+  g.inspector.a = Math.PI;
+  for (let i = 0; i < 3 && !g.inspections.areaPhotos[key]; i++) poseWaitStep(g);
+  assert.ok(Math.abs(g.inspections.areaPhotos[key].t - 5) < 1e-7, 'the original deadline survives interrupted aiming');
+}
+
+// Being displaced from the viewpoint does not postpone an already-started scan indefinitely.
+{
+  const g = poseWaitGame(), key = g.inspector.task.key;
+  for (let i = 0; i < 98; i++) poseWaitStep(g);
+  g.inspector.x = 2;
+  g.inspector.path = [{ x: 4, y: 6 }];
+  for (let i = 0; i < 3 && !g.inspections.areaPhotos[key]; i++) poseWaitStep(g);
+  assert.ok(Math.abs(g.inspections.areaPhotos[key].t - 5) < 1e-7, 'displacement cannot extend the scan deadline');
+}
+
+// Route waiting also respects the original deadline instead of trapping an active scan.
+{
+  const g = poseWaitGame(), key = g.inspector.task.key;
+  for (let i = 0; i < 99; i++) poseWaitStep(g);
+  g.inspector.routeLoiter = { x: 4, y: 6, time: 0, elapsed: 0, truckWait: {} };
+  poseWaitStep(g);
+  assert.ok(Math.abs(g.inspections.areaPhotos[key].t - 5) < 1e-7, 'route waiting cannot extend the scan deadline');
+  assert.equal(g.inspector.routeLoiter, null, 'the completed job releases its route wait');
+}
+
+// An individual stack scan retains its original timing even when a poser is nearby.
+{
+  const g = poseWaitGame(), zone = g.zones[0], key = `${zone.x},${zone.y},${zone.color}`;
+  g.inspections.seen = []; g.inspections.sigs = {}; g.inspections.photos = {};
+  Object.assign(g.inspector, { x: 7.5, y: 6, task: { type: 'inspect', key,
+    target: { x: zone.x, y: zone.y, color: zone.color }, goal: { x: 7.5, y: 6 } },
+    job: { key, zone, phase: 'inspect' } });
+  for (let i = 0; i < 26 && !g.inspections.photos[key]; i++) poseWaitStep(g);
+  assert.ok(g.inspections.photos[key]?.t <= 1.25 + 1e-8, 'individual scans do not wait for posers');
+}
+
+// The fixed scan start and assigned pose survive saves and party snapshots.
+{
+  const g = poseWaitGame(), key = g.inspector.task.key;
+  for (let i = 0; i < 64; i++) poseWaitStep(g);
+  const saveGame = newGame(4, 0);
+  Object.assign(saveGame, { clock: g.clock, bot: structuredClone(g.bot), inspector: structuredClone(g.inspector),
+    inspections: structuredClone(g.inspections), tapes: structuredClone(g.tapes) });
+  const restored = deserializeGame(JSON.parse(JSON.stringify(serializeGame(saveGame))));
+  Object.assign(restored, { w: g.w, h: g.h, walls: g.walls, rooms: g.rooms, doors: g.doors,
+    areas: g.areas, zones: g.zones, stacks: g.stacks });
+  Object.assign(restored.fl, { x: 18, y: 13, speed: 0 });
+  const guest = poseWaitGame();
+  applySnapshot(guest, JSON.parse(JSON.stringify(snapshot(g))));
+  for (const copy of [restored, guest]) {
+    assert.deepEqual(copy.bot.photoPoseGoal, g.bot.photoPoseGoal, 'the pose assignment survives serialization');
+    assert.equal(copy.inspector.task.photoScanStartedAt, g.inspector.task.photoScanStartedAt, 'the scan start survives serialization');
+    for (let i = 0; i < 40 && !copy.inspections.areaPhotos[key]; i++) poseWaitStep(copy);
+    assert.ok(Math.abs(copy.inspections.areaPhotos[key].t - 5) < 1e-7, 'restoring cannot extend the original deadline');
+  }
+}
+
+// A photo job invalidated during the extension is abandoned.
+{
+  const g = poseWaitGame(), key = g.inspector.task.key;
+  for (let i = 0; i < 49; i++) poseWaitStep(g);
+  g.stacks[0].touched = true;
+  poseWaitStep(g);
+  assert.equal(g.inspector.task, null);
+  assert.equal(g.inspections.areaPhotos[key], undefined);
+  assert.equal(g.bot.photoPoseGoal, null, 'an invalidated photo clears its pose assignment');
+}
+
 // The photo group cooperates with the Inspector without ignoring real threats.
 {
   const g = solo('inspector', 'bot', 'fixBot');

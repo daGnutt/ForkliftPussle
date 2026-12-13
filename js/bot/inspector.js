@@ -1,13 +1,13 @@
 import { repairable } from '../repair.js';
 import { BOT_R, CELL, FL_SPEED, SPEED, turnTo, botHome, botDrawPos, bots, truckCircles, clearOfTrucks, beaconState, areaMarkKey, zonesInArea } from './common.js';
 import { buildGrid, plan, pathLength, REPLAN, KEEP_ROUTE, blockedAhead, followPath, pushOut, watchStuck, skipped, reachableWithoutTrucks, startTruckWait, reachableWithoutBots, yieldToBots, clearBotSpot } from './nav.js';
-import { stepHead, settle, beaconPulse } from './state.js';
+import { stepHead, settle, beaconPulse, threatOf } from './state.js';
 import { capturePhotoScene } from '../photo-scene.js';
 import { BOX_HALF_X, BOX_H, PAL, halfY, pointRectDist } from '../geom.js';
 import { addBotShape, addLightbar } from './mesh.js';
 import { routeReady, routeResult } from './recovery.js';
 import { playerOf } from './companion.js';
-import { sightHits } from './loiter.js';
+import { sightHits, photoPoseAlmostReady } from './loiter.js';
 
 // ============================================================================
 // 1. CONSTANTS & FACTORY
@@ -21,6 +21,7 @@ export const PHOTO_CLEARANCE = 1, PHOTO_MAX_DIST = 3.5;
 export const BOX_SECS = 1.2;
 // Grouped area photos take twice as long as an individual stack scan.
 export const AREA_SECS = BOX_SECS * 2;
+export const AREA_MAX_SECS = 5;
 // Duration of the inspection flash after a photo is taken.
 export const FLASH_SECS = 0.35;
 // Radius of the inspection bot's wheels, used to convert travel into wheel rotation.
@@ -430,7 +431,9 @@ function pickInspectorJob(g, bot, jobs) {
   return { best, truckBlocked, botBlocked, grid };
 }
 
-function clearInspectorJob(bot) {
+function clearInspectorJob(g, bot) {
+  const areaKey = bot.task?.type === 'zone-photo' ? bot.task.key : bot.job?.phase === 'zone-photo' ? bot.job.key : null;
+  if (areaKey) for (const other of bots(g)) if (other.photoPoseArea === areaKey) other.photoPoseGoal = null;
   bot.job = null;
   bot.task = null;
   bot.debugTask = null;
@@ -442,7 +445,7 @@ function clearInspectorJob(bot) {
 
 function abortInspectorJob(g, bot, skipSecs = 0) {
   if (skipSecs > 0 && bot.job) (bot.skip ||= {})[bot.job.key] = g.clock + skipSecs;
-  clearInspectorJob(bot);
+  clearInspectorJob(g, bot);
 }
 
 function photographArea(g, bot, task, stack, stackAt) {
@@ -463,6 +466,9 @@ function photographArea(g, bot, task, stack, stackAt) {
   abortInspectorJob(g, bot);
 }
 
+const areaScanTimedOut = (g, task) => task.photoScanStartedAt != null
+  && g.clock - task.photoScanStartedAt >= AREA_MAX_SECS - 1e-9;
+
 function stepAreaPhotoWork(g, bot, dt, task, done, stackAt) {
   const { center } = task, stack = stackAt(task.zones[0]);
   const ready = findAreaPhotoJobs(g, done, stackAt).some((job) => job.key === task.key);
@@ -472,9 +478,13 @@ function stepAreaPhotoWork(g, bot, dt, task, done, stackAt) {
     return false;
   }
   bot.aim = { x: center.x, y: center.y, h: stack.layers.length };
-  if (Math.abs(turnTo(bot, Math.atan2(center.y - bot.y, center.x - bot.x), dt)) >= 0.15) return true;
+  const turning = Math.abs(turnTo(bot, Math.atan2(center.y - bot.y, center.x - bot.x), dt)) >= 0.15;
+  if (turning && task.photoScanStartedAt == null) return true;
+  task.photoScanStartedAt ??= g.clock - dt - bot.shooting;
+  const timedOut = areaScanTimedOut(g, task);
+  if (turning && !timedOut) return true;
   bot.shooting += dt;
-  if (bot.shooting < AREA_SECS) return true;
+  if (!timedOut && (bot.shooting < AREA_SECS || photoPoseAlmostReady(g, task.key, (candidate) => threatOf(g, candidate, true).kind))) return true;
   photographArea(g, bot, task, stack, stackAt);
   return false;
 }
@@ -596,7 +606,7 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
   const bot = g.inspector;
   if (!bot || !g.hatch) return;
   if (!bot.task) {
-    if (bot.job) clearInspectorJob(bot);
+    if (bot.job) clearInspectorJob(g, bot);
     bot.target = null;
     bot.shooting = 0;
   }
@@ -605,6 +615,12 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
   const stackJobs = bot.task || bot.state === 'flee' ? [] : findInspectorJobs(g, bot, done, stackAt);
   const areaJobs = bot.task || bot.state === 'flee' ? [] : findAreaPhotoJobs(g, done, stackAt);
   const jobs = areaJobs.length ? areaJobs : stackJobs;
+  if (bot.task?.type === 'zone-photo' && areaScanTimedOut(g, bot.task) && bot.show === 1
+    && bot.state !== 'flee' && !threatOf(g, bot, true).kind) {
+    stepAreaPhotoWork(g, bot, dt, bot.task, done, stackAt);
+    if (!bot.task) { bot.path = []; bot.passing = null; bot.routeLoiter = null; bot.waiting = false; }
+    return;
+  }
   if (stepHead(g, bot, dt, !!bot.task || jobs.length > 0)) {
     if (bot.state === 'flee') abortInspectorJob(g, bot);
     return;
