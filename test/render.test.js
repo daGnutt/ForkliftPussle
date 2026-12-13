@@ -39,8 +39,43 @@ import { inspectorFlashlight, inspectorLampPose } from '../js/bot/inspector.js';
 import { addBotShape } from '../js/bot/mesh.js';
 import { addBotHatch } from '../js/bot/common.js';
 import { explodeBot, TILE_OPEN_SECS, TILE_SECS } from '../js/bot/recovery.js';
+import { doorwayArrows, doorwayFrame } from '../js/doorways.js';
+import { floorDecals } from '../js/decals.js';
 
 import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
+
+// Doorway arrows agree with right-hand travel and share existing floor decal clearance.
+{
+  for (const d of [{ x: 10, y: 6, w: 1, h: 3.6 }, { x: 6, y: 10, w: 3.6, h: 1 }]) {
+    const g = newGame(1, 0);
+    Object.assign(g, { w: 24, h: 18, walls: [], pillars: [], doors: [d], repair: null, sorterPads: [], zones: [], areas: [] });
+    const frame = doorwayFrame(d), arrows = doorwayArrows(d);
+    assert.equal(arrows.length, 4);
+    const decals = floorDecals(g);
+    for (const pts of arrows) {
+      const across = pts.map(([x, y]) => frame.across({ x, y }));
+      const tip = { x: pts[3][0], y: pts[3][1] }, tail = { x: pts[0][0], y: pts[0][1] };
+      const direction = Math.sign(frame.along(tip) - frame.along(tail));
+      assert.ok(across.every((n) => n * direction > 0), 'arrow points forward on its right-hand side');
+      assert.ok(decals.some((paint) => JSON.stringify(paint.pts) === JSON.stringify(pts)), 'arrows are included in floor paint');
+    }
+    assert.ok(decals.some(({ pts }) => pts.length === 4
+      && pts.every(([x, y]) => Math.abs(frame.across({ x, y })) < 0.08)), 'dashed centerline is retained');
+    setDecalsEnabled(true);
+    const painted = staticMeshes(g, 'ov');
+    setDecalsEnabled(false);
+    const bare = staticMeshes(g, 'ov');
+    assert.notEqual(painted, bare, 'decal toggle rebuilds static meshes');
+    assert.ok(painted.trans.count > bare.trans.count, 'decal visibility switch hides the floor paint');
+    setDecalsEnabled(true);
+    const blocked = { ...g, walls: [{ x: 0, y: 0, w: 24, h: 18 }] };
+    assert.ok(!floorDecals(blocked).some(({ pts }) => pts.length === 7), 'wall-blocked arrows are omitted');
+    const reserved = { ...g, repair: { x: d.x + d.w / 2, y: d.y + d.h / 2 },
+      sorterPads: [{ x: arrows[0][3][0], y: arrows[0][3][1] }] };
+    assert.ok(!floorDecals(reserved).some(({ pts }) => JSON.stringify(pts) === JSON.stringify(arrows[0])), 'reserved pad paint stays clear');
+  }
+  assert.deepEqual(doorwayArrows({ x: 0, y: 0, w: 1, h: 1.2 }), [], 'narrow openings omit arrows');
+}
 
 // The gallery shows completion and both score lists without the score breakdown.
 {

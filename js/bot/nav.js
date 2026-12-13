@@ -1,7 +1,8 @@
 import { BOX_HALF_X, halfY } from '../geom.js';
 import { BOT_R, CELL, SPEED, TURN_RATE, TURN_FIRST, FLEE_TURN_RATE, MOVING_SPEED, CALM, botHeight, circlesOf, angDiff, turnTo, BOT_SPACE, BOT_WORK_SPACE, HATCH_CLEARANCE, hatchGap, rectDist, truckCircles, truckGap, STACK_R, bots, botKey, botsCollide, outranks, tapeDeploying } from './common.js';
 import { routeResult, MAX_ROUTE_FAILURES } from './recovery.js';
-import { inHallway, preferHallwayClear } from '../hallways.js';
+import { inHallway, hallwayParkingCost, preferHallwayClear } from '../hallways.js';
+import { DOOR_APPROACH, doorwayFrame, doorwayLane } from '../doorways.js';
 // Drawing tape also requests passage from higher-priority bots.
 export const canYield = (g, me, other) => other.show === 1 && (me === g.tapeBot && tapeDeploying(me) || outranks(g, me, other));
 
@@ -60,7 +61,7 @@ export function buildGrid(g, margin, slim = false, avoidBots = null, ignoreTruck
     if (workSpace) circle(b, workSpace + 0.1);
     else if (botsCollide(g, avoidBots, b) && !canYield(g, avoidBots, b)) circle(b, BOT_SPACE + 0.1 + radius - BOT_R);
   }
-  return { nx, ny, blocked, fixed, doors: g.doors || [] };
+  return { nx, ny, blocked, fixed, doors: g.doors || [], radius };
 }
 
 export const cellOf = (grid, p) => ({ i: Math.max(0, Math.min(grid.nx - 1, Math.floor(p.x / CELL))), j: Math.max(0, Math.min(grid.ny - 1, Math.floor(p.y / CELL))) });
@@ -259,7 +260,7 @@ export function plan(grid, from, maxCost, score, goal = null) {
     const i = id % nx, j = (id - i) / nx;
     const sc = score((i + 0.5) * CELL, (j + 0.5) * CELL, c, bestScore);
     if (sc < bestScore) { bestScore = sc; best = id; }
-    if (goal && !blocked[id] && goals.some((p) => Math.hypot((i + 0.5) * CELL - p.x, (j + 0.5) * CELL - p.y) < goal.radius)) {
+    if (goal && !goal.ranked && !blocked[id] && goals.some((p) => Math.hypot((i + 0.5) * CELL - p.x, (j + 0.5) * CELL - p.y) < goal.radius)) {
       best = id;
       break;
     }
@@ -290,36 +291,45 @@ function biasRightDoorways(grid, from, path) {
   const clear = (a, b) => {
     const steps = Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / (CELL / 4));
     for (let i = 1; i <= steps; i++) {
-      if (!free({ x: a.x + (b.x - a.x) * i / steps, y: a.y + (b.y - a.y) * i / steps })) return false;
+      const p = { x: a.x + (b.x - a.x) * i / steps, y: a.y + (b.y - a.y) * i / steps };
+      const previous = { x: a.x + (b.x - a.x) * (i - 1) / steps, y: a.y + (b.y - a.y) * (i - 1) / steps };
+      if (!free(p) || !free({ x: p.x, y: previous.y }) || !free({ x: previous.x, y: p.y })) return false;
     }
     return true;
   };
   for (const door of grid.doors) {
-    const inside = (p) => p.x >= door.x - 1e-6 && p.x <= door.x + door.w + 1e-6
-      && p.y >= door.y - 1e-6 && p.y <= door.y + door.h + 1e-6;
-    let start = -1, end = -1;
+    const frame = doorwayFrame(door), offset = doorwayLane(frame, grid.radius ?? BOT_R);
+    if (offset <= 0.1 || frame.span < 2 * (grid.radius ?? BOT_R) + 0.4) continue;
+    let crossing = 0, crossingIndex = -1;
     for (let i = 1; i < points.length; i++) {
+      const a = frame.along(points[i - 1]), b = frame.along(points[i]);
+      if (a === b || a * b > 0) continue;
+      const t = -a / (b - a);
+      const across = frame.across(points[i - 1]) * (1 - t) + frame.across(points[i]) * t;
+      if (Math.abs(across) >= frame.span / 2) continue;
+      crossing = Math.sign(b - a); crossingIndex = i; break;
+    }
+    if (!crossing) continue;
+    const inside = (p) => Math.abs(frame.along(p)) <= frame.depth / 2 + DOOR_APPROACH
+      && Math.abs(frame.across(p)) < frame.span / 2;
+    if (inside(points.at(-1))) continue;
+    let start = -1, end = -1;
+    for (let i = 1; i < points.length - 1; i++) {
       if (inside(points[i])) {
         if (start < 0) start = i;
         end = i;
       } else if (start >= 0) break;
     }
-    if (start <= 0 || end >= points.length - 1) continue;
-
-    const before = points[start - 1], after = points[end + 1];
-    const vertical = door.w < door.h, crossing = vertical ? after.x - before.x : after.y - before.y;
-    if (Math.abs(crossing) < 0.05) continue;
-    const span = vertical ? door.h : door.w;
-    const offset = Math.min(0.5, span / 2 - BOT_R - 0.05);
-    if (offset <= 0.04) continue;
-    const side = vertical ? Math.sign(crossing) : -Math.sign(crossing);
-    const center = vertical ? door.y + door.h / 2 : door.x + door.w / 2;
+    if (start < 0) {
+      const lane = frame.at(0, crossing * offset);
+      if (free(lane) && clear(points[crossingIndex - 1], lane) && clear(lane, points[crossingIndex])) {
+        points.splice(crossingIndex, 0, lane);
+      }
+      continue;
+    }
     const candidate = points.slice();
     for (let i = start; i <= end; i++) {
-      if (vertical) candidate[i] = { ...points[i], y: side > 0
-        ? Math.max(points[i].y, center + offset) : Math.min(points[i].y, center - offset) };
-      else candidate[i] = { ...points[i], x: side > 0
-        ? Math.max(points[i].x, center + offset) : Math.min(points[i].x, center - offset) };
+      candidate[i] = frame.at(frame.along(points[i]), crossing * offset);
     }
     if (candidate.slice(start, end + 1).every(free)
       && candidate.slice(start, end + 1).every((p, i) => clear(candidate[start + i - 1], p))
@@ -403,6 +413,22 @@ export function waitingPenalty(g, bot, p) {
   return penalty;
 }
 
+export function parkingGoalPlan(g, bot, grid, points, allowHallway) {
+  const costs = points.map((p) => allowHallway ? hallwayParkingCost(g, p, bot.navRadius ?? BOT_R) : 0);
+  const ranked = Math.max(...costs) > Math.min(...costs);
+  return plan(grid, bot, 80, (x, y, cost) => {
+    const index = points.findIndex((p) => Math.hypot(x - p.x, y - p.y) < 0.01);
+    if (ranked) return index < 0 ? Infinity : cost * 0.4 + costs[index];
+    return Math.min(...points.map((p) => Math.hypot(x - p.x, y - p.y))) * 10 + cost * 0.02;
+  }, { points, radius: 0.01, maxNodes: 8000, ranked });
+}
+
+export function betterHallwayWait(g, bot, previous, path) {
+  const radius = bot.navRadius ?? BOT_R;
+  return hallwayParkingCost(g, path.at(-1) || bot, radius) + pathLength(bot, path) * 0.6 + 0.25
+    < hallwayParkingCost(g, previous.at(-1) || bot, radius) + pathLength(bot, previous) * 0.6;
+}
+
 export function hatchExitPlan(g, bot, grid, from = bot) {
   const start = cellOf(grid, from), inside = hatchGap(g, from) < HATCH_CLEARANCE;
   return plan(grid, from, 6, (x, y, cost) => {
@@ -427,7 +453,8 @@ export function waitPlan(g, bot, grid, minTravel = 0) {
     for (const w of g.walls) room = Math.min(room, rectDist(x, y, w));
     for (const s of g.stacks) room = Math.min(room, Math.hypot(x - s.x, y - s.y) - STACK_R);
     const base = -Math.max(0, clear) * 3 - Math.max(0, room) * 2 + c * 0.6;
-    return base >= best ? Infinity : base + waitingPenalty(g, bot, { x, y });
+    return base >= best ? Infinity : base + waitingPenalty(g, bot, { x, y })
+      + (allowHallway ? hallwayParkingCost(g, { x, y }, bot.navRadius ?? BOT_R) : 0);
   };
   return preferHallwayClear(g, bot, (allowHallway) => {
     const path = plan(grid, bot, 6, score(minTravel, allowHallway));
@@ -482,11 +509,12 @@ export function startRouteLoiter(g, bot, grid) {
 }
 
 function truckWaitAside(g, bot, grid, approach) {
-  return plan(grid, bot, 6, (x, y, cost) => {
+  return preferHallwayClear(g, bot, (allow) => plan(grid, bot, 6, (x, y, cost) => {
     const p = { x, y };
-    return !inHallway(g, p, bot.navRadius ?? BOT_R) && clearBotSpot(g, bot, p)
-      ? Math.hypot(x - approach.x, y - approach.y) * 10 + cost * 0.02 + waitingPenalty(g, bot, p) : Infinity;
-  });
+    return (allow || !inHallway(g, p, bot.navRadius ?? BOT_R)) && clearBotSpot(g, bot, p)
+      ? Math.hypot(x - approach.x, y - approach.y) * 10 + cost * 0.4 + waitingPenalty(g, bot, p)
+        + (allow ? hallwayParkingCost(g, p, bot.navRadius ?? BOT_R) : 0) : Infinity;
+  }), () => !inHallway(g, bot, bot.navRadius ?? BOT_R) && clearBotSpot(g, bot, bot));
 }
 
 export function startTruckWait(g, bot, grid, score, slim = false, goal = null) {
@@ -528,7 +556,9 @@ export function startTruckWait(g, bot, grid, score, slim = false, goal = null) {
   bot.path = Math.hypot(end.x - approach.x, end.y - approach.y) <= 0.4 ? path : [];
   if (inHallway(g, bot.path.at(-1) || bot, radius)) {
     const aside = truckWaitAside(g, bot, grid, approach);
-    if (aside.length) bot.path = aside;
+    const spot = aside.at(-1) || bot;
+    if (!inHallway(g, spot, radius) && clearBotSpot(g, bot, spot)
+      || aside.length && betterHallwayWait(g, bot, bot.path, aside)) bot.path = aside;
   }
   bot.passing = null;
   bot.routeRetryAt = g.clock + REPLAN;
@@ -560,7 +590,9 @@ export function stepRouteLoiter(g, bot, dt) {
     if (Math.floor(loiter.elapsed) !== Math.floor(loiter.elapsed - dt)
       && inHallway(g, bot.path.at(-1) || bot, bot.navRadius ?? BOT_R)) {
       const aside = truckWaitAside(g, bot, buildGrid(g, 0.45, bot === g.tapeBot, bot), wait.point);
-      if (aside.length) { bot.path = aside; bot.passing = null; }
+      const spot = aside.at(-1) || bot;
+      if (!inHallway(g, spot, bot.navRadius ?? BOT_R) && clearBotSpot(g, bot, spot)
+        || aside.length && betterHallwayWait(g, bot, bot.path, aside)) { bot.path = aside; bot.passing = null; }
     }
     if (bot.path.length && blockedAhead(g, bot)) bot.path = [];
     if (bot.path.length || bot.passing) followPath(g, bot, SPEED * dt, dt);

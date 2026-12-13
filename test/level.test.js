@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { roomHallways, inHallway } from '../js/hallways.js';
+import { roomHallways, inHallway, hallwayOverlap } from '../js/hallways.js';
 import { BARREL_COLOR, generateLevel, parseSeed, isReachable } from '../js/level.js';
 import { pointRectDist, zoneExt } from '../js/geom.js';
 import { FL, toLocal, toWorld, maxSteerFor } from '../js/forklift.js';
@@ -32,8 +32,11 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.equal(halls.length, 5, 'all different-wall pairs, but not the two left-wall doors');
   assert.ok(inHallway(g, { x: 5, y: 5 }));
   assert.ok(!inHallway(g, { x: 2, y: 2 }));
+  assert.equal(hallwayOverlap(g, { x: 2, y: 2 }), 0);
+  assert.ok(hallwayOverlap(g, { x: 9, y: 5 }) > 1, 'intersecting door-pair hulls are counted separately');
   const straight = { rooms: g.rooms, doors: g.doors.slice(0, 2) };
   assert.ok(inHallway(straight, { x: 5, y: 3.9 }, 0.2), 'body edge overlaps the hallway');
+  assert.equal(hallwayOverlap(straight, { x: 5, y: 3.9 }, 0.2), 1);
   assert.ok(!inHallway(straight, { x: 5, y: 3.7 }, 0.2));
   assert.equal(roomHallways(g), halls, 'unchanged geometry is reused');
   for (const { points } of halls) for (const p of points) {

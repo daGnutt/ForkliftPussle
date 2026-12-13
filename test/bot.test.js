@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { inHallway } from '../js/hallways.js';
 import { startTruckWait, stepRouteLoiter } from '../js/bot/nav.js';
+import { parkingGoalPlan } from '../js/bot/nav.js';
+import { safeDoorwayPassing } from '../js/bot/common.js';
+import { doorwayFrame } from '../js/doorways.js';
+import { hallwayOverlap } from '../js/hallways.js';
+import { drive } from '../js/forklift.js';
 import { newGame, update, addTruck, removeTruck, truckView, forkUp, forkDown, zoneDone, zoneWonky, flaggedStacks, flagSymbol, endPhotos, score, OIL_DROP_AREA } from '../js/game.js';
 import { issues } from '../js/photo.js';
 import { buildGrid, plan, fleePlan, pathLength, blockedAhead, routeDistance, routeDistances, moveBot, followPath, pushOut, watchStuck, STUCK_SECS, waitPlan, hatchExitPlan, pathDistance, BOT_TRAFFIC_SECS } from '../js/bot/nav.js';
@@ -89,6 +94,8 @@ const idleStep = (g, kind, dt) => {
   const westLane = route(8, 4).filter((p) => p.x >= 6 && p.x <= 6.25);
   assert.ok(eastLane.length && eastLane.every((p) => p.y > 5), 'the whole eastbound crossing stays right of the centerline');
   assert.ok(westLane.length && westLane.every((p) => p.y < 5), 'the whole westbound crossing stays right of the centerline');
+  assert.ok(route(4, 10).filter((p) => p.x > 4.5 && p.x < 7.5).every((p) => p.y > 5),
+    'approach and exit points also stay right');
 
   const horizontal = newGame(1, 0);
   horizontal.w = 10; horizontal.h = 12;
@@ -105,6 +112,13 @@ const idleStep = (g, kind, dt) => {
   const north = verticalRoute(8, 2), south = verticalRoute(2, 8);
   assert.ok(north.length && north.every((p) => p.x > 5), 'northbound bots use the east/right half');
   assert.ok(south.length && south.every((p) => p.x < 5), 'southbound bots use the west/right half');
+
+  g.doors[0].w = 0.02;
+  const thin = route(4, 10);
+  assert.ok(thin.some((p) => p.x > 5.5 && p.x < 6.5 && p.y > 5), 'thin doors still guide the crossing');
+  g.walls.push({ x: 4.5, y: 5.2, w: 3, h: 0.8 });
+  const blocked = route(4, 10);
+  assert.ok(blocked.some((p) => p.x > 6 && p.x < 6.25 && p.y < 5), 'blocked right lane retains safe opposing-lane fallback');
 }
 
 // A cleaner retries its original job after escaping rather than parking at the escape endpoint.
@@ -774,6 +788,103 @@ const solo = (...kinds) => {
 const out = (b, p) => Object.assign(b, { mode: 'out', show: 1, a: 0, path: [], repath: 1e9, ...p });
 const work = (g, kind, dt, goal = { x: 14, y: 6 }) => stepWorker(g, g[kind], dt, true, goal, 'job');
 const loiterStep = (g, kind, dt) => stepWorker(g, g[kind], dt, false, null, null);
+
+// Safely separated opposing doorway traffic is calm in either orientation and mode.
+{
+  for (const hard of [false, true]) for (const vertical of [false, true]) for (const sign of [-1, 1]) {
+    const g = solo('coneBot'), d = vertical ? { x: 8, y: 5, w: 1, h: 3.6 } : { x: 5, y: 8, w: 3.6, h: 1 };
+    g.hard = hard; g.doors = [d]; g.walls = [];
+    const frame = doorwayFrame(d), heading = (vertical ? 0 : Math.PI / 2) + (sign < 0 ? Math.PI : 0);
+    Object.assign(g.fl, frame.at(-sign * 0.4, sign * 0.9), { a: heading, speed: 1, steer: 0 });
+    const b = out(g.coneBot, { ...frame.at(sign * 0.6, -sign * 0.9),
+      a: heading + Math.PI, state: 'going-to-work', travelSpeed: 1, path: [frame.at(-sign * 3, -sign * 0.9)] });
+    assert.ok(safeDoorwayPassing(g, b, g.trucks[0]));
+    assert.equal(threatOf(g, b).kind, null);
+    stepHead(g, b, 0.05, true);
+    assert.notEqual(b.state, 'flee', 'a safe pass does not enter fleeing');
+    g.fl.a += Math.PI; g.fl.speed = -1;
+    assert.ok(safeDoorwayPassing(g, b, g.trucks[0]), 'reverse uses travel direction, not cabin facing');
+    g.fl.a = heading; g.fl.speed = 1;
+    b.travelSpeed = 0;
+    assert.equal(threatOf(g, b).kind, 'truck', 'stationary bots retain normal safety');
+    b.travelSpeed = 1;
+    g.fl.steer = 0.2;
+    assert.equal(threatOf(g, b).kind, 'truck', 'turning and tail swing retain normal safety');
+    g.fl.steer = 0;
+    const path = b.path;
+    b.path = [frame.at(-sign * 3, sign * 0.8)];
+    assert.equal(threatOf(g, b).kind, 'truck', 'converging routes remain threats');
+    b.path = path;
+    b.a = heading; b.path = [frame.at(sign * 3, -sign * 0.9)];
+    assert.equal(threatOf(g, b).kind, 'truck', 'same-direction overtaking is not exempt');
+    b.a = heading + Math.PI; b.path = path;
+    const position = { x: b.x, y: b.y };
+    Object.assign(b, frame.at(sign * 0.6, sign * 0.9));
+    assert.equal(threatOf(g, b).kind, 'truck', 'wrong-side bots remain threatened');
+    Object.assign(b, position);
+    Object.assign(g.fl, frame.at(-sign * 0.4, -sign * 0.9));
+    assert.equal(threatOf(g, b).kind, 'truck', 'wrong-side forklifts remain threats');
+  }
+}
+
+// A moving forklift and worker complete an opposing doorway pass without fleeing.
+{
+  const g = solo('coneBot');
+  g.doors = [{ x: 8, y: 5, w: 1, h: 3.6 }]; g.walls = [];
+  Object.assign(g.fl, { x: 7.5, y: 7.7, a: 0, speed: 1, steer: 0 });
+  const b = out(g.coneBot, { x: 9.5, y: 5.9, a: Math.PI, state: 'going-to-work', travelSpeed: 1,
+    path: [{ x: 5.5, y: 5.9 }] });
+  for (let i = 0; i < 200; i++) {
+    g.clock += 1 / 120;
+    stepHead(g, b, 1 / 120, true);
+    assert.notEqual(b.state, 'flee');
+    followPath(g, b, 1 / 120, 1 / 120);
+    drive(g.fl, { up: true }, 1 / 120, 0);
+  }
+  assert.ok(g.fl.x > b.x && b.x < 8, 'both have passed through the doorway');
+}
+
+// Safe doorway traffic does not hide another forklift or a low load in the bot's lane.
+{
+  const g = solo('coneBot');
+  g.doors = [{ x: 8, y: 5, w: 1, h: 3.6 }]; g.walls = [];
+  Object.assign(g.fl, { x: 8.1, y: 7.7, a: 0, speed: 1, steer: 0 });
+  const b = out(g.coneBot, { x: 9.1, y: 5.9, a: Math.PI, state: 'going-to-work', travelSpeed: 1,
+    path: [{ x: 5.5, y: 5.9 }] });
+  assert.equal(threatOf(g, b).kind, null);
+  const second = g.trucks[addTruck(g)];
+  Object.assign(second.fl, { x: 8.1, y: 5.9, a: 0, speed: 1 });
+  assert.equal(threatOf(g, b).kind, 'truck', 'an unsafe second truck is still counted');
+  removeTruck(g, second.id);
+  g.carried = [0]; g.carriedPen = [{}]; g.carriedOffs = [{ x: 0, y: -0.9 }]; g.H = g.hy = g.hf = 0;
+  assert.equal(threatOf(g, b).kind, 'truck', 'low cargo crossing the middle line is unsafe');
+  g.H = g.hy = g.hf = 5;
+  assert.equal(threatOf(g, b).kind, null, 'cargo above the bot does not block a safe pass');
+  g.carried = null; g.H = g.hy = g.hf = 0;
+  g.doors[0].y = 5.8; g.doors[0].h = 2;
+  assert.equal(threatOf(g, b).kind, 'truck', 'a narrow opening cannot guarantee safe passing');
+}
+
+// Hallway fallback uses overlap as a soft cost, not a hard lowest-count requirement.
+{
+  const g = solo('coneBot'); g.walls = []; g.w = g.h = 12;
+  g.rooms = [{ x: 0, y: 0, w: 10, h: 10 }];
+  g.doors = [{ x: -1, y: 0, w: 1, h: 4 }, { x: -1, y: 6, w: 1, h: 4 }, { x: 10, y: 0, w: 1, h: 10 }];
+  Object.assign(g.fl, { x: 11, y: 11 });
+  const crowded = { x: 2.125, y: 5.125 }, quiet = { x: 2.125, y: 3.125 };
+  assert.equal(hallwayOverlap(g, crowded), 2);
+  assert.equal(hallwayOverlap(g, quiet), 1);
+  const b = out(g.coneBot, { x: 2.125, y: 4.625 });
+  let path = parkingGoalPlan(g, b, buildGrid(g, 0.45, false, b), [crowded, quiet], true);
+  assert.deepEqual(path.at(-1), quiet, 'a comparable quieter spot wins');
+  Object.assign(b, crowded);
+  path = parkingGoalPlan(g, b, buildGrid(g, 0.45, false, b), [crowded, quiet], true);
+  assert.deepEqual(path.at(-1) || b, b, 'enough extra travel can outweigh one overlap');
+  Object.assign(b, { x: 2.125, y: 4.625 });
+  g.walls.push({ x: 2, y: 3, w: 0.3, h: 0.3 });
+  path = parkingGoalPlan(g, b, buildGrid(g, 0.45, false, b), [crowded, quiet], true);
+  assert.deepEqual(path.at(-1), crowded, 'unreachable quieter parking is not selected');
+}
 
 // Tread phases follow real travel and turn in opposite directions, then stay still when parked.
 {

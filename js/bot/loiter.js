@@ -5,7 +5,8 @@ import { BOT_R, FL_SPEED, SPEED, CELL, TURN_FIRST, turnTo, turnAfterPath, truckG
 import { buildGrid, plan, pathLength, pathDistance, botAhead, REPLAN, KEEP_ROUTE, blockedAhead, clearBotSpot, followPath, pushOut, moveBot, watchStuck, reachableWithoutTrucks, startTruckWait, waitPlan, waitingPenalty, yieldToBots } from './nav.js';
 import { roomAt, reserveCompanionAttempt } from './companion.js';
 import { routeReady, routeResult, hatchBlocked } from './recovery.js';
-import { inHallway, preferHallwayClear } from '../hallways.js';
+import { inHallway, hallwayParkingCost, preferHallwayClear } from '../hallways.js';
+import { parkingGoalPlan, betterHallwayWait } from './nav.js';
 
 export function sightHits(p, end, x, y, hx, hy, a = 0) {
   const c = Math.cos(a), s = Math.sin(a), dx = end.x - p.x, dy = end.y - p.y;
@@ -30,7 +31,7 @@ export function truckSight(g, p, truck) {
     && !g.stacks.some((s) => s.layers.some((_, i) => {
       const off = s.offs?.[i] || { x: 0, y: 0 };
       return sightHits(p, aim, s.x + off.x, s.y + off.y, BOX_HALF_X, halfY(s.pen?.[i]), s.rots?.[i] ?? s.a ?? 0);
-    }), () => parkingSpot(g, bot, bot, false));
+    }));
 }
 
 export function viewingSpot(g, bot, p, truck) {
@@ -60,8 +61,7 @@ function companionPath(g, bot, request, allowHallway) {
   }
   if (!candidates.length) return null;
   const grid = buildGrid(g, 0.45, bot === g.tapeBot, bot);
-  const path = plan(grid, bot, 80, (x, y, cost) => Math.min(...candidates.map((p) => Math.hypot(x - p.x, y - p.y))) * 10 + cost * 0.02,
-    { points: candidates, radius: 0.01, maxNodes: 8000 });
+  const path = parkingGoalPlan(g, bot, grid, candidates, allowHallway);
   const end = path.at(-1) || bot;
   return path.length && candidates.some((p) => Math.hypot(end.x - p.x, end.y - p.y) < 0.01)
     && roomAt(g, end) === request.room && parkingSpot(g, bot, end) ? path : null;
@@ -141,7 +141,7 @@ function tapeFollowPath(g, bot, areaKey, allowHallway) {
       { ...p, radius: 0.2 });
     const end = path.at(-1) || bot;
     if (Math.hypot(end.x - p.x, end.y - p.y) >= 0.2) continue;
-    const length = pathLength(bot, path);
+    const length = pathLength(bot, path) + (allowHallway ? hallwayParkingCost(g, p, bot.navRadius ?? BOT_R) : 0);
     if (!best || length < best.length) best = { path, goal: p, length };
   }
   return best;
@@ -181,8 +181,7 @@ function tapePhotoPath(g, bot, areaKey, allowHallway) {
   }
   if (!points.length) return null;
   const grid = buildGrid(g, 0.45, false, bot);
-  const score = (x, y, cost) => Math.min(...points.map((p) => Math.hypot(x - p.x, y - p.y))) * 10 + cost * 0.02;
-  const path = plan(grid, bot, 80, score, { points, radius: 0.01, maxNodes: 8000 });
+  const path = parkingGoalPlan(g, bot, grid, points, allowHallway);
   const end = path.at(-1) || bot, goal = points.find((p) => Math.hypot(end.x - p.x, end.y - p.y) < 0.01);
   return goal ? { path, goal } : null;
 }
@@ -226,9 +225,7 @@ function photoTravelPath(g, bot, areaKey, allowHallway) {
   }
   if (!points.length) return null;
   const grid = buildGrid(g, 0.45, false, bot);
-  const path = plan(grid, bot, 80,
-    (x, y, cost) => Math.min(...points.map((p) => Math.hypot(x - p.x, y - p.y))) * 10 + cost * 0.02,
-    { points, radius: 0.01, maxNodes: 8000 });
+  const path = parkingGoalPlan(g, bot, grid, points, allowHallway);
   const end = path.at(-1) || bot;
   const goal = points.find((p) => Math.hypot(end.x - p.x, end.y - p.y) < 0.2);
   return goal ? { path, goal } : null;
@@ -241,7 +238,7 @@ function photoYieldPath(g, bot, allowHallway) {
     const p = { x, y };
     if (cost < 0.5 || pathDistance(p, inspector, route) < BOT_SPACE + 0.4
       || Math.hypot(x - inspector.x, y - inspector.y) < 1.2 || !parkingSpot(g, bot, p, allowHallway)) return Infinity;
-    return cost + waitingPenalty(g, bot, p);
+    return cost + waitingPenalty(g, bot, p) + (allowHallway ? hallwayParkingCost(g, p, bot.navRadius ?? BOT_R) : 0);
   });
   if (aside.length) return aside;
   const goal = inspector.task.goal || route.at(-1), remaining = Math.hypot(bot.x - goal.x, bot.y - goal.y);
@@ -252,7 +249,7 @@ function photoYieldPath(g, bot, allowHallway) {
       || Math.hypot(x - inspector.x, y - inspector.y) < gap + 0.5
       || pathDistance(p, inspector, route) > BOT_SPACE + 0.4 || !clearBotSpot(g, bot, p)
       || truckGap(g, p, false, bot) < 2.5 || !allowHallway && inHallway(g, p, bot.navRadius ?? BOT_R)) return Infinity;
-    return cost + waitingPenalty(g, bot, p);
+    return cost + waitingPenalty(g, bot, p) + (allowHallway ? hallwayParkingCost(g, p, bot.navRadius ?? BOT_R) : 0);
   });
 }
 
@@ -428,10 +425,11 @@ export function stepLoiter(g, bot, dt) {
         let edge = 2;
         for (const w of g.walls) edge = Math.min(edge, rectDist(x, y, w));
         for (const s of g.stacks) edge = Math.min(edge, Math.hypot(x - s.x, y - s.y) - STACK_R);
-        return cost * 0.4 + Math.max(0, edge);
-      }));
+        return cost * 0.4 + Math.max(0, edge)
+          + (allow ? hallwayParkingCost(g, p, bot.navRadius ?? BOT_R) : 0);
+      }), () => parkingSpot(g, bot, bot, false));
       bot.path = inHallway(g, path.at(-1) || bot, bot.navRadius ?? BOT_R)
-        && parkingSpot(g, bot, previous.at(-1) || bot) ? previous : path;
+        && parkingSpot(g, bot, previous.at(-1) || bot) && !betterHallwayWait(g, bot, previous, path) ? previous : path;
       bot.loiter = true;
       bot.repath = bot.path.length ? LOITER_RETRY : 3;
     } else {
@@ -460,7 +458,8 @@ export function goHome(g, bot, dt) {
         || inHallway(g, end, bot.navRadius ?? BOT_R)) {
         const path = waitPlan(g, bot, buildGrid(g, 0.45, bot === g.tapeBot, bot));
         if (!bot.waiting || blocked || !clearBotSpot(g, bot, end) || waitingPenalty(g, bot, end) > 0
-          || !inHallway(g, path.at(-1) || bot, bot.navRadius ?? BOT_R)) bot.path = path;
+          || !inHallway(g, path.at(-1) || bot, bot.navRadius ?? BOT_R)
+          || betterHallwayWait(g, bot, bot.path, path)) bot.path = path;
         bot.passing = null;
       }
       bot.repath = LOITER_RETRY;

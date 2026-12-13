@@ -1,9 +1,9 @@
 // Bump CACHE when shipping changes so clients drop stale files.
-const CACHE = 'forklift-v127';
+const CACHE = 'forklift-v128';
 const CORE = [
   './', 'index.html', 'style.css', 'assets/icons/favicon.svg', 'manifest.webmanifest',
   'assets/icons/icon-192.png', 'assets/icons/icon-512.png', 'assets/icons/maskable-512.png',
-  ...['audio', 'bot', 'crashreport', 'daily', 'debug', 'decals', 'demo', 'dents', 'disco', 'endless', 'firstplay', 'forklift', 'game', 'gamepad', 'geom',
+  ...['audio', 'bot', 'crashreport', 'daily', 'debug', 'decals', 'demo', 'dents', 'disco', 'doorways', 'endless', 'firstplay', 'forklift', 'game', 'gamepad', 'geom',
     'globalscores', 'hallways', 'hard-physics', 'highscores', 'input', 'level', 'local', 'main', 'midi', 'photo', 'photo-scene', 'power', 'qr', 'render', 'repair', 'repairhint',
     'rumble',
     'revlight', 'savestate', 'state-history', 'schemepicker', 'splash-mode', 'splash3d', 'testing', 'theme', 'visible-loop',

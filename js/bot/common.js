@@ -1,6 +1,7 @@
 import { BARREL_COLOR } from '../level.js';
 import { FL, toWorld, topSpeed } from '../forklift.js';
 import { BOX_HALF_X, halfY, LEVEL_H, FORK_CLEARANCE } from '../geom.js';
+import { DOOR_APPROACH, doorwayFrame } from '../doorways.js';
 
 export const BOT_R = 0.3; // about a quarter of a forklift's footprint
 // every bot's speed is a fraction of the forklift's top speed
@@ -261,12 +262,50 @@ export const clearOfTrucks = (point, trucks) => trucks.every((c) =>
   Math.hypot(point.x - c.x, point.y - c.y) >= c.r + JOB_TRUCK_CLEARANCE);
 
 // Smallest gap between the bot and a forklift that is moving towards it (stationary ones and ones driving away are no threat).
+export function safeDoorwayPassing(g, bot, truck) {
+  if (!(bot.travelSpeed > MOVING_SPEED) || bot.state === 'flee' || Math.abs(truck.fl.steer || 0) > 0.03) return false;
+  const next = bot.passing || bot.path?.find((p) => Math.hypot(p.x - bot.x, p.y - bot.y) > 0.05);
+  if (!next) return false;
+  const length = Math.hypot(next.x - bot.x, next.y - bot.y);
+  if (length < 0.05) return false;
+  const direction = { x: (next.x - bot.x) / length, y: (next.y - bot.y) / length };
+  if (direction.x * Math.cos(bot.a) + direction.y * Math.sin(bot.a) < 0.98) return false;
+  const velocity = { x: Math.cos(truck.fl.a) * truck.fl.speed, y: Math.sin(truck.fl.a) * truck.fl.speed };
+  const botVelocity = { x: direction.x * bot.travelSpeed, y: direction.y * bot.travelSpeed };
+  const radius = bot.navRadius ?? BOT_R, circles = circlesOf(truck, botHeight(g, bot));
+  return (g.doors || []).some((d) => {
+    const frame = doorwayFrame(d), sign = Math.sign(frame.direction(velocity));
+    if (Math.abs(frame.direction(velocity)) < Math.abs(truck.fl.speed) * 0.98
+      || frame.direction(direction) * sign > -0.98) return false;
+    const near = (p) => Math.abs(frame.along(p)) <= frame.depth / 2 + DOOR_APPROACH;
+    if (!near(bot) || !near(truck.fl)) return false;
+    const fits = (p, r, side) => frame.across(p) * side >= r + 0.08
+      && frame.across(p) * side <= frame.span / 2 - r - 0.05;
+    if (!fits(bot, radius, -sign) || !circles.every((c) => fits(c, c.r, sign))) return false;
+    const route = [bot.passing, bot.passing?.next, ...(bot.path || [])].filter(Boolean);
+    if (!route.filter(near).every((p) => fits(p, radius, -sign))) return false;
+    const relative = { x: botVelocity.x - velocity.x, y: botVelocity.y - velocity.y };
+    const speed2 = relative.x ** 2 + relative.y ** 2;
+    const horizon = Math.min(3, (frame.depth + DOOR_APPROACH * 2 + 2) / Math.sqrt(speed2));
+    const yaw = Math.abs(truck.fl.speed * Math.tan(truck.fl.steer || 0) / FL.L);
+    if (yaw * (Math.abs(truck.fl.speed) * horizon ** 2 / 2 + 2 * horizon) > 0.05) return false;
+    if (!fits({ x: bot.x + botVelocity.x * horizon, y: bot.y + botVelocity.y * horizon }, radius, -sign)
+      || !circles.every((c) => fits({ x: c.x + velocity.x * horizon, y: c.y + velocity.y * horizon }, c.r, sign))) return false;
+    return circles.every((c) => {
+      const dx = bot.x - c.x, dy = bot.y - c.y;
+      const time = Math.max(0, Math.min(horizon, -(dx * relative.x + dy * relative.y) / speed2));
+      return Math.hypot(dx + relative.x * time, dy + relative.y * time) > radius + c.r + 0.15;
+    });
+  });
+}
+
 export function approachGap(g, p) {
   let best = Infinity;
   for (const t of g.trucks) {
     if (t.gone || Math.abs(t.fl.speed) <= MOVING_SPEED) continue;
     const vx = Math.cos(t.fl.a) * t.fl.speed, vy = Math.sin(t.fl.a) * t.fl.speed;
     if (vx * (p.x - t.fl.x) + vy * (p.y - t.fl.y) <= 0) continue;
+    if (safeDoorwayPassing(g, p, t)) continue;
     for (const c of circlesOf(t, botHeight(g, p))) best = Math.min(best, Math.hypot(p.x - c.x, p.y - c.y) - c.r - BOT_R);
   }
   return best;

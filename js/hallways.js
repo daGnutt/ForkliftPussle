@@ -55,8 +55,8 @@ export function roomHallways(g) {
   return hallways;
 }
 
-export function inHallway(g, p, radius = 0) {
-  return roomHallways(g).some(({ points }) => {
+export function hallwayOverlap(g, p, radius = 0) {
+  return roomHallways(g).filter(({ points }) => {
     let inside = true;
     for (let i = 0; i < points.length; i++) {
       const a = points[i], b = points[(i + 1) % points.length];
@@ -66,8 +66,11 @@ export function inHallway(g, p, radius = 0) {
       if (Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy) <= radius + EPS) return true;
     }
     return inside;
-  });
+  }).length;
 }
+
+export const inHallway = (g, p, radius = 0) => hallwayOverlap(g, p, radius) > 0;
+export const hallwayParkingCost = (g, p, radius = 0) => hallwayOverlap(g, p, radius) * 0.75;
 
 export function preferHallwayClear(g, bot, search, canStay = () => false) {
   if (!roomHallways(g).length) return search(true);

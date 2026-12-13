@@ -1,4 +1,5 @@
 // Factory fluff: deterministic decals (tire marks, oil stains, yellow floor markings, wall signs).
+import { doorwayArrows } from './doorways.js';
 // Pure data, no drawing, so all renderers can share it. Purely cosmetic; never touches game state.
 import { OIL_DRAIN_SIZE } from './level.js';
 
@@ -217,6 +218,11 @@ export function floorDecals(g) {
     // Dashed centre line through and beyond the doorway, separating the left and right driving sides.
     const mid = len / 2 - 0.07;
     for (let v = -1.8; v < th + 1.8; v += 0.7) add(at(mid, v, 0.14, 0.4), YELLOW);
+    for (const pts of doorwayArrows(d)) {
+      const [x0, y0, x1, y1] = ptsBox(pts);
+      if (inside(pts) && clearOfPads(pts, 0)
+        && !(g.walls || []).some((w) => bboxHit(x0, y0, x1, y1, w, 0.05))) out.push({ pts, fill: YELLOW });
+    }
   }
 
   cache.set(g, { repairKey, decals: out });
