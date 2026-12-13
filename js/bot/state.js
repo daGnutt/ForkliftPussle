@@ -40,6 +40,7 @@ export function setState(bot, next) {
   if (prev === next) return;
   bot.state = next;
   if (prev === 'flee' && next !== 'flee') { delete bot.fleeFromLoiter; delete bot.fleeFromRoom; }
+  if (next !== 'loiter' && next !== 'flee') { delete bot.loiterAfterFleeFrom; delete bot.loiterTargetRoom; }
   if (prev === 'flee' || prev === 'loiter' || next === 'loiter') {
     bot.path = []; bot.repath = 0; bot.planKey = null; bot.passing = null; bot.loiter = null; bot.blockWait = 0;
     bot.photoPoseGoal = null;
@@ -49,10 +50,15 @@ export function setState(bot, next) {
 function enterFlee(g, bot) {
   const fleeFromRoom = bot.state === 'loiter' ? roomAtPoint(g.rooms || [], bot) : -1;
   const truckWait = bot.routeLoiter?.truckWait;
+  const companion = bot.companion || bot.companionRoute;
   setState(bot, 'flee');
   bot.fleeFromLoiter = fleeFromRoom >= 0;
   if (bot.fleeFromLoiter) bot.fleeFromRoom = fleeFromRoom;
   else delete bot.fleeFromRoom;
+  delete bot.loiterAfterFleeFrom;
+  delete bot.loiterTargetRoom;
+  if (companion) bot.fleeCompanion = { room: companion.room, door: companion.door };
+  else delete bot.fleeCompanion;
   bot.path = []; bot.repath = 0; bot.fleePath = false; bot.target = null; bot.shooting = 0; bot.passing = null;
   bot.routeLoiter = truckWait ? { x: bot.x, y: bot.y, time: 0, elapsed: 0, truckWait } : null;
   bot.waiting = !!truckWait;
@@ -150,8 +156,18 @@ export function stepHead(g, bot, dt, hasWork) {
       bot.path = []; bot.fleePath = false;
       return 'flee';
     }
+    const fromRoom = bot.fleeFromLoiter ? bot.fleeFromRoom : -1;
+    const companion = bot.fleeCompanion;
+    const truck = g.trucks.find((candidate) => candidate.id === (bot.lastJobTruck ?? bot.fallbackTruck) && !candidate.gone);
+    const truckRoom = truck ? roomAtPoint(g.rooms || [], truck.fl) : -1;
+    const botRoom = roomAtPoint(g.rooms || [], bot);
     setState(bot, 'loiter'); bot.fleePath = false; bot.fleeKind = null; bot.target = null;
     delete bot.fleeCalmAt;
+    delete bot.fleeCompanion;
+    if (!hasWork && fromRoom >= 0) {
+      if (companion && truckRoom >= 0 && truckRoom !== botRoom) bot.companion = { ...companion, at: g.clock + 1 };
+      else if (!companion || truckRoom < 0) bot.loiterAfterFleeFrom = fromRoom;
+    }
     return 'flee';
   }
   if (hatchExitPending(g, bot)) {

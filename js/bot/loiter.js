@@ -4,6 +4,7 @@ import { BOX_HALF_X, halfY } from '../geom.js';
 import { BOT_R, FL_SPEED, SPEED, CELL, TURN_FIRST, turnTo, turnAfterPath, truckGap, rectDist, STACK_R, BOT_SPACE, bots, botLane, retract, requestHatch, areaMarkKey, zoneMarkKey, zonesInArea, tapeDeploying } from './common.js';
 import { buildGrid, plan, pathLength, pathDistance, botAhead, REPLAN, KEEP_ROUTE, blockedAhead, clearBotSpot, followPath, pushOut, moveBot, watchStuck, reachableWithoutTrucks, startTruckWait, waitPlan, waitingPenalty, yieldToBots } from './nav.js';
 import { roomAt, reserveCompanionAttempt } from './companion.js';
+import { adjacentRoomIndices, doorwayConnections } from '../doorways.js';
 import { routeReady, routeResult, hatchBlocked } from './recovery.js';
 import { inHallway, hallwayParkingCost, preferHallwayClear } from '../hallways.js';
 import { parkingGoalPlan, betterHallwayWait } from './nav.js';
@@ -65,6 +66,19 @@ function companionPath(g, bot, request, allowHallway) {
   const end = path.at(-1) || bot;
   return path.length && candidates.some((p) => Math.hypot(end.x - p.x, end.y - p.y) < 0.01)
     && roomAt(g, end) === request.room && parkingSpot(g, bot, end) ? path : null;
+}
+
+function postFleeParkingOption(g, bot, origin, targetRoom = null) {
+  let best = null;
+  for (const { a, b, index: door } of doorwayConnections(g.rooms || [], g.doors || [])) {
+    const room = a === origin ? b : b === origin ? a : -1;
+    if (room < 0 || targetRoom != null && room !== targetRoom) continue;
+    const path = preferHallwayClear(g, bot, (allow) => companionPath(g, bot, { room, door }, allow));
+    if (!path) continue;
+    const distance = pathLength(bot, path);
+    if (!best || distance < best.distance) best = { room, path, distance };
+  }
+  return best;
 }
 
 // Idle bots keep a local parking spot until traffic or a companion request changes it.
@@ -389,6 +403,43 @@ export function stepLoiter(g, bot, dt) {
         bot.companion = { ...request, at: g.clock + 2 };
       } else {
         bot.companionRoute = null;
+      }
+    }
+  }
+  if (!followTape && (bot.companion || bot.companionRoute)) {
+    delete bot.loiterAfterFleeFrom;
+    delete bot.loiterTargetRoom;
+  }
+  if (!followTape && bot.loiterAfterFleeFrom != null && !bot.companion && !bot.companionRoute) {
+    const origin = bot.loiterAfterFleeFrom;
+    const room = roomAt(g, bot), adjacent = adjacentRoomIndices(g.rooms || [], g.doors || [], origin);
+    if (room >= 0 && room !== origin && adjacent.has(room)) {
+      delete bot.loiterAfterFleeFrom;
+      delete bot.loiterTargetRoom;
+      bot.path = []; bot.passing = null; bot.loiter = null; bot.repath = 0;
+    } else {
+      if (bot.loiterTargetRoom == null || !adjacent.has(bot.loiterTargetRoom)) {
+        const target = postFleeParkingOption(g, bot, origin);
+        if (target) {
+          bot.loiterTargetRoom = target.room;
+          bot.path = target.path; bot.passing = null; bot.loiter = true; bot.repath = LOITER_RETRY;
+        } else {
+          bot.path = []; bot.passing = null; bot.loiter = true; bot.repath = LOITER_RETRY;
+          return;
+        }
+      }
+      if (room === bot.loiterTargetRoom) {
+        delete bot.loiterAfterFleeFrom;
+        delete bot.loiterTargetRoom;
+        bot.path = []; bot.passing = null; bot.loiter = null; bot.repath = 0;
+      } else {
+        if (bot.repath <= 0 || !bot.path.length || blockedAhead(g, bot)) {
+          const target = postFleeParkingOption(g, bot, origin, bot.loiterTargetRoom);
+          bot.path = target?.path || []; bot.passing = null; bot.loiter = true; bot.repath = LOITER_RETRY;
+        }
+        if (bot.path.length || bot.passing) followPath(g, bot, SPEED * dt, dt);
+        pushOut(g, bot);
+        return;
       }
     }
   }

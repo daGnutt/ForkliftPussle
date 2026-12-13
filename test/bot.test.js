@@ -923,6 +923,14 @@ const solo = (...kinds) => {
 const out = (b, p) => Object.assign(b, { mode: 'out', show: 1, a: 0, path: [], repath: 1e9, ...p });
 const work = (g, kind, dt, goal = { x: 14, y: 6 }) => stepWorker(g, g[kind], dt, true, goal, 'job');
 const loiterStep = (g, kind, dt) => stepWorker(g, g[kind], dt, false, null, null);
+const threeRoomWorld = (g) => {
+  g.w = 32; g.h = 12;
+  g.rooms = [{ x: 0, y: 0, w: 9, h: 12 }, { x: 10, y: 0, w: 9, h: 12 }, { x: 20, y: 0, w: 12, h: 12 }];
+  g.doors = [{ x: 9, y: 4.2, w: 1, h: 3.6 }, { x: 19, y: 4.2, w: 1, h: 3.6 }];
+  g.walls = [9, 19].flatMap((x) => [{ x, y: 0, w: 1, h: 4.2 }, { x, y: 7.8, w: 1, h: 4.2 }]);
+  g.stacks = [];
+  return g;
+};
 
 // Safely separated opposing doorway traffic is calm in either orientation and mode.
 {
@@ -3025,6 +3033,69 @@ for (const [kind, state] of [['inspector', 'working'], ['fixBot', 'right-of-way'
   const parked = { x: friend.x, y: friend.y };
   for (let i = 0; i < 200; i++) { g.clock += 0.025; loiterStep(g, 'coneBot', 0.025); }
   assert.ok(Math.hypot(friend.x - parked.x, friend.y - parked.y) < 0.01, 'stays at a suitable spot');
+}
+
+// Jobless loiterers park in a reachable adjacent room after fleeing.
+{
+  const g = threeRoomWorld(solo('coneBot'));
+  const b = out(g.coneBot, { x: 14, y: 6, state: 'loiter', lastJobTruck: 0 });
+  const unrelated = g.trucks[addTruck(g, 'Other')];
+  Object.assign(g.fl, { x: 12, y: 6, a: 0, speed: 2 });
+  Object.assign(unrelated.fl, { x: 8, y: 6, a: 0, speed: 0 });
+  stepCompanions(g);
+  stepHead(g, b, 0.05, false);
+  assert.equal(b.state, 'flee');
+  Object.assign(g.fl, { x: 18, y: 10, speed: 0 });
+  unrelated.fl.x = 9.5;
+  stepCompanions(g);
+  unrelated.fl.x = 10.1;
+  stepCompanions(g);
+  assert.equal(b.fleeCompanion, undefined, 'an unrelated truck crossing does not change the flee destination');
+  b.fleeCalmAt = -1;
+  g.clock = 2;
+  stepCompanions(g);
+  stepHead(g, b, 0.05, false);
+  assert.equal(b.loiterAfterFleeFrom, 1, 'remembers the room that triggered the flee');
+  const savedState = serializeGame(g);
+  savedState.state.stacks = newGame(g.level, g.seed, g.hard).stacks;
+  const saved = deserializeGame(JSON.parse(JSON.stringify(savedState)));
+  assert.equal(saved.coneBot.loiterAfterFleeFrom, 1, 'the post-flee destination survives a save');
+  const guest = newGame(g.level, g.seed, g.hard);
+  applySnapshot(guest, JSON.parse(JSON.stringify(snapshot(g))));
+  assert.equal(guest.coneBot.loiterAfterFleeFrom, 1, 'the post-flee destination reaches party guests');
+  for (let i = 0; i < 2400 && ![0, 2].includes(roomAt(g, b)); i++) {
+    g.clock += 0.025;
+    stepCompanions(g);
+    loiterStep(g, 'coneBot', 0.025);
+  }
+  assert.notEqual(roomAt(g, b), 1, 'leaves the trigger room to park');
+  assert.ok([0, 2].includes(roomAt(g, b)), 'parks in an adjacent room');
+}
+
+// A crossing by the forklift attributed to the bot's last job takes priority over post-flee parking.
+{
+  const g = threeRoomWorld(solo('coneBot'));
+  const b = out(g.coneBot, { x: 14, y: 6, state: 'loiter', lastJobTruck: 0 });
+  Object.assign(g.fl, { x: 12, y: 6, a: 0, speed: 2 });
+  stepCompanions(g);
+  stepHead(g, b, 0.05, false);
+  Object.assign(g.fl, { x: 19.5, y: 6, speed: 0 });
+  stepCompanions(g);
+  g.fl.x = 20.1;
+  stepCompanions(g);
+  assert.deepEqual(b.fleeCompanion, { room: 1, door: 1 }, 'records the attributed crossing while fleeing');
+  Object.assign(g.fl, { x: 28, y: 10 });
+  Object.assign(b, { x: 4, y: 6, fleeCalmAt: -1 });
+  g.clock = 2;
+  stepHead(g, b, 0.05, false);
+  assert.equal(b.companion?.room, 1, 'follows the attributed forklift into the room it left');
+  assert.equal(b.loiterAfterFleeFrom, undefined, 'does not use the unrelated adjacent-room destination');
+  for (let i = 0; i < 2400 && roomAt(g, b) !== 1; i++) {
+    g.clock += 0.025;
+    stepCompanions(g);
+    loiterStep(g, 'coneBot', 0.025);
+  }
+  assert.equal(roomAt(g, b), 1, 'reaches the attributed forklift’s trailing room');
 }
 
 // A restored bot catches up without requiring another doorway crossing.

@@ -9,6 +9,13 @@ const inside = (p, r) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= 
 
 export const roomAt = (g, p) => roomAtPoint(g.rooms || [], p);
 
+function clearPostFleeLoiter(bot) {
+  const active = bot.loiterAfterFleeFrom != null || bot.loiterTargetRoom != null;
+  delete bot.loiterAfterFleeFrom;
+  delete bot.loiterTargetRoom;
+  if (active) { bot.path = []; bot.passing = null; bot.loiter = null; bot.repath = 0; }
+}
+
 export function markPlayerPens(pens, truck, clock) {
   for (const pen of pens || []) {
     pen.sourceTruck = truck;
@@ -138,8 +145,13 @@ export function stepCompanions(g) {
     if (seen.room >= 0 && room !== seen.room && seen.door >= 0) {
       seen.previous = { room: seen.room, door: seen.door };
       for (const bot of bots(g)) {
-        if (bot.show !== 1 || bot.state !== 'loiter' || bot.seq
-          || (bot.lastJobTruck ?? bot.fallbackTruck) !== truck.id) continue;
+        if (bot.show !== 1 || bot.seq || (bot.lastJobTruck ?? bot.fallbackTruck) !== truck.id) continue;
+        if (bot.state === 'flee') {
+          bot.fleeCompanion = { room: seen.room, door: seen.door };
+          continue;
+        }
+        if (bot.state !== 'loiter') continue;
+        clearPostFleeLoiter(bot);
         if (roomAt(g, bot) === room) {
           if (bot.companionRoute) { bot.path = []; bot.passing = null; bot.loiter = null; bot.repath = 0; }
           bot.companion = null; bot.companionRoute = null;
