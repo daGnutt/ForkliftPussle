@@ -33,7 +33,7 @@ import { newGame, bindTrucks, update, addTruck, removeTruck, truckView, isGhost,
 import { capturePhotoScene } from '../js/photo-scene.js';
 import { addParticles, setParticlesEnabled, shouldSpawnSetdownDust } from '../js/gl/particles.js';
 import { Mesh, parseColor } from '../js/gl/mesh.js';
-import { areaMarkKey, BEACON_COLORS, BOT_KEYS, beaconState, cleanBotShape, inspectorBotShape, coneBotShape, tapeBotShape, fixBotShape, sorterBotShape, tapeCorners, stepTapeCollisions, makeBot, makePhoto, stackSig } from '../js/bot.js';
+import { areaMarkKey, BEACON_COLORS, BOT_KEYS, beaconState, botDrawPos, cleanBotShape, inspectorBotShape, coneBotShape, tapeBotShape, fixBotShape, sorterBotShape, tapeCorners, stepTapeCollisions, makeBot, makePhoto, stackSig } from '../js/bot.js';
 import { addBotMeshes } from '../js/bot/render.js';
 import { inspectorFlashlight, inspectorLampPose } from '../js/bot/inspector.js';
 import { addBotShape } from '../js/bot/mesh.js';
@@ -1518,6 +1518,112 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   } finally {
     if (previous === undefined) delete globalThis.OffscreenCanvas;
     else globalThis.OffscreenCanvas = previous;
+  }
+}
+
+// Minimap markers retain their geometry, contrast, and visibility through the public HUD renderer.
+{
+  const g = newGame(3);
+  g.w = 20; g.h = 12;
+  g.zones = []; g.stacks = []; g.pillars = []; g.repair = null;
+  g.sorterPads = [];
+  for (const key of BOT_KEYS) g[key] = null;
+  g.extraCleaners = [];
+  const records = [], saved = [];
+  let transforms = [], path = [];
+  const target = {
+    canvas: { width: 1200, height: 800 },
+    save() { saved.push({ transforms: transforms.slice(), fillStyle: this.fillStyle, strokeStyle: this.strokeStyle, lineWidth: this.lineWidth, globalAlpha: this.globalAlpha }); },
+    restore() {
+      const state = saved.pop();
+      transforms = state.transforms;
+      for (const key of ['fillStyle', 'strokeStyle', 'lineWidth', 'globalAlpha']) this[key] = state[key];
+    },
+    setTransform() { transforms = []; },
+    translate(x, y) { transforms.push(['translate', x, y]); },
+    rotate(a) { transforms.push(['rotate', a]); },
+    beginPath() { path = []; },
+    moveTo(...args) { path.push(['moveTo', ...args]); },
+    lineTo(...args) { path.push(['lineTo', ...args]); },
+    arc(...args) { path.push(['arc', ...args]); },
+    fillRect(...args) { record('fillRect', args); },
+    strokeRect(...args) { record('strokeRect', args); },
+    fill() { record('fill', path.slice()); },
+    stroke() { record('stroke', path.slice()); },
+  };
+  function record(kind, args) {
+    if (!transforms.some(([op, x, y]) => op === 'translate' && x === 16 && y === 800 - 16 - Math.min(200, g.h * 320 / g.w))) return;
+    records.push({ kind, args, transforms: transforms.slice(), color: kind.startsWith('stroke') ? target.strokeStyle : target.fillStyle, lineWidth: target.lineWidth });
+  }
+  const ctx = new Proxy(target, {
+    get: (t, k) => k in t ? t[k] : k === 'measureText' ? (text) => ({ width: text.length * 7 })
+      : k === 'createLinearGradient' || k === 'createRadialGradient' ? () => ({ addColorStop() {} }) : () => {},
+  });
+  const render = () => {
+    records.length = 0;
+    draw(ctx, g, { width: 1200, height: 800, dpr: 1, mode: 'cabin' });
+    assert.equal(saved.length, 0, 'marker drawing restores the Canvas state');
+    return records;
+  };
+  const circles = (color) => records.filter((r) => r.kind === 'fill' && r.color === color && r.args[0]?.[0] === 'arc');
+  try {
+    for (const mode of ['light', 'dark']) {
+      setThemeMode(mode);
+      g.sorterPads = [{ x: 3, y: 3 }, { x: 6, y: 3 }];
+      g.stacks = [{ x: 8, y: 6, layers: [BARREL_COLOR, BARREL_COLOR], pen: [{ barrelPart: 'base' }, { barrelPart: 'top' }] }];
+      g.carried = [BARREL_COLOR, BARREL_COLOR];
+      g.carriedPen = [{ barrelPart: 'base' }, { barrelPart: 'top' }];
+      render();
+      const crosses = records.filter((r) => r.kind === 'stroke' && r.color === '#fff' && r.args.length === 4);
+      assert.equal(crosses.length, 2, `${mode}: every sorting spot has one plus`);
+      assert.deepEqual(crosses[0].args, [['moveTo', 48 - 6.4, 48], ['lineTo', 48 + 6.4, 48], ['moveTo', 48, 48 - 6.4], ['lineTo', 48, 48 + 6.4]]);
+      assert.equal(circles('#bfd5d8').length, 2, `${mode}: floor and carried barrels have bright circular markers`);
+      assert.ok(circles('#bfd5d8').some((r) => r.args[0][1] === 128 && r.args[0][2] === 96));
+      assert.equal(records.filter((r) => r.kind === 'stroke' && r.color === '#111' && r.args[0]?.[0] === 'arc').length, 2, 'both barrel markers have contrasting outlines');
+      assert.ok(!records.some((r) => r.color === COLORS[BARREL_COLOR]), 'barrel markers do not use the dim world color');
+    }
+    g.sorterPads = undefined;
+    g.carried = null;
+    g.stacks = [{ x: 8, y: 6, layers: [0, 1], pen: [{}, { wide: true }], rots: [0, 0.7], offs: [{ x: 0, y: 0 }, { x: 0.25, y: -0.5 }] }];
+    g.carried = [0];
+    g.carriedPen = [{ wide: true }];
+    g.carriedRots = [0.4];
+    g.carriedOffs = [{ x: 0.3, y: -0.2 }];
+    g.fl.a = 0.6;
+    render();
+    const wide = records.find((r) => r.kind === 'fillRect' && r.color === COLORS[1]);
+    assert.deepEqual(wide.args, [-7.2, -14.4, 14.4, 28.8], 'wide top layer has a 1:2 footprint');
+    assert.deepEqual(wide.transforms.slice(-2), [['translate', 8.25 * 16, 5.5 * 16], ['rotate', 0.7]], 'floor marker follows top-layer rotation and offset');
+    const carried = records.find((r) => r.kind === 'fillRect' && r.color === COLORS[0]);
+    assert.deepEqual(carried.args, wide.args, 'carried wide cargo uses the same footprint');
+    const p = toWorld(g.fl, FL.carryX, 0);
+    assert.deepEqual(carried.transforms.slice(-2), [['translate', (p.x + 0.3 * Math.cos(0.6) + 0.2 * Math.sin(0.6)) * 16, (p.y + 0.3 * Math.sin(0.6) - 0.2 * Math.cos(0.6)) * 16], ['rotate', 1]], 'carried marker uses world offsets and truck-relative rotation');
+    assert.ok(records.some((r) => r.kind === 'strokeRect' && r.args[3] === 28.8), 'carried wide marker retains its outline');
+    g.carried = null;
+    g.stacks[0].a = 0.9;
+    delete g.stacks[0].rots;
+    render();
+    assert.equal(records.find((r) => r.color === COLORS[1]).transforms.at(-1)[1], 0.9, 'missing layer rotation falls back to stack rotation');
+    g.stacks[0].pen[1] = {};
+    render();
+    assert.deepEqual(records.find((r) => r.color === COLORS[1]).args, [128 - 7.2, 96 - 7.2, 14.4, 14.4], 'ordinary top layers remain square');
+    g.stacks = [];
+    BOT_KEYS.forEach((key, i) => { g[key] = { x: 2 + i, y: 4, show: 1 }; });
+    g.extraCleaners = [{ x: 9, y: 4, show: 0.5 }, { x: 10, y: 4, show: 0 }];
+    g.bot.show = 0;
+    render();
+    assert.equal(circles('#fff').length, BOT_KEYS.length, 'all visible bot types and extra cleaners are marked, but hidden bots are not');
+    const emerging = botDrawPos(g.extraCleaners[0], g.hatch);
+    assert.ok(circles('#fff').some((r) => r.args[0][1] === emerging.x * 16 && r.args[0][2] === emerging.y * 16), 'emerging/returning bot follows its drawn hatch-slide position');
+    g.w = 320; g.h = 200;
+    g.sorterPads = [{ x: 3, y: 3 }];
+    g.stacks = [{ x: 8, y: 6, layers: [0], pen: [{ wide: true }] }];
+    render();
+    assert.deepEqual(records.find((r) => r.kind === 'fillRect' && r.color === COLORS[0]).args, [-1.5, -3, 3, 6], 'tiny maps retain a readable 1:2 wide marker');
+    assert.ok(circles('#fff').every((r) => r.args[0][3] >= 1.5 && r.args[0][3] < 2), 'tiny bot dots remain visible and smaller than forklift arrows');
+    assert.ok(records.some((r) => r.kind === 'stroke' && r.color === '#fff' && r.args[0]?.[1] === 0.5), 'tiny sorting plusses retain their minimum size');
+  } finally {
+    setThemeMode('auto');
   }
 }
 

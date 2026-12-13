@@ -1,7 +1,7 @@
 import { BARREL_COLOR, COLORS, ZONE_COLORS } from './level.js';
 import { dockWaits, dockNumber, DOCKS, endlessScore } from './endless.js';
 import { FL, MAX_H, toWorld, truckColor } from './forklift.js';
-import { botDrawPos } from './bot.js';
+import { botDrawPos, bots } from './bot.js';
 import { repairTipVisible, repairBlink } from './repairhint.js';
 import { drawFlag } from './gl/overlay.js';
 import { chaseTiles as chaseTilesFor, chaseRig, clearChaseTilt, overviewFitScale, CHASE_TILT, CHASE_TILES, CHASE_DEFAULT, OVERVIEW_YAW, headTurn, cameraLook, autoCabinHead } from './gl/camera.js';
@@ -125,7 +125,7 @@ function drawOverview(ctx, g, view, rx, ry, rw, rh, maxScale, follow = false, pa
   return cam;
 }
 
-// Very basic whole-map overview (walls, drop points, boxes, parking, forklift, visible area) for the zoomed-in overview.
+// Whole-map overview shared by zoomed, cabin, touch, and multiplayer views.
 function miniSize(g, maxW, maxH) {
   const s = Math.min(maxW / g.w, maxH / g.h);
   return { s, w: g.w * s, h: g.h * s };
@@ -141,6 +141,28 @@ function minimapTarget(g, z) {
       z.color === BARREL_COLOR && z.count === 1 && !z.wide;
   }
   return z.color === layers[0] && !!z.wide === wide;
+}
+function drawMiniCargo(ctx, x, y, dot, color, pen, angle, carried = false) {
+  ctx.save();
+  ctx.fillStyle = color === BARREL_COLOR ? '#bfd5d8' : COLORS[color];
+  ctx.strokeStyle = '#111';
+  ctx.lineWidth = 1;
+  if (color === BARREL_COLOR) {
+    ctx.beginPath();
+    ctx.arc(x, y, dot / 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else if (pen?.wide) {
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+    const ratio = halfY(pen) / BOX_HALF_X;
+    ctx.fillRect(-dot / 2, -dot * ratio / 2, dot, dot * ratio);
+    if (carried) ctx.strokeRect(-dot / 2, -dot * ratio / 2, dot, dot * ratio);
+  } else {
+    ctx.fillRect(x - dot / 2, y - dot / 2, dot, dot);
+    if (carried) ctx.strokeRect(x - dot / 2, y - dot / 2, dot, dot);
+  }
+  ctx.restore();
 }
 function drawMiniMap(ctx, g, cam, x, y, s) {
   const w = g.w * s, h = g.h * s;
@@ -164,23 +186,53 @@ function drawMiniMap(ctx, g, cam, x, y, s) {
     ctx.fillStyle = repairTipVisible() && !repairBlink(g.clock) ? '#fff' : '#42a5f5';
     ctx.fillRect((g.repair.x - 0.65) * s, (g.repair.y - 0.65) * s, 1.3 * s, 1.3 * s);
   }
+  ctx.save();
+  const plus = Math.max(2.5, s * 0.4);
+  for (const pad of g.sorterPads || []) {
+    ctx.beginPath();
+    ctx.moveTo(pad.x * s - plus, pad.y * s);
+    ctx.lineTo(pad.x * s + plus, pad.y * s);
+    ctx.moveTo(pad.x * s, pad.y * s - plus);
+    ctx.lineTo(pad.x * s, pad.y * s + plus);
+    ctx.strokeStyle = '#111';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+  ctx.restore();
   ctx.fillStyle = theme().wall;
   for (const q of g.pillars) if (q.y < g.h && q.x < g.w) ctx.fillRect(q.x * s, q.y * s, Math.max(1.5, q.w * s), Math.max(1.5, q.h * s));
   const dot = Math.max(3, s * 0.9);
   for (const st of g.stacks) {
-    ctx.fillStyle = COLORS[st.layers[st.layers.length - 1]];
-    ctx.fillRect(st.x * s - dot / 2, st.y * s - dot / 2, dot, dot);
+    const i = st.layers.length - 1, pen = st.pen?.[i];
+    const o = pen?.wide ? st.offs?.[i] : null;
+    drawMiniCargo(ctx, (st.x + (o?.x || 0)) * s, (st.y + (o?.y || 0)) * s, dot,
+      st.layers[i], pen, st.rots?.[i] ?? st.a ?? 0);
   }
-  for (const f of flaggedStacks(g)) drawFlag(ctx, f, f.x * s, f.y * s - dot / 2 - Math.max(5, s * 1.1), Math.max(10, s * 2.2), g.clock); // the inspector's "!" on the minimap
   for (const t of [...otherTrucksShown(g), ...(!g.truck.gone ? [g] : [])]) {
     if (!t.carried?.length) continue;
-    const p = toWorld(t.fl, FL.carryX, 0);
-    ctx.fillStyle = COLORS[t.carried[t.carried.length - 1]];
-    ctx.fillRect(p.x * s - dot / 2, p.y * s - dot / 2, dot, dot);
-    ctx.strokeStyle = '#111';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(p.x * s - dot / 2, p.y * s - dot / 2, dot, dot);
+    const i = t.carried.length - 1, p = toWorld(t.fl, FL.carryX, 0);
+    const o = t.carriedPen?.[i]?.wide ? carriedWorldOffs(t)[i] : null;
+    drawMiniCargo(ctx, (p.x + (o?.x || 0)) * s, (p.y + (o?.y || 0)) * s, dot,
+      t.carried[i], t.carriedPen?.[i], (t.carriedRots?.[i] || 0) + t.fl.a, true);
   }
+  ctx.save();
+  ctx.fillStyle = '#fff';
+  ctx.strokeStyle = '#111';
+  ctx.lineWidth = 1;
+  const botRadius = Math.max(1.5, Math.min(2, s * 0.25));
+  for (const bot of bots(g)) {
+    if (!(bot.show > 0)) continue;
+    const p = botDrawPos(bot, g.hatch);
+    ctx.beginPath();
+    ctx.arc(p.x * s, p.y * s, botRadius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+  for (const f of flaggedStacks(g)) drawFlag(ctx, f, f.x * s, f.y * s - dot / 2 - Math.max(5, s * 1.1), Math.max(10, s * 2.2), g.clock); // the inspector's "!" on the minimap
   ctx.strokeStyle = '#111';
   ctx.lineWidth = 1;
   const fr = Math.max(4, s * 1.1); // heading arrow in the truck's colour: the tip points where the forklift faces

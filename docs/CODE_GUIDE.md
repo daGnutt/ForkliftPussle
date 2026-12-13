@@ -77,6 +77,7 @@ index.html
 - `daily.js` persists daily attempts and consecutive-day completion streaks shown on the splash; score pulls merge matching server daily dates into the local streak. The splash panel waits for the initial daily-position lookup, with an offline timeout.
 - `splash-mode.js` tracks played modes and highest level for splash recommendations; `main.js` connects these to daily saves and controls.
 - `render.js` owns HUD, result, overlay, minimap, and 2D photo drawing.
+- The shared minimap includes sorting-spot plusses, visible-bot dots, high-contrast barrel circles, and rotated wide-box footprints, including forklift-carried loads; these markers add no simulation or saved state.
 - At level completion, large photos repeatedly enter from alternating edges and overlap in a bounded heap above the warehouse. Scores and completion actions appear above it; Continue shows scores for three seconds, then only the heap and an input prompt until a new key, touch, or gamepad button continues. Online round timers remain authoritative, and reduced effects do not disable the heap.
 - Scores stay visible in fullscreen: desktop retains its full-size bar, portrait touch uses a compact header above the minimap, and touch landscape keeps its existing layout.
 - `js/gl/` owns the gameplay world renderer, cameras, meshes, models, overlays, and photo rendering.
