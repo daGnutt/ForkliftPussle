@@ -8,7 +8,7 @@ import { hallwayOverlap } from '../js/hallways.js';
 import { drive } from '../js/forklift.js';
 import { newGame, update, addTruck, removeTruck, truckView, forkUp, forkDown, zoneDone, zoneWonky, flaggedStacks, flagSymbol, endPhotos, score, OIL_DROP_AREA } from '../js/game.js';
 import { issues } from '../js/photo.js';
-import { buildGrid, plan, fleePlan, pathLength, blockedAhead, routeDistance, routeDistances, moveBot, followPath, pushOut, watchStuck, STUCK_SECS, waitPlan, hatchExitPlan, pathDistance, BOT_TRAFFIC_SECS } from '../js/bot/nav.js';
+import { buildGrid, plan, simplifyTapePath, fleePlan, pathLength, blockedAhead, routeDistance, routeDistances, moveBot, followPath, pushOut, watchStuck, STUCK_SECS, waitPlan, hatchExitPlan, pathDistance, BOT_TRAFFIC_SECS } from '../js/bot/nav.js';
 import { BOT_R, CLEAN_SECS, JOB_TRUCK_CLEARANCE, clearOfTrucks, truckGap, botDrawPos, TURN_RATE, scaleCleaners, stepBot, stepInspector, stepConeBot, stepFixBot, coneTargets, areaComplete, areaMarkKey, stackSig, stepConeCollisions, stepTapeBot, stepTapeCollisions, tapeCorners, tapeLines, tapeSegment, trailingTape, stepSeq, startSpawn, addTapeBotMeshes } from '../js/bot.js';
 import { serializeGame, deserializeGame } from '../js/savestate.js';
 import { BOX_HALF_X, halfY, zoneExt, rectPoly, sat } from '../js/geom.js';
@@ -119,6 +119,70 @@ const idleStep = (g, kind, dt) => {
   g.walls.push({ x: 4.5, y: 5.2, w: 3, h: 0.8 });
   const blocked = route(4, 10);
   assert.ok(blocked.some((p) => p.x > 6 && p.x < 6.25 && p.y < 5), 'blocked right lane retains safe opposing-lane fallback');
+}
+
+// Routes anticipate the right lane before reaching the immediate doorway approach.
+for (const vertical of [true, false]) for (const sign of [-1, 1]) for (const directed of [false, true]) {
+  const g = newGame(1, 0);
+  g.w = g.h = 16;
+  g.walls = vertical
+    ? [{ x: 8, y: 0, w: 0.25, h: 7 }, { x: 8, y: 9, w: 0.25, h: 7 }]
+    : [{ x: 0, y: 8, w: 7, h: 0.25 }, { x: 9, y: 8, w: 7, h: 0.25 }];
+  g.doors = [vertical ? { x: 8, y: 7, w: 0.25, h: 2 } : { x: 7, y: 8, w: 2, h: 0.25 }];
+  g.stacks = []; g.zones = []; g.areas = [];
+  Object.assign(g.fl, { x: 15, y: 15 });
+  const frame = doorwayFrame(g.doors[0]), start = frame.at(-sign * 6, -sign * 2);
+  const target = frame.at(sign * 6, 0), bot = { ...start, a: vertical ? 0 : Math.PI / 2,
+    show: 1, state: 'going-to-work', path: [] };
+  const grid = buildGrid(g, 0.45, false, bot);
+  const score = (x, y, cost) => Math.hypot(x - target.x, y - target.y) * 10 + cost * 0.02;
+  bot.path = plan(grid, bot, 80, score, directed ? { ...target, radius: 0.2 } : null);
+  const early = bot.path.find((p) => Math.abs(frame.along(p) + sign * 2.75) < 0.2);
+  assert.ok(early && frame.across(early) * sign > 0, 'route reaches its right lane well before the door');
+  for (let i = 0; i < 1000 && bot.path.length && frame.along(bot) * sign < -2.4; i++) followPath(g, bot, 0.05, 0.05);
+  assert.ok(frame.along(bot) * sign >= -2.4 && frame.across(bot) * sign > 0,
+    'the bot follows the early right-hand approach');
+}
+
+// Multi-door routes and tape simplification retain their early right-hand waypoints.
+{
+  const g = newGame(1, 0);
+  Object.assign(g, { w: 20, h: 16, stacks: [], zones: [], areas: [],
+    walls: [6, 12].flatMap((x) => [{ x, y: 0, w: 0.25, h: 7 }, { x, y: 9, w: 0.25, h: 7 }]),
+    doors: [6, 12].map((x) => ({ x, y: 7, w: 0.25, h: 2 })) });
+  Object.assign(g.fl, { x: 19, y: 15 });
+  const bot = { x: 1.125, y: 6, show: 1, state: 'going-to-work', path: [] }, goal = { x: 18, y: 8 };
+  const grid = buildGrid(g, 0.45, false, bot);
+  const route = plan(grid, bot, 80, (x, y, cost) => Math.hypot(x - goal.x, y - goal.y) * 10 + cost * 0.02,
+    { ...goal, radius: 0.2 });
+  const simplified = simplifyTapePath(grid, bot, route, goal);
+  for (const door of g.doors) {
+    const frame = doorwayFrame(door);
+    for (const path of [route, simplified]) {
+      assert.ok(path.some((p) => Math.abs(frame.along(p) + 2.5) < 0.3 && frame.across(p) > 0),
+        'each door keeps an early right-lane approach');
+      assert.ok(path.some((p) => Math.abs(frame.along(p)) < 0.3 && frame.across(p) > 0),
+        'each door keeps its right-hand crossing');
+    }
+  }
+}
+
+// A lane preference cannot make a reachable route exceed its distance budget.
+{
+  const g = newGame(1, 0);
+  Object.assign(g, { w: 16, h: 16, stacks: [], zones: [], areas: [],
+    walls: [{ x: 8, y: 0, w: 0.25, h: 7 }, { x: 8, y: 9, w: 0.25, h: 7 }],
+    doors: [{ x: 8, y: 7, w: 0.25, h: 2 }] });
+  Object.assign(g.fl, { x: 15, y: 15 });
+  const bot = { x: 2.125, y: 6.125, show: 1, state: 'going-to-work', path: [] }, target = { x: 14.125, y: 8.125 };
+  const grid = buildGrid(g, 0.45, false, bot);
+  const score = (x, y, cost) => Math.hypot(x - target.x, y - target.y) * 10 + cost * 0.02;
+  const goal = { ...target, radius: 0.1 }, shortest = plan({ ...grid, doors: [] }, bot, 80, score, goal);
+  const limit = pathLength(bot, shortest), route = plan(grid, bot, limit, score, goal);
+  assert.deepEqual(route.at(-1), shortest.at(-1), 'the original reachable endpoint is preserved');
+  assert.ok(pathLength(bot, route) <= limit + 1e-8, 'lane preference respects the distance limit');
+  const preferred = plan(grid, bot, 80, score, goal);
+  assert.ok(pathLength(bot, preferred) <= limit + 2 + 1e-8, 'lane detours remain bounded');
 }
 
 // A cleaner retries its original job after escaping rather than parking at the escape endpoint.
@@ -3062,7 +3126,7 @@ for (const [kind, state] of [['inspector', 'working'], ['fixBot', 'right-of-way'
   b.companion = { room: 0, door: 0, at: 0 };
   loiterStep(g, 'coneBot', 0.025);
   assert.ok(b.companionRoute && b.path.length > 3);
-  const point = b.path[2], obstacle = { x: point.x - 0.1, y: point.y - 0.1, w: 0.2, h: 0.2 };
+  const point = b.path[0], obstacle = { x: point.x - 0.1, y: point.y - 0.1, w: 0.2, h: 0.2 };
   g.walls.push(obstacle); b.repath = 0;
   g.clock += 0.025; loiterStep(g, 'coneBot', 0.025);
   assert.equal(b.path.length, 0, 'the blocked route is dropped');

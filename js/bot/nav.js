@@ -205,8 +205,40 @@ export function routeDistances(grid, bot, points, radius = 1.5, maxCost = 80, ac
   return distances;
 }
 
+const DOOR_ROUTE_APPROACH = 3.5;
+
+function routeDoorways(grid, from, path) {
+  const points = [from, ...path], crossings = [];
+  for (const door of grid.doors || []) {
+    const frame = doorwayFrame(door), offset = doorwayLane(frame, grid.radius ?? BOT_R);
+    if (offset <= 0.1 || frame.span < 2 * (grid.radius ?? BOT_R) + 0.4) continue;
+    if (Math.abs(frame.along(points.at(-1))) <= frame.depth / 2 + DOOR_APPROACH
+      && Math.abs(frame.across(points.at(-1))) < frame.span / 2) continue;
+    for (let i = 1; i < points.length; i++) {
+      const a = frame.along(points[i - 1]), b = frame.along(points[i]);
+      if (a === b || a * b > 0) continue;
+      const t = -a / (b - a);
+      const across = frame.across(points[i - 1]) * (1 - t) + frame.across(points[i]) * t;
+      if (Math.abs(across) >= frame.span / 2) continue;
+      crossings.push({ door, frame, offset, sign: Math.sign(b - a) });
+      break;
+    }
+  }
+  return crossings;
+}
+
+function doorwayRoutePenalty(doors, point, distance) {
+  let penalty = 0;
+  for (const { frame, offset, sign } of doors) {
+    const along = frame.along(point) * sign, across = frame.across(point) * sign;
+    if (along < -DOOR_ROUTE_APPROACH || along > frame.depth / 2 || Math.abs(across) > frame.span / 2 + 2) continue;
+    penalty += distance * Math.max(0, Math.min(1, (offset - across) / offset));
+  }
+  return penalty;
+}
+
 // A goal enables A* and early completion; unreachable goals retain the best-scored fallback.
-export function plan(grid, from, maxCost, score, goal = null) {
+export function plan(grid, from, maxCost, score, goal = null, traffic = null) {
   const { nx, ny, blocked } = grid, n = nx * ny;
   const s = cellOf(grid, from);
   let start = s.j * nx + s.i;
@@ -268,7 +300,8 @@ export function plan(grid, from, maxCost, score, goal = null) {
       const ni = i + di, nj = j + dj;
       if (ni < 0 || nj < 0 || ni >= nx || nj >= ny || blocked[nj * nx + ni]) continue;
       if (di && dj && (blocked[j * nx + ni] || blocked[nj * nx + i])) continue;
-      const nc = c + w * CELL;
+      const distance = w * CELL;
+      const nc = c + distance + (traffic ? doorwayRoutePenalty(traffic, { x: (ni + 0.5) * CELL, y: (nj + 0.5) * CELL }, distance) : 0);
       if (nc > maxCost || nc >= cost[nj * nx + ni]) continue;
       cost[nj * nx + ni] = nc; prev[nj * nx + ni] = id;
       push([nc + heuristic(ni, nj), nj * nx + ni, nc]);
@@ -277,10 +310,27 @@ export function plan(grid, from, maxCost, score, goal = null) {
   const path = [];
   for (let id = best; id !== start && id >= 0; id = prev[id]) path.push({ x: ((id % nx) + 0.5) * CELL, y: (Math.floor(id / nx) + 0.5) * CELL });
   path.reverse();
-  return biasRightDoorways(grid, from, first ? [first, ...path] : path);
+  const original = first ? [first, ...path] : path;
+  if (traffic) return original;
+  const doors = routeDoorways(grid, from, original);
+  if (doors.length) {
+    const end = original.at(-1), limit = Math.min(maxCost, pathLength(from, original) + 2);
+    const preferred = plan(grid, from, maxCost + doors.length * DOOR_ROUTE_APPROACH,
+      (x, y) => Math.hypot(x - end.x, y - end.y), { ...end, radius: 0.01, maxNodes: goal?.maxNodes || 8000 }, doors);
+    const preferredDoors = routeDoorways(grid, from, preferred);
+    const adjusted = biasRightDoorways(grid, from, preferred, DOOR_ROUTE_APPROACH);
+    if (preferred.length && Math.hypot(preferred.at(-1).x - end.x, preferred.at(-1).y - end.y) < 0.01
+      && pathLength(from, adjusted) <= limit + 1e-8
+      && preferredDoors.length === doors.length
+      && doors.every((d, i) => preferredDoors[i].door === d.door && preferredDoors[i].sign === d.sign)) {
+      return adjusted;
+    }
+  }
+  const biased = biasRightDoorways(grid, from, original);
+  return pathLength(from, biased) <= maxCost + 1e-8 ? biased : original;
 }
 
-function biasRightDoorways(grid, from, path) {
+function biasRightDoorways(grid, from, path, approach = DOOR_APPROACH) {
   if (!path.length || !grid.doors?.length) return path;
   const { nx, ny, blocked } = grid;
   const points = [from, ...path];
@@ -310,9 +360,10 @@ function biasRightDoorways(grid, from, path) {
       crossing = Math.sign(b - a); crossingIndex = i; break;
     }
     if (!crossing) continue;
-    const inside = (p) => Math.abs(frame.along(p)) <= frame.depth / 2 + DOOR_APPROACH
+    const inside = (p) => Math.abs(frame.along(p)) <= frame.depth / 2 + approach
       && Math.abs(frame.across(p)) < frame.span / 2;
-    if (inside(points.at(-1))) continue;
+    if (Math.abs(frame.along(points.at(-1))) <= frame.depth / 2 + DOOR_APPROACH
+      && Math.abs(frame.across(points.at(-1))) < frame.span / 2) continue;
     let start = -1, end = -1;
     for (let i = 1; i < points.length - 1; i++) {
       if (inside(points[i])) {
@@ -358,10 +409,22 @@ export function simplifyTapePath(grid, from, path, goal) {
   if (!path.length) return path;
   const points = [...path];
   if (goal && Math.hypot(goal.x - points.at(-1).x, goal.y - points.at(-1).y) < 0.5 && clear(points.at(-1), goal)) points.push(goal);
+  const milestones = [];
+  for (const { frame, sign } of routeDoorways(grid, from, points)) {
+    for (const along of [-2.5, 0]) {
+      let best = -1, distance = Infinity;
+      for (let k = 0; k < points.length; k++) {
+        const d = Math.abs(frame.along(points[k]) * sign - along);
+        if (d < distance && frame.across(points[k]) * sign > 0) { best = k; distance = d; }
+      }
+      if (best >= 0 && distance < 0.3) milestones.push(best);
+    }
+  }
+  milestones.sort((a, b) => a - b);
   const result = [];
   let start = from, i = 0;
   while (i < points.length) {
-    let end = points.length - 1;
+    let end = milestones.find((index) => index >= i) ?? points.length - 1;
     while (end > i && !clear(start, points[end])) end--;
     result.push(points[end]);
     start = points[end]; i = end + 1;
