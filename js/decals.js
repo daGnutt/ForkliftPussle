@@ -4,7 +4,6 @@ import { doorwayArrows, doorwayFlowArrow, pairedDoorDirections } from './doorway
 import { OIL_DRAIN_SIZE } from './level.js';
 
 const CELL = 4; // floor decals live in CELL×CELL tile cells
-const FLOW_ARROW_CLEARANCE = 0.35;
 
 // Cheap deterministic hash -> [0, 1).
 // Global on/off switch for all decals (menu option); drawing code checks it.
@@ -128,16 +127,6 @@ export function floorDecals(g) {
   const walls = g.pillars || [];
   const doors = g.doors || [];
   const doorDirections = pairedDoorDirections(g.rooms || [], doors);
-  const flowArrowClearances = [...doorDirections].flatMap(([index, direction]) => {
-    const arrow = doorwayFlowArrow(doors[index], direction);
-    if (!arrow) return [];
-    const [x0, y0, x1, y1] = ptsBox(arrow), margin = FLOW_ARROW_CLEARANCE;
-    return [{ x: x0 - margin, y: y0 - margin, w: x1 - x0 + margin * 2, h: y1 - y0 + margin * 2 }];
-  });
-  const clearOfFlowArrowClearance = (pts, padding = 0) => {
-    const [x0, y0, x1, y1] = ptsBox(pts);
-    return !flowArrowClearances.some((r) => bboxHit(x0, y0, x1, y1, r, padding));
-  };
   const padClear = [
     ...(g.sorterPads || []).map((p) => ({ x: p.x - 1.2, y: p.y - 1.2, w: 2.4, h: 2.4 })),
     ...(repair ? [
@@ -149,11 +138,11 @@ export function floorDecals(g) {
     const [a, b, c, d] = ptsBox(pts);
     return !padClear.some((r) => bboxHit(a, b, c, d, r, m));
   };
-  // Yellow filler avoids doorway mouths; paired arrows reserve a quiet buffer from other floor markings.
+  // Yellow filler avoids doorway mouths; paired arrows interrupt only the nearby hazard stripes.
   const inDoor = (pts, m = 0.3) => { const [a, b, c, d] = ptsBox(pts); return doors.some((r) => bboxHit(a, b, c, d, r, m)); };
   const inside = (pts, m = 0.05) => pts.every(([x, y]) => x >= m && y >= m && x <= g.w - m && y <= g.h - m);
   const clearOfWalls = (pts, m) => { const [a, b, c, d] = ptsBox(pts); return !walls.some((r) => bboxHit(a, b, c, d, r, m)); };
-  const trackOk = (list) => list.every((pts) => inside(pts) && clearOfPads(pts, 0.15) && clearOfFlowArrowClearance(pts, 0.1)
+  const trackOk = (list) => list.every((pts) => inside(pts) && clearOfPads(pts, 0.15)
     && pts.every(([x, y]) => !walls.some((r) => bboxHit(x, y, x, y, r, 0.45))));
   const addTracks = (list) => { if (trackOk(list)) for (const pts of list) out.push(...strip(pts, 0.16, RUBBER)); };
 
@@ -165,7 +154,7 @@ export function floorDecals(g) {
   for (let cx = 0; cx <= Math.floor(g.w / CELL); cx++) {
     for (let cy = 0; cy <= Math.floor(g.h / CELL); cy++) {
       for (const d of cellDecals(cx, cy)) if (!(d.fill === YELLOW && inDoor(d.pts, 2.5))
-        && clearOfFlowArrowClearance(d.pts) && inside(d.pts) && free(d.pts, 0.15) && clearOfWalls(d.pts, 0.1)) out.push(d);
+        && inside(d.pts) && free(d.pts, 0.15) && clearOfWalls(d.pts, 0.1)) out.push(d);
     }
   }
 
@@ -224,16 +213,26 @@ export function floorDecals(g) {
     const vert = d.h > d.w, len = vert ? d.h : d.w, th = vert ? d.w : d.h;
     const at = (u, v, du, dv) => (vert ? rect(d.x + v, d.y + u, dv, du, '') : rect(d.x + u, d.y + v, du, dv, ''));
     const add = (r, fill) => { if (inside(r.pts) && clearOfWalls(r.pts, 0.05) && clearOfPads(r.pts, 0)) out.push({ pts: r.pts, fill }); };
+    const direction = doorDirections.get(doorIndex);
+    const flowArrow = direction === undefined ? null : doorwayFlowArrow(d, direction);
+    let arrowClearance = null;
+    if (flowArrow) {
+      const [x0, y0, x1, y1] = ptsBox(flowArrow), margin = 0.1;
+      arrowClearance = { x: x0 - margin, y: y0 - margin, w: x1 - x0 + margin * 2, h: y1 - y0 + margin * 2 };
+    }
     const n = Math.floor(len / 0.3);
     for (const v0 of [0, th - 0.3]) {
-      for (let i = 0; i < n; i++) add(at(i * 0.3, v0, 0.3, 0.3), i & 1 ? 'rgba(20,20,20,0.5)' : YELLOW);
+      for (let i = 0; i < n; i++) {
+        const stripe = at(i * 0.3, v0, 0.3, 0.3), [x0, y0, x1, y1] = ptsBox(stripe.pts);
+        if (!arrowClearance || !bboxHit(x0, y0, x1, y1, arrowClearance, 0))
+          add(stripe, i & 1 ? 'rgba(20,20,20,0.5)' : YELLOW);
+      }
     }
-    const direction = doorDirections.get(doorIndex);
     if (direction === undefined) {
       const mid = len / 2 - 0.07;
       for (let v = -1.8; v < th + 1.8; v += 0.7) add(at(mid, v, 0.14, 0.4), YELLOW);
     }
-    const arrows = direction === undefined ? doorwayArrows(d) : [doorwayFlowArrow(d, direction)].filter(Boolean);
+    const arrows = direction === undefined ? doorwayArrows(d) : flowArrow ? [flowArrow] : [];
     for (const pts of arrows) {
       const [x0, y0, x1, y1] = ptsBox(pts);
       if (inside(pts) && clearOfPads(pts, 0)
