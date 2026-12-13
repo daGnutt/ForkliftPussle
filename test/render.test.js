@@ -50,13 +50,15 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     const g = newGame(1, 0);
     Object.assign(g, { w: 24, h: 18, walls: [], pillars: [], doors: [d], repair: null, sorterPads: [], zones: [], areas: [] });
     const frame = doorwayFrame(d), arrows = doorwayArrows(d);
-    assert.equal(arrows.length, 4);
+    assert.equal(arrows.length, 2);
     const decals = floorDecals(g);
     for (const pts of arrows) {
       const across = pts.map(([x, y]) => frame.across({ x, y }));
       const tip = { x: pts[3][0], y: pts[3][1] }, tail = { x: pts[0][0], y: pts[0][1] };
       const direction = Math.sign(frame.along(tip) - frame.along(tail));
       assert.ok(across.every((n) => n * direction > 0), 'arrow points forward on its right-hand side');
+      assert.ok(pts.every(([x, y]) => frame.along({ x, y }) * direction < -frame.depth / 2),
+        'arrows appear only on the incoming side, pointing toward the doorway');
       assert.ok(decals.some((paint) => JSON.stringify(paint.pts) === JSON.stringify(pts)), 'arrows are included in floor paint');
     }
     assert.ok(decals.some(({ pts }) => pts.length === 4

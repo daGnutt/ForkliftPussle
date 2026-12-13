@@ -21,9 +21,9 @@ export function doorwayArrows(d) {
   const points = [[-0.35, -0.09], [0.05, -0.09], [0.05, -0.2], [0.4, 0],
     [0.05, 0.2], [0.05, 0.09], [-0.35, 0.09]];
   const arrows = [];
-  for (const direction of [-1, 1]) for (const mouth of [-1, 1]) {
+  for (const direction of [-1, 1]) {
     arrows.push(points.map(([along, across]) => {
-      const p = frame.at(mouth * (frame.depth / 2 + 0.9) + along * direction,
+      const p = frame.at(-direction * (frame.depth / 2 + 0.9) + along * direction,
         doorwayLane(frame) * direction + across);
       return [p.x, p.y];
     }));
