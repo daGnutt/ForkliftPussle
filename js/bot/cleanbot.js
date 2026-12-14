@@ -135,6 +135,7 @@ export function stepBot(g, dt, dropArea, bot = g.bot) {
   const start = { x: bot.x, y: bot.y, a: bot.a };
   if (bot !== g.bot && !bot.enabled) {
     bot.task = null; bot.cleaning = false; bot.debugTask = null;
+    delete bot.photoSkidTask;
     delete bot.debugSpawn;
     delete bot.replacement;
     if (bot.mode !== 'hidden' || bot.floorTile) {
@@ -170,14 +171,29 @@ function cleanBotStep(g, bot, dt, dropArea) {
     return;
   }
   const safeMark = (m) => clearOfTrucks(m, truckCircles(g)) && outsideSorterZones(g, bot, m);
+  const photoActive = g.inspector?.task?.type === 'zone-photo';
+  if (bot.task?.type === 'skid' && photoActive) {
+    bot.photoSkidTask = bot.task;
+    bot.task = null;
+    bot.path = []; bot.passing = null; bot.repath = 0;
+  }
+  if (!photoActive && !bot.task && bot.photoSkidTask) {
+    const paused = bot.photoSkidTask;
+    const mark = (g.skidMarks || []).find((item) => item.id === paused.id);
+    const claimed = [g.bot, ...(g.extraCleaners || [])].some((other) =>
+      other && other !== bot && [other.task, other.photoSkidTask].some((task) => task?.type === 'skid' && task.id === paused.id));
+    if (mark && !claimed) bot.task = paused;
+    delete bot.photoSkidTask;
+  }
   if (bot.task && !outsideSorterZones(g, bot, bot.task.goal)) {
     bot.task = null; bot.path = []; bot.passing = null; bot.repath = 0;
     bot.routeLoiter = null; bot.waiting = false; bot.waitT = 0; bot.botWaitSince = null;
   }
   if (!bot.task && bot.state !== 'flee') {
     const spill = pickSpill(g, bot, dropArea, () => requestRouteTicket(g, bot));
-    const claimed = new Set([g.bot, ...(g.extraCleaners || [])].filter((b) => b && b !== bot && b.task?.type === 'skid').map((b) => b.task.id));
-    const marks = spill ? [] : preferLive(g, bot, (g.skidMarks || []).filter((m) => !claimed.has(m.id) && safeMark(m)), (m) => m.id);
+    const claimed = new Set([g.bot, ...(g.extraCleaners || [])].filter((b) => b && b !== bot)
+      .flatMap((b) => [b.task, b.photoSkidTask]).filter((task) => task?.type === 'skid').map((task) => task.id));
+    const marks = spill || photoActive ? [] : preferLive(g, bot, (g.skidMarks || []).filter((m) => !claimed.has(m.id) && safeMark(m)), (m) => m.id);
     const distances = marks.length && requestRouteTicket(g, bot)
       ? routeDistances(buildGrid(g, 0.45, false, bot), bot, marks) : [];
     const mark = marks.reduce((best, m, index) => {

@@ -5708,6 +5708,44 @@ const poseWaitStep = (g, dt = 0.05) => {
   stepInspector(g, dt, g.zones, (zone) => g.stacks.find((s) => s.x === zone.x && s.y === zone.y), () => false);
 };
 
+// A clean bot pauses skid work for a group photo, then resumes it; oil work still takes precedence.
+{
+  const g = poseWaitGame(), b = g.bot, key = g.inspector.task.key;
+  const mark = { id: 'skid:photo', x: 6, y: 8, a: 0, left: 1 };
+  g.skidMarks = [mark];
+  Object.assign(b, { state: 'working', task: { type: 'skid', key: mark.id, id: mark.id,
+    goal: { x: mark.x, y: mark.y, r: 0.35 }, covered: false },
+    tapeFollowArea: null, photoPoseArea: null, photoPoseView: null, photoPoseGoal: undefined, repath: 0 });
+  stepBot(g, 0.05, OIL_DROP_AREA);
+  assert.equal(b.task, null, 'the active skid job is suspended for the photo');
+  assert.equal(b.photoSkidTask.id, mark.id, 'the skid job is retained for resumption');
+  assert.equal(b.state, 'loiter', 'the cleaner joins the photo participants');
+  assert.equal(b.photoPoseArea, key, 'the cleaner plans a pose for the active photo');
+  assert.ok(b.photoPoseGoal, 'the cleaner receives a photo pose goal');
+  const savedGame = newGame(4, 0);
+  savedGame.bot.photoSkidTask = b.photoSkidTask;
+  const saved = deserializeGame(JSON.parse(JSON.stringify(serializeGame(savedGame))));
+  assert.equal(saved.bot.photoSkidTask.id, mark.id, 'the paused task survives save and restore');
+  assert.equal(snapshot(g).bot.photoSkidTask.id, mark.id, 'the paused task is synchronized');
+
+  g.inspector.task = null;
+  stepBot(g, 0.05, OIL_DROP_AREA);
+  assert.equal(b.task.id, mark.id, 'the cleaner resumes the skid job after the photo');
+  assert.equal(b.photoSkidTask, undefined, 'the paused job is removed after resumption');
+
+  const oilGame = poseWaitGame(), oilBot = oilGame.bot;
+  const oilMark = { id: 'skid:oil-photo', x: 6, y: 8, a: 0, left: 1 };
+  oilGame.skidMarks = [oilMark];
+  oilGame.oil = [{ id: 'oil:photo', x: 7, y: 8, r: 0.163, drops: 1 }];
+  Object.assign(oilBot, { state: 'working', task: { type: 'skid', key: oilMark.id, id: oilMark.id,
+    goal: { x: oilMark.x, y: oilMark.y, r: 0.35 }, covered: false },
+    tapeFollowArea: null, photoPoseArea: null, photoPoseView: null, photoPoseGoal: undefined, repath: 0 });
+  stepBot(oilGame, 0.05, OIL_DROP_AREA);
+  assert.equal(oilBot.task.type, 'spill', 'oil work takes precedence over joining the photo');
+  assert.equal(oilBot.photoSkidTask.id, oilMark.id, 'the paused skid job remains queued behind oil');
+  assert.notEqual(oilBot.state, 'loiter', 'the cleaner keeps working instead of posing');
+}
+
 // A nearby participant reaches its genuine planned pose and turns before the group photo.
 {
   const g = poseWaitGame(), b = g.bot, key = g.inspector.task.key;
