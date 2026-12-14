@@ -89,6 +89,46 @@ export class Mesh {
     this.n = i + STRIDE;
   }
 
+  vert3(px, py, pz, nx, ny, nz, c) {
+    const tl = this.tilt;
+    if (tl) {
+      const turn = (a, b, d, k) => {
+        const u = a * Math.cos(tl.r) + b * Math.sin(tl.r), v = -a * Math.sin(tl.r) + b * Math.cos(tl.r);
+        const v2 = v * tl.c - d * tl.s, w2 = v * tl.s + d * tl.c;
+        return [u * Math.cos(tl.r) - v2 * Math.sin(tl.r), u * Math.sin(tl.r) + v2 * Math.cos(tl.r), w2 + k];
+      };
+      const q = turn(px - tl.x, py - tl.y, pz - tl.z, 0);
+      px = tl.x + q[0]; py = tl.y + q[1]; pz = tl.z + q[2] + tl.dz;
+      if (nx || ny || nz) {
+        const qn = turn(nx, ny, nz, 0);
+        nx = qn[0]; ny = qn[1]; nz = qn[2];
+      }
+    }
+    const tr = this.transform;
+    if (tr) {
+      px = tr.x + (px - tr.x) * tr.scale;
+      py = tr.y + (py - tr.y) * tr.scale;
+      pz = tr.z + (pz - tr.z) * tr.scale;
+    }
+    let a = this.a, i = this.n;
+    if (i + STRIDE > a.length) { const b = new Float32Array(a.length * 2); b.set(a); this.a = a = b; }
+    a[i] = px; a[i + 1] = py; a[i + 2] = pz;
+    a[i + 3] = nx; a[i + 4] = ny; a[i + 5] = nz;
+    a[i + 6] = c[0]; a[i + 7] = c[1]; a[i + 8] = c[2]; a[i + 9] = c[3] * this.alpha;
+    this.n = i + STRIDE;
+  }
+
+  tri3(ax, ay, az, bx, by, bz, cx, cy, cz, nx, ny, nz, c) {
+    this.vert3(ax, ay, az, nx, ny, nz, c);
+    this.vert3(bx, by, bz, nx, ny, nz, c);
+    this.vert3(cx, cy, cz, nx, ny, nz, c);
+  }
+
+  quad3(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, nx, ny, nz, c) {
+    this.tri3(ax, ay, az, bx, by, bz, cx, cy, cz, nx, ny, nz, c);
+    this.tri3(ax, ay, az, cx, cy, cz, dx, dy, dz, nx, ny, nz, c);
+  }
+
   tri(p0, p1, p2, n, c) {
     this.vert(p0, n, c);
     this.vert(p1, n, c);
@@ -104,7 +144,6 @@ export class Mesh {
   // Sides are always built; opts.top / opts.bottom (default true) add the lids. opts.emissive: unlit.
   cuboid(x, y, rot, hl, hw, z0, z1, color, opts = {}) {
     const c = parseColor(color), co = Math.cos(rot), si = Math.sin(rot);
-    const at = (u, v, z) => [x + u * co - v * si, y + u * si + v * co, z];
     const corners = [[-hl, -hw], [hl, -hw], [hl, hw], [-hl, hw]];
     const lit = !opts.emissive;
     for (let i = 0; i < 4; i++) {
@@ -112,10 +151,27 @@ export class Mesh {
       const du = u1 - u0, dv = v1 - v0, len = Math.hypot(du, dv);
       const nu = dv / len, nv = -du / len;
       const n = lit ? [nu * co - nv * si, nu * si + nv * co, 0] : [0, 0, 0];
-      this.quad(at(u0, v0, z0), at(u1, v1, z0), at(u1, v1, z1), at(u0, v0, z1), n, c);
+      const px0 = x + u0 * co - v0 * si, py0 = y + u0 * si + v0 * co;
+      const px1 = x + u1 * co - v1 * si, py1 = y + u1 * si + v1 * co;
+      this.quad3(px0, py0, z0, px1, py1, z0, px1, py1, z1,
+        px0, py0, z1, n[0], n[1], n[2], c);
     }
-    if (opts.top !== false) this.quad(at(-hl, -hw, z1), at(hl, -hw, z1), at(hl, hw, z1), at(-hl, hw, z1), lit ? [0, 0, 1] : [0, 0, 0], c);
-    if (opts.bottom !== false) this.quad(at(-hl, -hw, z0), at(hl, -hw, z0), at(hl, hw, z0), at(-hl, hw, z0), lit ? [0, 0, -1] : [0, 0, 0], c);
+    if (opts.top !== false) {
+      const x00 = x - hl * co + hw * si, y00 = y - hl * si - hw * co;
+      const x10 = x + hl * co + hw * si, y10 = y + hl * si - hw * co;
+      const x11 = x + hl * co - hw * si, y11 = y + hl * si + hw * co;
+      const x01 = x - hl * co - hw * si, y01 = y - hl * si + hw * co;
+      this.quad3(x00, y00, z1, x10, y10, z1, x11, y11, z1,
+        x01, y01, z1, lit ? 0 : 0, lit ? 0 : 0, lit ? 1 : 0, c);
+    }
+    if (opts.bottom !== false) {
+      const x00 = x - hl * co + hw * si, y00 = y - hl * si - hw * co;
+      const x10 = x + hl * co + hw * si, y10 = y + hl * si - hw * co;
+      const x11 = x + hl * co - hw * si, y11 = y + hl * si + hw * co;
+      const x01 = x - hl * co - hw * si, y01 = y - hl * si + hw * co;
+      this.quad3(x00, y00, z0, x10, y10, z0, x11, y11, z0,
+        x01, y01, z0, lit ? 0 : 0, lit ? 0 : 0, lit ? -1 : 0, c);
+    }
   }
 
   // Cylinder lying along the local y axis (a wheel): centre (x, y, z), heading rot, radius r, half width hw.

@@ -426,6 +426,43 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.ok(mesh.count > 0, 'reset mesh remains usable');
 }
 
+// Scalar vertex and cuboid emission match the array-based implementation, including tilt and transform.
+{
+  const arrayMesh = new Mesh(), scalarMesh = new Mesh();
+  Object.assign(arrayMesh, {
+    alpha: 0.37,
+    transform: { x: 3, y: -2, z: 1.5, scale: 0.73 },
+    tilt: { x: 2, y: 1, z: 0.5, r: 0.31, c: 0.82, s: -0.19, dz: 0.27 },
+  });
+  Object.assign(scalarMesh, {
+    alpha: 0.37,
+    transform: { x: 3, y: -2, z: 1.5, scale: 0.73 },
+    tilt: { x: 2, y: 1, z: 0.5, r: 0.31, c: 0.82, s: -0.19, dz: 0.27 },
+  });
+  const p = [4.2, -1.1, 2.3], n = [0.3, -0.4, 0.866], c = parseColor('#73a9cc');
+  arrayMesh.vert(p, n, c);
+  scalarMesh.vert3(p[0], p[1], p[2], n[0], n[1], n[2], c);
+  assert.deepEqual(Array.from(scalarMesh.floats()), Array.from(arrayMesh.floats()), 'scalar vertex output matches array vertex output');
+
+  const legacy = new Mesh();
+  const parse = (color) => parseColor(color);
+  const cvalue = parse('#4ca7b8');
+  const co = Math.cos(0.43), si = Math.sin(0.43);
+  const at = (u, v, z) => [5 + u * co - v * si, 6 + u * si + v * co, z];
+  const corners = [[-0.8, -0.4], [0.8, -0.4], [0.8, 0.4], [-0.8, 0.4]];
+  for (let i = 0; i < 4; i++) {
+    const [u0, v0] = corners[i], [u1, v1] = corners[(i + 1) % 4];
+    const du = u1 - u0, dv = v1 - v0, len = Math.hypot(du, dv);
+    const nu = dv / len, nv = -du / len, n = [nu * co - nv * si, nu * si + nv * co, 0];
+    legacy.quad(at(u0, v0, 0.2), at(u1, v1, 0.2), at(u1, v1, 1.1), at(u0, v0, 1.1), n, cvalue);
+  }
+  legacy.quad(at(-0.8, -0.4, 1.1), at(0.8, -0.4, 1.1), at(0.8, 0.4, 1.1), at(-0.8, 0.4, 1.1), [0, 0, 1], cvalue);
+  legacy.quad(at(-0.8, -0.4, 0.2), at(0.8, -0.4, 0.2), at(0.8, 0.4, 0.2), at(-0.8, 0.4, 0.2), [0, 0, -1], cvalue);
+  const scalar = new Mesh();
+  scalar.cuboid(5, 6, 0.43, 0.8, 0.4, 0.2, 1.1, '#4ca7b8');
+  assert.deepEqual(Array.from(scalar.floats()), Array.from(legacy.floats()), 'cuboid scalar output matches the previous quad implementation');
+}
+
 // Floor lids hinge open and close, emerging meshes rise vertically, and explosions draw while the bot is hidden.
 {
   const g = newGame(1), hatch = g.hatch;
