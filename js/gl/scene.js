@@ -538,8 +538,11 @@ function addDisco(om, g, eye) {
 }
 
 // Per-frame meshes: { opaque, trans, lights } for the game state `g` seen from `eye` ([x, y]).
-export function dynamicMeshes(g, mode, eye, driverCamera = null) {
-  const om = new Mesh(), tm = new Mesh();
+const reusableOpaqueMesh = new Mesh();
+const reusableTransparentMesh = new Mesh();
+export function dynamicMeshes(g, mode, eye, driverCamera = null, reusable = false) {
+  const om = reusable ? reusableOpaqueMesh.reset() : new Mesh();
+  const tm = reusable ? reusableTransparentMesh.reset() : new Mesh();
   const truckCamera = (t) => {
     const look = t.truck.cameraLook;
     if (look?.chase) return syncedChaseDriverCamera(t, look);

@@ -32,7 +32,15 @@ export const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) 
 export const shade = (c, k) => [Math.min(1, c[0] * k), Math.min(1, c[1] * k), Math.min(1, c[2] * k), c[3]];
 
 export class Mesh {
-  constructor() { this.a = new Float32Array(STRIDE * 1024); this.n = 0; this.alpha = 1; this.transform = null; } // `alpha` scales opacity; `transform` scales geometry around a world point
+  constructor() { this.a = new Float32Array(STRIDE * 1024); this.reset(); } // `alpha` scales opacity; `transform` scales geometry around a world point
+
+  reset() {
+    this.n = 0;
+    this.alpha = 1;
+    this.transform = null;
+    this.tilt = undefined;
+    return this;
+  }
 
   get count() { return this.n / STRIDE; }
 

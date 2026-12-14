@@ -408,6 +408,24 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   }
 }
 
+// Reused dynamic meshes keep their backing capacity but restore per-frame state.
+{
+  const mesh = new Mesh();
+  mesh.alpha = 0.25;
+  mesh.transform = { x: 1, y: 2, z: 3, scale: 0.5 };
+  mesh.tilt = { x: 4, y: 5, z: 6, r: 0.2, c: 0.9, s: 0.1, dz: 0.3 };
+  mesh.cuboid(1, 1, 0, 0.5, 0.5, 0, 1, '#ffffff');
+  const capacity = mesh.a.length;
+  mesh.reset();
+  assert.equal(mesh.n, 0, 'reset clears the vertex count');
+  assert.equal(mesh.alpha, 1, 'reset restores full opacity');
+  assert.equal(mesh.transform, null, 'reset clears geometry transforms');
+  assert.equal(mesh.tilt, undefined, 'reset clears tilt state');
+  assert.equal(mesh.a.length, capacity, 'reset retains the backing Float32 capacity');
+  mesh.cuboid(1, 1, 0, 0.5, 0.5, 0, 1, '#ffffff');
+  assert.ok(mesh.count > 0, 'reset mesh remains usable');
+}
+
 // Floor lids hinge open and close, emerging meshes rise vertically, and explosions draw while the bot is hidden.
 {
   const g = newGame(1), hatch = g.hatch;
