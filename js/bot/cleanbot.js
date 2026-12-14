@@ -1,4 +1,4 @@
-import { FL_SPEED, SPEED, WORK_SPEED, TURN_FIRST, turnAfterPath, botHome, truckCircles, truckGap, clearOfTrucks, REACH, underStack, beaconState, updateTracks } from './common.js';
+import { FL_SPEED, SPEED, WORK_SPEED, TURN_FIRST, turnAfterPath, motionDistance, botHome, truckCircles, truckGap, clearOfTrucks, REACH, underStack, beaconState, updateTracks } from './common.js';
 import { REPLAN, KEEP_ROUTE, preferLive, blockedAhead, goalPlan, moveBot, followPath, pushOut, buildGrid, routeDistances, watchStuck, outsideSorterZones, clearBotSpot, requestRouteTicket, cancelRouteRequest } from './nav.js';
 import { stepHead, settle, beaconPulse } from './state.js';
 import { addBotShape, addLightbar, addTrackTreads } from './mesh.js';
@@ -59,7 +59,7 @@ function orbitSpill(g, bot, task, dt) {
   const goal = task.goal, dx = bot.x - goal.x, dy = bot.y - goal.y;
   const radius = Math.hypot(dx, dy);
   if (radius < 1e-6) return;
-  const distance = Math.min(WORK_SPEED * dt, radius * 0.25);
+  const distance = Math.min(motionDistance(bot, WORK_SPEED, dt), radius * 0.25);
   const direction = task.orbitDirection === -1 ? -1 : 1;
   const attempt = (dir) => {
     const radial = Math.max(-distance * 0.5, Math.min(distance * 0.5, goal.r - radius));
@@ -96,7 +96,8 @@ function sweepSpill(g, bot, task, dt) {
   const position = (bot.x - goal.x) * ux + (bot.y - goal.y) * uy;
   const direction = task.sweepDirection === 1 ? 1 : -1;
   const limit = -BRUSH_OFFSET + direction * Math.max(MIN_SWEEP_HALF_LENGTH, goal.r - BRUSH_RADIUS);
-  const distance = Math.min(WORK_SPEED * dt, Math.max(0, (limit - position) * direction));
+  const remaining = Math.max(0, (limit - position) * direction);
+  const distance = Math.min(motionDistance(bot, WORK_SPEED, dt, remaining), remaining);
   const next = { x: bot.x + ux * direction * distance, y: bot.y + uy * direction * distance };
   if (distance < 1e-8) {
     task.sweepDirection = -direction;
@@ -257,17 +258,19 @@ function cleanBotStep(g, bot, dt, dropArea) {
   }
 
   const start = { x: bot.x, y: bot.y };
-  const move = followPath(g, bot, speed * dt, dt);
   const workDistance = Math.hypot(goal.x - bot.x, goal.y - bot.y);
-  if (!bot.path.length && (sweeping || workDistance <= goal.r + 0.12 || (task.covered && workDistance <= REACH))) {
+  const atWork = !bot.path.length && (sweeping || workDistance <= goal.r + 0.12 || (task.covered && workDistance <= REACH));
+  const stopRadius = task.type === 'spill' && !task.covered ? goal.r : goal.r * 0.5;
+  const brakeDistance = !bot.path.length && !bot.passing ? Math.max(0, workDistance - stopRadius) : Infinity;
+  const move = atWork ? 0 : followPath(g, bot, speed * dt, dt, null, null, brakeDistance);
+  if (atWork) {
     bot.stuckTime = 0; bot.stuckAnchor = null;
-  } else if (!bot.waiting) watchStuck(g, bot, dt, start, speed * dt);
+  } else if (!bot.waiting) watchStuck(g, bot, dt, start, (bot.motionSpeed || 0) * dt);
   if (!bot.task) return;
   // The grid is coarse: finish the last few centimetres in a straight line.
   if (!sweeping && !bot.path.length && move > 0) {
     const d = Math.hypot(goal.x - bot.x, goal.y - bot.y);
     if (d > 1e-6 && d < 0.5 && truckGap(g, goal, false, bot) > 0 && !underStack(g, goal)) {
-      const stopRadius = task.type === 'spill' && !task.covered ? goal.r : goal.r * 0.5;
       const step = Math.min(move, Math.max(0, d - stopRadius));
       const turnError = turnAfterPath(bot, Math.atan2(goal.y - bot.y, goal.x - bot.x), dt);
       if (task.type === 'spill' && !task.covered) bot.didTurn = true;

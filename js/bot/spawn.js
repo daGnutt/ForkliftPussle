@@ -1,4 +1,4 @@
-import { BOT_R, BOT_SPACE, STACK_R, SPEED, TURN_RATE, turnTo, rectDist, truckCircles, bots, botsCollide, tapeDeploying } from './common.js';
+import { BOT_R, BOT_SPACE, STACK_R, SPEED, TURN_RATE, turnTo, motionDistance, rectDist, truckCircles, bots, botsCollide, tapeDeploying } from './common.js';
 import { moveBot, nearBox, pushOut } from './nav.js';
 import { stepWorker } from './worker.js';
 import { speak } from './speech.js';
@@ -72,7 +72,9 @@ export function stepSeq(g, bot, dt) {
     bot.ghost = { x: s.at.x, y: s.at.y };
     s.phase = 'leave'; s.from = { x: bot.x, y: bot.y };
   } else if (s.phase === 'leave') {
-    const x = bot.x, y = bot.y, step = s.speed * dt;
+    const x = bot.x, y = bot.y;
+    const remaining = Math.max(0, Math.max(s.size, LEAVE_MIN) - Math.hypot(x - s.from.x, y - s.from.y));
+    const step = Math.min(motionDistance(bot, s.speed, dt, remaining), remaining);
     moveBot(g, bot, x + Math.cos(bot.a) * step, y + Math.sin(bot.a) * step);
     pushOut(g, bot);
     s.stuck = Math.hypot(bot.x - x, bot.y - y) < step * 0.3 ? s.stuck + dt : 0;
@@ -84,7 +86,8 @@ export function stepSeq(g, bot, dt) {
     bot.ghost = { x: s.at.x, y: s.at.y };
   } else if (s.phase === 'reverse') {
     bot.ghost = { x: s.at.x, y: s.at.y };
-    const x = bot.x, y = bot.y, d = Math.hypot(x - s.at.x, y - s.at.y), step = Math.min(s.speed * 0.6 * dt, d);
+    const x = bot.x, y = bot.y, d = Math.hypot(x - s.at.x, y - s.at.y);
+    const step = Math.min(motionDistance(bot, s.speed * 0.6, dt, d), d);
     if (d >= TOUCH) {
       moveBot(g, bot, x - Math.cos(bot.a) * step, y - Math.sin(bot.a) * step);
       pushOut(g, bot);

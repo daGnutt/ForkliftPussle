@@ -1,4 +1,4 @@
-import { BOT_R, SPEED, angDiff, turnTo, turnAfterPath, rectDist, truckCircles, clearOfTrucks, beaconState, botDrawPos, botHome, updateTracks } from './common.js';
+import { BOT_R, SPEED, angDiff, turnTo, turnAfterPath, motionDistance, rectDist, truckCircles, clearOfTrucks, beaconState, botDrawPos, botHome, updateTracks } from './common.js';
 import { buildGrid, plan, routeDistance, nearBox, moveBot, SKIP_SECS, skipped, requestRouteTicket } from './nav.js';
 import { stepWorker } from './worker.js';
 import { playerOf } from './companion.js';
@@ -233,7 +233,8 @@ function stepFixLeave(g, bot, dt) {
     heading = leave.heading;
   }
   if (Math.abs(angDiff(bot.a, heading)) > 1e-9) { turnTo(bot, heading, dt); return; }
-  const distance = Math.min(SPEED * dt, remaining(heading, leave.dir));
+  const left = remaining(heading, leave.dir);
+  const distance = Math.min(motionDistance(bot, SPEED, dt, left), left);
   if (distance > 0) moveBot(g, bot, bot.x + Math.cos(heading) * leave.dir * distance, bot.y + Math.sin(heading) * leave.dir * distance);
   if (distance >= remaining(heading, leave.dir) - 1e-9) bot.fixLeave = null;
 }

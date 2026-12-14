@@ -1,5 +1,5 @@
 import { BOX_HALF_X, halfY } from '../geom.js';
-import { BOT_R, CELL, SPEED, TURN_RATE, TURN_FIRST, FLEE_TURN_RATE, MOVING_SPEED, CALM, botHeight, circlesOf, angDiff, turnTo, BOT_SPACE, BOT_WORK_SPACE, HATCH_CLEARANCE, hatchGap, rectDist, truckCircles, truckGap, STACK_R, bots, botKey, botsCollide, outranks, tapeDeploying } from './common.js';
+import { BOT_R, CELL, SPEED, TURN_RATE, TURN_FIRST, FLEE_TURN_RATE, MOVING_SPEED, CALM, botHeight, circlesOf, angDiff, turnTo, motionDistance, BOT_SPACE, BOT_WORK_SPACE, HATCH_CLEARANCE, hatchGap, rectDist, truckCircles, truckGap, STACK_R, bots, botKey, botsCollide, outranks, tapeDeploying } from './common.js';
 import { routeResult, MAX_ROUTE_FAILURES } from './recovery.js';
 import { inHallway, hallwayParkingCost, preferHallwayClear } from '../hallways.js';
 import { DOOR_APPROACH, adjacentRoomIndices, doorwayFrame, doorwayLane, pairedDoorDirections, roomAtPoint } from '../doorways.js';
@@ -917,11 +917,26 @@ export function watchStuck(g, bot, dt, start, move) {
   bot.repath = bot.path.length ? STUCK_ESCAPE_SECS : REPLAN;
 }
 
-export function followPath(g, bot, move, dt, onTurn = null, turnGoal = null) {
+export function followPath(g, bot, move, dt, onTurn = null, turnGoal = null, brakeDistance = Infinity) {
+  const route = [bot.passing, ...(bot.path || [])].filter((point) => point && point !== bot);
+  let stoppingDistance = 0, heading = bot.a;
+  for (let i = 0; i < route.length; i++) {
+    const point = route[i], d = Math.hypot(point.x - bot.x, point.y - bot.y);
+    if (d < 1e-8) continue;
+    const travelAngle = Math.atan2(point.y - bot.y, point.x - bot.x);
+    const reverse = bot.state === 'flee'
+      && Math.abs(angDiff(bot.a, travelAngle + Math.PI)) < Math.abs(angDiff(bot.a, travelAngle));
+    const targetHeading = travelAngle + (reverse ? Math.PI : 0);
+    if (Math.abs(angDiff(heading, targetHeading)) > TURN_FIRST) break;
+    stoppingDistance += d;
+    heading = targetHeading;
+  }
+  const routeDistance = route.length ? stoppingDistance : Infinity;
+  move = motionDistance(bot, dt > 0 ? move / dt : 0, dt, Math.min(brakeDistance, routeDistance));
   let turned = false;
   const start = { x: bot.x, y: bot.y };
   bot.didTurn = false;
-  while ((bot.path.length || bot.passing) && move > 0) {
+  while ((bot.path.length || bot.passing) && (move > 0 || !turned)) {
     const w = passingPoint(g, bot, bot.path[0]), d = Math.hypot(w.x - bot.x, w.y - bot.y);
     if (w === bot) { bot.blockWait = (bot.blockWait || 0) + dt; return 0; }
     if (d < 1e-6) {
@@ -930,8 +945,11 @@ export function followPath(g, bot, move, dt, onTurn = null, turnGoal = null) {
       continue;
     }
     const ang = Math.atan2(w.y - bot.y, w.x - bot.x);
-    if (!turned) { turned = bot.didTurn = true; if (Math.abs(turnTo(bot, ang, dt, bot.state === 'flee' ? FLEE_TURN_RATE : TURN_RATE)) > TURN_FIRST) return move; }
-    else if (Math.abs(angDiff(bot.a, ang)) > TURN_FIRST) return move;
+    const reverse = bot.state === 'flee'
+      && Math.abs(angDiff(bot.a, ang + Math.PI)) < Math.abs(angDiff(bot.a, ang));
+    const headingGoal = ang + (reverse ? Math.PI : 0);
+    if (!turned) { turned = bot.didTurn = true; if (Math.abs(turnTo(bot, headingGoal, dt, bot.state === 'flee' ? FLEE_TURN_RATE : TURN_RATE)) > TURN_FIRST) return move; }
+    else if (Math.abs(angDiff(bot.a, headingGoal)) > TURN_FIRST) return move;
     const step = Math.min(d, move);
     if (!moveBot(g, bot, bot.x + Math.cos(ang) * step, bot.y + Math.sin(ang) * step)) {
       bot.passing = null; bot.repath = 0;

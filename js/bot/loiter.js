@@ -576,7 +576,7 @@ export function goHome(g, bot, dt) {
     else if (d >= 0.5 && bot.repath > REPLAN) bot.repath = REPLAN;
   }
   pushOut(g, bot);
-  if (!bot.waiting) watchStuck(g, bot, dt, start, SPEED * dt);
+  if (!bot.waiting) watchStuck(g, bot, dt, start, (bot.motionSpeed || 0) * dt);
   if (bot.routeFailed) return;
   if (Math.hypot(lane.x - bot.x, lane.y - bot.y) < 0.2 && !bot.path.length) {
     if (hatchBlocked(g, bot)) {

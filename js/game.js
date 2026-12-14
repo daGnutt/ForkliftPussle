@@ -11,6 +11,7 @@ import { capturePhotoScene } from './photo-scene.js';
 import { explodeBot, stepBotExplosions, stepBotImpacts } from './bot/recovery.js';
 import { beginRouteTick, endRouteTick } from './bot/nav.js';
 import { stepCompanions, markPlayerPens, playerOf, forgetTruck } from './bot/companion.js';
+import { updateMotionSpeed } from './bot/common.js';
 
 const FORKLIFT_MASS = 6;
 const MIN_SUPPORT = 0.5; // fraction of a box that must rest on the box below, else it falls off the stack
@@ -1886,7 +1887,8 @@ function updateStep(g, input, dt) {
   stepSorterBot(root, dt);
   for (const b of bots(root)) {
     const start = botStarts.get(b);
-    b.travelSpeed = dt > 0 && start?.show === 1 && b.show === 1 ? Math.hypot(b.x - start.x, b.y - start.y) / dt : 0;
+    const speed = dt > 0 && start?.show === 1 && b.show === 1 ? Math.hypot(b.x - start.x, b.y - start.y) / dt : 0;
+    updateMotionSpeed(b, speed, dt);
   }
   updateGhosts(root);
   if (root.status === 'play' && root.started) root.time += dt; // the level timer runs from the first move until solved

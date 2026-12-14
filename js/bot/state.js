@@ -190,7 +190,7 @@ export function stepHead(g, bot, dt, hasWork) {
     bot.goal = bot.path.at(-1) || null;
     followPath(g, bot, SPEED * dt, dt);
     pushOut(g, bot);
-    watchStuck(g, bot, dt, start, SPEED * dt);
+    watchStuck(g, bot, dt, start, (bot.motionSpeed || 0) * dt);
     return 'hatch';
   }
   if (bot.routeLoiter) {

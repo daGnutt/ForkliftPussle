@@ -691,7 +691,7 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
   const start = { x: bot.x, y: bot.y };
   const speed = bot.state === 'right-of-way' ? FL_SPEED : SPEED;
   followPath(g, bot, speed * dt, dt);
-  if (!bot.waiting) watchStuck(g, bot, dt, start, speed * dt);
+  if (!bot.waiting) watchStuck(g, bot, dt, start, (bot.motionSpeed || 0) * dt);
   if (bot.task !== task) { abortInspectorJob(g, bot); return; }
   pushOut(g, bot);
 

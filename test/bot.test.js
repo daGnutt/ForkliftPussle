@@ -15,7 +15,7 @@ import { BOX_HALF_X, halfY, zoneExt, rectPoly, sat } from '../js/geom.js';
 import { FL } from '../js/forklift.js';
 import { run, NONE, flatWorld, driveUntil } from './common.js';
 import { floorDecals } from '../js/decals.js';
-import { BOT_WORK_SPACE, WORK_SPEED, FLEE_TURN_RATE, SCARE, CALM, approachGap, botSpeedAtLeast, botKey, botByKey, outranks, laneAt, makeHatch, rectDist, truckCircles, hatchGap, HATCH_CLEARANCE, requestHatch } from '../js/bot/common.js';
+import { BOT_WORK_SPACE, WORK_SPEED, FLEE_TURN_RATE, SCARE, CALM, approachGap, motionDistance, botSpeedAtLeast, botKey, botByKey, outranks, laneAt, makeHatch, rectDist, truckCircles, hatchGap, HATCH_CLEARANCE, requestHatch } from '../js/bot/common.js';
 import { laserAllCones, clearConeSpot, conePlacement, coneDoorsOpen, crashSiteContours, CONE_FORKLIFT_RETRY_SECS } from '../js/bot/conebot.js';
 import { FIX_LEAVE_DIST } from '../js/bot/fixbot.js';
 import { MAX_ROUTE_FAILURES, BOT_OIL_RADIUS, TILE_SECS, hatchBlocked, floorArrivalSpot, routeResult, explodeBot, stepBotImpacts, startBotExplosions, stepBotExplosions, spawnAllBots, setBotCrashHook } from '../js/bot/recovery.js';
@@ -1885,12 +1885,12 @@ for (const { x, y, a, cones } of [
     b.repath = 0;
     stepWorker(g, b, 0.05, true, { x: 14, y: 6 }, 'new-job');
     assert.equal(messages.length, 1, 'replanning the same goal does not spam the console');
-    Object.assign(b, { stuckTime: STUCK_SECS, stuckCount: 0, recoveryUntil: 0 });
+    Object.assign(b, { stuckTime: STUCK_SECS, stuckCount: 0, recoveryUntil: 0, motionSpeed: 0 });
     g.clock = 10;
     stepWorker(g, b, 0.05, true, { x: 14, y: 6 }, 'new-job', 0);
     assert.equal(messages[1][0], '[worker bot] stuck recovery');
     assert.equal(messages[1][1].action, 'escape route');
-    Object.assign(b, { stuckTime: STUCK_SECS, stuckCount: 2, recoveryUntil: 0 });
+    Object.assign(b, { stuckTime: STUCK_SECS, stuckCount: 2, recoveryUntil: 0, motionSpeed: 0 });
     g.clock = 20;
     stepWorker(g, b, 0.05, true, { x: 14, y: 6 }, 'new-job', 0);
     assert.equal(messages[2][1].action, 'temporarily skipped job');
@@ -2176,15 +2176,36 @@ for (const interruption of ['moved', 'flee']) {
   assert.ok(['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot'].every((k) => !g[k] || g[k].state === 'loiter'), 'every bot starts out loitering');
 }
 
-// Going to work and working move at 0.75x the forklift top speed (the tape bot at 0.25x while laying tape), fleeing at 1.2x.
+// Bot travel accelerates to its mode speed instead of jumping to it.
 {
+  const bot = { motionSpeed: 0 };
+  const firstStep = motionDistance(bot, FL_SPEED, 0.05);
+  assert.ok(firstStep > 0 && firstStep < FL_SPEED * 0.05, 'acceleration limits distance from rest');
+  for (let i = 0; i < 3; i++) motionDistance(bot, FL_SPEED, 0.05);
+  const beforeBrake = bot.motionSpeed;
+  const brakingStep = motionDistance(bot, 0, 0.05);
+  assert.ok(brakingStep > 0 && bot.motionSpeed < beforeBrake, 'deceleration is gradual');
+  const savedGame = newGame(1, 0);
+  savedGame.bot.motionSpeed = FL_SPEED * 0.4;
+  assert.equal(deserializeGame(JSON.parse(JSON.stringify(serializeGame(savedGame)))).bot.motionSpeed,
+    savedGame.bot.motionSpeed, 'motion speed survives saves');
+  const guest = newGame(1, 0);
+  applySnapshot(guest, JSON.parse(JSON.stringify(snapshot(savedGame))));
+  assert.equal(guest.bot.motionSpeed, savedGame.bot.motionSpeed, 'motion speed is synchronized with guests');
+
   for (const kind of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot']) {
     const g = solo(kind);
     const b = out(g[kind], { x: 5, y: 6, state: 'loiter', path: [{ x: 14, y: 6 }] });
     work(g, kind, 0.05);
     b.task = { key: 'job', goal: { x: 14, y: 6 } };
     assert.equal(b.state, 'going-to-work', `${kind} goes to work`);
-    assert.ok(Math.abs(Math.hypot(b.x - 5, b.y - 6) - FL_SPEED * 0.75 * 0.05) < 1e-3, `${kind} travels at 0.75x`);
+    const firstMove = Math.hypot(b.x - 5, b.y - 6);
+    assert.ok(firstMove > 0 && firstMove < FL_SPEED * 0.75 * 0.05, `${kind} accelerates from rest`);
+    for (let i = 0; i < 30; i++) work(g, kind, 0.05);
+    const beforeCruise = { x: b.x, y: b.y };
+    work(g, kind, 0.05);
+    assert.ok(Math.abs(Math.hypot(b.x - beforeCruise.x, b.y - beforeCruise.y) - FL_SPEED * 0.75 * 0.05) < 1e-3,
+      `${kind} reaches its normal travel speed`);
     g.clock = 1;
     Object.assign(g.fl, { x: b.x - 2.2, y: 6, a: 0, speed: 3 });
     const x0 = b.x, y0 = b.y;
@@ -2192,7 +2213,9 @@ for (const interruption of ['moved', 'flee']) {
     assert.equal(b.state, 'flee', `${kind} flees from a moving forklift`);
     assert.equal(b.task, null, `${kind} drops its task on fleeing`);
     const run1 = Math.hypot(b.x - x0, b.y - y0);
-    assert.ok(run1 <= FL_SPEED * 1.2 * 0.05 + 1e-6 && run1 > FL_SPEED * 0.75 * 0.05, `${kind} runs at 1.2x`);
+    assert.ok(run1 < FL_SPEED * 1.2 * 0.05, `${kind} does not jump instantly to flee speed`);
+    for (let i = 0; i < 20; i++) { g.clock += 0.05; work(g, kind, 0.05); }
+    assert.ok(b.motionSpeed > FL_SPEED * 0.75, `${kind} accelerates toward flee speed`);
   }
 }
 
@@ -2313,9 +2336,17 @@ for (const interruption of ['moved', 'flee']) {
     assert.ok(Math.abs(b.y - 6) > 1.5, `${reverse ? 'reversing' : 'forward'} forklift: bot leaves the driving lane`);
   }
   {
+    const g = solo('bot'), b = out(g.bot, { x: 8, y: 6, a: 0, state: 'flee', path: [{ x: 7, y: 6 }] });
+    followPath(g, b, FL_SPEED * 1.2 * 0.05, 0.05);
+    assert.ok(b.x < 8 && Math.abs(b.a) < 1e-8, 'a fleeing bot backs toward a waypoint behind it without turning around');
+    const ordinary = out({ ...b }, { x: 8, y: 6, a: 0, state: 'going-to-work', path: [{ x: 7, y: 6 }] });
+    followPath(g, ordinary, FL_SPEED * 0.75 * 0.05, 0.05);
+    assert.equal(ordinary.x, 8, 'ordinary travel still turns to face its path instead of reversing');
+  }
+  {
     const { g, b } = scenario();
     g.fl.speed = FL_SPEED;
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 40; i++) {
       const dt = 0.05;
       g.clock += dt; g.fl.x += g.fl.speed * dt;
       stepHead(g, b, dt, false);
@@ -2387,7 +2418,10 @@ for (const interruption of ['moved', 'flee']) {
   assert.equal(b.state, 'right-of-way');
   const start = { x: b.x, y: b.y };
   work(g, 'bot', 0.05);
-  assert.ok(Math.abs(Math.hypot(b.x - start.x, b.y - start.y) - FL_SPEED * 0.05) < 1e-6, 'burst travels at forklift top speed');
+  const firstBurst = Math.hypot(b.x - start.x, b.y - start.y);
+  assert.ok(firstBurst > 0 && firstBurst < FL_SPEED * 0.05, 'the burst accelerates instead of jumping to top speed');
+  for (let i = 0; i < 15; i++) { g.clock += 0.05; work(g, 'bot', 0.05); }
+  assert.ok(b.motionSpeed > FL_SPEED * 0.9, 'the burst reaches forklift top speed');
   g.clock = b.rowUntil;
   blocker.x = b.x + 1.1;
   work(g, 'bot', 0.05);
@@ -2430,13 +2464,15 @@ for (const kind of ['bot', 'inspector']) {
   } else {
     b.task = { type: 'inspect', key: 'job', goal: { x: 14, y: 6 }, target: null };
   }
-  update(g, NONE, dt);
+  for (let i = 0; i < 40; i++) update(g, NONE, dt);
   assert.ok(Math.abs(b.travelSpeed - FL_SPEED) < 1e-6, `${kind} records actual burst speed`);
   assert.ok(botSpeedAtLeast(b, 1), `${kind} qualifies for fast effects`);
+  const beforeBrake = b.motionSpeed;
   b.path = []; b.waiting = true;
   b.repath = 1e9;
   update(g, NONE, dt);
   assert.equal(b.travelSpeed, 0, `${kind} stops emitting effects when stationary`);
+  assert.ok(b.motionSpeed > 0 && b.motionSpeed < beforeBrake, `${kind} decelerates after its route ends`);
 }
 
 // A first-time loiterer does not enter right of way (only going-to-work does).
@@ -3600,7 +3636,7 @@ for (const [kind, state] of [['inspector', 'working'], ['fixBot', 'right-of-way'
     g.stacks = []; flatWorld(g);
     const b = g[kind];
     g[kind === 'bot' ? 'inspector' : 'bot'] = null;
-    Object.assign(b, { mode: 'out', show: 1, x: 8, y: 6, a: Math.PI, idle: 42 });
+    Object.assign(b, { mode: 'out', show: 1, x: 8, y: 6, a: 0, idle: 42 });
     Object.assign(g.fl, { x: 6, y: 6, a: 0, speed: 2 });
     if (kind === 'bot') stepBot(g, 0.1, 1.15 ** 2 / 50);
     else stepInspector(g, 0.1, [], () => null, () => false);
@@ -5273,11 +5309,16 @@ for (const corner of [false, true]) {
     Object.assign(b, { x: 5, y: 5, a: 0, show: 1, mode: 'out', state: 'working',
       tapeJob: { key, edge: 0, from: 0, to: 1, phase, staticRoute: true },
       planKey: `${key}:${phase}:${phase === 'start' ? 0 : 1}`, path: [{ x: 6, y: 5 }], repath: 10 });
-    stepTapeBot(g, 0.05, g.zones, stackAt, () => false);
-    return b.x - 5;
+    let distance = 0;
+    for (let i = 0; i < 2; i++) {
+      const x = b.x;
+      stepTapeBot(g, 0.05, g.zones, stackAt, () => false);
+      distance += b.x - x;
+    }
+    return distance;
   };
-  assert.ok(Math.abs(move('draw') - 0.05) < 1e-8, 'drawing moves at the work speed, 1 tile/s');
-  assert.ok(Math.abs(move('start') - 0.15) < 1e-8, 'travelling to a post uses the normal speed, 3 tiles/s');
+  const drawing = move('draw'), travelling = move('start');
+  assert.ok(drawing > 0 && travelling > drawing, 'travelling to a post remains faster than drawing an edge');
 }
 
 // The tape bot also flees at the common fleeing speed and uses the hatch in half the time.
@@ -5294,7 +5335,9 @@ for (const corner of [false, true]) {
   Object.assign(b, { x: 5, y: 5, a: 0, show: 1, mode: 'out', state: 'flee',
     tapeJob: { key, edge: 0, from: 0, to: 1, phase: 'draw' }, path: [{ x: 7, y: 5 }], repath: 10 });
   stepTapeBot(g, 0.05, g.zones, stackAt, () => false);
-  assert.ok(b.state === 'flee' && Math.abs(Math.hypot(b.x - 5, b.y - 5) - 0.24) < 1e-6, 'fleeing interrupts deployment and runs at 4.8 tiles/s');
+  const firstFleeStep = Math.hypot(b.x - 5, b.y - 5);
+  assert.ok(b.state === 'flee' && firstFleeStep > 0 && firstFleeStep < 0.24,
+    'fleeing interrupts deployment and accelerates without a speed jump');
   assert.equal(b.tapeJob, null, 'fleeing abandons the tape job');
   Object.assign(g.fl, { x: 1, y: 1, speed: 0 });
   Object.assign(b, { show: 0, leaving: false, mode: 'hidden', state: 'loiter', path: [] });

@@ -109,9 +109,12 @@ export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, at
   }
   if (layingTape) bot.waiting = false;
   const start = { x: bot.x, y: bot.y };
-  const left = followPath(g, bot, speed * dt, dt, onTurn, onTurn ? goal : null);
+  const stopDistance = bot === g.coneBot && bot.task?.type === 'place' ? 0 : AT_JOB;
+  const brakingDistance = !goalRegion && !bot.path.length && !bot.passing
+    ? Math.max(0, Math.hypot(goal.x - bot.x, goal.y - bot.y) - stopDistance) : Infinity;
+  const left = followPath(g, bot, speed * dt, dt, onTurn, onTurn ? goal : null, brakingDistance);
   const recoveryUntil = g.debugBots ? bot.recoveryUntil : null;
-  if (!bot.waiting) watchStuck(g, bot, dt, start, speed * dt);
+  if (!bot.waiting) watchStuck(g, bot, dt, start, (bot.motionSpeed || 0) * dt);
   if (g.debugBots && bot.recoveryUntil !== recoveryUntil) console.debug('[worker bot] stuck recovery', {
     bot: botKey(g, bot), goalKey, position: { x: bot.x, y: bot.y },
     action: bot.stuckCount === 0 ? 'temporarily skipped job' : 'escape route',

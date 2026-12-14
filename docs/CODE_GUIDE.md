@@ -48,6 +48,7 @@ index.html
 - `endless.js` is a mode layered on the same game state.
 - `bot.js` is the public bot barrel; concrete behavior lives under `js/bot/`.
 - Bot movement routing uses a transient root-scoped ticket: at most one bot receives a route ticket per simulation tick, with queued requests ordered by the bot that has gone longest since its last ticket. Valid routes remain in use while a replacement waits; fleeing uses the same queue.
+- Bot travel accelerates and brakes across routed and scripted movement; `motionSpeed` is saved and reconciled with actual frame displacement, while `travelSpeed` continues to drive effects and safety checks. Fleeing bots may reverse toward a waypoint when it avoids a longer turn; other travel stays forward-facing.
 - `bot/companion.js` tracks doorway crossings and player attribution for completed bot jobs.
 - `bot/sorterbot.js`, `bot/sorter-plan.js`, and `bot/sorter-pad.js` own the sorting bot, reserved fan jobs, and drop-off pads; see [modes and bots](code/modules-modes.md).
 - Bot navigation ignores tines and carried cargo above the bot's height. Slow forklift contact pushes bots aside; fast contact or lowering a carried box onto an exposed bot explodes it.

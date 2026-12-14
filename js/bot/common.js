@@ -7,6 +7,21 @@ export const BOT_R = 0.3; // about a quarter of a forklift's footprint
 // every bot's speed is a fraction of the forklift's top speed
 export const FL_SPEED = topSpeed(0), SPEED = FL_SPEED * 0.75, WORK_SPEED = FL_SPEED * 0.25;
 export const FLEE_SPEED = FL_SPEED * 1.2, FLEE_BOT_SPEED = FL_SPEED * 1.25; // fleeing a moving forklift / a bot in right-of-way or a yelling worker
+export const BOT_ACCELERATION = FL_SPEED * 4, BOT_DECELERATION = FL_SPEED * 6;
+export function motionDistance(bot, speed, dt, stopDistance = Infinity) {
+  if (dt <= 0) return 0;
+  const target = Math.min(Math.max(0, speed), Math.sqrt(2 * BOT_DECELERATION * Math.max(0, stopDistance)));
+  const current = Math.max(0, bot.motionSpeed ?? bot.travelSpeed ?? 0);
+  const change = Math.min(BOT_ACCELERATION * dt, Math.max(-BOT_DECELERATION * dt, target - current));
+  bot.motionSpeed = Math.max(0, current + change);
+  return bot.motionSpeed * dt;
+}
+
+export function updateMotionSpeed(bot, actualSpeed, dt) {
+  bot.travelSpeed = actualSpeed;
+  bot.motionSpeed = actualSpeed > 1e-8
+    ? actualSpeed : Math.max(0, (bot.motionSpeed ?? 0) - BOT_DECELERATION * dt);
+}
 export const botSpeedAtLeast = (bot, factor) => (bot.travelSpeed || 0) >= FL_SPEED * factor - 1e-6;
 export const CELL = 0.25, SCARE = 1.3, CALM = 2.0, SHOW_SECS = 0.6;
 export const TURN_RATE = 5, TURN_FIRST = 0.6; // max turning speed (rad/s; a tracked bot spins on the spot) and the heading error above which it turns before driving on
