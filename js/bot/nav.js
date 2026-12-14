@@ -208,6 +208,15 @@ export function routeDistances(grid, bot, points, radius = 1.5, maxCost = 80, ac
 
 const DOOR_ROUTE_APPROACH = 3.5;
 const DOOR_FLOW_PREFERENCE = 1.5;
+const doorwayFrames = new WeakMap();
+
+function cachedDoorwayFrame(door) {
+  const cached = doorwayFrames.get(door);
+  if (cached && cached.x === door.x && cached.y === door.y && cached.w === door.w && cached.h === door.h) return cached.frame;
+  const frame = doorwayFrame(door);
+  doorwayFrames.set(door, { x: door.x, y: door.y, w: door.w, h: door.h, frame });
+  return frame;
+}
 
 function routeDoorways(grid, from, path) {
   const points = [from, ...path], crossings = [];
@@ -260,7 +269,7 @@ export function plan(grid, from, maxCost, score, goal = null, traffic = null) {
   const directionRules = [];
   if (!grid.fleeing) for (const [index, direction] of grid.doorDirections || []) {
     const door = grid.doors[index];
-    if (door) directionRules.push([doorwayFrame(door), direction]);
+    if (door) directionRules.push([cachedDoorwayFrame(door), direction]);
   }
   const s = cellOf(grid, from);
   let start = s.j * nx + s.i;
