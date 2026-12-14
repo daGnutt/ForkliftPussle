@@ -36,6 +36,7 @@ import { Mesh, parseColor } from '../js/gl/mesh.js';
 import { areaMarkKey, BEACON_COLORS, BOT_KEYS, beaconState, botDrawPos, cleanBotShape, inspectorBotShape, coneBotShape, tapeBotShape, fixBotShape, sorterBotShape, tapeCorners, stepTapeCollisions, makeBot, makePhoto, stackSig } from '../js/bot.js';
 import { addBotMeshes } from '../js/bot/render.js';
 import { inspectorFlashlight, inspectorLampPose } from '../js/bot/inspector.js';
+import { recordBoxFindings } from '../js/inspection-findings.js';
 import { addBotShape } from '../js/bot/mesh.js';
 import { addBotHatch } from '../js/bot/common.js';
 import { explodeBot, TILE_OPEN_SECS, TILE_SECS } from '../js/bot/recovery.js';
@@ -3337,7 +3338,7 @@ console.log('render tests passed');
   assert.deepEqual(issues(saved), ['Box 1 is shifted lengthwise'], 'directions survive serialization');
 }
 
-// Gauge badges derive from the current level-wide inspection record.
+// Gauge badges follow reported boxes through pickup and splitting.
 {
   const g = newGame(1);
   flatWorld(g);
@@ -3360,13 +3361,33 @@ console.log('render tests passed');
   assert.deepEqual(symbols(), [0, 0], 'unreported boxes have no badges');
   g.inspections.seen = [key];
   g.inspections.sigs[key] = stackSig(stack);
-  g.inspections.photos[key] = { ok: true };
-  assert.deepEqual(symbols(), [2, 2], 'the current level report reveals badges for the stack');
+  g.inspections.photos[key] = { ok: true, pens: stack.pen.map((p) => ({ ...p })) };
+  recordBoxFindings(stack, g.inspections.photos[key]);
+  assert.deepEqual(symbols(), [2, 2], 'the inspection reveals badges for the stack');
   g.H = 1;
   forkUp(g);
-  assert.deepEqual(symbols(), [0, 0], 'lifting invalidates the report for the changed stack');
+  assert.deepEqual(symbols(), [2, 0], 'splitting clears wonkiness on both parts but preserves damage');
   update(g, { horn: true }, 1 / 120);
-  assert.deepEqual(symbols(), [0, 0], 'nudging floor and carried boxes immediately hides their badges');
+  assert.deepEqual(symbols(), [2, 0], 'nudging floor and carried boxes preserves damage badges');
+}
+
+{
+  const g = newGame(1);
+  flatWorld(g);
+  const stack = { x: 10, y: 5, layers: [0, 0], a: 0, rots: [0, 0], offs: [{ x: 0, y: 0 }, { x: 0, y: 0 }],
+    pen: [{ crash: 10, sq: 5, reportedDamage: true, reportedWonky: true }, { crash: 0, sq: 5, reportedWonky: true }] };
+  g.stacks = [stack]; faceStack(g, 0);
+  g.H = 0; forkUp(g);
+  assert.deepEqual(g.carriedPen.map((p) => [!!p.reportedDamage, !!p.reportedWonky]), [[true, true], [false, true]],
+    'lifting an entire stack preserves each reported finding');
+  let warnings = 0, diamonds = 0, style;
+  const ctx = new Proxy({}, {
+    get: (t, k) => k === 'fillRect' ? () => { if (style === '#ffe082') diamonds++; }
+      : k === 'fillText' ? (text) => { if (text === '!') warnings++; } : () => {},
+    set: (t, k, v) => { if (k === 'fillStyle') style = v; return true; },
+  });
+  drawForkGauge(ctx, g, 100, 100);
+  assert.deepEqual([warnings, diamonds], [1, 2], 'the carried stack displays its known warnings');
 }
 
 { // tape strips stay on the lid and grow with the repair

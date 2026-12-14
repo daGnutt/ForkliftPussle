@@ -2,13 +2,14 @@ import { newGame, forkHeight } from './game.js';
 import { newEndless, endlessSnapshot, restoreEndless } from './endless.js';
 import { MAX_H, MAX_LAYERS } from './forklift.js';
 import { FORK_CLEARANCE } from './geom.js';
-import { bots, laneAt, makeBot, makeHatch } from './bot.js';
+import { bots, laneAt, makeBot, makeHatch, currentInspection } from './bot.js';
 import { HARD_PHYSICS_VERSION } from './hard-physics.js';
 import { setStation } from './repair.js';
+import { recordBoxFindings } from './inspection-findings.js';
 
 const SAVE_VERSION = 1;
 const LEVEL_LAYOUT_VERSION = 5;
-const INSPECTION_VERSION = 3;
+const INSPECTION_VERSION = 4;
 const HATCH_VERSION = 2;
 export class HardPhysicsVersionError extends Error {
   constructor() { super('Saved hard-mode physics is no longer compatible'); }
@@ -24,6 +25,8 @@ const okPen = (p) => !!p && num(p.crash) && num(p.sq) &&
   (p.tip === undefined || p.tip === 1 || p.tip === 2) &&
   (p.loose === undefined || !!p.loose && num(p.loose.x) && num(p.loose.y) && num(p.loose.a)) &&
   (p.inspected === undefined || typeof p.inspected === 'boolean') &&
+  (p.reportedDamage === undefined || typeof p.reportedDamage === 'boolean') &&
+  (p.reportedWonky === undefined || typeof p.reportedWonky === 'boolean') &&
   (p.playerTouched === undefined || typeof p.playerTouched === 'boolean') &&
   (p.oilDropped === undefined || Number.isInteger(p.oilDropped) && p.oilDropped >= 0 && p.oilDropped <= 50) &&
   (p.oilFraction === undefined || num(p.oilFraction) && p.oilFraction >= 0 && p.oilFraction < 1);
@@ -86,10 +89,16 @@ function restoreInspections(g, data) {
   for (const pens of [...g.stacks.map((s) => s.pen || []), g.carriedPen || []]) {
     for (const p of pens) delete p.inspected;
   }
-  if (g.hard && ![2, INSPECTION_VERSION].includes(data.inspectionVersion)) {
+  if (g.hard && ![2, 3, INSPECTION_VERSION].includes(data.inspectionVersion)) {
     g.inspections = { seen: [], sigs: {}, photos: {}, areaPhotos: {}, checkedAreas: [] };
     g.photo = null;
     return;
+  }
+  if (data.inspectionVersion !== INSPECTION_VERSION) {
+    for (const zone of g.zones) for (const stack of g.stacks) {
+      const photo = currentInspection(g, zone, stack);
+      if (photo?.pens?.length === stack.pen?.length) recordBoxFindings(stack, photo);
+    }
   }
 }
 

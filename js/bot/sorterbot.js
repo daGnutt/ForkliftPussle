@@ -10,6 +10,7 @@ import { RESPAWN_SECS } from './recovery.js';
 import { BARREL_COLOR } from '../level.js';
 import { dropSorterCargo } from '../game.js';
 import { REPAIR_MAST_H, repairable } from '../repair.js';
+import { clearReportedWonky } from '../inspection-findings.js';
 
 export const SORTER_SCAN_SECS = 1;
 export const SORTER_SCARE_DISTANCE = SCARE;
@@ -389,6 +390,7 @@ function sourcePickupIndex(source, job) {
 
 function detachPiece(g, bot, job) {
   const source = tagged(g, job.source), i = sourcePickupIndex(source, job);
+  if (i > 0) clearReportedWonky(source.pen);
   const piece = { x: source.x, y: source.y, a: source.a || 0, layers: [], rots: [], offs: [], pen: [] };
   for (const k of ['layers', 'rots', 'offs', 'pen']) piece[k].push(...source[k].splice(i));
   if (!source.layers.length) { g.stacks.splice(g.stacks.indexOf(source), 1); job.sourceGone = true; }
@@ -915,6 +917,7 @@ function sorterStep(g, dt) {
       if (extendArm(bot, dt)) {
         const index = target.layers.length - count;
         if (index) {
+          clearReportedWonky(target.pen);
           bot.carry = { x: target.x, y: target.y, a: target.a, layers: [], rots: [], offs: [], pen: [], sorterToken: `${slot.token}:carry` };
           for (const k of ['layers', 'rots', 'offs', 'pen']) bot.carry[k].push(...target[k].splice(index));
           slot.height = target.layers.length;

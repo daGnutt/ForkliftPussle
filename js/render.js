@@ -6,12 +6,12 @@ import { repairTipVisible, repairBlink } from './repairhint.js';
 import { drawFlag } from './gl/overlay.js';
 import { chaseTiles as chaseTilesFor, chaseRig, clearChaseTilt, overviewFitScale, CHASE_TILT, CHASE_TILES, CHASE_DEFAULT, OVERVIEW_YAW, headTurn, cameraLook, autoCabinHead } from './gl/camera.js';
 import { beginGlFrame } from './gl/renderer.js';
-import { clearTruckSpot, addHudRect, boxStatus } from './photo.js';
+import { clearTruckSpot, addHudRect } from './photo.js';
 import { drawPov3d, drawOverview3d, drawLook3d } from './gl/views.js';
 import { formatTime, timePenalty, finalScore } from './highscores.js';
 import { theme } from './theme.js';
 import { qrMatrix } from './qr.js';
-import { liftedHf, carriedDrawH, carriedWorldOffs, forkHeight, zoneExt, zoneDone, flaggedStacks, stackInZone, score, maxScore, lostBreakdown, isSolved, otherTrucksShown, dropLift, stackZ, fallView, truckView, isInspectedStack } from './game.js';
+import { liftedHf, carriedDrawH, carriedWorldOffs, forkHeight, zoneExt, zoneDone, flaggedStacks, stackInZone, score, maxScore, lostBreakdown, isSolved, otherTrucksShown, dropLift, stackZ, fallView, truckView } from './game.js';
 import { BOX_HALF_X, halfY, LEVEL_H } from './geom.js';
 
 // Draws the top-down overview scaled into the screen rect (rx, ry, rw, rh).
@@ -666,7 +666,7 @@ export function drawForkGauge(ctx, g, gx, gy) {
     ctx.fillStyle = '#aaa';
     ctx.fillText(String(lvl), gx - 10, yOf(lvl) + cell / 2);
   }
-  const cellBox = (lvl, color, alpha, pen, inspected = false) => {
+  const cellBox = (lvl, color, alpha, pen) => {
     if (lvl > top) return;
     ctx.globalAlpha = alpha;
     ctx.fillStyle = COLORS[color];
@@ -677,17 +677,14 @@ export function drawForkGauge(ctx, g, gx, gy) {
       ctx.fillText('🚫', gx + 15, yOf(lvl) + cell / 2);
       ctx.font = '12px sans-serif';
     }
-    const status = inspected && pen ? boxStatus(pen) : null, icons = [];
-    if (status?.damaged) icons.push('damaged');
-    if (status?.crooked) icons.push('crooked');
+    const icons = [];
+    if (pen?.reportedDamage && pen.crash > 0) icons.push('damaged');
+    if (pen?.reportedWonky) icons.push('crooked');
     const xs = icons.length > 1 ? [gx + 9, gx + 21] : [gx + 21];
     icons.forEach((kind, i) => drawBoxStatus(ctx, xs[i], yOf(lvl) + cell / 2, kind));
   };
   const under = stackInZone(g);
-  if (under) {
-    const inspected = isInspectedStack(g, under);
-    under.layers.forEach((c, i) => cellBox(i, c, 0.85, under.pen?.[i], inspected));
-  }
+  if (under) under.layers.forEach((c, i) => cellBox(i, c, 0.85, under.pen?.[i]));
   if (g.carried) g.carried.forEach((c, i) => cellBox(g.H + i, c, 1, g.carriedPen?.[i]));
   ctx.strokeStyle = tc.body;
   ctx.lineWidth = 3;

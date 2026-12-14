@@ -102,7 +102,7 @@ export function stepRepair(g, dt, fls) {
   while (r.acc >= 1 && pen.crash > 0) { r.acc -= 1; pen.crash -= 1; pen.fix = (pen.fix || 0) + 1; }
   pen.tape = tapeCount(pen);
   if (pen.crash <= 0) { // Keep the repaired box turning until its saved orientation is reached.
-    pen.crash = 0; delete pen.dent; r.acc = 0;
+    pen.crash = 0; delete pen.dent; delete pen.reportedDamage; r.acc = 0;
     const left = remainingRotation(s.rots[0], r.dropA);
     if (left <= 1e-9) r.on = false;
   }

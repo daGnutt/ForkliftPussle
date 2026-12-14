@@ -143,6 +143,9 @@ const total = (game) => game.stacks.reduce((n, s) => n + s.layers.length, 0)
   const game = world(true), bot = game.sorterBot, pad = { id: 'pad:0', x: 12, y: 12 };
   const stack = box(12, 12, [0, 1, 0]), original = [...stack.layers];
   stack.pen[1].crash = 1;
+  stack.pen.forEach((p) => { p.reportedWonky = true; });
+  stack.pen[1].reportedDamage = true;
+  const pens = [...stack.pen];
   stack.rots.fill(0); stack.offs = stack.layers.map(() => ({ x: 0, y: 0 }));
   game.sorterPads = [pad]; game.stacks = [stack];
   assert.ok(advance(game, () => bot.jobs[0]?.separateDamage));
@@ -151,6 +154,8 @@ const total = (game) => game.stacks.reduce((n, s) => n + s.layers.length, 0)
   assert.ok(advance(game, () => job.slots.some((slot) => slot.damageBuffer)));
   const slot = job.slots.find((item) => item.damageBuffer);
   assert.ok(advance(game, () => !!slot.token));
+  assert.ok(pens.every((p) => !p.reportedWonky), 'sorter splits clear wonkiness on both parts');
+  assert.equal(pens[1].reportedDamage, true, 'sorting preserves reported damage');
   const staged = game.stacks.find((s) => s.sorterToken === slot.token);
   assert.ok(staged && staged.layers.length === 1);
   assert.ok(game.stacks.includes(stack), 'the remaining sound box stays on the source while damage is staged');

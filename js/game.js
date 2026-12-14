@@ -5,6 +5,7 @@ import { FL, MAX_H, MAX_LAYERS, MAX_PLAYERS, makeForklift, drive, toWorld, toLoc
 import { addDent, dentIndex, toLocalDir } from './dents.js';
 import { BARREL_COLOR, OIL_DRAIN_SIZE, generateLevel } from './level.js';
 import { makeStation, stepRepair, repairable, recordDropAngle, REPAIR_MAST_H } from './repair.js';
+import { clearReportedWonky } from './inspection-findings.js';
 import { BOT_R, botDrawPos, botHeight, bots, makeHatch, makeBot, makeInspector, makeConeBot, makeTapeBot, makeFixBot, makeSorterBot, makeSorterPads, scaleCleaners, stepBot, stepInspector, stepConeBot, stepTapeBot, stepFixBot, stepSorterBot, stepConeCollisions, stepTapeCollisions, stackSig, makePhoto, currentInspection, currentAreaPhoto } from './bot.js';
 import { closingSpeed, contactCorrection, palletSupported, solveContacts, tinesInPallet, supported } from './hard-physics.js';
 import { capturePhotoScene } from './photo-scene.js';
@@ -599,6 +600,7 @@ function fallOff(g, S, i, dx, dy, startHeight = null, floorOnly = false) {
   const a = boxPos(S, i);
   const target = g.hard ? hardFallSpot(g, S, i, dx, dy, floorOnly) : null;
   if (g.hard && !target) return false;
+  if (i > 0) clearReportedWonky(S.pen);
   const startZ = startHeight ?? Math.max(i, 1);
   if (i > 0) addDent(S.pen[i - 1], 't');
   const pen = S.pen.splice(i);
@@ -615,6 +617,7 @@ function fallOff(g, S, i, dx, dy, startHeight = null, floorOnly = false) {
     return Math.abs(c.x - nx) < 0.55 && Math.abs(c.y - ny) < 0.55;
   });
   const under = under0;
+  if (!under && pen.some((p, j) => j > 0 && p.barrelPart !== 'top')) clearReportedWonky(pen);
   const fall = (from, z, ox = a.x, oy = a.y, nx2 = nx, ny2 = ny) => ({ t0: g.clock, dx: ox - nx2, dy: oy - ny2, dr: 0.7 * Math.sign(dx * dy || 1), z, from });
   if (under) {
     for (let j = 0; j < layers.length; j += pen[j].barrelPart === 'base' ? 2 : 1) {
@@ -965,6 +968,7 @@ function releaseCrashBox(s) {
 }
 
 function liftBoxes(g, S, from) {
+  if (from > 0) clearReportedWonky(S.pen);
   markPlayerPens(S.pen, g.truck.id, g.clock);
   if (from === 0) { delete S.crashGroup; delete S.crashItem; delete S.crashHandled; }
   markTapeNear(g, S, g.truck.id);
@@ -2267,6 +2271,7 @@ function forkObstructed(g) {
 function transferCarried(from, to, k = 0, onto = false) {
   const n = from.carried.length;
   while (from.carriedPen.length < n) from.carriedPen.push(newPen(from.carried[from.carriedPen.length], from.carriedPen.length));
+  if (k > 0) clearReportedWonky(from.carriedPen);
   while (from.carriedRots.length < n) from.carriedRots.push(from.carriedRel);
   while (from.carriedOffs.length < n) from.carriedOffs.push({ x: 0, y: 0 });
   const d = from.fl.a - to.fl.a;

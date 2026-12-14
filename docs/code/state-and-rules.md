@@ -38,7 +38,7 @@ A stack is plain data with `layers` in bottom-to-top colour order. Matching arra
 { x, y, a, layers: [color...], rots, offs, pen }
 ```
 
-`pen` carries crash damage, placement loss, decal identity, and special flags such as open top, wide box, barrel part, and toppled/loose state. Inspection history is level-wide in `g.inspections`, keyed by drop point and stack fingerprint rather than stored on boxes.
+`pen` carries crash damage, placement loss, decal identity, and special flags such as open top, wide box, barrel part, and toppled/loose state. Inspection photos and zone history are level-wide in `g.inspections`, keyed by drop point and stack fingerprint. Individual `reportedDamage` and `reportedWonky` findings follow the boxes through movement, saves and snapshots; splitting clears wonkiness on both parts, full repair clears damage, and reinspection replaces the findings.
 
 - `MAX_LAYERS` and `MAX_H` are 5.
 - Open-top boxes can only be the top box and block stacking.

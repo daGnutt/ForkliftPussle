@@ -17,6 +17,8 @@ Play at <https://palletpolka.gnutt.se>.
 
 Move cargo by driving underneath it, raising the forks, carrying the load, and setting it down in the matching coloured zone. A level is complete when its delivery requirements and finish condition are met. Warehouse bots may help with sorting, repairs, inspection, cleaning, cones, and tape.
 
+The fork gauge remembers the Inspector's box warnings: wonkiness clears when the stack is split or re-inspected, while repairable damage remains marked until repaired. In hard mode, repair GPS appears only for damage the Inspector has reported.
+
 ## Requirements
 
 - A modern browser with WebGL2 and JavaScript modules

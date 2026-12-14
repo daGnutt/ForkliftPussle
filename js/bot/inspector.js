@@ -1,4 +1,5 @@
 import { repairable } from '../repair.js';
+import { recordBoxFindings } from '../inspection-findings.js';
 import { BOT_R, CELL, FL_SPEED, SPEED, turnTo, botHome, botDrawPos, bots, truckCircles, clearOfTrucks, beaconState, areaMarkKey, zonesInArea } from './common.js';
 import { buildGrid, plan, pathLength, REPLAN, KEEP_ROUTE, blockedAhead, followPath, pushOut, watchStuck, skipped, reachableWithoutTrucks, startTruckWait, reachableWithoutBots, yieldToBots, clearBotSpot, requestRouteTicket, cancelRouteRequest } from './nav.js';
 import { stepHead, settle, beaconPulse, threatOf } from './state.js';
@@ -562,6 +563,7 @@ function stepInspectorWork(g, bot, dt, task, done, stackAt, wonky) {
     zone,
   );
   if (photo) {
+    recordBoxFindings(stack, photo);
     if (!photo.ok) expandFailedAreaPhoto(g, zone, key);
     bot.lastJobTruck = playerOf(stack.pen)?.id ?? null;
     photo.scene = capturePhotoScene(g, stack, photo.view, photo.dist, inspectorFlashlight(bot));
