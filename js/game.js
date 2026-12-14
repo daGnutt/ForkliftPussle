@@ -9,6 +9,7 @@ import { BOT_R, botDrawPos, botHeight, bots, makeHatch, makeBot, makeInspector, 
 import { closingSpeed, contactCorrection, palletSupported, solveContacts, tinesInPallet, supported } from './hard-physics.js';
 import { capturePhotoScene } from './photo-scene.js';
 import { explodeBot, stepBotExplosions, stepBotImpacts } from './bot/recovery.js';
+import { beginRouteTick, endRouteTick } from './bot/nav.js';
 import { stepCompanions, markPlayerPens, playerOf, forgetTruck } from './bot/companion.js';
 
 const FORKLIFT_MASS = 6;
@@ -1828,6 +1829,7 @@ function stepRoll(g, s, dt) {
 function updateStep(g, input, dt) {
   const root = g.root;
   root.clock += dt;
+  beginRouteTick(root);
   if (root.cargoLandings?.length) root.cargoLandings = root.cargoLandings.filter((event) => root.clock - event.t < 1);
   stepBotExplosions(root);
   for (const s of root.stacks) {
@@ -1890,6 +1892,7 @@ function updateStep(g, input, dt) {
   if (root.status === 'play' && root.started) root.time += dt; // the level timer runs from the first move until solved
   scorePopups(root);
   if (root.status === 'play' && !root.endless && isFinished(root)) root.status = 'won';
+  endRouteTick(root);
 }
 
 export function stepSkidMarks(g) {

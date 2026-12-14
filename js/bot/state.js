@@ -1,5 +1,5 @@
 import { BOT_SPACE, BOT_WORK_SPACE, FLEE_SPEED, FLEE_BOT_SPEED, SPEED, SCARE, CALM, hatchExitPending, botLane, requestHatch, truckCircles, approachGap, bots, botKey, botByKey, outranks, emerge, retract, tapeDeploying, photoGroupMember } from './common.js';
-import { followPath, pushOut, fleePlan, pathDistance, botAhead, stepRouteLoiter, buildGrid, hatchExitPlan, blockedAhead, watchStuck, REPLAN } from './nav.js';
+import { followPath, pushOut, fleePlan, pathDistance, botAhead, stepRouteLoiter, buildGrid, hatchExitPlan, blockedAhead, watchStuck, REPLAN, requestRouteTicket, cancelRouteRequest } from './nav.js';
 import { SPOOK_SECS } from './cleanbot.js';
 import { stepLoiter } from './loiter.js';
 import { speak } from './speech.js';
@@ -141,17 +141,24 @@ export function stepHead(g, bot, dt, hasWork) {
   bot.repath -= dt;
   const threat = threatOf(g, bot);
   if (threat.kind) {
-    if (bot.state !== 'flee') { enterFlee(g, bot); speak(g, bot, threat.kind === 'truck' ? 'flee-truck' : 'flee-bot'); }
+    if (bot.state !== 'flee') {
+      cancelRouteRequest(g, bot);
+      enterFlee(g, bot); speak(g, bot, threat.kind === 'truck' ? 'flee-truck' : 'flee-bot');
+    }
     bot.fleeCalmAt = g.clock + FLEE_COOLDOWN;
     bot.fleeKind = threat.kind;
     bot.goal = null;
     const threats = threat.keys.map((k) => botByKey(g, k)).filter(Boolean);
-    if (bot.repath <= 0 || !bot.fleePath) { bot.path = fleePlan(g, bot, threats); bot.fleePath = true; bot.repath = 0.25; }
+    if (bot.repath <= 0 || !bot.fleePath) {
+      if (requestRouteTicket(g, bot)) { bot.path = fleePlan(g, bot, threats); bot.fleePath = true; bot.waiting = false; bot.repath = 0.25; }
+      else if (!bot.fleePath) { bot.path = []; bot.passing = null; bot.waiting = true; pushOut(g, bot); return 'flee'; }
+    }
     followPath(g, bot, threat.speed * dt, dt);
     pushOut(g, bot);
     return 'flee';
   }
   if (bot.state === 'flee') {
+    cancelRouteRequest(g, bot);
     if (g.clock < (bot.fleeCalmAt ?? 0)) {
       bot.path = []; bot.fleePath = false;
       return 'flee';
@@ -174,8 +181,9 @@ export function stepHead(g, bot, dt, hasWork) {
     if (!bot.path.length || blockedAhead(g, bot)) {
       bot.path = [];
       if (!routeReady(g, bot)) return 'hatch';
+      if (!requestRouteTicket(g, bot)) { bot.waiting = true; return 'hatch'; }
       bot.path = hatchExitPlan(g, bot, buildGrid(g, 0.45, bot === g.tapeBot, bot));
-      bot.passing = null;
+      bot.passing = null; bot.waiting = false;
       if (!bot.path.length) { bot.routeRetryAt = g.clock + REPLAN; return 'hatch'; }
     }
     const start = { x: bot.x, y: bot.y };

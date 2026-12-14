@@ -4,7 +4,7 @@ import { BOT_R, CELL, SPEED, WORK_SPEED, botHome, zoneMarkKey, areaMarkKey, zone
 import { currentInspection } from './inspector.js';
 import { stepWorker } from './worker.js';
 import { startSpawn, startDespawn, stepSeq, registerCommit } from './spawn.js';
-import { buildGrid, routeDistance, plan, cellOf, skipped, SKIP_SECS } from './nav.js';
+import { buildGrid, routeDistance, plan, cellOf, skipped, SKIP_SECS, requestRouteTicket } from './nav.js';
 import { LEVEL_H } from '../geom.js';
 import { addBotShape, addLightbar, addTrackTreads } from './mesh.js';
 import { beaconColor, beaconPulse, proximityBeaconOn } from './state.js';
@@ -167,7 +167,8 @@ function drawAnchor(t, job) {
   return t.detours?.[job.edge]?.points.at(-1) || tapeCorners(t)[job.from];
 }
 
-function nearestReachable(grid, bot, target) {
+function nearestReachable(g, grid, bot, target) {
+  if (!requestRouteTicket(g, bot)) return undefined;
   const route = plan(grid, bot, 80, (x, y, cost) => Math.hypot(x - target.x, y - target.y) * 10 + cost * 0.02);
   if (route.length) return route.at(-1);
   const { i, j } = cellOf(grid, bot), id = j * grid.nx + i;
@@ -503,7 +504,8 @@ function stepTapeWork(g, bot, dt, doneZones, stackAt, shapes, grid) {
       bot.path = []; bot.planKey = null; bot.repath = 0;
       return;
     }
-    const safe = nearestReachable(grid(), bot, goal);
+    const safe = nearestReachable(g, grid(), bot, goal);
+    if (safe === undefined) return;
     const tape = g.tapes.find((t) => t.key === task.areaKey);
     if (safe && tape) {
       bot.task = null;
@@ -589,6 +591,11 @@ function tapeBotStep(g, dt, doneZones, stackAt, wonky, shapes) {
   const grid = () => buildGrid(g, 0.45, true, bot);
   if (!bot.task) {
     const jobs = findTapeJobs(g, bot, doneZones, stackAt);
+    const currentKey = bot.workKey || bot.tapeJob?.key;
+    if (jobs.length && !jobs.some((job) => job.key === currentKey) && !requestRouteTicket(g, bot)) {
+      stepWorker(g, bot, dt, true, null, null);
+      return;
+    }
     const job = pickTapeJob(g, bot, jobs);
     if (!job) {
       abortTapeJob(bot);

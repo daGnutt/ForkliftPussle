@@ -1,5 +1,5 @@
 import { BOT_R, CELL, FL_SPEED, SPEED, WORK_SPEED, TURN_FIRST, turnAfterPath, botKey, tapeDeploying, truckCircles } from './common.js';
-import { buildGrid, plan, simplifyTapePath, REPLAN, KEEP_ROUTE, blockedAhead, moveBot, followPath, pushOut, watchStuck, reachableWithoutTrucks, startTruckWait, yieldToBots } from './nav.js';
+import { buildGrid, plan, simplifyTapePath, REPLAN, KEEP_ROUTE, blockedAhead, moveBot, followPath, pushOut, watchStuck, reachableWithoutTrucks, startTruckWait, yieldToBots, requestRouteTicket, cancelRouteRequest } from './nav.js';
 import { stepHead, settle, yellIfBlocked } from './state.js';
 import { routeReady, routeResult } from './recovery.js';
 
@@ -38,6 +38,7 @@ export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, at
   if (bot === g.tapeBot) speed = layingTape ? WORK_SPEED : SPEED;
   if (bot.state === 'right-of-way' && !layingTape) speed = FL_SPEED;
   if (!goal) {
+    if (!hasWork) cancelRouteRequest(g, bot);
     if (layingTape) {
       yellIfBlocked(g, bot);
       bot.waiting = !!bot.seq && tapeTruckAhead(g, bot, null);
@@ -49,9 +50,19 @@ export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, at
   const newGoal = bot.planKey !== goalKey;
   if (newGoal) bot.repath = 0;
   const ready = routeReady(g, bot) || (newGoal && !bot.routeFailures && !bot.routeFailed && bot.botWaitSince == null);
-  if (ready && blockedAhead(g, bot, layingTape)) bot.repath = 0;
-  if (newGoal && !ready) { bot.path = []; bot.repath = REPLAN + 1; return; }
-  if (bot.repath <= 0 && ready) {
+  const blocked = ready && blockedAhead(g, bot, layingTape);
+  if (blocked) bot.repath = 0;
+  if (newGoal && !ready) { cancelRouteRequest(g, bot); bot.path = []; bot.repath = REPLAN + 1; return; }
+  const routeDue = bot.repath <= 0 && ready;
+  if (routeDue && !requestRouteTicket(g, bot)) {
+    if (newGoal || blocked || !bot.path.length) {
+      if (newGoal || blocked) { bot.path = []; bot.passing = null; }
+      bot.waiting = true;
+      pushOut(g, bot);
+      return;
+    }
+  }
+  if (routeDue && requestRouteTicket(g, bot)) {
     bot.planKey = goalKey;
     const approach = bot === g.coneBot && bot.task?.approach;
     const reachedGoal = (p) => goalRegion ? goalRegion(p) : approach

@@ -1,5 +1,5 @@
 import { BOT_R, SPEED, angDiff, turnTo, turnAfterPath, rectDist, truckCircles, clearOfTrucks, beaconState, botDrawPos, botHome, updateTracks } from './common.js';
-import { buildGrid, plan, routeDistance, nearBox, moveBot, SKIP_SECS, skipped } from './nav.js';
+import { buildGrid, plan, routeDistance, nearBox, moveBot, SKIP_SECS, skipped, requestRouteTicket } from './nav.js';
 import { stepWorker } from './worker.js';
 import { playerOf } from './companion.js';
 import { BOX_H, BOX_HALF_X, halfY, PAL } from '../geom.js';
@@ -257,7 +257,8 @@ function fixBotStep(g, dt) {
     stepWorker(g, bot, dt, false, null, null);
     return;
   }
-  if (!job && bot.show === 1 && bot.state !== 'loiter') job = bot.fix = pickFixJob(g, bot);
+  if (!job && bot.show === 1 && bot.state !== 'loiter' && fixTargets(g, bot).length
+    && requestRouteTicket(g, bot)) job = bot.fix = pickFixJob(g, bot);
   if (job?.phase === 'go' && job.x == null) {
     const stack = fixStack(g, job), at = job.kind === 'pallet' ? stack?.pen?.[0]?.loose : stack;
     if (at) { job.x = at.x; job.y = at.y; }

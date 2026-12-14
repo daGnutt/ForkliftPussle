@@ -8,7 +8,7 @@ import { hallwayOverlap } from '../js/hallways.js';
 import { drive } from '../js/forklift.js';
 import { newGame, update, addTruck, removeTruck, truckView, forkUp, forkDown, zoneDone, zoneWonky, flaggedStacks, flagSymbol, endPhotos, score, OIL_DROP_AREA } from '../js/game.js';
 import { issues } from '../js/photo.js';
-import { buildGrid, plan, simplifyTapePath, fleePlan, pathLength, blockedAhead, routeDistance, routeDistances, moveBot, followPath, pushOut, watchStuck, STUCK_SECS, waitPlan, hatchExitPlan, pathDistance, BOT_TRAFFIC_SECS } from '../js/bot/nav.js';
+import { buildGrid, plan, simplifyTapePath, fleePlan, pathLength, blockedAhead, routeDistance, routeDistances, moveBot, followPath, pushOut, watchStuck, STUCK_SECS, waitPlan, hatchExitPlan, pathDistance, BOT_TRAFFIC_SECS, beginRouteTick, endRouteTick, requestRouteTicket } from '../js/bot/nav.js';
 import { BOT_R, CLEAN_SECS, JOB_TRUCK_CLEARANCE, clearOfTrucks, truckGap, botDrawPos, TURN_RATE, scaleCleaners, stepBot, stepInspector, stepConeBot, stepFixBot, coneTargets, areaComplete, areaMarkKey, stackSig, stepConeCollisions, stepTapeBot, stepTapeCollisions, tapeCorners, tapeLines, tapeSegment, trailingTape, stepSeq, startSpawn, addTapeBotMeshes } from '../js/bot.js';
 import { serializeGame, deserializeGame } from '../js/savestate.js';
 import { BOX_HALF_X, halfY, zoneExt, rectPoly, sat } from '../js/geom.js';
@@ -21,6 +21,7 @@ import { FIX_LEAVE_DIST } from '../js/bot/fixbot.js';
 import { MAX_ROUTE_FAILURES, BOT_OIL_RADIUS, TILE_SECS, hatchBlocked, floorArrivalSpot, routeResult, explodeBot, stepBotImpacts, startBotExplosions, stepBotExplosions, spawnAllBots, setBotCrashHook } from '../js/bot/recovery.js';
 import { stepHead, threatOf, settle, yellIfBlocked } from '../js/bot/state.js';
 import { goHome, sightHits, viewingSpot, stepLoiter } from '../js/bot/loiter.js';
+import { stepWorker } from '../js/bot/worker.js';
 import { stepCompanions, roomAt, markPlayerPens, playerOf } from '../js/bot/companion.js';
 import { BOX_SECS, AREA_SECS, LAMP_MAX_SPEED, inspectorFlashlight, inspectorLampPose, scanBeam, pendingZones } from '../js/bot/inspector.js';
 import { snapshot, applySnapshot } from '../js/net/protocol.js';
@@ -53,6 +54,65 @@ const idleStep = (g, kind, dt) => {
   else if (kind === 'coneBot') stepConeBot(g, dt, []);
   else stepTapeBot(g, dt, [], () => null, () => false);
 };
+
+{
+  const first = {}, second = {}, g = { clock: 0, bot: first, sorterBot: second, extraCleaners: [] };
+  beginRouteTick(g);
+  assert.equal(requestRouteTicket(g, first), true, 'the first due bot gets the ticket for this tick');
+  assert.equal(requestRouteTicket(g, second), false, 'a second bot cannot route in the same tick');
+  assert.equal(requestRouteTicket(g, first), true, 'the ticket owner can complete nested route planning');
+  endRouteTick(g);
+
+  g.clock += 1 / 120;
+  beginRouteTick(g);
+  assert.equal(requestRouteTicket(g, first), false, 'a recent route yields to a bot that has not routed');
+  assert.equal(requestRouteTicket(g, second), true, 'the longest-waiting bot gets the next ticket');
+  endRouteTick(g);
+
+  g.clock += 1 / 120;
+  beginRouteTick(g);
+  assert.equal(requestRouteTicket(g, second), false, 'the most recent route does not take another ticket');
+  assert.equal(requestRouteTicket(g, first), true, 'waiting bots are served without starvation');
+  endRouteTick(g);
+}
+
+{
+  const g = newGame(22, 20261214, true), first = g.bot, second = g.sorterBot;
+  assert.ok(first && second);
+  for (const [bot, x] of [[first, 6], [second, 35]]) {
+    Object.assign(bot, { x, y: 8, show: 1, mode: 'out', state: 'going-to-work',
+      path: [], passing: null, planKey: null, repath: 0, routeFailures: 0, stuckFailures: 0 });
+  }
+  beginRouteTick(g);
+  stepWorker(g, first, 1 / 120, true, { x: 10, y: 8 }, 'first-goal');
+  stepWorker(g, second, 1 / 120, true, { x: 30, y: 8 }, 'second-goal');
+  assert.equal(first.planKey, 'first-goal', 'the granted bot plans its movement route');
+  assert.equal(second.planKey, null, 'the queued bot does not plan a competing route');
+  assert.equal(second.routeFailures, 0, 'waiting for a ticket does not count as a route failure');
+  endRouteTick(g);
+
+  g.clock += 1 / 120;
+  beginRouteTick(g);
+  stepWorker(g, first, 1 / 120, true, { x: 10, y: 8 }, 'first-goal');
+  stepWorker(g, second, 1 / 120, true, { x: 30, y: 8 }, 'second-goal');
+  assert.equal(second.planKey, 'second-goal', 'the queued route is planned on the next available tick');
+  endRouteTick(g);
+}
+
+{
+  const g = newGame(22, 20261214, true), first = g.bot, second = g.sorterBot;
+  flatWorld(g); g.stacks = [];
+  Object.assign(first, { show: 1, mode: 'out', state: 'going-to-work', path: [], repath: 1e9 });
+  Object.assign(second, { x: 35, y: 8, show: 1, mode: 'out', state: 'going-to-work',
+    path: [{ x: 34.8, y: 8 }, { x: 30, y: 8 }], planKey: 'existing-goal', repath: 0 });
+  const path = second.path.slice();
+  beginRouteTick(g);
+  assert.equal(requestRouteTicket(g, first), true);
+  stepWorker(g, second, 1 / 120, true, { x: 30, y: 8 }, 'existing-goal');
+  assert.deepEqual(second.path, path, 'a queued replan keeps its still-valid route moving');
+  assert.ok(!second.waiting, 'the bot does not pause while its current route remains valid');
+  endRouteTick(g);
+}
 
 // Stuck recovery stays local instead of sending a bot to the opposite map corner.
 {
@@ -957,7 +1017,7 @@ for (const kind of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterB
 }
 
 // Bot state machine: priority order, speeds and beacons per state.
-const { stepWorker, PRIORITY, beaconState, beaconPartStyle, beaconPulse, BEACON_COLORS, FL_SPEED } = await import('../js/bot.js');
+const { PRIORITY, beaconState, beaconPartStyle, beaconPulse, BEACON_COLORS, FL_SPEED } = await import('../js/bot.js');
 const solo = (...kinds) => {
   const g = botGame();
   g.stacks = []; flatWorld(g); g.areas = [];

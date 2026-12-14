@@ -458,6 +458,60 @@ export function simplifyTapePath(grid, from, path, goal) {
 // ---- Blocked routes ----
 // Targets the bot gave up on for a while (`bot.skip`: key -> g.clock until which it is ignored).
 export const SKIP_SECS = 10, GIVE_UP_SECS = 3, REPLAN = 0.4, KEEP_ROUTE = 1e9; // KEEP_ROUTE: no periodic replanning (survives JSON, unlike Infinity)
+const ROUTE_REQUEST_TTL = 0.5;
+const routeCycles = new WeakMap();
+
+function routeCycle(g) {
+  let state = routeCycles.get(g);
+  if (!state) {
+    state = { active: false, used: false, owner: null, pending: new Map(), lastRouted: new Map(), sequence: 0 };
+    routeCycles.set(g, state);
+  }
+  return state;
+}
+
+export function beginRouteTick(g) {
+  const state = routeCycle(g), live = new Set(bots(g));
+  state.active = true; state.used = false; state.owner = null;
+  for (const [bot, request] of state.pending) {
+    if (!live.has(bot) || g.clock - request.lastSeen > ROUTE_REQUEST_TTL) state.pending.delete(bot);
+  }
+  for (const bot of state.lastRouted.keys()) if (!live.has(bot)) state.lastRouted.delete(bot);
+}
+
+export function endRouteTick(g) {
+  const state = routeCycles.get(g);
+  if (state) state.active = false;
+}
+
+export function requestRouteTicket(g, bot) {
+  const state = routeCycles.get(g);
+  if (!state?.active) return true;
+  if (state.used && state.owner === bot) return true;
+
+  const now = g.clock;
+  let request = state.pending.get(bot);
+  if (!request) {
+    request = { requestedAt: now, lastSeen: now, sequence: state.sequence++ };
+    state.pending.set(bot, request);
+  } else request.lastSeen = now;
+  if (state.used) return false;
+
+  const first = [...state.pending.entries()].sort(([a, ar], [b, br]) => {
+    const at = state.lastRouted.get(a) ?? -Infinity, bt = state.lastRouted.get(b) ?? -Infinity;
+    if (at !== bt) return at < bt ? -1 : 1;
+    return ar.requestedAt - br.requestedAt || ar.sequence - br.sequence;
+  })[0]?.[0];
+  if (first !== bot) return false;
+  state.pending.delete(bot);
+  state.used = true; state.owner = bot; state.lastRouted.set(bot, now);
+  return true;
+}
+
+export function cancelRouteRequest(g, bot) {
+  routeCycles.get(g)?.pending.delete(bot);
+}
+
 export const skipped = (g, bot, key) => (bot.skip?.[key] ?? 0) > g.clock;
 export function preferLive(g, bot, items, keyOf) {
   return items.filter((o) => !skipped(g, bot, keyOf(o)));
@@ -819,7 +873,9 @@ export function watchStuck(g, bot, dt, start, move) {
   if (moved > Math.max(0.002, move * 0.15)) bot.stuckTime = circling ? STUCK_SECS : 0;
   else bot.stuckTime = (bot.stuckTime || 0) + dt;
   if (bot.stuckTime < STUCK_SECS || (bot.recoveryUntil || 0) > g.clock) return;
+  if (!requestRouteTicket(g, bot)) { bot.waiting = true; return; }
 
+  bot.waiting = false;
   bot.stuckTime = 0;
   bot.stuckCount = (bot.stuckCount || 0) + 1;
   if (bot !== g.tapeBot || !bot.task) {

@@ -1,5 +1,5 @@
 import { FL_SPEED, SPEED, WORK_SPEED, TURN_FIRST, turnAfterPath, botHome, truckCircles, truckGap, clearOfTrucks, REACH, underStack, beaconState, updateTracks } from './common.js';
-import { REPLAN, KEEP_ROUTE, preferLive, blockedAhead, goalPlan, moveBot, followPath, pushOut, buildGrid, routeDistances, watchStuck, outsideSorterZones, clearBotSpot } from './nav.js';
+import { REPLAN, KEEP_ROUTE, preferLive, blockedAhead, goalPlan, moveBot, followPath, pushOut, buildGrid, routeDistances, watchStuck, outsideSorterZones, clearBotSpot, requestRouteTicket, cancelRouteRequest } from './nav.js';
 import { stepHead, settle, beaconPulse } from './state.js';
 import { addBotShape, addLightbar, addTrackTreads } from './mesh.js';
 import { routeReady } from './recovery.js';
@@ -112,15 +112,15 @@ function sweepSpill(g, bot, task, dt) {
   }
 }
 
-export function pickSpill(g, bot, dropArea) {
+export function pickSpill(g, bot, dropArea, canRoute = () => true) {
   const claimed = new Set([g.bot, ...(g.extraCleaners || [])].filter((b) => b && b !== bot && b.task?.type === 'spill').map((b) => b.task.id));
   const spills = preferLive(g, bot, g.oil || [], (o) => o.id).filter((sp) => !claimed.has(sp.id) && outsideSorterZones(g, bot, sp));
   if (!spills.length) return null;
-  const distances = routeDistances(buildGrid(g, 0.45, false, bot), bot, spills);
+  const trucks = truckCircles(g), candidates = spills.filter((sp) => clearOfTrucks(sp, trucks));
+  if (!candidates.length) return null;
+  const distances = canRoute() ? routeDistances(buildGrid(g, 0.45, false, bot), bot, candidates) : [];
   let best = null, bs = Infinity;
-  const trucks = truckCircles(g);
-  for (const [index, sp] of spills.entries()) {
-    if (!clearOfTrucks(sp, trucks)) continue;
+  for (const [index, sp] of candidates.entries()) {
     const found = distances[index];
     const route = Number.isFinite(found) ? found : Math.hypot(sp.x - bot.x, sp.y - bot.y);
     const sc = (underStack(g, sp) ? 1e6 : 0) + Math.round(spillDrops(sp, dropArea) * 4) * 100 + route - (bot.spookedUntil > g.clock ? farWeight(g, bot, CLEAN_FAR_WEIGHT) * farFromTrucks(g, sp) : 0); // only a spooked cleaner goes for far-away spills
@@ -175,10 +175,11 @@ function cleanBotStep(g, bot, dt, dropArea) {
     bot.routeLoiter = null; bot.waiting = false; bot.waitT = 0; bot.botWaitSince = null;
   }
   if (!bot.task && bot.state !== 'flee') {
-    const spill = pickSpill(g, bot, dropArea);
+    const spill = pickSpill(g, bot, dropArea, () => requestRouteTicket(g, bot));
     const claimed = new Set([g.bot, ...(g.extraCleaners || [])].filter((b) => b && b !== bot && b.task?.type === 'skid').map((b) => b.task.id));
     const marks = spill ? [] : preferLive(g, bot, (g.skidMarks || []).filter((m) => !claimed.has(m.id) && safeMark(m)), (m) => m.id);
-    const distances = marks.length ? routeDistances(buildGrid(g, 0.45, false, bot), bot, marks) : [];
+    const distances = marks.length && requestRouteTicket(g, bot)
+      ? routeDistances(buildGrid(g, 0.45, false, bot), bot, marks) : [];
     const mark = marks.reduce((best, m, index) => {
       const found = distances[index];
       const d = Number.isFinite(found) ? found : Math.hypot(m.x - bot.x, m.y - bot.y);
@@ -192,6 +193,7 @@ function cleanBotStep(g, bot, dt, dropArea) {
         covered, ...(spill ? { orbitDirection: 1 } : {}) };
     }
   }
+  if (!bot.task && cleaningJobCount(g) <= 0) cancelRouteRequest(g, bot);
   const task = bot.task;
   const spill = task?.type === 'spill' ? g.oil?.find((item) => item.id === task.id) : null;
   if (task) {
@@ -224,12 +226,18 @@ function cleanBotStep(g, bot, dt, dropArea) {
   const sweeping = sweepSpillNow && Number.isFinite(task.sweepAngle);
   bot.goal = { x: goal.x, y: goal.y }; // shown by the debug overlay
   bot.didTurn = false;
-  if (routeReady(g, bot) && blockedAhead(g, bot)) bot.repath = 0;
+  const blocked = routeReady(g, bot) && blockedAhead(g, bot);
+  if (blocked) bot.repath = 0;
   if (!sweeping && bot.repath <= 0 && routeReady(g, bot)) {
-    bot.path = goalPlan(g, bot, key, (x, y) => Math.max(0, Math.hypot(x - goal.x, y - goal.y) - goal.r) * 10,
-      (e) => { const d = Math.hypot(e.x - goal.x, e.y - goal.y); return task.covered ? d <= REACH - 0.05 : task.type === 'spill' ? d <= goal.r + 0.12 : d < goal.r + 0.5; });
-    if (!bot.task || bot.routeFailed || bot.routeLoiter) return;
-    bot.repath = bot.waiting || !bot.path.length ? REPLAN : KEEP_ROUTE; // a route is kept until something disturbs it
+    if (requestRouteTicket(g, bot)) {
+      bot.path = goalPlan(g, bot, key, (x, y) => Math.max(0, Math.hypot(x - goal.x, y - goal.y) - goal.r) * 10,
+        (e) => { const d = Math.hypot(e.x - goal.x, e.y - goal.y); return task.covered ? d <= REACH - 0.05 : task.type === 'spill' ? d <= goal.r + 0.12 : d < goal.r + 0.5; });
+      if (!bot.task || bot.routeFailed || bot.routeLoiter) return;
+      bot.repath = bot.waiting || !bot.path.length ? REPLAN : KEEP_ROUTE; // a route is kept until something disturbs it
+    } else if (blocked || !bot.path.length) {
+      if (blocked) { bot.path = []; bot.passing = null; }
+      bot.waiting = true;
+    }
   }
 
   const start = { x: bot.x, y: bot.y };

@@ -1,7 +1,7 @@
 import { repairable } from '../repair.js';
 import { BOX_HALF_X, halfY, zoneExt } from '../geom.js';
 import { BOT_R, CELL, hash, turnTo, botHome, place, rectDist, circlesOf, truckCircles, clearOfTrucks, JOB_TRUCK_CLEARANCE, STACK_R, zoneMarkKey, areaMarkKey, zonesInArea, bots, botKey, beaconState } from './common.js';
-import { nearBox, buildGrid, plan, reachableCells, waitPlan, SKIP_SECS, REPLAN, preferLive, clearWorkingSpot } from './nav.js';
+import { nearBox, buildGrid, plan, reachableCells, waitPlan, SKIP_SECS, REPLAN, preferLive, clearWorkingSpot, requestRouteTicket } from './nav.js';
 import { sightHits } from './loiter.js';
 import { playerOf } from './companion.js';
 import { tapeCorners } from './tapebot.js';
@@ -961,6 +961,10 @@ export function stepConeBot(g, dt, doneZones, stackAt) {
     const selected = pickConeJob(g, bot, preferred.length ? preferred : candidates);
     let placement = null;
     if (selected && selected.type !== 'retrieve') {
+      if (!requestRouteTicket(g, bot)) {
+        stepWorker(g, bot, dt, !!jobs.length, null, null);
+        return;
+      }
       placement = conePlacement(g, bot, selected.item);
       const status = placement ? 'available' : conePlacement(g, bot, selected.item, [], true) ? 'forklift' : 'blocked';
       (bot.coneStatus ||= {})[selected.item.id] = { status, x: selected.item.x, y: selected.item.y };
@@ -981,10 +985,12 @@ export function stepConeBot(g, dt, doneZones, stackAt) {
         cache.idleLimit = g.clock + 10;
         if (!cache.blockedWait) {
           if (!bot.path.length && !bot.passing) {
-            bot.path = waitPlan(g, bot, buildGrid(g, 0.45, false, bot), 1);
-            bot.loiter = true; bot.repath = 1;
-          }
-          cache.blockedWait = true;
+            if (requestRouteTicket(g, bot)) {
+              bot.path = waitPlan(g, bot, buildGrid(g, 0.45, false, bot), 1);
+              bot.loiter = true; bot.repath = 1;
+              cache.blockedWait = true;
+            }
+          } else cache.blockedWait = true;
         }
       }
       return;

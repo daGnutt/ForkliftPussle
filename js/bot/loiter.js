@@ -2,7 +2,7 @@ import { toWorld } from '../forklift.js';
 import { zoneDone } from '../game.js';
 import { BOX_HALF_X, halfY } from '../geom.js';
 import { BOT_R, FL_SPEED, SPEED, CELL, TURN_FIRST, turnTo, turnAfterPath, truckGap, rectDist, STACK_R, BOT_SPACE, bots, botLane, retract, requestHatch, areaMarkKey, zoneMarkKey, zonesInArea, tapeDeploying } from './common.js';
-import { buildGrid, plan, pathLength, pathDistance, botAhead, REPLAN, KEEP_ROUTE, blockedAhead, clearBotSpot, followPath, pushOut, moveBot, watchStuck, reachableWithoutTrucks, startTruckWait, waitPlan, waitingPenalty, yieldToBots } from './nav.js';
+import { buildGrid, plan, pathLength, pathDistance, botAhead, REPLAN, KEEP_ROUTE, blockedAhead, clearBotSpot, followPath, pushOut, moveBot, watchStuck, reachableWithoutTrucks, startTruckWait, waitPlan, waitingPenalty, yieldToBots, requestRouteTicket } from './nav.js';
 import { roomAt, reserveCompanionAttempt } from './companion.js';
 import { adjacentRoomIndices, doorwayConnections } from '../doorways.js';
 import { routeReady, routeResult, hatchBlocked } from './recovery.js';
@@ -308,6 +308,7 @@ export function stepLoiter(g, bot, dt) {
     const requested = photoArea && g.hard && (botAhead(g, inspector, inspector.path?.[0], true) === bot
       || bot.yelledBy === 'inspector' && bot.yelledUntil > g.clock);
     if (requested) {
+      if (!requestRouteTicket(g, bot)) { bot.waiting = true; return; }
       const path = preferHallwayClear(g, bot, (allow) => photoYieldPath(g, bot, allow));
       if (path.length) {
         bot.path = path; bot.passing = null; bot.planKey = 'photo-yield'; bot.repath = 2;
@@ -329,10 +330,14 @@ export function stepLoiter(g, bot, dt) {
       const leader = photoTravelLeader(g, bot, photoArea) || inspector;
       const moved = !bot.photoPoseView || Math.hypot(leader.x - bot.photoPoseView.x, leader.y - bot.photoPoseView.y) > 0.75;
       if (moved || bot.repath <= 0 || blockedAhead(g, bot)) {
-        const target = preferHallwayClear(g, bot, (allow) => photoTravelPath(g, bot, photoArea, allow));
-        bot.path = target?.path || []; bot.passing = null; bot.goal = target?.goal || null;
-        bot.photoPoseView = { x: leader.x, y: leader.y };
-        bot.loiter = true; bot.repath = LOITER_RETRY;
+        if (requestRouteTicket(g, bot)) {
+          const target = preferHallwayClear(g, bot, (allow) => photoTravelPath(g, bot, photoArea, allow));
+          bot.path = target?.path || []; bot.passing = null; bot.goal = target?.goal || null;
+          bot.photoPoseView = { x: leader.x, y: leader.y };
+          bot.loiter = true; bot.repath = LOITER_RETRY;
+        } else if (!bot.path.length || blockedAhead(g, bot)) {
+          bot.path = []; bot.passing = null; bot.waiting = true;
+        }
       }
       if (bot.path.length || bot.passing) followPath(g, bot, FL_SPEED * dt, dt);
       pushOut(g, bot);
@@ -341,6 +346,9 @@ export function stepLoiter(g, bot, dt) {
     const camera = g.inspector?.task?.goal || g.inspector || bot;
     const viewChanged = !bot.photoPoseView || Math.hypot(camera.x - bot.photoPoseView.x, camera.y - bot.photoPoseView.y) > 0.1;
     if (bot.photoPoseArea !== bot.tapeFollowArea || bot.photoPoseGoal === undefined || viewChanged || bot.repath <= 0 || blockedAhead(g, bot)) {
+      if (!requestRouteTicket(g, bot)) {
+        if (!bot.path.length || blockedAhead(g, bot)) { bot.path = []; bot.passing = null; bot.waiting = true; }
+      } else {
       const target = preferHallwayClear(g, bot, (allow) => tapePhotoPath(g, bot, bot.tapeFollowArea, allow));
       if (target) {
         bot.path = target.path; bot.passing = null; bot.goal = target.goal;
@@ -350,6 +358,7 @@ export function stepLoiter(g, bot, dt) {
         bot.path = []; bot.passing = null;
         bot.photoPoseArea = bot.tapeFollowArea; bot.photoPoseView = { x: camera.x, y: camera.y }; bot.photoPoseGoal = null;
         bot.repath = LOITER_RETRY;
+      }
       }
     }
     if (bot.path.length || bot.passing) {
@@ -389,9 +398,11 @@ export function stepLoiter(g, bot, dt) {
     else bot.companion = { room: route.room, door: route.door, at: g.clock + 1 };
   }
   if (!followTape && bot.companion && g.clock >= bot.companion.at) {
-    const later = reserveCompanionAttempt(g);
-    if (later != null) bot.companion.at = later;
+    if (!requestRouteTicket(g, bot)) bot.companion.at = g.clock;
     else {
+      const later = reserveCompanionAttempt(g);
+      if (later != null) bot.companion.at = later;
+      else {
       const request = bot.companion, path = preferHallwayClear(g, bot, (allow) => companionPath(g, bot, request, allow));
       bot.companion = null;
       bot.companionNext = g.clock + 4;
@@ -403,6 +414,7 @@ export function stepLoiter(g, bot, dt) {
         bot.companion = { ...request, at: g.clock + 2 };
       } else {
         bot.companionRoute = null;
+      }
       }
     }
   }
@@ -419,6 +431,7 @@ export function stepLoiter(g, bot, dt) {
       bot.path = []; bot.passing = null; bot.loiter = null; bot.repath = 0;
     } else {
       if (bot.loiterTargetRoom == null || !adjacent.has(bot.loiterTargetRoom)) {
+        if (!requestRouteTicket(g, bot)) { bot.waiting = true; return; }
         const target = postFleeParkingOption(g, bot, origin);
         if (target) {
           bot.loiterTargetRoom = target.room;
@@ -434,6 +447,7 @@ export function stepLoiter(g, bot, dt) {
         bot.path = []; bot.passing = null; bot.loiter = null; bot.repath = 0;
       } else {
         if (bot.repath <= 0 || !bot.path.length || blockedAhead(g, bot)) {
+          if (!requestRouteTicket(g, bot)) { bot.waiting = true; return; }
           const target = postFleeParkingOption(g, bot, origin, bot.loiterTargetRoom);
           bot.path = target?.path || []; bot.passing = null; bot.loiter = true; bot.repath = LOITER_RETRY;
         }
@@ -451,6 +465,7 @@ export function stepLoiter(g, bot, dt) {
       bot.path = []; bot.passing = null; bot.loiter = null;
     }
     if (followTape) {
+      if (!requestRouteTicket(g, bot)) { bot.waiting = true; return; }
       const target = preferHallwayClear(g, bot, (allow) => tapeFollowPath(g, bot, activeTapeArea, allow));
       if (target) {
         bot.path = target.path; bot.goal = target.goal; bot.tapeFollow = true;
@@ -460,6 +475,7 @@ export function stepLoiter(g, bot, dt) {
       }
     } else if (!bot.passing && !bot.companionRoute && (!bot.path.length && (!bot.loiter || !parkingSpot(g, bot, bot))
       || inHallway(g, bot.path.at(-1) || bot, bot.navRadius ?? BOT_R))) {
+      if (!requestRouteTicket(g, bot)) { bot.waiting = true; return; }
       const grid = buildGrid(g, 0.45, bot === g.tapeBot, bot);
       if (room >= 0) {
         const r = g.rooms[room];
@@ -504,14 +520,19 @@ export function goHome(g, bot, dt) {
     bot.goal = null;
     const blocked = blockedAhead(g, bot);
     if (!bot.waiting || bot.repath <= 0 || blocked) {
-      const end = bot.path.at(-1) || bot;
-      if (!bot.waiting || blocked || !clearBotSpot(g, bot, end) || waitingPenalty(g, bot, end) > 0
-        || inHallway(g, end, bot.navRadius ?? BOT_R)) {
-        const path = waitPlan(g, bot, buildGrid(g, 0.45, bot === g.tapeBot, bot));
+      if (requestRouteTicket(g, bot)) {
+        const end = bot.path.at(-1) || bot;
         if (!bot.waiting || blocked || !clearBotSpot(g, bot, end) || waitingPenalty(g, bot, end) > 0
-          || !inHallway(g, path.at(-1) || bot, bot.navRadius ?? BOT_R)
-          || betterHallwayWait(g, bot, bot.path, path)) bot.path = path;
-        bot.passing = null;
+          || inHallway(g, end, bot.navRadius ?? BOT_R)) {
+          const path = waitPlan(g, bot, buildGrid(g, 0.45, bot === g.tapeBot, bot));
+          if (!bot.waiting || blocked || !clearBotSpot(g, bot, end) || waitingPenalty(g, bot, end) > 0
+            || !inHallway(g, path.at(-1) || bot, bot.navRadius ?? BOT_R)
+            || betterHallwayWait(g, bot, bot.path, path)) bot.path = path;
+          bot.passing = null;
+        }
+      } else {
+        if (blocked) { bot.path = []; bot.passing = null; }
+        bot.waiting = true;
       }
       bot.repath = LOITER_RETRY;
     }
@@ -522,8 +543,12 @@ export function goHome(g, bot, dt) {
     return;
   }
   if (bot.waiting) { bot.path = []; bot.passing = null; bot.repath = 0; }
-  if (routeReady(g, bot) && blockedAhead(g, bot)) bot.repath = 0;
+  const blocked = routeReady(g, bot) && blockedAhead(g, bot);
+  if (blocked) bot.repath = 0;
   if (bot.repath <= 0 && routeReady(g, bot) && Math.hypot(lane.x - bot.x, lane.y - bot.y) > 0.15) {
+    if (!requestRouteTicket(g, bot)) {
+      if (blocked || !bot.path.length) { if (blocked) { bot.path = []; bot.passing = null; } bot.waiting = true; }
+    } else {
     const grid = buildGrid(g, 0.45, bot === g.tapeBot, bot);
     const score = (x, y, c) => Math.hypot(x - lane.x, y - lane.y) * 10 + c * 0.02;
     const goal = { ...lane, radius: 0.2 };
@@ -541,6 +566,7 @@ export function goHome(g, bot, dt) {
     if (bot.routeFailed) return;
     bot.waiting = false;
     bot.repath = bot.path.length ? KEEP_ROUTE : REPLAN;
+    }
   }
   const start = { x: bot.x, y: bot.y };
   const left = followPath(g, bot, SPEED * dt, dt);
@@ -550,12 +576,13 @@ export function goHome(g, bot, dt) {
     else if (d >= 0.5 && bot.repath > REPLAN) bot.repath = REPLAN;
   }
   pushOut(g, bot);
-  watchStuck(g, bot, dt, start, SPEED * dt);
+  if (!bot.waiting) watchStuck(g, bot, dt, start, SPEED * dt);
   if (bot.routeFailed) return;
   if (Math.hypot(lane.x - bot.x, lane.y - bot.y) < 0.2 && !bot.path.length) {
     if (hatchBlocked(g, bot)) {
       if (routeReady(g, bot)) {
         if (!hatchBlocked(g, bot, true)) {
+          if (!requestRouteTicket(g, bot)) return;
           const grid = buildGrid(g, 0.45, bot === g.tapeBot, bot);
           startTruckWait(g, bot, grid, (x, y, cost) => Math.hypot(x - lane.x, y - lane.y) * 10 + cost * 0.02,
             bot === g.tapeBot, { ...lane, radius: 0.2 });

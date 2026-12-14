@@ -1,6 +1,6 @@
 import { repairable } from '../repair.js';
 import { BOT_R, CELL, FL_SPEED, SPEED, turnTo, botHome, botDrawPos, bots, truckCircles, clearOfTrucks, beaconState, areaMarkKey, zonesInArea } from './common.js';
-import { buildGrid, plan, pathLength, REPLAN, KEEP_ROUTE, blockedAhead, followPath, pushOut, watchStuck, skipped, reachableWithoutTrucks, startTruckWait, reachableWithoutBots, yieldToBots, clearBotSpot } from './nav.js';
+import { buildGrid, plan, pathLength, REPLAN, KEEP_ROUTE, blockedAhead, followPath, pushOut, watchStuck, skipped, reachableWithoutTrucks, startTruckWait, reachableWithoutBots, yieldToBots, clearBotSpot, requestRouteTicket, cancelRouteRequest } from './nav.js';
 import { stepHead, settle, beaconPulse, threatOf } from './state.js';
 import { capturePhotoScene } from '../photo-scene.js';
 import { BOX_HALF_X, BOX_H, PAL, halfY, pointRectDist } from '../geom.js';
@@ -625,7 +625,10 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
     if (bot.state === 'flee') abortInspectorJob(g, bot);
     return;
   }
-  if (!bot.task && bot.repath <= 0) {
+  if (!bot.task && bot.repath <= 0 && jobs.length) {
+    if (!requestRouteTicket(g, bot)) {
+      bot.waiting = true;
+    } else {
     const picked = areaJobs.length ? { best: pickAreaPhotoJob(g, bot, areaJobs), truckBlocked: false, botBlocked: null, grid: null }
       : stackJobs.length ? pickInspectorJob(g, bot, stackJobs)
         : { best: null, truckBlocked: false, botBlocked: null, grid: null };
@@ -646,36 +649,44 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
           target: { x: zone.x, y: zone.y, color: zone.color },
           goal: { x: end.x, y: end.y } };
       }
+      if (!bot.task && !jobs.length) cancelRouteRequest(g, bot);
       bot.target = bot.task.key; bot.planKey = bot.task.key; bot.path = best.path; bot.shooting = 0;
     } else if (truckBlocked) {
       startTruckWait(g, bot, grid, truckBlocked.score);
       return;
     }
     bot.repath = best ? KEEP_ROUTE : REPLAN;
+    }
   }
   const task = bot.task;
   if (!task) { settle(g, bot, false, false); return; }
   bot.debugTask = `inspect:${task.key}`;
   bot.goal = { ...task.goal };
-  if (routeReady(g, bot) && blockedAhead(g, bot)) bot.repath = 0;
+  const blocked = routeReady(g, bot) && blockedAhead(g, bot);
+  if (blocked) bot.repath = 0;
   if (bot.repath <= 0 && routeReady(g, bot)) {
-    const grid = buildGrid(g, 0.45, false, bot);
-    const score = (x, y, c) => Math.hypot(x - task.goal.x, y - task.goal.y) * 10 + c * 0.02;
-    bot.path = plan(grid, bot, 80, score);
-    const end = bot.path.at(-1) || bot;
-    const reached = Math.hypot(end.x - task.goal.x, end.y - task.goal.y) < AT_JOB;
-    if (!reached && yieldToBots(g, bot, score,
-      (p) => Math.hypot(p.x - task.goal.x, p.y - task.goal.y) < AT_JOB, grid)) return;
-    const truckBlocked = !reached && reachableWithoutTrucks(g, bot, score,
-      (p) => Math.hypot(p.x - task.goal.x, p.y - task.goal.y) < AT_JOB);
-    if (truckBlocked) {
-      startTruckWait(g, bot, grid, score);
-      return;
+    if (requestRouteTicket(g, bot)) {
+      const grid = buildGrid(g, 0.45, false, bot);
+      const score = (x, y, c) => Math.hypot(x - task.goal.x, y - task.goal.y) * 10 + c * 0.02;
+      bot.path = plan(grid, bot, 80, score);
+      const end = bot.path.at(-1) || bot;
+      const reached = Math.hypot(end.x - task.goal.x, end.y - task.goal.y) < AT_JOB;
+      if (!reached && yieldToBots(g, bot, score,
+        (p) => Math.hypot(p.x - task.goal.x, p.y - task.goal.y) < AT_JOB, grid)) return;
+      const truckBlocked = !reached && reachableWithoutTrucks(g, bot, score,
+        (p) => Math.hypot(p.x - task.goal.x, p.y - task.goal.y) < AT_JOB);
+      if (truckBlocked) {
+        startTruckWait(g, bot, grid, score);
+        return;
+      }
+      routeResult(g, bot, reached);
+      if (bot.routeFailed) return;
+      bot.waiting = false;
+      bot.repath = bot.path.length ? KEEP_ROUTE : REPLAN;
+    } else if (blocked || !bot.path.length) {
+      if (blocked) { bot.path = []; bot.passing = null; }
+      bot.waiting = true;
     }
-    routeResult(g, bot, reached);
-    if (bot.routeFailed) return;
-    bot.waiting = false;
-    bot.repath = bot.path.length ? KEEP_ROUTE : REPLAN;
   }
   const start = { x: bot.x, y: bot.y };
   const speed = bot.state === 'right-of-way' ? FL_SPEED : SPEED;
