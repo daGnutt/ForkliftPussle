@@ -239,13 +239,11 @@ function doorwayRoutePenalty(doors, point, distance) {
   return penalty;
 }
 
-function doorwayDirectionPenalty(grid, from, to) {
-  if (grid.fleeing || !grid.doorDirections?.size) return 0;
+function doorwayDirectionPenalty(rules, from, to) {
+  if (!rules.length) return 0;
   let penalty = 0;
-  for (const [index, direction] of grid.doorDirections) {
-    const door = grid.doors[index];
-    if (!door) continue;
-    const frame = doorwayFrame(door), a = frame.along(from), b = frame.along(to);
+  for (const [frame, direction] of rules) {
+    const a = frame.along(from), b = frame.along(to);
     const crossing = a < 0 && b >= 0 || a === 0 && b > 0 ? 1
       : a > 0 && b <= 0 || a === 0 && b < 0 ? -1 : 0;
     if (!crossing) continue;
@@ -259,6 +257,11 @@ function doorwayDirectionPenalty(grid, from, to) {
 // A goal enables A* and early completion; unreachable goals retain the best-scored fallback.
 export function plan(grid, from, maxCost, score, goal = null, traffic = null) {
   const { nx, ny, blocked } = grid, n = nx * ny;
+  const directionRules = [];
+  if (!grid.fleeing) for (const [index, direction] of grid.doorDirections || []) {
+    const door = grid.doors[index];
+    if (door) directionRules.push([doorwayFrame(door), direction]);
+  }
   const s = cellOf(grid, from);
   let start = s.j * nx + s.i;
   const escape = grid.fixed?.[start] ? nearestFree(grid, s) : -1; // a bot stuck inside a wall or box (e.g. by a repair mast built on top of it) first walks to the nearest free cell
@@ -322,7 +325,7 @@ export function plan(grid, from, maxCost, score, goal = null, traffic = null) {
       const distance = w * CELL;
       const from = { x: (i + 0.5) * CELL, y: (j + 0.5) * CELL };
       const to = { x: (ni + 0.5) * CELL, y: (nj + 0.5) * CELL };
-      const nc = c + distance + doorwayDirectionPenalty(grid, from, to)
+      const nc = c + distance + doorwayDirectionPenalty(directionRules, from, to)
         + (traffic ? doorwayRoutePenalty(traffic, to, distance) : 0);
       if (nc > maxCost || nc >= cost[nj * nx + ni]) continue;
       cost[nj * nx + ni] = nc; prev[nj * nx + ni] = id;
