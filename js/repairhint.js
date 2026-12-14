@@ -3,6 +3,7 @@ import { COLORS } from './level.js';
 import { zoneDone, carriedDrawH, carriedWorldOffs } from './game.js';
 import { FL, toWorld } from './forklift.js';
 import { BOX_HALF_X, halfY, LEVEL_H } from './geom.js';
+import { pairedDoorDirections } from './doorways.js';
 
 // GPS guidance for repairable cargo and matching-colour drop zones. Pure view state, never part of `g`.
 export const REPAIRED_KEY = 'forklift-repaired';
@@ -24,12 +25,21 @@ const center = (r) => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
 
 function doorLinks(g) {
   const links = g.rooms.map(() => []);
+  const directions = pairedDoorDirections(g.rooms || [], g.doors || []);
   for (let door = 0; door < g.doors.length; door++) {
     const d = g.doors[door], vertical = d.w < d.h, p = center(d);
     const a = roomAt(g, vertical ? { x: d.x - 0.01, y: p.y } : { x: p.x, y: d.y - 0.01 });
     const b = roomAt(g, vertical ? { x: d.x + d.w + 0.01, y: p.y } : { x: p.x, y: d.y + d.h + 0.01 });
     if (a < 0 || b < 0 || a === b) continue;
-    links[a].push({ room: b, door }); links[b].push({ room: a, door });
+    const direction = directions.get(door);
+    if (direction === undefined) {
+      links[a].push({ room: b, door }); links[b].push({ room: a, door });
+      continue;
+    }
+    const ca = center(g.rooms[a]), cb = center(g.rooms[b]);
+    const forward = vertical ? ca.x < cb.x : ca.y < cb.y;
+    if (direction === (forward ? 1 : -1)) links[a].push({ room: b, door });
+    else links[b].push({ room: a, door });
   }
   return links;
 }

@@ -1302,11 +1302,27 @@ console.log('stacks tests passed');
   g.repair = { x: 19, y: 18 };
   assert.deepEqual(repairRouteTarget(g), { x: 10.5, y: 18 }, 'the destination leg outweighs the slightly nearer first door');
   g.repair.y = 4;
-  assert.deepEqual(repairRouteTarget(g), { x: 10.5, y: 4 }, 'a changed destination can select the other door');
+  assert.deepEqual(repairRouteTarget(g), { x: 10.5, y: 18 }, 'a changed destination keeps eastbound traffic on the assigned south doorway');
   g.zones = [{ x: 19, y: 18, color: 2, count: 1 }, { x: 12, y: 4, color: 2, count: 1 }];
-  assert.deepEqual(colorRouteTarget(g), { x: 10.5, y: 4 }, 'matching zones compete by total route distance');
+  assert.deepEqual(colorRouteTarget(g), { x: 10.5, y: 18 }, 'matching zones keep eastbound traffic on the assigned south doorway');
   g.fl = { x: 10.5, y: 4 };
   assert.deepEqual(repairRouteTarget(g), g.repair, 'inside the selected doorway, guidance advances to the destination');
+}
+
+// GPS room routing follows paired one-way door assignments in both directions.
+{
+  const g = {
+    rooms: [{ x: 0, y: 0, w: 10, h: 24 }, { x: 11, y: 0, w: 10, h: 24 }],
+    doors: [{ x: 10, y: 2, w: 1, h: 4 }, { x: 10, y: 16, w: 1, h: 4 }],
+    fl: { x: 19, y: 18 }, repair: { x: 2, y: 18 },
+    status: 'play', carried: [2], stacks: [], zones: [{ x: 2, y: 18, color: 2, count: 1 }],
+  };
+  assert.deepEqual(repairRouteTarget(g), { x: 10.5, y: 4 }, 'westbound repair guidance uses the north doorway');
+  assert.deepEqual(colorRouteTarget(g), { x: 10.5, y: 4 }, 'westbound drop-zone guidance uses the north doorway');
+  g.fl = { x: 2, y: 18 }; g.repair = { x: 19, y: 18 };
+  g.zones = [{ x: 19, y: 18, color: 2, count: 1 }];
+  assert.deepEqual(repairRouteTarget(g), { x: 10.5, y: 18 }, 'eastbound repair guidance uses the south doorway');
+  assert.deepEqual(colorRouteTarget(g), { x: 10.5, y: 18 }, 'eastbound drop-zone guidance uses the south doorway');
 }
 
 // Destination proximity also hides direct routes without a room graph.
