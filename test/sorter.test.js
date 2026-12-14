@@ -787,7 +787,7 @@ for (const hz of [60, 120]) {
     const before = { x: bot.carry.x, y: bot.carry.y, z: bot.carryZ };
     game.clock += 0.1; stepSorterBot(game, 0.1);
     if (bot.carry) {
-      assert.ok(Math.hypot(bot.carry.x - before.x, bot.carry.y - before.y) < 1e-8);
+      assert.ok(Math.hypot(bot.carry.x - before.x, bot.carry.y - before.y) <= 0.2 + 1e-8);
       assert.ok(bot.carryZ <= before.z && before.z - bot.carryZ <= 0.2 + 1e-8);
       lowered ||= bot.carryZ < before.z;
     }

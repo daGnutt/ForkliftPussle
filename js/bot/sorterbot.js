@@ -655,7 +655,7 @@ function stepFleeCarry(g, bot, job, dt, holdBlocked = false) {
     height = (stack?.layers.length || 0) * LEVEL_H;
   } else {
     target = bot.carry;
-    if (!clearSorterPoint(g, target, SORTER_SLOT_RADIUS)) return;
+    if (!clearSorterPoint(g, target, SORTER_SLOT_RADIUS)) target = findClearFloor(g, bot.carry, bot, job.sourceAt);
   }
   const desired = Math.atan2(target.y - bot.y, target.x - bot.x);
   if (Math.abs(turnTo(bot, desired, dt)) >= 0.05) return;
@@ -1022,7 +1022,7 @@ function sorterStep(g, dt) {
     }
   } else if (job.phase === 'recover-return') {
     const target = tagged(g, job.assembled);
-    if (target && clearPickup(g, target, bot, PICKUP_REACH) && clearSorterPoint(g, job.origin, SORTER_SLOT_RADIUS)) {
+    if (target && clearPickup(g, target, bot, PICKUP_REACH) && clearSorterPoint(g, job.origin, SORTER_SLOT_RADIUS, [target])) {
       bot.armReach = sorterDistance(bot, target);
       const desired = Math.atan2(target.y - bot.y, target.x - bot.x);
       if (Math.abs(turnTo(bot, desired, dt)) < 0.05) {

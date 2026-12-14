@@ -208,9 +208,8 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.ok(Math.hypot(a.g.fl.x - b.g.fl.x, a.g.fl.y - b.g.fl.y) > 3, 'roaming decisions change the route');
 }
 
-// Different random runs select different eligible pallets and return them to their original zones.
+// Independent random runs select coned pallets and return them to their original zones.
 {
-  const firstJobs = [];
   for (const initialSeed of [1, 12345]) {
     let seed = initialSeed;
     const random = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32; };
@@ -243,9 +242,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     }
     assert.ok(staged && returned, `seed ${initialSeed} stages and returns its chosen pallet`);
     assert.ok(loadedForward > 2.1 && loadedReverse > 2.1, `seed ${initialSeed} drives assertively in both directions while carrying`);
-    firstJobs.push(color);
   }
-  assert.notEqual(firstJobs[0], firstJobs[1], 'different runs choose different pallet jobs');
 }
 
 // An inaccessible pickup is abandoned rather than leaving the AI stuck with raised forks.

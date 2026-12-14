@@ -139,7 +139,7 @@ export function createDemo(random = Math.random) {
         const speed = dir * Math.min(SPEED, Math.sqrt(2 * 2.2 * Math.abs(d)));
         input.thr = clamp((speed - f.speed) * 1.5 + speed * 0.03, -1, 1);
         const heading = Math.atan2(Math.sin(f.a), Math.cos(f.a));
-        input.str = clamp((-0.45 * (f.y - job.y) - heading) * dir, -0.4, 0.4);
+        input.str = clamp(-0.45 * (f.y - job.y) - heading * dir, -0.4, 0.4);
       }
     } else if (phase === 'liftSource' || phase === 'liftStage') {
       if (g.carried && g.hy >= 0.35) phase = phase === 'liftSource' ? 'stage' : 'return';
