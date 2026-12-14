@@ -2314,6 +2314,16 @@ for (const interruption of ['moved', 'flee']) {
   }
   {
     const { g, b } = scenario();
+    g.fl.speed = FL_SPEED;
+    for (let i = 0; i < 20; i++) {
+      const dt = 0.05;
+      g.clock += dt; g.fl.x += g.fl.speed * dt;
+      stepHead(g, b, dt, false);
+    }
+    assert.ok(Math.abs(b.y - 6) > 1.5, 'at full speed the bot escapes laterally instead of relying on running ahead');
+  }
+  {
+    const { g, b } = scenario();
     Object.assign(b, { state: 'flee', fleePath: true, path: [{ x: 11, y: 3 }] });
     assert.ok(fleePlan(g, b).at(-1).y < 6, 'replanning favors the previously chosen side');
     g.walls.push({ x: 0, y: 4.7, w: 16, h: 0.5 });
