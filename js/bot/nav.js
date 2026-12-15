@@ -533,25 +533,31 @@ export function preferLive(g, bot, items, keyOf) {
 export function blockedAhead(g, bot, ignoreTrucks = false, path = bot.path) {
   if (!path.length) return false;
   const radius = bot.navRadius ?? BOT_R;
-  const pts = [], limit = 0.5;
+  const limit = 0.5;
+  const trucks = ignoreTrucks ? [] : truckCircles(g, false, bot);
+  const reservations = sorterReservations(g, bot), otherBots = bots(g);
+  const blockedAt = (x, y) => g.walls.some((w) => rectDist(x, y, w) < (bot === g.tapeBot ? 0.25 : radius))
+    || reservations.some((z) => Math.hypot(x - z.x, y - z.y)
+      < Math.min(z.r, Math.hypot(bot.x - z.x, bot.y - z.y)) - 1e-8)
+    || trucks.some((c) => Math.hypot(x - c.x, y - c.y) < c.r + radius * 0.9)
+    || otherBots.some((b) => b !== bot && b.show > 0 && Math.hypot(x - b.x, y - b.y)
+      < (workingClearance(g, bot, b) || (!bot.passing && botsCollide(g, bot, b) && !canYield(g, bot, b) ? BOT_SPACE : 0)))
+    || g.stacks.some((s) => bot === g.tapeBot ? nearBox(s, x, y, 0.2) : Math.hypot(x - s.x, y - s.y) < STACK_R + radius * 0.9);
   let from = bot, left = limit;
   for (const w of path) {
     const d = Math.hypot(w.x - from.x, w.y - from.y);
     if (d < 1e-8) continue;
     const length = Math.min(d, left), steps = Math.ceil(length / 0.1);
-    for (let i = 1; i <= steps; i++) pts.push({ x: from.x + (w.x - from.x) * length * i / steps / d, y: from.y + (w.y - from.y) * length * i / steps / d });
+    for (let i = 1; i <= steps; i++) {
+      const x = from.x + (w.x - from.x) * length * i / steps / d;
+      const y = from.y + (w.y - from.y) * length * i / steps / d;
+      if (blockedAt(x, y)) return true;
+    }
     left -= length;
     if (left <= 1e-8) break;
     from = w;
   }
-  const trucks = ignoreTrucks ? [] : truckCircles(g, false, bot);
-  return pts.some((p) => g.walls.some((w) => rectDist(p.x, p.y, w) < (bot === g.tapeBot ? 0.25 : radius))
-    || sorterReservations(g, bot).some((z) => Math.hypot(p.x - z.x, p.y - z.y)
-      < Math.min(z.r, Math.hypot(bot.x - z.x, bot.y - z.y)) - 1e-8)
-    || trucks.some((c) => Math.hypot(p.x - c.x, p.y - c.y) < c.r + radius * 0.9)
-    || bots(g).some((b) => b !== bot && b.show > 0 && Math.hypot(p.x - b.x, p.y - b.y)
-      < (workingClearance(g, bot, b) || (!bot.passing && botsCollide(g, bot, b) && !canYield(g, bot, b) ? BOT_SPACE : 0)))
-    || g.stacks.some((s) => bot === g.tapeBot ? nearBox(s, p.x, p.y, 0.2) : Math.hypot(p.x - s.x, p.y - s.y) < STACK_R + radius * 0.9));
+  return false;
 }
 
 export function waitingPenalty(g, bot, p) {
@@ -972,6 +978,7 @@ export function followPath(g, bot, move, dt, onTurn = null, turnGoal = null, bra
 
 // Get pushed out of a forklift that reached the bot anyway (and off the other bot).
 export function pushOut(g, bot) {
+  const allBots = bots(g);
   for (const c of truckCircles(g, false, bot)) {
     const d = Math.hypot(bot.x - c.x, bot.y - c.y), min = c.r + BOT_R * 0.8;
     if (d < min && d > 1e-6) { bot.x = c.x + (bot.x - c.x) / d * min; bot.y = c.y + (bot.y - c.y) / d * min; }
@@ -987,14 +994,16 @@ export function pushOut(g, bot) {
       bot.x += gaps[1] * (gaps[0] + BOT_R); bot.y += gaps[2] * (gaps[0] + BOT_R);
     }
   }
-  for (const o of bots(g)) {
+  const p = { x: 0, y: 0 };
+  for (const o of allBots) {
     if (!o || o === bot || o.show <= 0 || !botsCollide(g, bot, o)) continue;
     const d = Math.hypot(bot.x - o.x, bot.y - o.y);
     if (d >= BOT_SPACE) continue;
     const a = d > 1e-6 ? Math.atan2(bot.y - o.y, bot.x - o.x) : bot.a + Math.PI / 2;
     for (let i = 0; i < 16; i++) {
-      const p = { x: o.x + Math.cos(a + i * Math.PI / 8) * BOT_SPACE, y: o.y + Math.sin(a + i * Math.PI / 8) * BOT_SPACE };
-      if (clearBotSpot(g, bot, p) && bots(g).every((b) => b === bot || b === o || b.show <= 0 || !botsCollide(g, bot, b) || Math.hypot(p.x - b.x, p.y - b.y) >= BOT_SPACE)) {
+      p.x = o.x + Math.cos(a + i * Math.PI / 8) * BOT_SPACE;
+      p.y = o.y + Math.sin(a + i * Math.PI / 8) * BOT_SPACE;
+      if (clearBotSpot(g, bot, p) && allBots.every((b) => b === bot || b === o || b.show <= 0 || !botsCollide(g, bot, b) || Math.hypot(p.x - b.x, p.y - b.y) >= BOT_SPACE)) {
         bot.x = p.x; bot.y = p.y; break;
       }
     }
