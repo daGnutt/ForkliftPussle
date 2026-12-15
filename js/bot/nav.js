@@ -264,7 +264,8 @@ function doorwayDirectionPenalty(rules, from, to) {
 }
 
 // A goal enables A* and early completion; unreachable goals retain the best-scored fallback.
-export function plan(grid, from, maxCost, score, goal = null, traffic = null) {
+// For score-only searches, scoreBound(cost) must bound every score at or beyond that route cost.
+export function plan(grid, from, maxCost, score, goal = null, traffic = null, options = null) {
   const { nx, ny, blocked } = grid, n = nx * ny;
   const directionRules = [];
   if (!grid.fleeing) for (const [index, direction] of grid.doorDirections || []) {
@@ -317,6 +318,7 @@ export function plan(grid, from, maxCost, score, goal = null, traffic = null) {
   };
   let best = start, bestScore = Infinity, visited = 0;
   while (open.length) {
+    if (!goal && options?.scoreBound && options.scoreBound(open[0][2]) >= bestScore) break;
     const [, id, c] = pop();
     if (c > cost[id]) continue;
     if (goal?.maxNodes && ++visited > goal.maxNodes) break;
@@ -472,6 +474,7 @@ export function simplifyTapePath(grid, from, path, goal) {
 export const SKIP_SECS = 10, GIVE_UP_SECS = 3, REPLAN = 0.4, KEEP_ROUTE = 1e9; // KEEP_ROUTE: no periodic replanning (survives JSON, unlike Infinity)
 const ROUTE_REQUEST_TTL = 0.5;
 const routeCycles = new WeakMap();
+const goalPlanPending = new WeakMap();
 
 function routeCycle(g) {
   let state = routeCycles.get(g);
@@ -522,6 +525,7 @@ export function requestRouteTicket(g, bot) {
 
 export function cancelRouteRequest(g, bot) {
   routeCycles.get(g)?.pending.delete(bot);
+  goalPlanPending.delete(bot);
 }
 
 export const skipped = (g, bot, key) => (bot.skip?.[key] ?? 0) > g.clock;
@@ -592,7 +596,7 @@ export function hatchExitPlan(g, bot, grid, from = bot) {
     const p = { x, y };
     if (inside && Math.floor(x / CELL) === start.i && Math.floor(y / CELL) === start.j) return Infinity;
     return hatchGap(g, p) >= HATCH_CLEARANCE ? cost + waitingPenalty(g, bot, p) : Infinity;
-  });
+  }, null, null, { scoreBound: (cost) => cost });
 }
 
 // Spacing is a preference, not a hard obstacle: cramped rooms must still offer a waiting spot.
@@ -620,21 +624,25 @@ export function waitPlan(g, bot, grid, minTravel = 0) {
     && Number.isFinite(score(0, false)(bot.x, bot.y, 0, Infinity)));
 }
 
-export function reachableWithoutTrucks(g, bot, score, reached, slim = false, goal = null) {
+function planWithoutTrucks(g, bot, score, reached, slim, goal, scoreBound) {
   const grid = buildGrid(g, 0.45, slim, bot, true);
-  const path = plan(grid, bot, 80, score, goal);
-  return reached(path.at(-1) || bot);
+  const path = plan(grid, bot, 80, score, goal, null, { scoreBound });
+  return { path, reachable: reached(path.at(-1) || bot) };
+}
+
+export function reachableWithoutTrucks(g, bot, score, reached, slim = false, goal = null, scoreBound = null) {
+  return planWithoutTrucks(g, bot, score, reached, slim, goal, scoreBound).reachable;
 }
 
 export const BOT_TRAFFIC_SECS = 10;
-export function reachableWithoutBots(g, bot, score, reached, slim = false) {
-  const path = plan(buildGrid(g, 0.45, slim, bot, false, true), bot, 80, score);
+export function reachableWithoutBots(g, bot, score, reached, slim = false, scoreBound = null) {
+  const path = plan(buildGrid(g, 0.45, slim, bot, false, true), bot, 80, score, null, null, { scoreBound });
   return reached(path.at(-1) || bot);
 }
 
-export function yieldToBots(g, bot, score, reached, grid, slim = bot === g.tapeBot, goal = null) {
+export function yieldToBots(g, bot, score, reached, grid, slim = bot === g.tapeBot, goal = null, scoreBound = null) {
   if (!bots(g).some((b) => b !== bot && b.show > 0)) { bot.botWaitSince = null; return false; }
-  const path = plan(buildGrid(g, 0.45, slim, bot, false, true), bot, 80, score, goal);
+  const path = plan(buildGrid(g, 0.45, slim, bot, false, true), bot, 80, score, goal, null, { scoreBound });
   if (!reached(path.at(-1) || bot)) { bot.botWaitSince = null; return false; }
   bot.botWaitSince ??= g.clock;
   bot.routeRetryAt = g.clock + REPLAN;
@@ -674,9 +682,9 @@ function truckWaitAside(g, bot, grid, approach) {
   }), () => !inHallway(g, bot, bot.navRadius ?? BOT_R) && clearBotSpot(g, bot, bot));
 }
 
-export function startTruckWait(g, bot, grid, score, slim = false, goal = null) {
+export function startTruckWait(g, bot, grid, score, slim = false, goal = null, scoreBound = null, knownOpenPath = null) {
   const openGrid = buildGrid(g, 0.45, slim, bot, true);
-  const openPath = plan(openGrid, bot, 80, score, goal);
+  const openPath = knownOpenPath ?? plan(openGrid, bot, 80, score, goal, null, { scoreBound });
   const radius = bot.navRadius ?? BOT_R;
   const circles = g.trucks.flatMap((truck, index) => truck.gone ? []
     : circlesOf(truck, botHeight(g, bot)).map((circle) => ({ ...circle, index })));
@@ -773,22 +781,20 @@ export function stepRouteLoiter(g, bot, dt) {
 }
 
 // Forklift-blocked routes wait for the blocker to move; inaccessible cleaning targets cool down instead.
-export function goalPlan(g, bot, key, score, reached) {
-  const grid = buildGrid(g, 0.45, bot === g.tapeBot, bot);
-  const path = plan(grid, bot, 80, score);
-  const end = path.length ? path[path.length - 1] : bot;
-  const reachable = reached(end);
-  if (!reachable && yieldToBots(g, bot, score, reached, grid)) return bot.path;
-  const truckBlocked = !reachable && reachableWithoutTrucks(g, bot, score, reached, bot === g.tapeBot);
-  if (reachable) routeResult(g, bot, true);
-  else bot.routeRetryAt = g.clock + REPLAN;
-  if (reachable) { bot.waiting = false; bot.waitT = 0; return path; }
-  if (truckBlocked) {
-    bot.waitT = 0;
-    startTruckWait(g, bot, grid, score, bot === g.tapeBot);
-    return bot.path;
-  }
+export const hasPendingGoalPlan = (bot, key) => goalPlanPending.get(bot)?.key === key;
+
+function deferGoalPlan(g, bot, pending, stage, extra = {}) {
+  goalPlanPending.set(bot, { ...pending, ...extra, stage });
+  bot.routeRetryAt = g.clock;
+  bot.waiting = true;
+  bot.path = [];
+  bot.passing = null;
+  return [];
+}
+
+function failGoalPlan(g, bot, key, grid) {
   if (bot.routeFailed) return [];
+  bot.routeRetryAt = g.clock + REPLAN;
   bot.waiting = true;
   bot.waitT = (bot.waitT || 0) + REPLAN;
   if (key != null && bot.waitT >= GIVE_UP_SECS) {
@@ -796,6 +802,49 @@ export function goalPlan(g, bot, key, score, reached) {
     bot.task = null; bot.waitT = 0;
   }
   return waitPlan(g, bot, grid);
+}
+
+export function goalPlan(g, bot, key, score, reached, scoreBound = null) {
+  let pending = goalPlanPending.get(bot);
+  if (pending && (pending.key !== key || bot.routeFailed)) {
+    goalPlanPending.delete(bot);
+    pending = null;
+  }
+  const slim = bot === g.tapeBot;
+  if (pending?.stage === 'bots') {
+    const grid = buildGrid(g, 0.45, slim, bot);
+    if (yieldToBots(g, bot, pending.score, pending.reached, grid, slim, null, pending.scoreBound)) {
+      goalPlanPending.delete(bot);
+      return bot.path;
+    }
+    return deferGoalPlan(g, bot, pending, 'trucks');
+  }
+  if (pending?.stage === 'trucks') {
+    const grid = buildGrid(g, 0.45, slim, bot);
+    const bypass = planWithoutTrucks(g, bot, pending.score, pending.reached, slim, null, pending.scoreBound);
+    if (bypass.reachable) return deferGoalPlan(g, bot, pending, 'truck-wait', { openPath: bypass.path });
+    goalPlanPending.delete(bot);
+    return failGoalPlan(g, bot, key, grid);
+  }
+  if (pending?.stage === 'truck-wait') {
+    goalPlanPending.delete(bot);
+    bot.waitT = 0;
+    startTruckWait(g, bot, buildGrid(g, 0.45, slim, bot), pending.score, slim, null, pending.scoreBound, pending.openPath);
+    return bot.path;
+  }
+
+  const grid = buildGrid(g, 0.45, slim, bot);
+  const path = plan(grid, bot, 80, score, null, null, { scoreBound });
+  const end = path.length ? path[path.length - 1] : bot;
+  const reachable = reached(end);
+  if (reachable) {
+    goalPlanPending.delete(bot);
+    routeResult(g, bot, true);
+    bot.waiting = false;
+    bot.waitT = 0;
+    return path;
+  }
+  return deferGoalPlan(g, bot, { key, score, reached, scoreBound, slim }, 'bots');
 }
 
 // Spills out in the open first, oil under a stack only once those are done; within each group small drops first

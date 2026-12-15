@@ -367,7 +367,7 @@ function pickAreaPhotoJob(g, bot, jobs) {
       return (blocked ? 1000 + blocked / points.length * 10000 : 0)
         + distanceCost;
     };
-    const path = plan(grid, bot, 80, score);
+    const path = plan(grid, bot, 80, score, null, null, { scoreBound: (cost) => cost * 0.02 });
     const end = path.at(-1) || bot, length = pathLength(bot, path);
     const quality = score(end.x, end.y, length);
     if (Number.isFinite(quality) && (!best || quality < best.quality)) {
@@ -419,11 +419,12 @@ function pickInspectorJob(g, bot, jobs) {
       return (blocked ? 10000 : 0) + (clearance < preferred ? 1000 + (preferred - clearance) * 100 : (clearance - preferred) * 10)
         + corner(x, y) + cost * 0.02;
     };
-    const path = plan(grid, bot, 80, score);
+    const scoreBound = (cost) => cost * 0.02;
+    const path = plan(grid, bot, 80, score, null, null, { scoreBound });
     const end = path.at(-1) || bot;
     if (!reached(end)) {
-      if (!truckBlocked && reachableWithoutTrucks(g, bot, score, reached)) truckBlocked = { score, reached };
-      if (!botBlocked && reachableWithoutBots(g, bot, score, reached)) botBlocked = { score, reached };
+      if (!truckBlocked && reachableWithoutTrucks(g, bot, score, reached, false, null, scoreBound)) truckBlocked = { score, reached, scoreBound };
+      if (!botBlocked && reachableWithoutBots(g, bot, score, reached, false, scoreBound)) botBlocked = { score, reached, scoreBound };
       continue;
     }
     const length = pathLength(bot, path);
@@ -635,7 +636,7 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
       : stackJobs.length ? pickInspectorJob(g, bot, stackJobs)
         : { best: null, truckBlocked: false, botBlocked: null, grid: null };
     const { best, truckBlocked, botBlocked, grid } = picked;
-    if (!best && botBlocked && yieldToBots(g, bot, botBlocked.score, botBlocked.reached, grid)) return;
+    if (!best && botBlocked && yieldToBots(g, bot, botBlocked.score, botBlocked.reached, grid, false, null, botBlocked.scoreBound)) return;
     if (jobs.length && (best || !truckBlocked)) routeResult(g, bot, !!best);
     if (bot.routeFailed) return;
     if (best) {
@@ -670,15 +671,16 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
     if (requestRouteTicket(g, bot)) {
       const grid = buildGrid(g, 0.45, false, bot);
       const score = (x, y, c) => Math.hypot(x - task.goal.x, y - task.goal.y) * 10 + c * 0.02;
-      bot.path = plan(grid, bot, 80, score);
+      const scoreBound = (cost) => cost * 0.02;
+      bot.path = plan(grid, bot, 80, score, null, null, { scoreBound });
       const end = bot.path.at(-1) || bot;
       const reached = Math.hypot(end.x - task.goal.x, end.y - task.goal.y) < AT_JOB;
       if (!reached && yieldToBots(g, bot, score,
-        (p) => Math.hypot(p.x - task.goal.x, p.y - task.goal.y) < AT_JOB, grid)) return;
+        (p) => Math.hypot(p.x - task.goal.x, p.y - task.goal.y) < AT_JOB, grid, false, null, scoreBound)) return;
       const truckBlocked = !reached && reachableWithoutTrucks(g, bot, score,
-        (p) => Math.hypot(p.x - task.goal.x, p.y - task.goal.y) < AT_JOB);
+        (p) => Math.hypot(p.x - task.goal.x, p.y - task.goal.y) < AT_JOB, false, null, scoreBound);
       if (truckBlocked) {
-        startTruckWait(g, bot, grid, score);
+        startTruckWait(g, bot, grid, score, false, null, scoreBound);
         return;
       }
       routeResult(g, bot, reached);

@@ -8,7 +8,7 @@ import { hallwayOverlap } from '../js/hallways.js';
 import { drive } from '../js/forklift.js';
 import { newGame, update, addTruck, removeTruck, truckView, forkUp, forkDown, zoneDone, zoneWonky, flaggedStacks, flagSymbol, endPhotos, score, OIL_DROP_AREA } from '../js/game.js';
 import { issues } from '../js/photo.js';
-import { buildGrid, plan, simplifyTapePath, fleePlan, pathLength, blockedAhead, routeDistance, routeDistances, moveBot, followPath, pushOut, watchStuck, STUCK_SECS, waitPlan, hatchExitPlan, pathDistance, BOT_TRAFFIC_SECS, beginRouteTick, endRouteTick, requestRouteTicket } from '../js/bot/nav.js';
+import { buildGrid, plan, simplifyTapePath, fleePlan, pathLength, blockedAhead, routeDistance, routeDistances, moveBot, followPath, pushOut, watchStuck, STUCK_SECS, waitPlan, hatchExitPlan, pathDistance, BOT_TRAFFIC_SECS, beginRouteTick, endRouteTick, requestRouteTicket, goalPlan, hasPendingGoalPlan } from '../js/bot/nav.js';
 import { BOT_R, CLEAN_SECS, JOB_TRUCK_CLEARANCE, clearOfTrucks, truckGap, botDrawPos, TURN_RATE, scaleCleaners, stepBot, stepInspector, stepConeBot, stepFixBot, coneTargets, areaComplete, areaMarkKey, stackSig, stepConeCollisions, stepTapeBot, stepTapeCollisions, tapeCorners, tapeLines, tapeSegment, trailingTape, stepSeq, startSpawn, addTapeBotMeshes } from '../js/bot.js';
 import { serializeGame, deserializeGame } from '../js/savestate.js';
 import { BOX_HALF_X, halfY, zoneExt, rectPoly, sat } from '../js/geom.js';
@@ -74,6 +74,44 @@ const idleStep = (g, kind, dt) => {
   assert.equal(requestRouteTicket(g, second), false, 'the most recent route does not take another ticket');
   assert.equal(requestRouteTicket(g, first), true, 'waiting bots are served without starvation');
   endRouteTick(g);
+}
+
+{
+  const grid = { nx: 64, ny: 48, blocked: new Uint8Array(64 * 48), doors: [], doorDirections: [] };
+  const from = { x: 1.125, y: 1.125 }, target = { x: 6.125, y: 6.125 };
+  let fullVisits = 0, boundedVisits = 0;
+  const score = (x, y, cost) => {
+    fullVisits++;
+    return Math.hypot(x - target.x, y - target.y) * 10 + cost * 0.02;
+  };
+  const baseline = plan(grid, from, 80, score);
+  const bounded = plan(grid, from, 80, (x, y, cost) => {
+    boundedVisits++;
+    return Math.hypot(x - target.x, y - target.y) * 10 + cost * 0.02;
+  }, null, null, { scoreBound: (cost) => cost * 0.02 });
+  assert.deepEqual(bounded, baseline, 'a proven score bound keeps the selected route');
+  assert.ok(boundedVisits < fullVisits, 'a proven score bound stops the flood once no cell can improve the score');
+}
+
+{
+  const g = botGame(), bot = g.bot;
+  flatWorld(g); g.stacks = []; g.doors = [];
+  g.inspector = null; g.sorterBot = null; g.coneBot = null; g.tapeBot = null; g.fixBot = null; g.extraCleaners = [];
+  Object.assign(bot, { show: 1, mode: 'out', state: 'working', path: [], waiting: false, routeFailed: false });
+  let visits = 0;
+  const score = (x, y, cost) => { visits++; return cost; };
+  const reached = () => false;
+  assert.deepEqual(goalPlan(g, bot, 'blocked-goal', score, reached, (cost) => cost), []);
+  assert.ok(hasPendingGoalPlan(bot, 'blocked-goal'), 'a failed main search queues staged diagnosis');
+  const afterMain = visits;
+  g.clock += 1 / 120;
+  goalPlan(g, bot, 'blocked-goal', score, reached, (cost) => cost);
+  assert.equal(visits, afterMain, 'bot-blocker diagnosis runs on a later ticket');
+  assert.ok(hasPendingGoalPlan(bot, 'blocked-goal'));
+  g.clock += 1 / 120;
+  goalPlan(g, bot, 'blocked-goal', score, reached, (cost) => cost);
+  assert.ok(visits > afterMain, 'truck reachability is checked on its own ticket');
+  assert.ok(!hasPendingGoalPlan(bot, 'blocked-goal'));
 }
 
 {

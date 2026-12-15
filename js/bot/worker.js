@@ -70,13 +70,14 @@ export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, at
     const score = (x, y, c) => goalRegion
       ? (reachedGoal({ x, y }) ? 0 : 1000 + Math.hypot(x - goal.x, y - goal.y) * 10) + c * 0.02
       : Math.hypot(x - goal.x, y - goal.y) * 10 + c * 0.02;
+    const scoreBound = (cost) => cost * 0.02;
     const directed = bot === g.coneBot && !goalRegion
       ? { ...(approach || goal), radius: approach ? 0.01 : 0.2 } : null;
     const reuse = preplanned && newGoal && preplanned.x === bot.x && preplanned.y === bot.y
       && (preplanned.state === bot.state || preplanned.state === 'loiter' && bot.state === 'going-to-work')
       && reachedGoal(preplanned.path.at(-1));
     const grid = reuse ? null : buildGrid(g, 0.45, bot === g.tapeBot, bot, layingTape, layingTape);
-    bot.path = reuse ? preplanned.path : plan(grid, bot, 80, score, directed);
+    bot.path = reuse ? preplanned.path : plan(grid, bot, 80, score, directed, null, { scoreBound });
     if (approach && !bot.path.length && Math.floor(bot.x / CELL) === Math.floor(approach.x / CELL)
         && Math.floor(bot.y / CELL) === Math.floor(approach.y / CELL)
         && !grid.blocked[Math.floor(approach.y / CELL) * grid.nx + Math.floor(approach.x / CELL)]) {
@@ -85,11 +86,11 @@ export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, at
     if (layingTape) bot.path = simplifyTapePath(grid, bot, bot.path, goal);
     const end = bot.path.at(-1) || bot;
     const reached = reachedGoal(end);
-    if (!reached && yieldToBots(g, bot, score, reachedGoal, grid, bot === g.tapeBot, directed)) return;
-    const truckBlocked = !reached && reachableWithoutTrucks(g, bot, score, reachedGoal, bot === g.tapeBot, directed);
+    if (!reached && yieldToBots(g, bot, score, reachedGoal, grid, bot === g.tapeBot, directed, scoreBound)) return;
+    const truckBlocked = !reached && reachableWithoutTrucks(g, bot, score, reachedGoal, bot === g.tapeBot, directed, scoreBound);
     if (truckBlocked) {
       if (bot === g.tapeBot && bot.task) bot.routeRetryAt = g.clock + REPLAN;
-      startTruckWait(g, bot, grid, score, bot === g.tapeBot, directed);
+      startTruckWait(g, bot, grid, score, bot === g.tapeBot, directed, scoreBound);
       return;
     }
     if (bot === g.tapeBot && bot.task && !reached) bot.routeRetryAt = g.clock + REPLAN;

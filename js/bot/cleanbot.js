@@ -1,5 +1,5 @@
 import { FL_SPEED, SPEED, WORK_SPEED, TURN_FIRST, turnAfterPath, motionDistance, botHome, truckCircles, truckGap, clearOfTrucks, REACH, underStack, beaconState, updateTracks } from './common.js';
-import { REPLAN, KEEP_ROUTE, preferLive, blockedAhead, goalPlan, moveBot, followPath, pushOut, buildGrid, routeDistances, watchStuck, outsideSorterZones, clearBotSpot, requestRouteTicket, cancelRouteRequest } from './nav.js';
+import { REPLAN, KEEP_ROUTE, preferLive, blockedAhead, goalPlan, hasPendingGoalPlan, moveBot, followPath, pushOut, buildGrid, routeDistances, watchStuck, outsideSorterZones, clearBotSpot, requestRouteTicket, cancelRouteRequest } from './nav.js';
 import { stepHead, settle, beaconPulse } from './state.js';
 import { addBotShape, addLightbar, addTrackTreads } from './mesh.js';
 import { routeReady } from './recovery.js';
@@ -248,9 +248,10 @@ function cleanBotStep(g, bot, dt, dropArea) {
   if (!sweeping && bot.repath <= 0 && routeReady(g, bot)) {
     if (requestRouteTicket(g, bot)) {
       bot.path = goalPlan(g, bot, key, (x, y) => Math.max(0, Math.hypot(x - goal.x, y - goal.y) - goal.r) * 10,
-        (e) => { const d = Math.hypot(e.x - goal.x, e.y - goal.y); return task.covered ? d <= REACH - 0.05 : task.type === 'spill' ? d <= goal.r + 0.12 : d < goal.r + 0.5; });
+        (e) => { const d = Math.hypot(e.x - goal.x, e.y - goal.y); return task.covered ? d <= REACH - 0.05 : task.type === 'spill' ? d <= goal.r + 0.12 : d < goal.r + 0.5; },
+        () => 0);
       if (!bot.task || bot.routeFailed || bot.routeLoiter) return;
-      bot.repath = bot.waiting || !bot.path.length ? REPLAN : KEEP_ROUTE; // a route is kept until something disturbs it
+      bot.repath = hasPendingGoalPlan(bot, key) ? 0 : (bot.waiting || !bot.path.length ? REPLAN : KEEP_ROUTE); // a route is kept until something disturbs it
     } else if (blocked || !bot.path.length) {
       if (blocked) { bot.path = []; bot.passing = null; }
       bot.waiting = true;

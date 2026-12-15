@@ -551,15 +551,16 @@ export function goHome(g, bot, dt) {
     } else {
     const grid = buildGrid(g, 0.45, bot === g.tapeBot, bot);
     const score = (x, y, c) => Math.hypot(x - lane.x, y - lane.y) * 10 + c * 0.02;
+    const scoreBound = (cost) => cost * 0.02;
     const goal = { ...lane, radius: 0.2 };
-    bot.path = plan(grid, bot, 80, score, goal);
+    bot.path = plan(grid, bot, 80, score, goal, null, { scoreBound });
     const end = bot.path.at(-1) || bot;
     const reached = Math.hypot(end.x - lane.x, end.y - lane.y) < 0.2;
-    if (!reached && yieldToBots(g, bot, score, (p) => Math.hypot(p.x - lane.x, p.y - lane.y) < 0.2, grid, bot === g.tapeBot, goal)) return;
+    if (!reached && yieldToBots(g, bot, score, (p) => Math.hypot(p.x - lane.x, p.y - lane.y) < 0.2, grid, bot === g.tapeBot, goal, scoreBound)) return;
     const truckBlocked = !reached && reachableWithoutTrucks(g, bot, score,
-      (p) => Math.hypot(p.x - lane.x, p.y - lane.y) < 0.2, bot === g.tapeBot, goal);
+      (p) => Math.hypot(p.x - lane.x, p.y - lane.y) < 0.2, bot === g.tapeBot, goal, scoreBound);
     if (truckBlocked) {
-      startTruckWait(g, bot, grid, score, bot === g.tapeBot, goal);
+      startTruckWait(g, bot, grid, score, bot === g.tapeBot, goal, scoreBound);
       return;
     }
     routeResult(g, bot, reached);
