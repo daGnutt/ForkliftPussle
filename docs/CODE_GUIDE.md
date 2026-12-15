@@ -47,7 +47,7 @@ index.html
 - Oversized crash-report snapshots use a gzip/base64 JSON envelope; `savestate.js` imports these alongside normal saves.
 - `endless.js` is a mode layered on the same game state.
 - `bot.js` is the public bot barrel; concrete behavior lives under `js/bot/`.
-- Bot movement routing uses a transient root-scoped ticket: at most one bot receives a route ticket per simulation tick, with queued requests ordered by the bot that has gone longest since its last ticket. Valid routes remain in use while a replacement waits; fleeing uses the same queue.
+- Bot movement routing uses a transient root-scoped ticket: at most one bot receives a route ticket per simulation tick. Queued flee requests receive priority, with periodic service for normal work; ties favor the bot that has gone longest since its last ticket. Valid routes remain in use while a replacement waits. A newly threatened bot without a route may take a short collision-checked sidestep while waiting.
 - When a cleaner's best route misses its target, bot-blocker and truck-blocker diagnosis is staged over later route tickets instead of launching several full searches in one tick. The bot waits in place between checks; this transient diagnosis is not saved. Score-only Dijkstra searches may stop early only when a caller supplies a proven lower bound that cannot beat the current best score.
 - Bot travel accelerates and brakes across routed and scripted movement; `motionSpeed` is saved and reconciled with actual frame displacement, while `travelSpeed` continues to drive effects and safety checks. Fleeing bots may reverse toward a waypoint when it avoids a longer turn; other travel stays forward-facing.
 - `bot/companion.js` tracks doorway crossings and player attribution for completed bot jobs.

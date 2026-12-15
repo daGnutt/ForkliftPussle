@@ -1,5 +1,5 @@
 import { BOT_SPACE, BOT_WORK_SPACE, FLEE_SPEED, FLEE_BOT_SPEED, SPEED, hatchExitPending, botLane, requestHatch, truckCircles, approachingTrucks, truckScareDistance, truckCalmDistance, inTruckLane, bots, botKey, botByKey, outranks, emerge, retract, tapeDeploying, photoGroupMember } from './common.js';
-import { followPath, pushOut, fleePlan, pathDistance, botAhead, stepRouteLoiter, buildGrid, hatchExitPlan, blockedAhead, watchStuck, REPLAN, requestRouteTicket, cancelRouteRequest } from './nav.js';
+import { followPath, pushOut, fleePlan, emergencySidestep, pathDistance, botAhead, stepRouteLoiter, buildGrid, hatchExitPlan, blockedAhead, watchStuck, REPLAN, requestRouteTicket, cancelRouteRequest } from './nav.js';
 import { SPOOK_SECS } from './cleanbot.js';
 import { stepLoiter } from './loiter.js';
 import { speak } from './speech.js';
@@ -155,7 +155,13 @@ export function stepHead(g, bot, dt, hasWork) {
     const threats = threat.keys.map((k) => botByKey(g, k)).filter(Boolean);
     if (bot.repath <= 0 || !bot.fleePath) {
       if (requestRouteTicket(g, bot)) { bot.path = fleePlan(g, bot, threats); bot.fleePath = true; bot.waiting = false; bot.repath = 0.25; }
-      else if (!bot.fleePath) { bot.path = []; bot.passing = null; bot.waiting = true; pushOut(g, bot); return 'flee'; }
+      else if (!bot.fleePath) {
+        const step = threat.kind === 'truck' ? emergencySidestep(g, bot) : null;
+        bot.path = step ? [step] : []; bot.passing = null; bot.waiting = !step;
+        if (step) followPath(g, bot, threat.speed * dt, dt);
+        pushOut(g, bot);
+        return 'flee';
+      }
     }
     followPath(g, bot, threat.speed * dt, dt);
     pushOut(g, bot);

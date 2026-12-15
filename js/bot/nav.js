@@ -1,5 +1,5 @@
 import { BOX_HALF_X, halfY } from '../geom.js';
-import { BOT_R, CELL, SPEED, FLEE_SPEED, BOT_DECELERATION, TURN_RATE, TURN_FIRST, FLEE_TURN_RATE, MOVING_SPEED, truckCalmDistance, botHeight, circlesOf, angDiff, turnTo, motionDistance, BOT_SPACE, BOT_WORK_SPACE, HATCH_CLEARANCE, hatchGap, rectDist, truckCircles, truckGap, STACK_R, bots, botKey, botsCollide, outranks, tapeDeploying } from './common.js';
+import { BOT_R, CELL, SPEED, FLEE_SPEED, BOT_DECELERATION, TURN_RATE, TURN_FIRST, FLEE_TURN_RATE, MOVING_SPEED, truckCalmDistance, approachingTrucks, botHeight, circlesOf, angDiff, turnTo, motionDistance, BOT_SPACE, BOT_WORK_SPACE, HATCH_CLEARANCE, hatchGap, rectDist, truckCircles, truckGap, STACK_R, bots, botKey, botsCollide, outranks, tapeDeploying } from './common.js';
 import { routeResult, MAX_ROUTE_FAILURES } from './recovery.js';
 import { inHallway, hallwayParkingCost, preferHallwayClear } from '../hallways.js';
 import { DOOR_APPROACH, adjacentRoomIndices, doorwayFrame, doorwayLane, pairedDoorDirections, roomAtPoint } from '../doorways.js';
@@ -479,7 +479,7 @@ const goalPlanPending = new WeakMap();
 function routeCycle(g) {
   let state = routeCycles.get(g);
   if (!state) {
-    state = { active: false, used: false, owner: null, pending: new Map(), lastRouted: new Map(), sequence: 0 };
+    state = { active: false, used: false, owner: null, pending: new Map(), lastRouted: new Map(), sequence: 0, urgentStreak: 0 };
     routeCycles.set(g, state);
   }
   return state;
@@ -513,6 +513,7 @@ export function requestRouteTicket(g, bot) {
   if (state.used) return false;
 
   const first = [...state.pending.entries()].sort(([a, ar], [b, br]) => {
+    if (state.urgentStreak < 4 && (a.state === 'flee') !== (b.state === 'flee')) return a.state === 'flee' ? -1 : 1;
     const at = state.lastRouted.get(a) ?? -Infinity, bt = state.lastRouted.get(b) ?? -Infinity;
     if (at !== bt) return at < bt ? -1 : 1;
     return ar.requestedAt - br.requestedAt || ar.sequence - br.sequence;
@@ -520,6 +521,7 @@ export function requestRouteTicket(g, bot) {
   if (first !== bot) return false;
   state.pending.delete(bot);
   state.used = true; state.owner = bot; state.lastRouted.set(bot, now);
+  state.urgentStreak = bot.state === 'flee' ? state.urgentStreak + 1 : 0;
   return true;
 }
 
@@ -1060,11 +1062,11 @@ export function pushOut(g, bot) {
 }
 
 // Compare the existing route and a same-side fallback using bounded motion prediction.
-function fleeCollisionTime(bot, path, lanes) {
+function fleeCollisionTime(bot, path, lanes, steps = 180) {
   const sim = { x: bot.x, y: bot.y, a: bot.a, motionSpeed: bot.motionSpeed ?? bot.travelSpeed ?? 0 };
   let index = 0;
   const dt = 1 / 120;
-  for (let step = 1; step <= 180; step++) {
+  for (let step = 1; step <= steps; step++) {
     let remaining = 0, heading = sim.a;
     for (let i = index; i < path.length; i++) {
       const p = path[i], d = Math.hypot(p.x - sim.x, p.y - sim.y);
@@ -1099,6 +1101,27 @@ function fleeCollisionTime(bot, path, lanes) {
     }
   }
   return Infinity;
+}
+
+export function emergencySidestep(g, bot) {
+  const approaching = approachingTrucks(g, bot).sort((a, b) => a.gap - b.gap);
+  if (!approaching.length) return null;
+  const lanes = approaching.map(({ truck }) => ({
+    circles: circlesOf(truck, botHeight(g, bot)),
+    vx: Math.cos(truck.fl.a) * truck.fl.speed,
+    vy: Math.sin(truck.fl.a) * truck.fl.speed,
+  }));
+  const truck = approaching[0].truck, angle = truck.fl.a + Math.PI / 2;
+  const dx = Math.cos(angle), dy = Math.sin(angle);
+  const side = Math.sign((bot.x - truck.fl.x) * dx + (bot.y - truck.fl.y) * dy) || 1;
+  for (const sign of [side, -side]) {
+    const point = { x: bot.x + dx * sign * 0.5, y: bot.y + dy * sign * 0.5 };
+    if (![1, 2, 3, 4].every((n) => clearBotSpot(g, bot, {
+      x: bot.x + (point.x - bot.x) * n / 4, y: bot.y + (point.y - bot.y) * n / 4,
+    }))) continue;
+    if (!Number.isFinite(fleeCollisionTime(bot, [point], lanes, 30))) return point;
+  }
+  return null;
 }
 
 // Prefer escaping an approaching truck's projected lane over simply running ahead of it.

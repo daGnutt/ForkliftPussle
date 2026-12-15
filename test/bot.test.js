@@ -77,6 +77,31 @@ const idleStep = (g, kind, dt) => {
 }
 
 {
+  const worker = { state: 'working' }, fleeing = { state: 'flee' };
+  const g = { clock: 0, bot: worker, sorterBot: fleeing, extraCleaners: [] };
+  beginRouteTick(g);
+  assert.equal(requestRouteTicket(g, worker), true);
+  assert.equal(requestRouteTicket(g, fleeing), false);
+  endRouteTick(g);
+  g.clock += 1 / 120;
+  beginRouteTick(g);
+  assert.equal(requestRouteTicket(g, worker), false, 'a pending flee request takes priority next tick');
+  assert.equal(requestRouteTicket(g, fleeing), true);
+  endRouteTick(g);
+  for (let i = 0; i < 3; i++) {
+    g.clock += 1 / 120;
+    beginRouteTick(g);
+    assert.equal(requestRouteTicket(g, fleeing), true);
+    endRouteTick(g);
+  }
+  g.clock += 1 / 120;
+  beginRouteTick(g);
+  assert.equal(requestRouteTicket(g, fleeing), false, 'normal work gets a turn after repeated emergency routes');
+  assert.equal(requestRouteTicket(g, worker), true);
+  endRouteTick(g);
+}
+
+{
   const grid = { nx: 64, ny: 48, blocked: new Uint8Array(64 * 48), doors: [], doorDirections: [] };
   const from = { x: 1.125, y: 1.125 }, target = { x: 6.125, y: 6.125 };
   let fullVisits = 0, boundedVisits = 0;
@@ -1090,6 +1115,30 @@ const solo = (...kinds) => {
 const out = (b, p) => Object.assign(b, { mode: 'out', show: 1, a: 0, path: [], repath: 1e9, ...p });
 const work = (g, kind, dt, goal = { x: 14, y: 6 }) => stepWorker(g, g[kind], dt, true, goal, 'job');
 const loiterStep = (g, kind, dt) => stepWorker(g, g[kind], dt, false, null, null);
+for (const blocked of [false, true]) {
+  const g = solo('bot', 'coneBot'), b = out(g.bot, { x: 10, y: 6, a: Math.PI / 2, state: 'loiter' });
+  Object.assign(g.fl, { x: 5.35, y: 6, a: 0, speed: 4 });
+  if (blocked) g.walls.push({ x: 0, y: 5.4, w: 18, h: 0.3 }, { x: 0, y: 6.3, w: 18, h: 0.3 });
+  beginRouteTick(g);
+  assert.ok(requestRouteTicket(g, g.coneBot));
+  stepHead(g, b, 0.05, false);
+  endRouteTick(g);
+  assert.equal(b.state, 'flee');
+  assert.equal(b.fleePath, false, 'the emergency step does not consume another route ticket');
+  if (blocked) assert.ok(Math.abs(b.y - 6) < 1e-8 && b.waiting, 'the bot waits when both sidesteps are blocked');
+  else assert.ok(b.y > 6 && !b.waiting, 'the bot starts a clear sidestep while waiting for a ticket');
+}
+{
+  const g = solo('bot', 'coneBot', 'inspector'), group = [g.bot, g.coneBot, g.inspector];
+  g.zones = [];
+  group.forEach((bot, i) => out(bot, { x: 10, y: 5.4 + i * 0.6, a: Math.PI / 2, state: 'loiter' }));
+  Object.assign(g.fl, { x: 5.7, y: 6, a: 0, speed: 4 });
+  for (let i = 0; i < 3; i++) update(g, { up: true }, 1 / 120);
+  group.forEach((bot, i) => {
+    assert.equal(bot.state, 'flee');
+    assert.ok(Math.abs(bot.y - (5.4 + i * 0.6)) > 0, 'each threatened bot starts moving within a few ticks');
+  });
+}
 const threeRoomWorld = (g) => {
   g.w = 32; g.h = 12;
   g.rooms = [{ x: 0, y: 0, w: 9, h: 12 }, { x: 10, y: 0, w: 9, h: 12 }, { x: 20, y: 0, w: 12, h: 12 }];
