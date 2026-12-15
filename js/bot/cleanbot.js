@@ -260,6 +260,9 @@ function cleanBotStep(g, bot, dt, dropArea) {
 
   const start = { x: bot.x, y: bot.y };
   const workDistance = Math.hypot(goal.x - bot.x, goal.y - bot.y);
+  // At the job the work motion (orbit/sweep/reach) owns the bot: drop any leftover
+  // route so followPath cannot keep steering it (and feeding motionSpeed) while it cleans.
+  if (workDistance <= (task.covered ? REACH : goal.r + 0.12)) { bot.path = []; bot.passing = null; }
   const atWork = !bot.path.length && (sweeping || workDistance <= goal.r + 0.12 || (task.covered && workDistance <= REACH));
   const stopRadius = task.type === 'spill' && !task.covered ? goal.r : goal.r * 0.5;
   const brakeDistance = !bot.path.length && !bot.passing ? Math.max(0, workDistance - stopRadius) : Infinity;
@@ -284,7 +287,10 @@ function cleanBotStep(g, bot, dt, dropArea) {
   let d = Math.hypot(goal.x - bot.x, goal.y - bot.y);
   const reaching = !bot.path.length && d <= REACH && task.covered;
   let atJob = d <= goal.r + 0.12 || reaching || (sweeping && !bot.path.length);
-  if (atJob && spill && !task.covered) {
+  if (atJob) { bot.path = []; bot.passing = null; }
+  // If route following moved the bot into range this tick, let the work motion start next tick.
+  const routeMoved = Math.hypot(bot.x - start.x, bot.y - start.y) > 1e-9;
+  if (atJob && spill && !task.covered && !routeMoved) {
     if (sweepSpillNow) sweepSpill(g, bot, task, dt);
     else {
       orbitSpill(g, bot, task, dt);

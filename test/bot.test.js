@@ -950,6 +950,29 @@ for (const kind of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterB
     'the cleaner stays close to the shrinking oil edge');
 }
 
+// Arriving at a large spill hands over from route following to orbiting: the leftover
+// route must not keep steering the bot (and feeding its speed) while it cleans.
+{
+  const g = botGame();
+  flatWorld(g); g.stacks = []; g.repair = null;
+  g.inspector = g.coneBot = g.tapeBot = g.fixBot = g.sorterBot = null;
+  const spot = mid(g), radius = Math.sqrt(20 * OIL_DROP_AREA);
+  clearOf(g, spot);
+  g.oil = [{ id: 'arrival', ...spot, r: radius, drops: 20 }];
+  let prev = { x: g.bot.x, y: g.bot.y }, cleaned = false, maxCleanSpeed = 0;
+  for (let i = 0; i < 120 * 20 && g.oil.length; i++) {
+    update(g, NONE, 1 / 120);
+    if (g.bot.cleaning) {
+      cleaned = true;
+      maxCleanSpeed = Math.max(maxCleanSpeed, Math.hypot(g.bot.x - prev.x, g.bot.y - prev.y) * 120);
+      assert.equal(g.bot.path.length, 0, 'route following stops once orbiting starts');
+    }
+    prev = { x: g.bot.x, y: g.bot.y };
+  }
+  assert.ok(cleaned, 'the cleaner reaches the spill and starts cleaning');
+  assert.ok(maxCleanSpeed <= SPEED * 1.5, `cleaning speed stays bounded (${maxCleanSpeed.toFixed(2)})`);
+}
+
 // An orbit transitions to scrubbing while the spill is still wider than the brush.
 {
   const g = botGame();
