@@ -2328,6 +2328,22 @@ for (const interruption of ['moved', 'flee']) {
   assert.ok(Math.abs(b.y - 6) >= 1.2, 'the bot clears the projected lane');
 }
 
+// A late threat near a wall must not send the bot across the truck's path.
+for (const wallGap of [0.9, 1.2]) {
+  const g = solo('bot'), b = out(g.bot, { x: 10, y: 5.7, state: 'loiter' });
+  g.zones = [];
+  const wall = { x: 0, y: 6 - wallGap - 0.25, w: g.w, h: 0.25 };
+  wall.poly = rectPoly(wall);
+  g.walls.push(wall);
+  Object.assign(g.fl, { x: 6.45, y: 6, a: 0, speed: 4 });
+  update(g, { up: true }, 1 / 120);
+  assert.ok(b.path.at(-1)?.y < 6, 'the first escape remains on the near side');
+  for (let i = 1; i < 240; i++) {
+    update(g, { up: true }, 1 / 120);
+    assert.ok(!b.generation, `the bot survives the late approach ${wallGap} tiles from the wall`);
+  }
+}
+
 // Recovery stays red and suspends work for 0.75 seconds, with new threats taking effect immediately.
 {
   for (const kind of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot']) {
