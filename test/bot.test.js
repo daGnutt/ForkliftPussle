@@ -2292,6 +2292,42 @@ for (const interruption of ['moved', 'flee']) {
   assert.notEqual(b.state, 'flee', 'a forklift driving away is ignored');
 }
 
+// Faster forklifts are noticed earlier, independently for each approaching truck.
+{
+  const g = solo('bot'), b = out(g.bot, { x: 8, y: 6, state: 'loiter' });
+  Object.assign(g.fl, { x: 3, y: 6, a: 0, speed: 4 });
+  const gap = (distance) => { g.fl.x += approachGap(g, b) - distance; };
+  gap(2.8);
+  assert.equal(threatOf(g, b, true).kind, null);
+  gap(2.6);
+  assert.equal(threatOf(g, b, true).kind, 'truck', 'full speed scares before the old threshold');
+  g.fl.speed = 1;
+  gap(1.7);
+  assert.equal(threatOf(g, b, true).kind, null);
+  gap(1.6);
+  assert.equal(threatOf(g, b, true).kind, 'truck', 'slow speed has a smaller scare distance');
+  g.fl.speed = 4;
+  gap(2.6);
+  const other = g.trucks[addTruck(g, 'Slow')];
+  Object.assign(other.fl, { x: 4.05, y: 6, a: 0, speed: 1 });
+  assert.equal(threatOf(g, b, true).kind, 'truck', 'a nearer slow truck does not hide a fast threat');
+}
+
+// A fast head-on truck triggers an early sidestep in the full simulation.
+{
+  const g = solo('bot'), b = out(g.bot, { x: 10, y: 6, state: 'loiter' });
+  g.zones = [];
+  Object.assign(g.fl, { x: 5.35, y: 6, a: 0, speed: 4 });
+  update(g, { up: true }, 1 / 120);
+  assert.equal(b.state, 'flee');
+  assert.ok(approachGap(g, b) > 2.5, 'fleeing starts while the fast truck is still distant');
+  const end = b.path.at(-1);
+  assert.ok(end && Math.hypot(end.x - 10, end.y - 6) < 2.5);
+  for (let i = 0; i < 239; i++) update(g, { up: true }, 1 / 120);
+  assert.ok(!b.generation, 'the bot survives the approaching truck');
+  assert.ok(Math.abs(b.y - 6) >= 1.2, 'the bot clears the projected lane');
+}
+
 // Recovery stays red and suspends work for 0.75 seconds, with new threats taking effect immediately.
 {
   for (const kind of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot']) {
@@ -2352,7 +2388,8 @@ for (const interruption of ['moved', 'flee']) {
   assert.equal(b.fleePath, false, 'the bot stops fleeing after opening the calm gap');
   assert.ok(approachGap(g, b) >= CALM);
 
-  g.fl.x += approachGap(g, b) - (SCARE + CALM) / 2;
+  const speedMargin = Math.abs(g.fl.speed) * 0.35;
+  g.fl.x += approachGap(g, b) - ((SCARE + CALM) / 2 + speedMargin);
   const stopped = { x: b.x, y: b.y }, deadline = b.fleeCalmAt;
   g.clock += dt;
   stepHead(g, b, dt, false);
@@ -2369,7 +2406,7 @@ for (const interruption of ['moved', 'flee']) {
   applySnapshot(guest, JSON.parse(JSON.stringify(snapshot(g))));
   assert.equal(threatOf(guest, guest.bot).kind, null, 'the stopped phase survives a party snapshot');
 
-  g.fl.x += approachGap(g, b) - (SCARE - 0.1);
+  g.fl.x += approachGap(g, b) - (SCARE + speedMargin - 0.1);
   g.clock += dt;
   stepHead(g, b, dt, false);
   assert.equal(b.fleePath, true, 'the bot resumes fleeing at the scare threshold');

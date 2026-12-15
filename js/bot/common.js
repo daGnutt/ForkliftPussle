@@ -315,17 +315,23 @@ export function safeDoorwayPassing(g, bot, truck) {
   });
 }
 
-export function approachGap(g, p) {
-  let best = Infinity;
+export function approachingTrucks(g, p) {
+  const out = [];
   for (const t of g.trucks) {
     if (t.gone || Math.abs(t.fl.speed) <= MOVING_SPEED) continue;
     const vx = Math.cos(t.fl.a) * t.fl.speed, vy = Math.sin(t.fl.a) * t.fl.speed;
     if (vx * (p.x - t.fl.x) + vy * (p.y - t.fl.y) <= 0) continue;
     if (safeDoorwayPassing(g, p, t)) continue;
-    for (const c of circlesOf(t, botHeight(g, p))) best = Math.min(best, Math.hypot(p.x - c.x, p.y - c.y) - c.r - BOT_R);
+    let gap = Infinity;
+    for (const c of circlesOf(t, botHeight(g, p))) gap = Math.min(gap, Math.hypot(p.x - c.x, p.y - c.y) - c.r - BOT_R);
+    out.push({ truck: t, gap });
   }
-  return best;
+  return out;
 }
+export const approachGap = (g, p) => Math.min(Infinity, ...approachingTrucks(g, p).map(({ gap }) => gap));
+export const truckScareDistance = (bot, truck) => (bot.scareDistance ?? SCARE) + Math.abs(truck.fl.speed) * 0.35;
+export const truckCalmDistance = (bot, truck) => Math.max(bot.calmDistance ?? CALM, (bot.scareDistance ?? SCARE) + CALM - SCARE)
+  + Math.abs(truck.fl.speed) * 0.35;
 
 // Smallest gap between the bot and any forklift.
 export function truckGap(g, p, movingOnly = false, bot = null) {
