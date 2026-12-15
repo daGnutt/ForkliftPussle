@@ -2376,6 +2376,15 @@ for (const interruption of ['moved', 'flee']) {
   assert.ok(!b.generation, 'the bot survives the approaching truck');
   assert.ok(Math.abs(b.y - 6) >= 1.2, 'the bot clears the projected lane');
 }
+for (const y of [5.5, 6.5]) {
+  const g = solo('bot'), b = out(g.bot, { x: 10, y, state: 'loiter' });
+  g.zones = [];
+  Object.assign(g.fl, { x: 5.35, y: 6, a: 0, speed: 4 });
+  update(g, { up: true }, 1 / 120);
+  assert.ok((b.path.at(-1).y - 6) * (y - 6) > 0, 'a safe escape stays on the current side');
+  for (let i = 1; i < 240; i++) update(g, { up: true }, 1 / 120);
+  assert.ok(!b.generation, 'the bot survives its same-side escape');
+}
 
 // Rear-wheel steering can sweep the tail toward a bot behind the front axle.
 {
