@@ -2434,6 +2434,24 @@ for (const wallGap of [0.9, 1.2]) {
   }
 }
 
+// When neither side clears the lane, a confined bot runs ahead rather than toward the truck.
+{
+  const g = solo('bot'), b = out(g.bot, { x: 10, y: 6, state: 'loiter' });
+  g.zones = [];
+  for (const y of [4.8, 7]) {
+    const wall = { x: 0, y, w: g.w, h: 0.2 };
+    wall.poly = rectPoly(wall);
+    g.walls.push(wall);
+  }
+  Object.assign(g.fl, { x: 5.35, y: 6, a: 0, speed: 4 });
+  update(g, { up: true }, 1 / 120);
+  assert.ok(b.path.at(-1)?.x > b.x, 'the first escape destination is ahead of the bot');
+  for (let i = 1; i < 240; i++) {
+    update(g, { up: true }, 1 / 120);
+    assert.ok(!b.generation, 'the bot survives the confined approach');
+  }
+}
+
 // Recovery stays red and suspends work for 0.75 seconds, with new threats taking effect immediately.
 {
   for (const kind of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot']) {

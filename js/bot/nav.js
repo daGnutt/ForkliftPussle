@@ -1182,8 +1182,10 @@ export function fleePlan(g, bot, threats = []) {
   const outsideLanes = (x, y) => lanes.every((lane) =>
     Math.abs((x - lane.x) * lane.dy - (y - lane.y) * lane.dx) >= lane.width);
   const lateral = plan(grid, bot, 7, (x, y, c) => outsideLanes(x, y) ? score(x, y, c, true) : Infinity);
-  if (lateral.length) {
-    const collision = fleeCollisionTime(bot, lateral, lanes);
+  if (!lateral.length && outsideLanes(bot.x, bot.y)) return lateral;
+  const route = lateral.length ? lateral : plan(grid, bot, 7, (x, y, c) => score(x, y, c));
+  if (route.length && lanes.length) {
+    const collision = fleeCollisionTime(bot, route, lanes);
     if (Number.isFinite(collision)) {
       const sides = lanes.map((lane) => Math.sign((bot.x - lane.x) * lane.dy - (bot.y - lane.y) * lane.dx));
       const blocked = grid.blocked.slice();
@@ -1195,10 +1197,8 @@ export function fleePlan(g, bot, threats = []) {
         -Math.min(...lanes.map((lane) => (x - bot.x) * lane.dx + (y - bot.y) * lane.dy)) + c * 0.1);
       if (fallback.length && fleeCollisionTime(bot, fallback, lanes) > collision) return fallback;
     }
-    return lateral;
   }
-  if (outsideLanes(bot.x, bot.y)) return lateral;
-  return plan(grid, bot, 7, (x, y, c) => score(x, y, c));
+  return route;
 }
 
 export function pathDistance(p, from, path) {
