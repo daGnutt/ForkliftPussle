@@ -2561,6 +2561,23 @@ for (const wallGap of [0.9, 1.2]) {
   stepHead(g, b, 0.05, false);
   assert.equal(b.fleePath, false, 'cooldown starts when the truck is driving away');
 }
+{
+  const g = solo('bot'), b = out(g.bot, { x: 10, y: 6, state: 'flee', fleePath: true,
+    fleeKind: 'truck', fleeCalmAt: 1, path: [], repath: 0 });
+  Object.assign(g.fl, { x: 4.95, y: 6, a: 0, speed: 2 });
+  g.clock += 0.05;
+  stepHead(g, b, 0.05, false);
+  assert.ok(b.fleePath && b.path.length, 'an exhausted route is replanned while the truck is still approaching');
+}
+{
+  const g = solo('bot'), b = out(g.bot, { x: 10, y: 6, state: 'flee', fleePath: true,
+    fleeKind: 'truck', fleeCalmAt: 1, path: [], repath: 0 });
+  g.walls.push({ x: 9, y: 5.3, w: 2, h: 0.3 }, { x: 9, y: 6.4, w: 2, h: 0.3 },
+    { x: 9.3, y: 5.3, w: 0.3, h: 1.4 }, { x: 10.4, y: 5.3, w: 0.3, h: 1.4 });
+  Object.assign(g.fl, { x: 4.95, y: 6, a: 0, speed: 2 });
+  for (let i = 0; i < 15; i++) { g.clock += 0.1; stepHead(g, b, 0.1, false); }
+  assert.equal(b.fleePath, false, 'an inescapably trapped bot eventually leaves the lane-hold phase');
+}
 
 // Fleeing bots leave approaching forklifts' lanes, taking openings or running ahead when confined.
 {
