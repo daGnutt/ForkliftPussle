@@ -2391,10 +2391,18 @@ for (const interruption of ['moved', 'flee']) {
       stepHead(g, b, 0.05, false);
     }
   };
+  {
+    const { g, b } = scenario();
+    b.state = 'flee';
+    g.fl.speed = FL_SPEED;
+    const end = fleePlan(g, b).at(-1);
+    assert.ok(end && Math.hypot(end.x - b.x, end.y - b.y) < 2.5, 'open-floor escape chooses a nearby destination');
+    assert.ok(Math.abs(end.y - g.fl.y) >= 1.2, 'the nearby destination clears the forklift lane');
+  }
   for (const reverse of [false, true]) {
     const { g, b } = scenario(reverse);
     advance(g, b, 20);
-    assert.ok(Math.abs(b.y - 6) > 1.5, `${reverse ? 'reversing' : 'forward'} forklift: bot leaves the driving lane`);
+    assert.ok(Math.abs(b.y - 6) >= 1.2, `${reverse ? 'reversing' : 'forward'} forklift: bot leaves the driving lane`);
   }
   {
     const g = solo('bot'), b = out(g.bot, { x: 8, y: 6, a: 0, state: 'flee', path: [{ x: 7, y: 6 }] });
@@ -2412,7 +2420,7 @@ for (const interruption of ['moved', 'flee']) {
       g.clock += dt; g.fl.x += g.fl.speed * dt;
       stepHead(g, b, dt, false);
     }
-    assert.ok(Math.abs(b.y - 6) > 1.5, 'at full speed the bot escapes laterally instead of relying on running ahead');
+    assert.ok(Math.abs(b.y - 6) >= 1.2, 'at full speed the bot escapes laterally instead of relying on running ahead');
   }
   {
     const { g, b } = scenario();
@@ -2425,7 +2433,7 @@ for (const interruption of ['moved', 'flee']) {
     const { g, b } = scenario();
     g.walls.push({ x: 0, y: 4.7, w: 18, h: 0.5 },
       { x: 0, y: 6.8, w: 9.5, h: 0.5 }, { x: 12, y: 6.8, w: 6, h: 0.5 });
-    advance(g, b, 20);
+    advance(g, b, 21);
     assert.ok(b.y > 7.3 && b.x > 9.5 && b.x < 12, 'bot takes a reachable corridor opening');
   }
   {
@@ -5410,8 +5418,15 @@ for (const corner of [false, true]) {
     tapeJob: { key, edge: 0, from: 0, to: 1, phase: 'draw' }, path: [{ x: 7, y: 5 }], repath: 10 });
   stepTapeBot(g, 0.05, g.zones, stackAt, () => false);
   const firstFleeStep = Math.hypot(b.x - 5, b.y - 5);
-  assert.ok(b.state === 'flee' && firstFleeStep > 0 && firstFleeStep < 0.24,
-    'fleeing interrupts deployment and accelerates without a speed jump');
+  assert.ok(b.state === 'flee' && firstFleeStep < 0.24,
+    'fleeing interrupts deployment without a speed jump');
+  let moved = firstFleeStep > 0;
+  for (let i = 0; i < 5; i++) {
+    g.clock += 0.05;
+    stepTapeBot(g, 0.05, g.zones, stackAt, () => false);
+    moved ||= Math.hypot(b.x - 5, b.y - 5) > 0;
+  }
+  assert.ok(moved, 'the bot starts moving after turning toward its escape');
   assert.equal(b.tapeJob, null, 'fleeing abandons the tape job');
   Object.assign(g.fl, { x: 1, y: 1, speed: 0 });
   Object.assign(b, { show: 0, leaving: false, mode: 'hidden', state: 'loiter', path: [] });

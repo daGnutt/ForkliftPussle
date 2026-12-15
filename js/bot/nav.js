@@ -1094,7 +1094,7 @@ export function fleePlan(g, bot, threats = []) {
     }
     return best;
   };
-  const score = (x, y, c) => {
+  const score = (x, y, c, nearby = false) => {
     let clear = Infinity;
     for (const t of trucks) clear = Math.min(clear, Math.hypot(x - t.x, y - t.y) - t.r);
     for (const o of threats) clear = Math.min(clear, Math.hypot(x - o.x, y - o.y) - BOT_SPACE, pathDistance({ x, y }, o, o.path || []) - BOT_SPACE);
@@ -1108,14 +1108,18 @@ export function fleePlan(g, bot, threats = []) {
       if (Math.abs(lane.side) > 0.5 && lateral * lane.side < 0) lanePenalty += 1;
     }
     const refuge = refugeDistance(x, y);
+    if (nearby && lanes.length) {
+      return -Math.min(clear, 2) + (1.5 - room) + c * 1.8 + lanePenalty
+        + (Number.isFinite(refuge) && refuge === 0 ? -0.5 : 0);
+    }
     return -Math.min(clear, 4) * 3 + (1.5 - room) * 4 + c * 0.2 + lanePenalty
       + (Number.isFinite(refuge) ? refuge * 10 - (refuge === 0 ? 16 : 0) : 0);
   };
   const outsideLanes = (x, y) => lanes.every((lane) =>
     Math.abs((x - lane.x) * lane.dy - (y - lane.y) * lane.dx) >= lane.width);
-  const lateral = plan(grid, bot, 7, (x, y, c) => outsideLanes(x, y) ? score(x, y, c) : Infinity);
+  const lateral = plan(grid, bot, 7, (x, y, c) => outsideLanes(x, y) ? score(x, y, c, true) : Infinity);
   if (lateral.length || outsideLanes(bot.x, bot.y)) return lateral;
-  return plan(grid, bot, 7, score);
+  return plan(grid, bot, 7, (x, y, c) => score(x, y, c));
 }
 
 export function pathDistance(p, from, path) {
