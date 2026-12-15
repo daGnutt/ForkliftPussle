@@ -12,7 +12,7 @@ import { capturePhotoScene } from './photo-scene.js';
 import { explodeBot, stepBotExplosions, stepBotImpacts } from './bot/recovery.js';
 import { beginRouteTick, endRouteTick } from './bot/nav.js';
 import { stepCompanions, markPlayerPens, playerOf, forgetTruck } from './bot/companion.js';
-import { updateMotionSpeed } from './bot/common.js';
+import { updateMotionSpeed, recordTruckMotion } from './bot/common.js';
 
 const FORKLIFT_MASS = 6;
 const MIN_SUPPORT = 0.5; // fraction of a box that must rest on the box below, else it falls off the stack
@@ -1847,7 +1847,12 @@ function updateStep(g, input, dt) {
     event.y = event.follow.stack.y + event.follow.dy;
   }
   if (root.hits) root.hits = root.hits.filter((h) => root.clock - h.t < hitLife(h));
-  root.trucks.forEach((t, i) => { if (!t.gone) stepTruck(truckView(root, i), i === root.self && input != null ? input : t.input, dt); });
+  root.trucks.forEach((t, i) => {
+    if (t.gone) return;
+    const previousSpeed = t.fl.speed;
+    stepTruck(truckView(root, i), i === root.self && input != null ? input : t.input, dt);
+    recordTruckMotion(t, previousSpeed, root.clock, dt);
+  });
   if (root.trucks.length > 1) root.trucks.forEach((t, i) => {
     if (!t.gone && t.liftedBy < 0) clearWallOverlaps(truckView(root, i));
   });

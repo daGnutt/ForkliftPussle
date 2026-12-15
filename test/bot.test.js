@@ -2377,6 +2377,47 @@ for (const interruption of ['moved', 'flee']) {
   assert.ok(Math.abs(b.y - 6) >= 1.2, 'the bot clears the projected lane');
 }
 
+// Rear-wheel steering can sweep the tail toward a bot behind the front axle.
+{
+  const g = solo('bot'), b = out(g.bot, { x: 8.4, y: 4.5, state: 'loiter' });
+  g.zones = [];
+  Object.assign(g.fl, { x: 10, y: 6, a: 0, speed: 2.8, steer: 0.7 });
+  update(g, { up: true, right: true }, 1 / 120);
+  assert.equal(b.state, 'flee', 'the bot reacts to the approaching rear swing');
+  for (let i = 1; i < 240; i++) update(g, { up: true, right: true }, 1 / 120);
+  assert.ok(!b.generation, 'the bot survives the turning truck');
+}
+for (const [steer, input, shouldFlee] of [[0.7, { up: true, right: true }, false], [-0.7, { up: true, left: true }, true]]) {
+  const g = solo('bot'), b = out(g.bot, { x: 8.4, y: 7.5, state: 'loiter' });
+  g.zones = [];
+  Object.assign(g.fl, { x: 10, y: 6, a: 0, speed: 2.8, steer });
+  update(g, input, 1 / 120);
+  assert.equal(b.state === 'flee', shouldFlee, 'only a tail swing toward the bot triggers fleeing');
+}
+
+// An accelerating forklift is detected before its speed crosses the moving threshold.
+{
+  const g = solo('bot'), b = out(g.bot, { x: 8.4, y: 6.5, state: 'loiter' });
+  g.zones = [];
+  Object.assign(g.fl, { x: 6, y: 6, a: 0, speed: 0 });
+  update(g, NONE, 1 / 120);
+  assert.notEqual(b.state, 'flee', 'a genuinely parked forklift is ignored');
+  update(g, { up: true }, 1 / 120);
+  assert.ok(g.fl.speed < 0.15);
+  assert.equal(b.state, 'flee', 'acceleration from rest is detected immediately');
+  for (let i = 1; i < 240; i++) update(g, { up: true }, 1 / 120);
+  assert.ok(!b.generation, 'the bot survives the accelerating truck');
+}
+{
+  const g = solo('bot'), b = out(g.bot, { x: 8.4, y: 6.5, state: 'loiter' });
+  g.zones = [];
+  const other = g.trucks[addTruck(g, 'Other')];
+  Object.assign(other.fl, { x: 6, y: 6, a: 0, speed: 0 });
+  other.input = { up: true };
+  update(g, NONE, 1 / 120);
+  assert.equal(b.state, 'flee', 'a remote truck accelerating from rest is also detected');
+}
+
 // A late threat near a wall must not send the bot across the truck's path.
 for (const wallGap of [0.9, 1.2]) {
   const g = solo('bot'), b = out(g.bot, { x: 10, y: 5.7, state: 'loiter' });

@@ -1,5 +1,5 @@
 import { BOX_HALF_X, halfY } from '../geom.js';
-import { BOT_R, CELL, SPEED, FLEE_SPEED, BOT_DECELERATION, TURN_RATE, TURN_FIRST, FLEE_TURN_RATE, MOVING_SPEED, truckCalmDistance, approachingTrucks, botHeight, circlesOf, angDiff, turnTo, motionDistance, BOT_SPACE, BOT_WORK_SPACE, HATCH_CLEARANCE, hatchGap, rectDist, truckCircles, truckGap, STACK_R, bots, botKey, botsCollide, outranks, tapeDeploying } from './common.js';
+import { BOT_R, CELL, SPEED, FLEE_SPEED, BOT_DECELERATION, TURN_RATE, TURN_FIRST, FLEE_TURN_RATE, truckCalmDistance, approachingTrucks, botHeight, circlesOf, angDiff, turnTo, motionDistance, BOT_SPACE, BOT_WORK_SPACE, HATCH_CLEARANCE, hatchGap, rectDist, truckCircles, truckGap, STACK_R, bots, botKey, botsCollide, outranks, tapeDeploying } from './common.js';
 import { routeResult, MAX_ROUTE_FAILURES } from './recovery.js';
 import { inHallway, hallwayParkingCost, preferHallwayClear } from '../hallways.js';
 import { DOOR_APPROACH, adjacentRoomIndices, doorwayFrame, doorwayLane, pairedDoorDirections, roomAtPoint } from '../doorways.js';
@@ -1129,12 +1129,10 @@ export function fleePlan(g, bot, threats = []) {
   const trucks = truckCircles(g, false, bot);
   const previous = bot.fleePath && bot.path.at(-1);
   const lanes = [];
-  for (const t of g.trucks) {
-    if (t.gone || Math.abs(t.fl.speed) <= MOVING_SPEED) continue;
+  for (const { truck: t, gap } of approachingTrucks(g, bot)) {
     const sign = Math.sign(t.fl.speed), dx = Math.cos(t.fl.a) * sign, dy = Math.sin(t.fl.a) * sign;
-    if (dx * (bot.x - t.fl.x) + dy * (bot.y - t.fl.y) <= 0) continue;
     const circles = circlesOf(t, botHeight(g, bot));
-    if (!circles.some((c) => Math.hypot(bot.x - c.x, bot.y - c.y) - c.r - BOT_R < truckCalmDistance(bot, t))) continue;
+    if (gap >= truckCalmDistance(bot, t)) continue;
     const width = Math.max(...circles.map((c) => Math.abs((c.x - t.fl.x) * dy - (c.y - t.fl.y) * dx) + c.r)) + BOT_R + 0.3;
     const side = previous && (previous.x - t.fl.x) * dy - (previous.y - t.fl.y) * dx;
     lanes.push({ x: t.fl.x, y: t.fl.y, dx, dy, width, side, circles,
