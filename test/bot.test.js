@@ -2484,6 +2484,19 @@ for (const wallGap of [0.9, 1.2]) {
   }
   {
     const { g, b } = scenario();
+    Object.assign(g.fl, { x: 4.1, speed: 1 });
+    Object.assign(b, { y: 6.3, state: 'flee', fleePath: true, path: [{ x: 9, y: 3 }] });
+    assert.ok(fleePlan(g, b).at(-1).y < 6, 'a safe previous side beats a slightly nearer opposite side');
+  }
+  {
+    const { g, b } = scenario();
+    Object.assign(g.fl, { x: 6.45, speed: 4 });
+    Object.assign(b, { x: 10, y: 5.7, state: 'flee', fleePath: true, path: [{ x: 10, y: 7.3 }] });
+    g.walls.push({ x: 0, y: 4.85, w: 18, h: 0.25 });
+    assert.ok(fleePlan(g, b).at(-1).y < 6, 'a predicted unsafe crossing overrides previous-side retention');
+  }
+  {
+    const { g, b } = scenario();
     g.walls.push({ x: 0, y: 4.7, w: 18, h: 0.5 },
       { x: 0, y: 6.8, w: 9.5, h: 0.5 }, { x: 12, y: 6.8, w: 6, h: 0.5 });
     advance(g, b, 21);

@@ -1148,7 +1148,7 @@ export function fleePlan(g, bot, threats = []) {
       const rx = x - lane.x, ry = y - lane.y, lateral = rx * lane.dy - ry * lane.dx;
       if (rx * lane.dx + ry * lane.dy < -2) continue;
       lanePenalty += 9 * Math.max(0, 1 - Math.abs(lateral) / lane.width);
-      if (Math.abs(lane.side) > 0.5 && lateral * lane.side < 0) lanePenalty += 1;
+      if (Math.abs(lane.side) > 0.5 && lateral * lane.side < 0) lanePenalty += 10;
     }
     const refuge = refugeDistance(x, y);
     if (nearby && lanes.length) {
