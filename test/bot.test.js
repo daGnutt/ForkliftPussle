@@ -2429,6 +2429,22 @@ for (const wallGap of [0.9, 1.2]) {
   assert.ok(Math.hypot(b.x - stopped.x, b.y - stopped.y) > 0, 'the bot moves again');
 }
 
+// A fleeing bot keeps moving while a nearby truck is approaching in the same lane.
+{
+  const g = solo('bot'), b = out(g.bot, { x: 10, y: 6, state: 'flee', fleePath: true,
+    fleeKind: 'truck', fleeCalmAt: 1, path: [{ x: 16, y: 6 }], repath: 10 });
+  Object.assign(g.fl, { x: 4.95, y: 6, a: 0, speed: 2 });
+  assert.ok(approachGap(g, b) > CALM + g.fl.speed * 0.35);
+  assert.equal(threatOf(g, b, true).kind, 'truck', 'an approaching lane remains a threat beyond the calm gap');
+  g.clock += 0.05;
+  stepHead(g, b, 0.05, false);
+  assert.ok(b.x > 10 && b.fleePath, 'the bot continues its escape rather than stopping in the lane');
+  g.fl.a = Math.PI;
+  g.clock += 0.05;
+  stepHead(g, b, 0.05, false);
+  assert.equal(b.fleePath, false, 'cooldown starts when the truck is driving away');
+}
+
 // Fleeing bots leave approaching forklifts' lanes, taking openings or running ahead when confined.
 {
   const scenario = (reverse = false) => {

@@ -1,4 +1,4 @@
-import { BOT_SPACE, BOT_WORK_SPACE, FLEE_SPEED, FLEE_BOT_SPEED, SPEED, hatchExitPending, botLane, requestHatch, truckCircles, approachingTrucks, truckScareDistance, truckCalmDistance, bots, botKey, botByKey, outranks, emerge, retract, tapeDeploying, photoGroupMember } from './common.js';
+import { BOT_SPACE, BOT_WORK_SPACE, FLEE_SPEED, FLEE_BOT_SPEED, SPEED, hatchExitPending, botLane, requestHatch, truckCircles, approachingTrucks, truckScareDistance, truckCalmDistance, inTruckLane, bots, botKey, botByKey, outranks, emerge, retract, tapeDeploying, photoGroupMember } from './common.js';
 import { followPath, pushOut, fleePlan, pathDistance, botAhead, stepRouteLoiter, buildGrid, hatchExitPlan, blockedAhead, watchStuck, REPLAN, requestRouteTicket, cancelRouteRequest } from './nav.js';
 import { SPOOK_SECS } from './cleanbot.js';
 import { stepLoiter } from './loiter.js';
@@ -71,8 +71,11 @@ export function threatOf(g, bot, preview = false) {
   const was = bot.state === 'flee';
   const layingTape = bot === g.tapeBot && tapeDeploying(bot);
   const out = { speed: 0, kind: null, keys: [] };
+  const activelyFleeing = was && bot.fleePath && bot.fleeKind === 'truck';
   if (approachingTrucks(g, bot).some(({ truck, gap }) =>
-    gap < (was && bot.fleePath && bot.fleeKind === 'truck' ? truckCalmDistance(bot, truck) : truckScareDistance(bot, truck)))) {
+    gap < (activelyFleeing ? truckCalmDistance(bot, truck) : truckScareDistance(bot, truck))
+      || activelyFleeing && (bot.path?.length || bot.passing)
+        && gap < truckCalmDistance(bot, truck) + Math.abs(truck.fl.speed) * 1.5 && inTruckLane(g, bot, truck))) {
     out.speed = FLEE_SPEED; out.kind = 'truck';
     if (!preview) bot.spookedUntil = g.clock + SPOOK_SECS;
   }

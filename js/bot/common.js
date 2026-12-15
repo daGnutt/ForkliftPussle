@@ -332,6 +332,12 @@ export const approachGap = (g, p) => Math.min(Infinity, ...approachingTrucks(g, 
 export const truckScareDistance = (bot, truck) => (bot.scareDistance ?? SCARE) + Math.abs(truck.fl.speed) * 0.35;
 export const truckCalmDistance = (bot, truck) => Math.max(bot.calmDistance ?? CALM, (bot.scareDistance ?? SCARE) + CALM - SCARE)
   + Math.abs(truck.fl.speed) * 0.35;
+export function inTruckLane(g, bot, truck) {
+  const sign = Math.sign(truck.fl.speed), dx = Math.cos(truck.fl.a) * sign, dy = Math.sin(truck.fl.a) * sign;
+  const circles = circlesOf(truck, botHeight(g, bot));
+  const width = Math.max(...circles.map((c) => Math.abs((c.x - truck.fl.x) * dy - (c.y - truck.fl.y) * dx) + c.r)) + BOT_R + 0.3;
+  return Math.abs((bot.x - truck.fl.x) * dy - (bot.y - truck.fl.y) * dx) < width;
+}
 
 // Smallest gap between the bot and any forklift.
 export function truckGap(g, p, movingOnly = false, bot = null) {
