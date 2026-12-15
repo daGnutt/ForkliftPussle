@@ -11,7 +11,7 @@ export const BOT_ACCELERATION = FL_SPEED * 4, BOT_DECELERATION = FL_SPEED * 6;
 export function motionDistance(bot, speed, dt, stopDistance = Infinity) {
   if (dt <= 0) return 0;
   const target = Math.min(Math.max(0, speed), Math.sqrt(2 * BOT_DECELERATION * Math.max(0, stopDistance)));
-  const current = Math.max(0, bot.motionSpeed ?? bot.travelSpeed ?? 0);
+  const current = Math.min(FLEE_BOT_SPEED, Math.max(0, bot.motionSpeed ?? bot.travelSpeed ?? 0));
   const change = Math.min(BOT_ACCELERATION * dt, Math.max(-BOT_DECELERATION * dt, target - current));
   bot.motionSpeed = Math.max(0, current + change);
   return bot.motionSpeed * dt;
@@ -19,8 +19,9 @@ export function motionDistance(bot, speed, dt, stopDistance = Infinity) {
 
 export function updateMotionSpeed(bot, actualSpeed, dt) {
   bot.travelSpeed = actualSpeed;
+  // Clamp: a push/teleport must not feed an unbounded speed back into motionDistance.
   bot.motionSpeed = actualSpeed > 1e-8
-    ? actualSpeed : Math.max(0, (bot.motionSpeed ?? 0) - BOT_DECELERATION * dt);
+    ? Math.min(actualSpeed, FLEE_BOT_SPEED) : Math.max(0, (bot.motionSpeed ?? 0) - BOT_DECELERATION * dt);
 }
 export const botSpeedAtLeast = (bot, factor) => (bot.travelSpeed || 0) >= FL_SPEED * factor - 1e-6;
 export const CELL = 0.25, SCARE = 1.3, CALM = 2.0, SHOW_SECS = 0.6;
