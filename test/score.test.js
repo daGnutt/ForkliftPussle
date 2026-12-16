@@ -298,6 +298,31 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
 }
 
 
+// Scored time stops when the last zone is filled; a later poke that forces
+// reinspection moves it, but looking at photos and parking do not.
+{
+  const g = newGame(1, 0);
+  g.started = true;
+  g.trucks[0].fl.y += 3; // not parked, so the level does not finish
+  g.stacks = g.zones.map((z) => ({ x: z.x, y: z.y, a: z.a || 0, layers: Array(z.count).fill(z.color),
+    rots: Array(z.count).fill(0), offs: Array(z.count).fill({ x: 0, y: 0 }),
+    pen: Array.from({ length: z.count }, () => ({ crash: 0, sq: 0 })) }));
+  const step = (secs) => { for (let t = 0; t < secs; t += 1 / 30) update(g, NONE, 1 / 30); };
+  step(1);
+  const solvedAt = g.scoreTime;
+  assert.ok(solvedAt > 0 && solvedAt <= g.time, 'scored time is set when solved');
+  step(5);
+  assert.equal(g.scoreTime, solvedAt, 'scored time stays stopped while solved');
+  assert.ok(g.time > solvedAt + 4, 'the level clock itself keeps running');
+  g.stacks[0].touched = true; // a poke that forces reinspection
+  step(1);
+  assert.ok(g.scoreTime > solvedAt, 'a reinspection poke moves the scored time');
+  const pokedAt = g.scoreTime;
+  g.stacks[0].touched = false; // inspector rephotographs and clears it
+  step(5);
+  assert.equal(g.scoreTime, pokedAt, 'reinspection itself does not move the scored time');
+}
+
 // high scores
 {
   const { getBest, beats, saveBest, finalScore, formatTime } = await import('../js/highscores.js');

@@ -844,9 +844,9 @@ function openCompletion(needsName = false) {
   recordScoreMessage.textContent = '';
   pending.needsName = needsName;
   showRecordActions(true, needsName);
-  const result = finalScore(score(game), game.time);
+  const result = finalScore(score(game), game.scoreTime ?? game.time);
   view.galleryScore = `Final score: ${result}`;
-  document.getElementById('recordInfo').textContent = `${game.daily ? `Daily ${game.daily}` : `Level ${level}`}: ${score(game)} − ${timePenalty(game.time)} time = ${result} points (${formatTime(game.time)})`;
+  document.getElementById('recordInfo').textContent = `${game.daily ? `Daily ${game.daily}` : `Level ${level}`}: ${score(game)} − ${timePenalty(game.scoreTime ?? game.time)} time = ${result} points (${formatTime(game.scoreTime ?? game.time)})`;
   recordName.value = localStorage.getItem('forklift-player') || '';
   recordOpen = true;
   recordGame = game;
@@ -926,10 +926,10 @@ function checkRecord() {
   if (mp?.observer) {
     const completed = game;
     const players = mp.host.roundPlayers();
-    const points = game.endless ? endlessScore(game.endless) : finalScore(score(game), game.time);
+    const points = game.endless ? endlessScore(game.endless) : finalScore(score(game), game.scoreTime ?? game.time);
     const board = game.endless ? 0 : level;
     mp.host.startRound();
-    const submission = observerPartyScore(seed, board, players, points, game.time, mp.code, mp.host.token);
+    const submission = observerPartyScore(seed, board, players, points, game.scoreTime ?? game.time, mp.code, mp.host.token);
     if (submission) {
       const roundId = mp.host.roundState().id;
       submitPartyScore(submission.board, submission.entry).then((rank) => {
@@ -945,12 +945,12 @@ function checkRecord() {
   if (mp && liveTrucks(game).length > 1) {
     const players = game.trucks.filter((t) => !t.gone).map((t) => t.name || 'Player');
     const completed = game;
-    submitPartyScore(partyBoard(seed, level, players.length), { name: mp.name, points: finalScore(score(game), game.time), time: game.time, level, party: { players, partyCode: mp.code, hostToken: mp.host.token } }).then(() => {
+    submitPartyScore(partyBoard(seed, level, players.length), { name: mp.name, points: finalScore(score(game), game.scoreTime ?? game.time), time: game.scoreTime ?? game.time, level, party: { players, partyCode: mp.code, hostToken: mp.host.token } }).then(() => {
       if (game === completed && gallerySeen === game) refreshCompletionScores();
     });
     return;
   }
-  const result = { score: finalScore(score(game), game.time), time: game.time };
+  const result = { score: finalScore(score(game), game.scoreTime ?? game.time), time: game.scoreTime ?? game.time };
   const scoreLevel = boardLevel();
   if (!beats(result, getBest(localStorage, seed, scoreLevel))) {
     if (!game.daily && addTop(localStorage, seed, scoreLevel, { ...result, name: localStorage.getItem('forklift-player') || 'Anonymous' })) view.localList = getTop(localStorage, seed, scoreLevel);

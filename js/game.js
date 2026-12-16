@@ -866,6 +866,8 @@ export function gameFromLayout(lvl, levelNumber, seed = 0, hard = false) {
     hitCount: 0,
     status: 'play',
     time: 0,
+    scoreTime: 0, // time counted for the score: stops once solved, moves to any later poke that forces reinspection
+    scoreSigs: null,
     started: false,
     clock: 0,
   };
@@ -1900,7 +1902,19 @@ function updateStep(g, input, dt) {
     updateMotionSpeed(b, speed, dt);
   }
   updateGhosts(root);
-  if (root.status === 'play' && root.started) root.time += dt; // the level timer runs from the first move until solved
+  if (root.status === 'play' && root.started) root.time += dt; // the level timer runs from the first move
+  // The scored time stops when the last box/barrel lands, so photos can be
+  // studied and the truck parked without a time penalty. A later poke that
+  // forces reinspection (touched stack or changed signature in a filled
+  // zone) moves the scored time to that poke; unsolving resumes it.
+  if (!root.endless && root.status === 'play') {
+    const sigs = root.zones.map((z) => { const st = stackForZone(root, z); return st ? [stackSig(st), !!st.touched] : ['', false]; });
+    // A poke is a filled-zone stack becoming touched or changing while touched;
+    // the inspector clearing `touched` after a photo is not a poke.
+    const poked = root.scoreSigs && sigs.some(([sig, touched], i) => touched && (!root.scoreSigs[i][1] || sig !== root.scoreSigs[i][0]));
+    if (!isSolved(root) || poked || !root.scoreSigs) root.scoreTime = root.time;
+    root.scoreSigs = sigs;
+  }
   scorePopups(root);
   if (root.status === 'play' && !root.endless && isFinished(root)) root.status = 'won';
   endRouteTick(root);

@@ -862,11 +862,11 @@ export function draw(ctx, g, view) {
   const E = g.endless;
   const liveScore = E ? endlessScore(E) : score(g, true);
   const scoreLine = E ? `Trucks ${E.delivered}   Score ${liveScore}` : `Zones ${done}/${g.zones.length}   Score ${liveScore}/${maxScore(g)}`;
-  const title = E ? `Endless   Trucks ${E.delivered}   Boxes ${E.boxes}   Bays ${E.docks.filter((d) => d.state !== 'free').length}/${DOCKS}   Score ${liveScore}   ${formatTime(g.time)}` : `${g.daily ? `Daily ${g.daily}` : `Level ${g.level}${g.seed ? ` (seed ${g.seed})` : ''}`}   ${scoreLine}   ${formatTime(g.time)}`;
+  const title = E ? `Endless   Trucks ${E.delivered}   Boxes ${E.boxes}   Bays ${E.docks.filter((d) => d.state !== 'free').length}/${DOCKS}   Score ${liveScore}   ${formatTime(g.time)}` : `${g.daily ? `Daily ${g.daily}` : `Level ${g.level}${g.seed ? ` (seed ${g.seed})` : ''}`}   ${scoreLine}   ${formatTime(g.scoreTime ?? g.time)}`;
   const bestText = E ? `Bays ${E.docks.filter((d) => d.state !== 'free').length}/${DOCKS}` : best ? `Best ${best.score} by ${best.name} (${formatTime(best.time)})` : 'Best: none yet';
   const globalText = E ? '' : globalLine(view.global);
   const hint = g.status === 'play' && isSolved(g)
-    ? 'All zones filled – return to the parking spot (P)'
+    ? 'All zones filled – time stopped, park when ready (P)'
     : '';
   const lostNow = lostBreakdown(g, true);
   const ready = g.status === 'play' && isSolved(g);
@@ -1008,8 +1008,8 @@ export function drawResults(ctx, g, view) {
   };
   add(g.daily ? 'Daily challenge complete!' : 'Level complete!', 36, true, 46);
   add(`Boxes in zones: ${pts + lost.crash + lost.square} − crashes ${lost.crash} − ${g.hard ? 'wonkiness' : 'squareness'} ${lost.square} = ${pts}`, 18, false, 26);
-  add(`Time ${formatTime(g.time)}: −${timePenalty(g.time)} (1 point per 10 s)`, 18, false, 32);
-  add(`Final score: ${finalScore(pts, g.time)}`, 22, true, 34);
+  add(`Time ${formatTime(g.scoreTime ?? g.time)}: −${timePenalty(g.scoreTime ?? g.time)} (1 point per 10 s)`, 18, false, 32);
+  add(`Final score: ${finalScore(pts, g.scoreTime ?? g.time)}`, 22, true, 34);
   add(g.daily ? (view.touch ? 'Tap to return to the start screen' : 'Press Enter to return to the start screen') : view.round ? 'Waiting for the next round' : view.touch ? 'Tap to continue to the next level' : 'Press Enter for the next level', 20, false, 36);
   let y = top + 20;
   const ys = lines.map((l, i) => (y += (i ? lines[i - 1].gap * k : 36 * k)));
