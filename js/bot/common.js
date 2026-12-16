@@ -315,16 +315,56 @@ export function safeDoorwayPassing(g, bot, truck) {
   });
 }
 
-export function approachGap(g, p) {
-  let best = Infinity;
+const truckMotion = new WeakMap();
+export function recordTruckMotion(truck, previousSpeed, clock, dt) {
+  truckMotion.set(truck, { clock, acceleration: dt > 0 ? (truck.fl.speed - previousSpeed) / dt : 0 });
+}
+
+export function approachingTrucks(g, p) {
+  const out = [];
   for (const t of g.trucks) {
-    if (t.gone || Math.abs(t.fl.speed) <= MOVING_SPEED) continue;
+    if (t.gone) continue;
+    const motion = truckMotion.get(t);
+    const acceleration = motion?.clock === g.clock && motion.acceleration * t.fl.speed > 0 ? motion.acceleration : 0;
+    const starting = Math.abs(t.fl.speed) <= MOVING_SPEED && !!acceleration;
+    if (Math.abs(t.fl.speed) <= MOVING_SPEED && !starting) continue;
     const vx = Math.cos(t.fl.a) * t.fl.speed, vy = Math.sin(t.fl.a) * t.fl.speed;
-    if (vx * (p.x - t.fl.x) + vy * (p.y - t.fl.y) <= 0) continue;
+    const ahead = vx * (p.x - t.fl.x) + vy * (p.y - t.fl.y) > 0;
+    if (!ahead && !starting && Math.abs(t.fl.steer || 0) <= 0.03) continue;
     if (safeDoorwayPassing(g, p, t)) continue;
-    for (const c of circlesOf(t, botHeight(g, p))) best = Math.min(best, Math.hypot(p.x - c.x, p.y - c.y) - c.r - BOT_R);
+    const height = botHeight(g, p);
+    const currentCircles = circlesOf(t, height);
+    const gapAt = (circles) => Math.min(...circles.map((c) => Math.hypot(p.x - c.x, p.y - c.y) - c.r - BOT_R));
+    const currentGap = gapAt(currentCircles);
+    let gap = currentGap;
+    const speed = Math.abs(t.fl.speed) + (starting ? Math.abs(acceleration) * 0.6 : 0);
+    const yaw = speed * Math.abs(Math.tan(t.fl.steer || 0)) / FL.L;
+    const radius = Math.max(...currentCircles.map((c) => Math.hypot(c.x - t.fl.x, c.y - t.fl.y)));
+    const reach = speed * 0.6 + 2 * radius * Math.min(1, yaw * 0.3);
+    if ((starting || Math.abs(t.fl.steer || 0) > 0.03) && currentGap < truckCalmDistance(p, t) + reach) {
+      const fl = { ...t.fl }, projected = { ...t, fl };
+      for (let i = 0; i < 6; i++) {
+        if (starting) fl.speed += acceleration * 0.1;
+        fl.a += fl.speed * Math.tan(fl.steer || 0) / FL.L * 0.1;
+        fl.x += Math.cos(fl.a) * fl.speed * 0.1;
+        fl.y += Math.sin(fl.a) * fl.speed * 0.1;
+        gap = Math.min(gap, gapAt(circlesOf(projected, height)));
+      }
+    }
+    if (!ahead && gap >= currentGap - 0.01) continue;
+    out.push({ truck: t, gap, currentGap });
   }
-  return best;
+  return out;
+}
+export const approachGap = (g, p) => Math.min(Infinity, ...approachingTrucks(g, p).map(({ currentGap }) => currentGap));
+export const truckScareDistance = (bot, truck) => (bot.scareDistance ?? SCARE) + Math.abs(truck.fl.speed) * 0.35;
+export const truckCalmDistance = (bot, truck) => Math.max(bot.calmDistance ?? CALM, (bot.scareDistance ?? SCARE) + CALM - SCARE)
+  + Math.abs(truck.fl.speed) * 0.35;
+export function inTruckLane(g, bot, truck) {
+  const sign = Math.sign(truck.fl.speed), dx = Math.cos(truck.fl.a) * sign, dy = Math.sin(truck.fl.a) * sign;
+  const circles = circlesOf(truck, botHeight(g, bot));
+  const width = Math.max(...circles.map((c) => Math.abs((c.x - truck.fl.x) * dy - (c.y - truck.fl.y) * dx) + c.r)) + BOT_R + 0.3;
+  return Math.abs((bot.x - truck.fl.x) * dy - (bot.y - truck.fl.y) * dx) < width;
 }
 
 // Smallest gap between the bot and any forklift.
