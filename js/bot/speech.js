@@ -183,4 +183,14 @@ export function speak(g, bot, reason) {
   bot.canSpeakAt = g.clock + COOLDOWN_SECS;
 }
 
+export function botVoiceEvent(previous, current, clock) {
+  const say = current.say, old = previous.say;
+  const fresh = say && say.until > clock
+    && (!old || say.reason !== old.reason || say.until !== old.until || say.text !== old.text);
+  if (fresh && (say.reason === 'flee-truck' || say.reason === 'flee-bot')) return 'alarm';
+  if (current.fast && !current.scared) return 'fast';
+  if (fresh) return say.reason === 'yell' ? 'alarm' : 'mumble';
+  return null;
+}
+
 export const speaking = (g, bot) => bot?.show > 0 && !!bot.say && bot.say.until > g.clock;
