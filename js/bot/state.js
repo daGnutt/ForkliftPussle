@@ -1,5 +1,5 @@
-import { BOT_SPACE, BOT_WORK_SPACE, FLEE_SPEED, FLEE_BOT_SPEED, SPEED, SCARE, CALM, hatchExitPending, botLane, requestHatch, truckCircles, approachGap, bots, botKey, botByKey, outranks, emerge, retract, tapeDeploying, photoGroupMember } from './common.js';
-import { followPath, pushOut, fleePlan, pathDistance, botAhead, stepRouteLoiter, buildGrid, hatchExitPlan, blockedAhead, watchStuck, REPLAN, requestRouteTicket, cancelRouteRequest } from './nav.js';
+import { BOT_SPACE, BOT_WORK_SPACE, FLEE_SPEED, FLEE_BOT_SPEED, SPEED, hatchExitPending, botLane, requestHatch, truckCircles, approachingTrucks, truckScareDistance, truckCalmDistance, inTruckLane, bots, botKey, botByKey, outranks, emerge, retract, tapeDeploying, photoGroupMember } from './common.js';
+import { followPath, pushOut, fleePlan, emergencySidestep, pathDistance, botAhead, stepRouteLoiter, buildGrid, hatchExitPlan, blockedAhead, watchStuck, REPLAN, requestRouteTicket, cancelRouteRequest } from './nav.js';
 import { SPOOK_SECS } from './cleanbot.js';
 import { stepLoiter } from './loiter.js';
 import { speak } from './speech.js';
@@ -32,6 +32,15 @@ export function proximityBeaconOn(g, p, key, seen) {
 }
 export const ROW_NEAR = BOT_SPACE + 0.6, YELL_SECS = 0.8, FLEE_BOT_HOLD = 0.5;
 const ROW_SECS = 3, ROW_COOLDOWN = 1, FLEE_COOLDOWN = 0.75;
+const laneEscapeProgress = new WeakMap();
+
+function trackLaneEscape(g, bot) {
+  if (bot.state !== 'flee' || bot.fleeKind !== 'truck') { laneEscapeProgress.delete(bot); return; }
+  const previous = laneEscapeProgress.get(bot);
+  if (!previous || g.clock < previous.at || Math.hypot(bot.x - previous.x, bot.y - previous.y) >= 0.1) {
+    laneEscapeProgress.set(bot, { x: bot.x, y: bot.y, at: g.clock });
+  }
+}
 
 // Changing state discards the old route when the bot starts or stops having a job (or stops fleeing).
 export function setState(bot, next) {
@@ -71,7 +80,12 @@ export function threatOf(g, bot, preview = false) {
   const was = bot.state === 'flee';
   const layingTape = bot === g.tapeBot && tapeDeploying(bot);
   const out = { speed: 0, kind: null, keys: [] };
-  if (approachGap(g, bot) < (was && bot.fleePath && bot.fleeKind === 'truck' ? bot.calmDistance ?? CALM : bot.scareDistance ?? SCARE)) {
+  const activelyFleeing = was && bot.fleePath && bot.fleeKind === 'truck';
+  const progress = laneEscapeProgress.get(bot);
+  if (approachingTrucks(g, bot).some(({ truck, gap }) =>
+    gap < (activelyFleeing ? truckCalmDistance(bot, truck) : truckScareDistance(bot, truck))
+      || activelyFleeing && (!progress || g.clock - progress.at < 1)
+        && gap < truckCalmDistance(bot, truck) + Math.abs(truck.fl.speed) * 1.5 && inTruckLane(g, bot, truck))) {
     out.speed = FLEE_SPEED; out.kind = 'truck';
     if (!preview) bot.spookedUntil = g.clock + SPOOK_SECS;
   }
@@ -139,6 +153,7 @@ export function stepHead(g, bot, dt, hasWork) {
     return 'hatch';
   }
   bot.repath -= dt;
+  trackLaneEscape(g, bot);
   const threat = threatOf(g, bot);
   if (threat.kind) {
     if (bot.state !== 'flee') {
@@ -151,7 +166,13 @@ export function stepHead(g, bot, dt, hasWork) {
     const threats = threat.keys.map((k) => botByKey(g, k)).filter(Boolean);
     if (bot.repath <= 0 || !bot.fleePath) {
       if (requestRouteTicket(g, bot)) { bot.path = fleePlan(g, bot, threats); bot.fleePath = true; bot.waiting = false; bot.repath = 0.25; }
-      else if (!bot.fleePath) { bot.path = []; bot.passing = null; bot.waiting = true; pushOut(g, bot); return 'flee'; }
+      else if (!bot.fleePath) {
+        const step = threat.kind === 'truck' ? emergencySidestep(g, bot) : null;
+        bot.path = step ? [step] : []; bot.passing = null; bot.waiting = !step;
+        if (step) followPath(g, bot, threat.speed * dt, dt);
+        pushOut(g, bot);
+        return 'flee';
+      }
     }
     followPath(g, bot, threat.speed * dt, dt);
     pushOut(g, bot);

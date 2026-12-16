@@ -1,5 +1,5 @@
 import { BOX_HALF_X, halfY } from '../geom.js';
-import { BOT_R, CELL, SPEED, TURN_RATE, TURN_FIRST, FLEE_TURN_RATE, MOVING_SPEED, CALM, botHeight, circlesOf, angDiff, turnTo, motionDistance, BOT_SPACE, BOT_WORK_SPACE, HATCH_CLEARANCE, hatchGap, rectDist, truckCircles, truckGap, STACK_R, bots, botKey, botsCollide, outranks, tapeDeploying } from './common.js';
+import { BOT_R, CELL, SPEED, FLEE_SPEED, BOT_DECELERATION, TURN_RATE, TURN_FIRST, FLEE_TURN_RATE, truckCalmDistance, approachingTrucks, botHeight, circlesOf, angDiff, turnTo, motionDistance, BOT_SPACE, BOT_WORK_SPACE, HATCH_CLEARANCE, hatchGap, rectDist, truckCircles, truckGap, STACK_R, bots, botKey, botsCollide, outranks, tapeDeploying } from './common.js';
 import { routeResult, MAX_ROUTE_FAILURES } from './recovery.js';
 import { inHallway, hallwayParkingCost, preferHallwayClear } from '../hallways.js';
 import { DOOR_APPROACH, adjacentRoomIndices, doorwayFrame, doorwayLane, pairedDoorDirections, roomAtPoint } from '../doorways.js';
@@ -479,7 +479,7 @@ const goalPlanPending = new WeakMap();
 function routeCycle(g) {
   let state = routeCycles.get(g);
   if (!state) {
-    state = { active: false, used: false, owner: null, pending: new Map(), lastRouted: new Map(), sequence: 0 };
+    state = { active: false, used: false, owner: null, pending: new Map(), lastRouted: new Map(), sequence: 0, urgentStreak: 0 };
     routeCycles.set(g, state);
   }
   return state;
@@ -513,6 +513,7 @@ export function requestRouteTicket(g, bot) {
   if (state.used) return false;
 
   const first = [...state.pending.entries()].sort(([a, ar], [b, br]) => {
+    if (state.urgentStreak < 4 && (a.state === 'flee') !== (b.state === 'flee')) return a.state === 'flee' ? -1 : 1;
     const at = state.lastRouted.get(a) ?? -Infinity, bt = state.lastRouted.get(b) ?? -Infinity;
     if (at !== bt) return at < bt ? -1 : 1;
     return ar.requestedAt - br.requestedAt || ar.sequence - br.sequence;
@@ -520,6 +521,7 @@ export function requestRouteTicket(g, bot) {
   if (first !== bot) return false;
   state.pending.delete(bot);
   state.used = true; state.owner = bot; state.lastRouted.set(bot, now);
+  state.urgentStreak = bot.state === 'flee' ? state.urgentStreak + 1 : 0;
   return true;
 }
 
@@ -1059,20 +1061,82 @@ export function pushOut(g, bot) {
   }
 }
 
+// Compare the existing route and a same-side fallback using bounded motion prediction.
+function fleeCollisionTime(bot, path, lanes, steps = 180) {
+  const sim = { x: bot.x, y: bot.y, a: bot.a, motionSpeed: bot.motionSpeed ?? bot.travelSpeed ?? 0 };
+  let index = 0;
+  const dt = 1 / 120;
+  for (let step = 1; step <= steps; step++) {
+    let remaining = 0, heading = sim.a;
+    for (let i = index; i < path.length; i++) {
+      const p = path[i], d = Math.hypot(p.x - sim.x, p.y - sim.y);
+      if (d < 1e-8) continue;
+      const angle = Math.atan2(p.y - sim.y, p.x - sim.x);
+      const target = angle + (Math.abs(angDiff(sim.a, angle + Math.PI)) < Math.abs(angDiff(sim.a, angle)) ? Math.PI : 0);
+      if (Math.abs(angDiff(heading, target)) > TURN_FIRST) break;
+      remaining += d;
+      heading = target;
+    }
+    let move = motionDistance(sim, FLEE_SPEED, dt, index < path.length ? remaining : Infinity);
+    let moved = 0, turned = false;
+    while (index < path.length && (move > 0 || !turned)) {
+      const p = path[index], dx = p.x - sim.x, dy = p.y - sim.y, d = Math.hypot(dx, dy);
+      if (d < 1e-6) { index++; continue; }
+      const angle = Math.atan2(dy, dx);
+      const target = angle + (Math.abs(angDiff(sim.a, angle + Math.PI)) < Math.abs(angDiff(sim.a, angle)) ? Math.PI : 0);
+      if (!turned) {
+        turned = true;
+        if (Math.abs(turnTo(sim, target, dt, FLEE_TURN_RATE)) > TURN_FIRST) break;
+      } else if (Math.abs(angDiff(sim.a, target)) > TURN_FIRST) break;
+      const distance = Math.min(d, move);
+      sim.x += dx / d * distance; sim.y += dy / d * distance;
+      moved += distance; move -= distance;
+      if (distance < d) break;
+      index++;
+    }
+    sim.motionSpeed = moved > 1e-8 ? moved / dt : Math.max(0, sim.motionSpeed - BOT_DECELERATION * dt);
+    const time = step * dt;
+    for (const lane of lanes) for (const c of lane.circles) {
+      if (Math.hypot(sim.x - c.x - lane.vx * time, sim.y - c.y - lane.vy * time) < c.r + BOT_R + 0.05) return time;
+    }
+  }
+  return Infinity;
+}
+
+export function emergencySidestep(g, bot) {
+  const approaching = approachingTrucks(g, bot).sort((a, b) => a.gap - b.gap);
+  if (!approaching.length) return null;
+  const lanes = approaching.map(({ truck }) => ({
+    circles: circlesOf(truck, botHeight(g, bot)),
+    vx: Math.cos(truck.fl.a) * truck.fl.speed,
+    vy: Math.sin(truck.fl.a) * truck.fl.speed,
+  }));
+  const truck = approaching[0].truck, angle = truck.fl.a + Math.PI / 2;
+  const dx = Math.cos(angle), dy = Math.sin(angle);
+  const side = Math.sign((bot.x - truck.fl.x) * dx + (bot.y - truck.fl.y) * dy) || 1;
+  for (const sign of [side, -side]) {
+    const point = { x: bot.x + dx * sign * 0.5, y: bot.y + dy * sign * 0.5 };
+    if (![1, 2, 3, 4].every((n) => clearBotSpot(g, bot, {
+      x: bot.x + (point.x - bot.x) * n / 4, y: bot.y + (point.y - bot.y) * n / 4,
+    }))) continue;
+    if (!Number.isFinite(fleeCollisionTime(bot, [point], lanes, 30))) return point;
+  }
+  return null;
+}
+
 // Prefer escaping an approaching truck's projected lane over simply running ahead of it.
 export function fleePlan(g, bot, threats = []) {
   const trucks = truckCircles(g, false, bot);
   const previous = bot.fleePath && bot.path.at(-1);
   const lanes = [];
-  for (const t of g.trucks) {
-    if (t.gone || Math.abs(t.fl.speed) <= MOVING_SPEED) continue;
+  for (const { truck: t, gap } of approachingTrucks(g, bot)) {
     const sign = Math.sign(t.fl.speed), dx = Math.cos(t.fl.a) * sign, dy = Math.sin(t.fl.a) * sign;
-    if (dx * (bot.x - t.fl.x) + dy * (bot.y - t.fl.y) <= 0) continue;
     const circles = circlesOf(t, botHeight(g, bot));
-    if (!circles.some((c) => Math.hypot(bot.x - c.x, bot.y - c.y) - c.r - BOT_R < (bot.calmDistance ?? CALM))) continue;
+    if (gap >= truckCalmDistance(bot, t)) continue;
     const width = Math.max(...circles.map((c) => Math.abs((c.x - t.fl.x) * dy - (c.y - t.fl.y) * dx) + c.r)) + BOT_R + 0.3;
     const side = previous && (previous.x - t.fl.x) * dy - (previous.y - t.fl.y) * dx;
-    lanes.push({ x: t.fl.x, y: t.fl.y, dx, dy, width, side });
+    lanes.push({ x: t.fl.x, y: t.fl.y, dx, dy, width, side, circles,
+      vx: Math.cos(t.fl.a) * t.fl.speed, vy: Math.sin(t.fl.a) * t.fl.speed });
   }
   const grid = buildGrid(g, 0, bot === g.tapeBot, bot);
   grid.fleeing = true;
@@ -1094,7 +1158,7 @@ export function fleePlan(g, bot, threats = []) {
     }
     return best;
   };
-  const score = (x, y, c) => {
+  const score = (x, y, c, nearby = false) => {
     let clear = Infinity;
     for (const t of trucks) clear = Math.min(clear, Math.hypot(x - t.x, y - t.y) - t.r);
     for (const o of threats) clear = Math.min(clear, Math.hypot(x - o.x, y - o.y) - BOT_SPACE, pathDistance({ x, y }, o, o.path || []) - BOT_SPACE);
@@ -1105,17 +1169,36 @@ export function fleePlan(g, bot, threats = []) {
       const rx = x - lane.x, ry = y - lane.y, lateral = rx * lane.dy - ry * lane.dx;
       if (rx * lane.dx + ry * lane.dy < -2) continue;
       lanePenalty += 9 * Math.max(0, 1 - Math.abs(lateral) / lane.width);
-      if (Math.abs(lane.side) > 0.5 && lateral * lane.side < 0) lanePenalty += 1;
+      if (Math.abs(lane.side) > 0.5 && lateral * lane.side < 0) lanePenalty += 10;
     }
     const refuge = refugeDistance(x, y);
+    if (nearby && lanes.length) {
+      return -Math.min(clear, 2) + (1.5 - room) + c * 1.8 + lanePenalty
+        + (Number.isFinite(refuge) && refuge === 0 ? -0.5 : 0);
+    }
     return -Math.min(clear, 4) * 3 + (1.5 - room) * 4 + c * 0.2 + lanePenalty
       + (Number.isFinite(refuge) ? refuge * 10 - (refuge === 0 ? 16 : 0) : 0);
   };
   const outsideLanes = (x, y) => lanes.every((lane) =>
     Math.abs((x - lane.x) * lane.dy - (y - lane.y) * lane.dx) >= lane.width);
-  const lateral = plan(grid, bot, 7, (x, y, c) => outsideLanes(x, y) ? score(x, y, c) : Infinity);
-  if (lateral.length || outsideLanes(bot.x, bot.y)) return lateral;
-  return plan(grid, bot, 7, score);
+  const lateral = plan(grid, bot, 7, (x, y, c) => outsideLanes(x, y) ? score(x, y, c, true) : Infinity);
+  if (!lateral.length && outsideLanes(bot.x, bot.y)) return lateral;
+  const route = lateral.length ? lateral : plan(grid, bot, 7, (x, y, c) => score(x, y, c));
+  if (route.length && lanes.length) {
+    const collision = fleeCollisionTime(bot, route, lanes);
+    if (Number.isFinite(collision)) {
+      const sides = lanes.map((lane) => Math.sign((bot.x - lane.x) * lane.dy - (bot.y - lane.y) * lane.dx));
+      const blocked = grid.blocked.slice();
+      for (let j = 0; j < grid.ny; j++) for (let i = 0; i < grid.nx; i++) {
+        const x = (i + 0.5) * CELL, y = (j + 0.5) * CELL;
+        if (lanes.some((lane, k) => sides[k] && sides[k] * ((x - lane.x) * lane.dy - (y - lane.y) * lane.dx) < 0)) blocked[j * grid.nx + i] = 1;
+      }
+      const fallback = plan({ ...grid, blocked }, bot, 7, (x, y, c) =>
+        -Math.min(...lanes.map((lane) => (x - bot.x) * lane.dx + (y - bot.y) * lane.dy)) + c * 0.1);
+      if (fallback.length && fleeCollisionTime(bot, fallback, lanes) > collision) return fallback;
+    }
+  }
+  return route;
 }
 
 export function pathDistance(p, from, path) {

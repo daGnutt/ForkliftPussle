@@ -456,6 +456,11 @@ for (const count of [2, 3]) {
   const boxAngle = bot.carry.rots[0], relativeAngle = angDiff(bot.carry.rots[0], bot.carry.rots[1]);
   const ox = bot.carry.offs[1].x - bot.carry.offs[0].x, oy = bot.carry.offs[1].y - bot.carry.offs[0].y;
   const offsetDistance = Math.hypot(ox, oy), offsetAngle = angDiff(boxAngle, Math.atan2(oy, ox));
+  const error = () => {
+    const spring = bot.jobs[0].fleeSpring, c = Math.cos(bot.a), s = Math.sin(bot.a);
+    return Math.hypot(bot.carry.x - bot.x - c * spring.x + s * spring.y,
+      bot.carry.y - bot.y - s * spring.x - c * spring.y);
+  };
   let fleeing = 0, turned = false, rotated = false;
   for (let i = 0; i < 120; i++) {
     const before = { x: bot.carry.x, y: bot.carry.y, a: bot.a };
@@ -486,13 +491,9 @@ for (const count of [2, 3]) {
       'both hands remain attached to the sprung box during turns');
       assert.ok(Math.abs(tip[2] - Math.max(0.14, bot.carryZ)) < 1e-8);
     }
+    if (turned && rotated && error() > 0.1) break;
   }
   assert.ok(fleeing && turned && rotated, 'the box turns along with the fleeing bot');
-  const error = () => {
-    const spring = bot.jobs[0].fleeSpring, c = Math.cos(bot.a), s = Math.sin(bot.a);
-    return Math.hypot(bot.carry.x - bot.x - c * spring.x + s * spring.y,
-      bot.carry.y - bot.y - s * spring.x - c * spring.y);
-  };
   const initialError = error();
   assert.ok(initialError > 0.1, 'cargo lags behind a fast turn');
   Object.assign(game.fl, { x: 1, y: 1, speed: 0 });

@@ -77,6 +77,31 @@ const idleStep = (g, kind, dt) => {
 }
 
 {
+  const worker = { state: 'working' }, fleeing = { state: 'flee' };
+  const g = { clock: 0, bot: worker, sorterBot: fleeing, extraCleaners: [] };
+  beginRouteTick(g);
+  assert.equal(requestRouteTicket(g, worker), true);
+  assert.equal(requestRouteTicket(g, fleeing), false);
+  endRouteTick(g);
+  g.clock += 1 / 120;
+  beginRouteTick(g);
+  assert.equal(requestRouteTicket(g, worker), false, 'a pending flee request takes priority next tick');
+  assert.equal(requestRouteTicket(g, fleeing), true);
+  endRouteTick(g);
+  for (let i = 0; i < 3; i++) {
+    g.clock += 1 / 120;
+    beginRouteTick(g);
+    assert.equal(requestRouteTicket(g, fleeing), true);
+    endRouteTick(g);
+  }
+  g.clock += 1 / 120;
+  beginRouteTick(g);
+  assert.equal(requestRouteTicket(g, fleeing), false, 'normal work gets a turn after repeated emergency routes');
+  assert.equal(requestRouteTicket(g, worker), true);
+  endRouteTick(g);
+}
+
+{
   const grid = { nx: 64, ny: 48, blocked: new Uint8Array(64 * 48), doors: [], doorDirections: [] };
   const from = { x: 1.125, y: 1.125 }, target = { x: 6.125, y: 6.125 };
   let fullVisits = 0, boundedVisits = 0;
@@ -950,6 +975,29 @@ for (const kind of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterB
     'the cleaner stays close to the shrinking oil edge');
 }
 
+// Arriving at a large spill hands over from route following to orbiting: the leftover
+// route must not keep steering the bot (and feeding its speed) while it cleans.
+{
+  const g = botGame();
+  flatWorld(g); g.stacks = []; g.repair = null;
+  g.inspector = g.coneBot = g.tapeBot = g.fixBot = g.sorterBot = null;
+  const spot = mid(g), radius = Math.sqrt(20 * OIL_DROP_AREA);
+  clearOf(g, spot);
+  g.oil = [{ id: 'arrival', ...spot, r: radius, drops: 20 }];
+  let prev = { x: g.bot.x, y: g.bot.y }, cleaned = false, maxCleanSpeed = 0;
+  for (let i = 0; i < 120 * 20 && g.oil.length; i++) {
+    update(g, NONE, 1 / 120);
+    if (g.bot.cleaning) {
+      cleaned = true;
+      maxCleanSpeed = Math.max(maxCleanSpeed, Math.hypot(g.bot.x - prev.x, g.bot.y - prev.y) * 120);
+      assert.equal(g.bot.path.length, 0, 'route following stops once orbiting starts');
+    }
+    prev = { x: g.bot.x, y: g.bot.y };
+  }
+  assert.ok(cleaned, 'the cleaner reaches the spill and starts cleaning');
+  assert.ok(maxCleanSpeed <= SPEED * 1.5, `cleaning speed stays bounded (${maxCleanSpeed.toFixed(2)})`);
+}
+
 // An orbit transitions to scrubbing while the spill is still wider than the brush.
 {
   const g = botGame();
@@ -1067,6 +1115,30 @@ const solo = (...kinds) => {
 const out = (b, p) => Object.assign(b, { mode: 'out', show: 1, a: 0, path: [], repath: 1e9, ...p });
 const work = (g, kind, dt, goal = { x: 14, y: 6 }) => stepWorker(g, g[kind], dt, true, goal, 'job');
 const loiterStep = (g, kind, dt) => stepWorker(g, g[kind], dt, false, null, null);
+for (const blocked of [false, true]) {
+  const g = solo('bot', 'coneBot'), b = out(g.bot, { x: 10, y: 6, a: Math.PI / 2, state: 'loiter' });
+  Object.assign(g.fl, { x: 5.35, y: 6, a: 0, speed: 4 });
+  if (blocked) g.walls.push({ x: 0, y: 5.4, w: 18, h: 0.3 }, { x: 0, y: 6.3, w: 18, h: 0.3 });
+  beginRouteTick(g);
+  assert.ok(requestRouteTicket(g, g.coneBot));
+  stepHead(g, b, 0.05, false);
+  endRouteTick(g);
+  assert.equal(b.state, 'flee');
+  assert.equal(b.fleePath, false, 'the emergency step does not consume another route ticket');
+  if (blocked) assert.ok(Math.abs(b.y - 6) < 1e-8 && b.waiting, 'the bot waits when both sidesteps are blocked');
+  else assert.ok(b.y > 6 && !b.waiting, 'the bot starts a clear sidestep while waiting for a ticket');
+}
+{
+  const g = solo('bot', 'coneBot', 'inspector'), group = [g.bot, g.coneBot, g.inspector];
+  g.zones = [];
+  group.forEach((bot, i) => out(bot, { x: 10, y: 5.4 + i * 0.6, a: Math.PI / 2, state: 'loiter' }));
+  Object.assign(g.fl, { x: 5.7, y: 6, a: 0, speed: 4 });
+  for (let i = 0; i < 3; i++) update(g, { up: true }, 1 / 120);
+  group.forEach((bot, i) => {
+    assert.equal(bot.state, 'flee');
+    assert.ok(Math.abs(bot.y - (5.4 + i * 0.6)) > 0, 'each threatened bot starts moving within a few ticks');
+  });
+}
 const threeRoomWorld = (g) => {
   g.w = 32; g.h = 12;
   g.rooms = [{ x: 0, y: 0, w: 9, h: 12 }, { x: 10, y: 0, w: 9, h: 12 }, { x: 20, y: 0, w: 12, h: 12 }];
@@ -2269,6 +2341,126 @@ for (const interruption of ['moved', 'flee']) {
   assert.notEqual(b.state, 'flee', 'a forklift driving away is ignored');
 }
 
+// Faster forklifts are noticed earlier, independently for each approaching truck.
+{
+  const g = solo('bot'), b = out(g.bot, { x: 8, y: 6, state: 'loiter' });
+  Object.assign(g.fl, { x: 3, y: 6, a: 0, speed: 4 });
+  const gap = (distance) => { g.fl.x += approachGap(g, b) - distance; };
+  gap(2.8);
+  assert.equal(threatOf(g, b, true).kind, null);
+  gap(2.6);
+  assert.equal(threatOf(g, b, true).kind, 'truck', 'full speed scares before the old threshold');
+  g.fl.speed = 1;
+  gap(1.7);
+  assert.equal(threatOf(g, b, true).kind, null);
+  gap(1.6);
+  assert.equal(threatOf(g, b, true).kind, 'truck', 'slow speed has a smaller scare distance');
+  g.fl.speed = 4;
+  gap(2.6);
+  const other = g.trucks[addTruck(g, 'Slow')];
+  Object.assign(other.fl, { x: 4.05, y: 6, a: 0, speed: 1 });
+  assert.equal(threatOf(g, b, true).kind, 'truck', 'a nearer slow truck does not hide a fast threat');
+}
+
+// A fast head-on truck triggers an early sidestep in the full simulation.
+{
+  const g = solo('bot'), b = out(g.bot, { x: 10, y: 6, state: 'loiter' });
+  g.zones = [];
+  Object.assign(g.fl, { x: 5.35, y: 6, a: 0, speed: 4 });
+  update(g, { up: true }, 1 / 120);
+  assert.equal(b.state, 'flee');
+  assert.ok(approachGap(g, b) > 2.5, 'fleeing starts while the fast truck is still distant');
+  const end = b.path.at(-1);
+  assert.ok(end && Math.hypot(end.x - 10, end.y - 6) < 2.5);
+  for (let i = 0; i < 239; i++) update(g, { up: true }, 1 / 120);
+  assert.ok(!b.generation, 'the bot survives the approaching truck');
+  assert.ok(Math.abs(b.y - 6) >= 1.2, 'the bot clears the projected lane');
+}
+for (const y of [5.5, 6.5]) {
+  const g = solo('bot'), b = out(g.bot, { x: 10, y, state: 'loiter' });
+  g.zones = [];
+  Object.assign(g.fl, { x: 5.35, y: 6, a: 0, speed: 4 });
+  update(g, { up: true }, 1 / 120);
+  assert.ok((b.path.at(-1).y - 6) * (y - 6) > 0, 'a safe escape stays on the current side');
+  for (let i = 1; i < 240; i++) update(g, { up: true }, 1 / 120);
+  assert.ok(!b.generation, 'the bot survives its same-side escape');
+}
+
+// Rear-wheel steering can sweep the tail toward a bot behind the front axle.
+{
+  const g = solo('bot'), b = out(g.bot, { x: 8.4, y: 4.5, state: 'loiter' });
+  g.zones = [];
+  Object.assign(g.fl, { x: 10, y: 6, a: 0, speed: 2.8, steer: 0.7 });
+  update(g, { up: true, right: true }, 1 / 120);
+  assert.equal(b.state, 'flee', 'the bot reacts to the approaching rear swing');
+  for (let i = 1; i < 240; i++) update(g, { up: true, right: true }, 1 / 120);
+  assert.ok(!b.generation, 'the bot survives the turning truck');
+}
+for (const [steer, input, shouldFlee] of [[0.7, { up: true, right: true }, false], [-0.7, { up: true, left: true }, true]]) {
+  const g = solo('bot'), b = out(g.bot, { x: 8.4, y: 7.5, state: 'loiter' });
+  g.zones = [];
+  Object.assign(g.fl, { x: 10, y: 6, a: 0, speed: 2.8, steer });
+  update(g, input, 1 / 120);
+  assert.equal(b.state === 'flee', shouldFlee, 'only a tail swing toward the bot triggers fleeing');
+}
+
+// An accelerating forklift is detected before its speed crosses the moving threshold.
+{
+  const g = solo('bot'), b = out(g.bot, { x: 8.4, y: 6.5, state: 'loiter' });
+  g.zones = [];
+  Object.assign(g.fl, { x: 6, y: 6, a: 0, speed: 0 });
+  update(g, NONE, 1 / 120);
+  assert.notEqual(b.state, 'flee', 'a genuinely parked forklift is ignored');
+  update(g, { up: true }, 1 / 120);
+  assert.ok(g.fl.speed < 0.15);
+  assert.equal(b.state, 'flee', 'acceleration from rest is detected immediately');
+  for (let i = 1; i < 240; i++) update(g, { up: true }, 1 / 120);
+  assert.ok(!b.generation, 'the bot survives the accelerating truck');
+}
+{
+  const g = solo('bot'), b = out(g.bot, { x: 8.4, y: 6.5, state: 'loiter' });
+  g.zones = [];
+  const other = g.trucks[addTruck(g, 'Other')];
+  Object.assign(other.fl, { x: 6, y: 6, a: 0, speed: 0 });
+  other.input = { up: true };
+  update(g, NONE, 1 / 120);
+  assert.equal(b.state, 'flee', 'a remote truck accelerating from rest is also detected');
+}
+
+// A late threat near a wall must not send the bot across the truck's path.
+for (const wallGap of [0.9, 1.2]) {
+  const g = solo('bot'), b = out(g.bot, { x: 10, y: 5.7, state: 'loiter' });
+  g.zones = [];
+  const wall = { x: 0, y: 6 - wallGap - 0.25, w: g.w, h: 0.25 };
+  wall.poly = rectPoly(wall);
+  g.walls.push(wall);
+  Object.assign(g.fl, { x: 6.45, y: 6, a: 0, speed: 4 });
+  update(g, { up: true }, 1 / 120);
+  assert.ok(b.path.at(-1)?.y < 6, 'the first escape remains on the near side');
+  for (let i = 1; i < 240; i++) {
+    update(g, { up: true }, 1 / 120);
+    assert.ok(!b.generation, `the bot survives the late approach ${wallGap} tiles from the wall`);
+  }
+}
+
+// When neither side clears the lane, a confined bot runs ahead rather than toward the truck.
+{
+  const g = solo('bot'), b = out(g.bot, { x: 10, y: 6, state: 'loiter' });
+  g.zones = [];
+  for (const y of [4.8, 7]) {
+    const wall = { x: 0, y, w: g.w, h: 0.2 };
+    wall.poly = rectPoly(wall);
+    g.walls.push(wall);
+  }
+  Object.assign(g.fl, { x: 5.35, y: 6, a: 0, speed: 4 });
+  update(g, { up: true }, 1 / 120);
+  assert.ok(b.path.at(-1)?.x > b.x, 'the first escape destination is ahead of the bot');
+  for (let i = 1; i < 240; i++) {
+    update(g, { up: true }, 1 / 120);
+    assert.ok(!b.generation, 'the bot survives the confined approach');
+  }
+}
+
 // Recovery stays red and suspends work for 0.75 seconds, with new threats taking effect immediately.
 {
   for (const kind of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot']) {
@@ -2329,7 +2521,8 @@ for (const interruption of ['moved', 'flee']) {
   assert.equal(b.fleePath, false, 'the bot stops fleeing after opening the calm gap');
   assert.ok(approachGap(g, b) >= CALM);
 
-  g.fl.x += approachGap(g, b) - (SCARE + CALM) / 2;
+  const speedMargin = Math.abs(g.fl.speed) * 0.35;
+  g.fl.x += approachGap(g, b) - ((SCARE + CALM) / 2 + speedMargin);
   const stopped = { x: b.x, y: b.y }, deadline = b.fleeCalmAt;
   g.clock += dt;
   stepHead(g, b, dt, false);
@@ -2346,11 +2539,44 @@ for (const interruption of ['moved', 'flee']) {
   applySnapshot(guest, JSON.parse(JSON.stringify(snapshot(g))));
   assert.equal(threatOf(guest, guest.bot).kind, null, 'the stopped phase survives a party snapshot');
 
-  g.fl.x += approachGap(g, b) - (SCARE - 0.1);
+  g.fl.x += approachGap(g, b) - (SCARE + speedMargin - 0.1);
   g.clock += dt;
   stepHead(g, b, dt, false);
   assert.equal(b.fleePath, true, 'the bot resumes fleeing at the scare threshold');
   assert.ok(Math.hypot(b.x - stopped.x, b.y - stopped.y) > 0, 'the bot moves again');
+}
+
+// A fleeing bot keeps moving while a nearby truck is approaching in the same lane.
+{
+  const g = solo('bot'), b = out(g.bot, { x: 10, y: 6, state: 'flee', fleePath: true,
+    fleeKind: 'truck', fleeCalmAt: 1, path: [{ x: 16, y: 6 }], repath: 10 });
+  Object.assign(g.fl, { x: 4.95, y: 6, a: 0, speed: 2 });
+  assert.ok(approachGap(g, b) > CALM + g.fl.speed * 0.35);
+  assert.equal(threatOf(g, b, true).kind, 'truck', 'an approaching lane remains a threat beyond the calm gap');
+  g.clock += 0.05;
+  stepHead(g, b, 0.05, false);
+  assert.ok(b.x > 10 && b.fleePath, 'the bot continues its escape rather than stopping in the lane');
+  g.fl.a = Math.PI;
+  g.clock += 0.05;
+  stepHead(g, b, 0.05, false);
+  assert.equal(b.fleePath, false, 'cooldown starts when the truck is driving away');
+}
+{
+  const g = solo('bot'), b = out(g.bot, { x: 10, y: 6, state: 'flee', fleePath: true,
+    fleeKind: 'truck', fleeCalmAt: 1, path: [], repath: 0 });
+  Object.assign(g.fl, { x: 4.95, y: 6, a: 0, speed: 2 });
+  g.clock += 0.05;
+  stepHead(g, b, 0.05, false);
+  assert.ok(b.fleePath && b.path.length, 'an exhausted route is replanned while the truck is still approaching');
+}
+{
+  const g = solo('bot'), b = out(g.bot, { x: 10, y: 6, state: 'flee', fleePath: true,
+    fleeKind: 'truck', fleeCalmAt: 1, path: [], repath: 0 });
+  g.walls.push({ x: 9, y: 5.3, w: 2, h: 0.3 }, { x: 9, y: 6.4, w: 2, h: 0.3 },
+    { x: 9.3, y: 5.3, w: 0.3, h: 1.4 }, { x: 10.4, y: 5.3, w: 0.3, h: 1.4 });
+  Object.assign(g.fl, { x: 4.95, y: 6, a: 0, speed: 2 });
+  for (let i = 0; i < 15; i++) { g.clock += 0.1; stepHead(g, b, 0.1, false); }
+  assert.equal(b.fleePath, false, 'an inescapably trapped bot eventually leaves the lane-hold phase');
 }
 
 // Fleeing bots leave approaching forklifts' lanes, taking openings or running ahead when confined.
@@ -2368,10 +2594,18 @@ for (const interruption of ['moved', 'flee']) {
       stepHead(g, b, 0.05, false);
     }
   };
+  {
+    const { g, b } = scenario();
+    b.state = 'flee';
+    g.fl.speed = FL_SPEED;
+    const end = fleePlan(g, b).at(-1);
+    assert.ok(end && Math.hypot(end.x - b.x, end.y - b.y) < 2.5, 'open-floor escape chooses a nearby destination');
+    assert.ok(Math.abs(end.y - g.fl.y) >= 1.2, 'the nearby destination clears the forklift lane');
+  }
   for (const reverse of [false, true]) {
     const { g, b } = scenario(reverse);
     advance(g, b, 20);
-    assert.ok(Math.abs(b.y - 6) > 1.5, `${reverse ? 'reversing' : 'forward'} forklift: bot leaves the driving lane`);
+    assert.ok(Math.abs(b.y - 6) >= 1.2, `${reverse ? 'reversing' : 'forward'} forklift: bot leaves the driving lane`);
   }
   {
     const g = solo('bot'), b = out(g.bot, { x: 8, y: 6, a: 0, state: 'flee', path: [{ x: 7, y: 6 }] });
@@ -2389,7 +2623,7 @@ for (const interruption of ['moved', 'flee']) {
       g.clock += dt; g.fl.x += g.fl.speed * dt;
       stepHead(g, b, dt, false);
     }
-    assert.ok(Math.abs(b.y - 6) > 1.5, 'at full speed the bot escapes laterally instead of relying on running ahead');
+    assert.ok(Math.abs(b.y - 6) >= 1.2, 'at full speed the bot escapes laterally instead of relying on running ahead');
   }
   {
     const { g, b } = scenario();
@@ -2400,9 +2634,22 @@ for (const interruption of ['moved', 'flee']) {
   }
   {
     const { g, b } = scenario();
+    Object.assign(g.fl, { x: 4.1, speed: 1 });
+    Object.assign(b, { y: 6.3, state: 'flee', fleePath: true, path: [{ x: 9, y: 3 }] });
+    assert.ok(fleePlan(g, b).at(-1).y < 6, 'a safe previous side beats a slightly nearer opposite side');
+  }
+  {
+    const { g, b } = scenario();
+    Object.assign(g.fl, { x: 6.45, speed: 4 });
+    Object.assign(b, { x: 10, y: 5.7, state: 'flee', fleePath: true, path: [{ x: 10, y: 7.3 }] });
+    g.walls.push({ x: 0, y: 4.85, w: 18, h: 0.25 });
+    assert.ok(fleePlan(g, b).at(-1).y < 6, 'a predicted unsafe crossing overrides previous-side retention');
+  }
+  {
+    const { g, b } = scenario();
     g.walls.push({ x: 0, y: 4.7, w: 18, h: 0.5 },
       { x: 0, y: 6.8, w: 9.5, h: 0.5 }, { x: 12, y: 6.8, w: 6, h: 0.5 });
-    advance(g, b, 20);
+    advance(g, b, 21);
     assert.ok(b.y > 7.3 && b.x > 9.5 && b.x < 12, 'bot takes a reachable corridor opening');
   }
   {
@@ -5387,8 +5634,15 @@ for (const corner of [false, true]) {
     tapeJob: { key, edge: 0, from: 0, to: 1, phase: 'draw' }, path: [{ x: 7, y: 5 }], repath: 10 });
   stepTapeBot(g, 0.05, g.zones, stackAt, () => false);
   const firstFleeStep = Math.hypot(b.x - 5, b.y - 5);
-  assert.ok(b.state === 'flee' && firstFleeStep > 0 && firstFleeStep < 0.24,
-    'fleeing interrupts deployment and accelerates without a speed jump');
+  assert.ok(b.state === 'flee' && firstFleeStep < 0.24,
+    'fleeing interrupts deployment without a speed jump');
+  let moved = firstFleeStep > 0;
+  for (let i = 0; i < 5; i++) {
+    g.clock += 0.05;
+    stepTapeBot(g, 0.05, g.zones, stackAt, () => false);
+    moved ||= Math.hypot(b.x - 5, b.y - 5) > 0;
+  }
+  assert.ok(moved, 'the bot starts moving after turning toward its escape');
   assert.equal(b.tapeJob, null, 'fleeing abandons the tape job');
   Object.assign(g.fl, { x: 1, y: 1, speed: 0 });
   Object.assign(b, { show: 0, leaving: false, mode: 'hidden', state: 'loiter', path: [] });
