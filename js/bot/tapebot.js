@@ -169,7 +169,8 @@ function drawAnchor(t, job) {
 
 function nearestReachable(g, grid, bot, target) {
   if (!requestRouteTicket(g, bot)) return undefined;
-  const route = plan(grid, bot, 80, (x, y, cost) => Math.hypot(x - target.x, y - target.y) * 10 + cost * 0.02);
+  const route = plan(grid, bot, 80, (x, y, cost) => Math.hypot(x - target.x, y - target.y) * 10 + cost * 0.02,
+    { ...target, radius: 0.5, maxNodes: 1500 });
   if (route.length) return route.at(-1);
   const { i, j } = cellOf(grid, bot), id = j * grid.nx + i;
   return grid.blocked[id] ? null : { x: (i + 0.5) * CELL, y: (j + 0.5) * CELL };

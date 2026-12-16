@@ -71,11 +71,11 @@ export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, at
       ? (reachedGoal({ x, y }) ? 0 : 1000 + Math.hypot(x - goal.x, y - goal.y) * 10) + c * 0.02
       : Math.hypot(x - goal.x, y - goal.y) * 10 + c * 0.02;
     const scoreBound = (cost) => cost * 0.02;
-    // Tape routes are directed (and node-capped) so starting to draw does not
+    // Worker routes are directed (and node-capped) so starting a job does not
     // run an undirected full-map search in one tick.
-    const directed = !goalRegion && (bot === g.coneBot || bot === g.tapeBot)
+    const directed = !goalRegion
       ? { ...(approach || goal), radius: approach ? 0.01 : bot === g.tapeBot ? 0.5 : 0.2,
-        ...(bot === g.tapeBot ? { maxNodes: 1500 } : {}) } : null;
+        maxNodes: bot === g.tapeBot ? 1500 : 6000 } : null;
     const reuse = preplanned && newGoal && preplanned.x === bot.x && preplanned.y === bot.y
       && (preplanned.state === bot.state || preplanned.state === 'loiter' && bot.state === 'going-to-work')
       && reachedGoal(preplanned.path.at(-1));

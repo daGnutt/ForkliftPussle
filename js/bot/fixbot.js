@@ -123,7 +123,8 @@ export function pickFixJob(g, bot) {
   const grid = buildGrid(g, 0.45, false, bot), best = [];
   for (const kind of ['pallet', 'box']) {
     ts.filter((t) => t.kind === kind).forEach((t) => {
-      const path = plan(grid, bot, 80, (x, y, c) => Math.hypot(x - t.x, y - t.y) * 10 + c * 0.02);
+      const path = plan(grid, bot, 80, (x, y, c) => Math.hypot(x - t.x, y - t.y) * 10 + c * 0.02,
+        { x: t.x, y: t.y, radius: FIX_REACH, maxNodes: 3000 });
       const end = path.length ? path[path.length - 1] : { x: bot.x, y: bot.y }, d = Math.hypot(end.x - t.x, end.y - t.y);
       const found = routeDistance(grid, bot, t);
       best.push({ ...t, tier: (kind === 'pallet' ? 0 : 1) + (d <= FIX_REACH ? 0 : 2), ax: end.x, ay: end.y,

@@ -367,7 +367,7 @@ function pickAreaPhotoJob(g, bot, jobs) {
       return (blocked ? 1000 + blocked / points.length * 10000 : 0)
         + distanceCost;
     };
-    const path = plan(grid, bot, 80, score, null, null, { scoreBound: (cost) => cost * 0.02 });
+    const path = plan(grid, bot, 80, score, null, null, { scoreBound: (cost) => cost * 0.02, maxNodes: 4000 });
     const end = path.at(-1) || bot, length = pathLength(bot, path);
     const quality = score(end.x, end.y, length);
     if (Number.isFinite(quality) && (!best || quality < best.quality)) {

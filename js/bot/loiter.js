@@ -152,7 +152,7 @@ function tapeFollowPath(g, bot, areaKey, allowHallway) {
       && p.y >= area.y - perimeterClearance && p.y <= area.y + area.h + perimeterClearance)) continue;
     if (!parkingSpot(g, bot, p, allowHallway) || !door && Math.hypot(p.x - tape.x, p.y - tape.y) < 1.6) continue;
     const path = plan(grid, bot, 80, (x, y, cost) => Math.hypot(x - p.x, y - p.y) * 10 + cost * 0.02,
-      { ...p, radius: 0.2 });
+      { ...p, radius: 0.2, maxNodes: 3000 });
     const end = path.at(-1) || bot;
     if (Math.hypot(end.x - p.x, end.y - p.y) >= 0.2) continue;
     const length = pathLength(bot, path) + (allowHallway ? hallwayParkingCost(g, p, bot.navRadius ?? BOT_R) : 0);
@@ -552,7 +552,7 @@ export function goHome(g, bot, dt) {
     const grid = buildGrid(g, 0.45, bot === g.tapeBot, bot);
     const score = (x, y, c) => Math.hypot(x - lane.x, y - lane.y) * 10 + c * 0.02;
     const scoreBound = (cost) => cost * 0.02;
-    const goal = { ...lane, radius: 0.2 };
+    const goal = { ...lane, radius: 0.2, maxNodes: 3000 };
     bot.path = plan(grid, bot, 80, score, goal, null, { scoreBound });
     const end = bot.path.at(-1) || bot;
     const reached = Math.hypot(end.x - lane.x, end.y - lane.y) < 0.2;

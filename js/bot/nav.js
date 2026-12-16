@@ -292,8 +292,9 @@ export function plan(grid, from, maxCost, score, goal = null, traffic = null, op
       const dx = Math.abs(i - target.i), dy = Math.abs(j - target.j);
       best = Math.min(best, (Math.max(dx, dy) + (Math.SQRT2 - 1) * Math.min(dx, dy)) * CELL);
     }
-    return best === Infinity ? 0 : best;
+    return best === Infinity ? 0 : best * (goal?.weight || 1);
   };
+  const penalised = directionRules.length > 0 || !!traffic;
   const before = (a, b) => a[0] < b[0] || goal && a[0] === b[0] && a[2] > b[2];
   const open = [[heuristic(start % nx, Math.floor(start / nx)), start, 0]]; // binary min-heap on estimated total cost
   const push = (item) => {
@@ -321,7 +322,8 @@ export function plan(grid, from, maxCost, score, goal = null, traffic = null, op
     if (!goal && options?.scoreBound && options.scoreBound(open[0][2]) >= bestScore) break;
     const [, id, c] = pop();
     if (c > cost[id]) continue;
-    if (goal?.maxNodes && ++visited > goal.maxNodes) break;
+    const nodeCap = goal?.maxNodes || options?.maxNodes;
+    if (nodeCap && ++visited > nodeCap) break;
     const i = id % nx, j = (id - i) / nx;
     const sc = score((i + 0.5) * CELL, (j + 0.5) * CELL, c, bestScore);
     if (sc < bestScore) { bestScore = sc; best = id; }
@@ -334,10 +336,13 @@ export function plan(grid, from, maxCost, score, goal = null, traffic = null, op
       if (ni < 0 || nj < 0 || ni >= nx || nj >= ny || blocked[nj * nx + ni]) continue;
       if (di && dj && (blocked[j * nx + ni] || blocked[nj * nx + i])) continue;
       const distance = w * CELL;
-      const from = { x: (i + 0.5) * CELL, y: (j + 0.5) * CELL };
-      const to = { x: (ni + 0.5) * CELL, y: (nj + 0.5) * CELL };
-      const nc = c + distance + doorwayDirectionPenalty(directionRules, from, to)
-        + (traffic ? doorwayRoutePenalty(traffic, to, distance) : 0);
+      let nc = c + distance;
+      if (penalised) {
+        const from = { x: (i + 0.5) * CELL, y: (j + 0.5) * CELL };
+        const to = { x: (ni + 0.5) * CELL, y: (nj + 0.5) * CELL };
+        nc += doorwayDirectionPenalty(directionRules, from, to)
+          + (traffic ? doorwayRoutePenalty(traffic, to, distance) : 0);
+      }
       if (nc > maxCost || nc >= cost[nj * nx + ni]) continue;
       cost[nj * nx + ni] = nc; prev[nj * nx + ni] = id;
       push([nc + heuristic(ni, nj), nj * nx + ni, nc]);
@@ -352,7 +357,7 @@ export function plan(grid, from, maxCost, score, goal = null, traffic = null, op
   if (doors.length) {
     const end = original.at(-1), limit = Math.min(maxCost, pathLength(from, original) + 2);
     const preferred = plan(grid, from, maxCost + doors.length * DOOR_ROUTE_APPROACH,
-      (x, y) => Math.hypot(x - end.x, y - end.y), { ...end, radius: 0.01, maxNodes: goal?.maxNodes || 8000 }, doors);
+      (x, y) => Math.hypot(x - end.x, y - end.y), { ...end, radius: 0.01, maxNodes: Math.min(goal?.maxNodes || 3000, 3000), weight: 2 }, doors);
     const preferredDoors = routeDoorways(grid, from, preferred);
     const adjusted = biasRightDoorways(grid, from, preferred, DOOR_ROUTE_APPROACH);
     if (preferred.length && Math.hypot(preferred.at(-1).x - end.x, preferred.at(-1).y - end.y) < 0.01
