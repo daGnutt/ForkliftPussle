@@ -186,9 +186,24 @@ export function stepTapeCollisions(g, shapes, sources = []) {
     if (events.length > 96) events.shift();
   };
   const trailing = trailingTape(g);
+  // Broadphase: most tape is nowhere near the truck, so skip whole zones
+  // whose bounds (posts and detours included) miss every truck shape.
+  const shapeBounds = shapes.map((shape) => ({
+    x0: Math.min(...shape.map((p) => p.x)), x1: Math.max(...shape.map((p) => p.x)),
+    y0: Math.min(...shape.map((p) => p.y)), y1: Math.max(...shape.map((p) => p.y)),
+  }));
   for (const t of g.tapes || []) {
     initTape(t, g);
     const corners = tapeCorners(t);
+    const pts = [...corners, ...(t.detours || []).flatMap((r) => r?.points || [])];
+    const tb = {
+      x0: Math.min(...pts.map((p) => p.x)) - 0.1, x1: Math.max(...pts.map((p) => p.x)) + 0.1,
+      y0: Math.min(...pts.map((p) => p.y)) - 0.1, y1: Math.max(...pts.map((p) => p.y)) + 0.1,
+    };
+    const nearIndex = shapeBounds.flatMap((b, i) =>
+      b.x0 <= tb.x1 && b.x1 >= tb.x0 && b.y0 <= tb.y1 && b.y1 >= tb.y0 ? [i] : []);
+    if (!nearIndex.length) continue;
+    const nearShapes = nearIndex.map((i) => shapes[i]);
     const breakSegment = (edge, segment) => {
       if (!segment.on) return;
       record('tape', segment.a, segment.b);
@@ -206,9 +221,9 @@ export function stepTapeCollisions(g, shapes, sources = []) {
       }
     };
     for (let i = 0; i < 4; i++) {
-      const hit = t.posts[i] && shapes.findIndex((shape) => sat(postPoly(corners[i]), shape));
+      const hit = t.posts[i] && nearShapes.findIndex((shape) => sat(postPoly(corners[i]), shape));
       if (hit !== false && hit >= 0) {
-        t.sourceTruck = sources[hit] ?? null;
+        t.sourceTruck = sources[nearIndex[hit]] ?? null;
         record('post', corners[i]);
         t.posts[i] = false;
         postChanged(t);
@@ -217,9 +232,9 @@ export function stepTapeCollisions(g, shapes, sources = []) {
       }
     }
     for (const route of t.detours || []) for (const p of route?.points || []) {
-      const hit = p.present && shapes.findIndex((shape) => sat(postPoly(p), shape));
+      const hit = p.present && nearShapes.findIndex((shape) => sat(postPoly(p), shape));
       if (hit !== false && hit >= 0) {
-        t.sourceTruck = sources[hit] ?? null;
+        t.sourceTruck = sources[nearIndex[hit]] ?? null;
         record('post', p);
         p.present = false;
         postChanged(t);
@@ -228,8 +243,8 @@ export function stepTapeCollisions(g, shapes, sources = []) {
     }
     for (let edge = 0; edge < 4; edge++) for (const segment of edgeSegments(t, edge)) {
       const poly = segment.on && tapeSegment(segment.a, segment.b);
-      const hit = poly ? shapes.findIndex((shape) => sat(poly, shape)) : -1;
-      if (hit !== false && hit >= 0) { t.sourceTruck = sources[hit] ?? null; breakSegment(edge, segment); }
+      const hit = poly ? nearShapes.findIndex((shape) => sat(poly, shape)) : -1;
+      if (hit !== false && hit >= 0) { t.sourceTruck = sources[nearIndex[hit]] ?? null; breakSegment(edge, segment); }
     }
     t.broken = !tapeComplete(t);
   }
@@ -508,7 +523,9 @@ function stepTapeWork(g, bot, dt, doneZones, stackAt, shapes, grid) {
     const safe = nearestReachable(g, grid(), bot, goal);
     if (safe === undefined) return;
     const tape = g.tapes.find((t) => t.key === task.areaKey);
-    if (safe && tape) {
+    // The capped search can end far from the corner on large maps; only
+    // settle for a spot actually beside it, never plant the post elsewhere.
+    if (safe && tape && Math.hypot(safe.x - goal.x, safe.y - goal.y) <= 1) {
       bot.task = null;
       const points = tape.postPoints ||= [null, null, null, null], old = points[task.id];
       points[task.id] = safe;
@@ -516,7 +533,10 @@ function stepTapeWork(g, bot, dt, doneZones, stackAt, shapes, grid) {
       bot.path = []; bot.planKey = null; bot.repath = 0;
       return;
     }
-    task.blocked = 0;
+    (bot.skip ||= {})[task.skipKey ?? task.key] = g.clock + SKIP_SECS;
+    abortTapeJob(bot);
+    bot.path = []; bot.planKey = null; bot.repath = 0;
+    return;
   }
   // Something (e.g. a cone) can keep the bot off a corner; after standing still for a second it settles for a spot beside it.
   const still = bot.still?.x === bot.x && bot.still?.y === bot.y ? bot.still.t + dt : 0;
