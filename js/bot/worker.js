@@ -71,8 +71,11 @@ export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, at
       ? (reachedGoal({ x, y }) ? 0 : 1000 + Math.hypot(x - goal.x, y - goal.y) * 10) + c * 0.02
       : Math.hypot(x - goal.x, y - goal.y) * 10 + c * 0.02;
     const scoreBound = (cost) => cost * 0.02;
-    const directed = bot === g.coneBot && !goalRegion
-      ? { ...(approach || goal), radius: approach ? 0.01 : 0.2 } : null;
+    // Tape routes are directed (and node-capped) so starting to draw does not
+    // run an undirected full-map search in one tick.
+    const directed = !goalRegion && (bot === g.coneBot || bot === g.tapeBot)
+      ? { ...(approach || goal), radius: approach ? 0.01 : bot === g.tapeBot ? 0.5 : 0.2,
+        ...(bot === g.tapeBot ? { maxNodes: 1500 } : {}) } : null;
     const reuse = preplanned && newGoal && preplanned.x === bot.x && preplanned.y === bot.y
       && (preplanned.state === bot.state || preplanned.state === 'loiter' && bot.state === 'going-to-work')
       && reachedGoal(preplanned.path.at(-1));
@@ -86,8 +89,10 @@ export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, at
     if (layingTape) bot.path = simplifyTapePath(grid, bot, bot.path, goal);
     const end = bot.path.at(-1) || bot;
     const reached = reachedGoal(end);
-    if (!reached && yieldToBots(g, bot, score, reachedGoal, grid, bot === g.tapeBot, directed, scoreBound)) return;
-    const truckBlocked = !reached && reachableWithoutTrucks(g, bot, score, reachedGoal, bot === g.tapeBot, directed, scoreBound);
+    // A draw route already ignores bots and trucks, so the yield/truck-wait
+    // fallback searches cannot help it; skip their chained full searches.
+    if (!reached && !layingTape && yieldToBots(g, bot, score, reachedGoal, grid, bot === g.tapeBot, directed, scoreBound)) return;
+    const truckBlocked = !reached && !layingTape && reachableWithoutTrucks(g, bot, score, reachedGoal, bot === g.tapeBot, directed, scoreBound);
     if (truckBlocked) {
       if (bot === g.tapeBot && bot.task) bot.routeRetryAt = g.clock + REPLAN;
       startTruckWait(g, bot, grid, score, bot === g.tapeBot, directed, scoreBound);

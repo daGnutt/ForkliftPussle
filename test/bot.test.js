@@ -19,7 +19,7 @@ import { BOT_WORK_SPACE, WORK_SPEED, FLEE_TURN_RATE, SCARE, CALM, approachGap, m
 import { laserAllCones, clearConeSpot, conePlacement, coneDoorsOpen, crashSiteContours, CONE_FORKLIFT_RETRY_SECS } from '../js/bot/conebot.js';
 import { FIX_LEAVE_DIST } from '../js/bot/fixbot.js';
 import { MAX_ROUTE_FAILURES, BOT_OIL_RADIUS, TILE_SECS, hatchBlocked, floorArrivalSpot, routeResult, explodeBot, stepBotImpacts, startBotExplosions, stepBotExplosions, spawnAllBots, setBotCrashHook } from '../js/bot/recovery.js';
-import { stepHead, threatOf, settle, yellIfBlocked } from '../js/bot/state.js';
+import { stepHead, threatOf, settle, setState, yellIfBlocked } from '../js/bot/state.js';
 import { goHome, sightHits, viewingSpot, stepLoiter } from '../js/bot/loiter.js';
 import { stepWorker } from '../js/bot/worker.js';
 import { stepCompanions, roomAt, markPlayerPens, playerOf } from '../js/bot/companion.js';
@@ -2341,6 +2341,102 @@ for (const interruption of ['moved', 'flee']) {
   assert.notEqual(b.state, 'flee', 'a forklift driving away is ignored');
 }
 
+// Entering flee does not speak while the bot is still turning or moving slowly.
+{
+  const g = solo('bot'), b = out(g.bot, { x: 10, y: 6, a: 0, state: 'loiter', motionSpeed: 0 });
+  Object.assign(g.fl, { x: 5.35, y: 6, a: 0, speed: 4 });
+  stepHead(g, b, 1 / 120, false);
+  assert.equal(b.state, 'flee');
+  assert.notEqual(b.say?.reason, 'flee-truck', 'flee speech waits for actual fast movement');
+}
+
+for (const kind of ['truck', 'bot']) {
+  const g = solo('bot', 'coneBot'), b = out(g.coneBot, { x: 10, y: 6, a: 0, state: 'flee',
+    fleePath: true, fleeKind: kind, fleeSpeechAttempted: false, path: [{ x: 18, y: 6 }], repath: 1e9 });
+  g.clock = 1;
+  if (kind === 'truck') Object.assign(g.fl, { x: 5.35, y: 6, a: 0, speed: 4 });
+  else {
+    g.hard = true;
+    out(g.bot, { x: 9, y: 6, state: 'right-of-way', rowUntil: 100 });
+  }
+  const threshold = (kind === 'truck' ? 4.8 : 5) * 0.9, dt = 1 / 120;
+  b.motionSpeed = threshold - 0.3;
+  stepHead(g, b, dt, false);
+  assert.notEqual(b.say?.reason, `flee-${kind}`, `${kind}: below the speed threshold stays silent`);
+  b.motionSpeed = threshold - 0.05;
+  g.clock += dt;
+  stepHead(g, b, dt, false);
+  assert.equal(b.say?.reason, `flee-${kind}`, `${kind}: fast actual movement triggers speech`);
+  assert.equal(b.fleeSpeechAttempted, true);
+  const utterance = b.say, count = g.speechN;
+  b.motionSpeed = threshold;
+  g.clock += 6;
+  stepHead(g, b, dt, false);
+  assert.equal(b.say, utterance, `${kind}: a continuing escape speaks only once`);
+  assert.equal(g.speechN, count);
+}
+
+// A push is not self-propelled fleeing, even if the stored motion speed is high.
+{
+  const g = solo('bot'), b = out(g.bot, { x: 8.1, y: 6, a: 0, state: 'flee',
+    fleePath: true, fleeKind: 'truck', fleeSpeechAttempted: false, path: [], repath: 10, motionSpeed: 5 });
+  Object.assign(g.fl, { x: 6.6, y: 6, a: 0, speed: 4 });
+  const before = { x: b.x, y: b.y };
+  stepHead(g, b, 1 / 120, false);
+  assert.ok(Math.hypot(b.x - before.x, b.y - before.y) > 0, 'the truck pushes the bot');
+  assert.notEqual(b.say?.reason, 'flee-truck', 'being pushed does not trigger flee speech');
+}
+
+// A cooldown-suppressed utterance is not retried during the same escape.
+{
+  const g = solo('bot'), b = out(g.bot, { x: 10, y: 6, a: 0, state: 'flee',
+    fleePath: true, fleeKind: 'truck', fleeSpeechAttempted: false, path: [{ x: 18, y: 6 }],
+    repath: 1e9, motionSpeed: 4.8, canSpeakAt: 5 });
+  Object.assign(g.fl, { x: 5.35, y: 6, a: 0, speed: 4 });
+  stepHead(g, b, 1 / 120, false);
+  assert.equal(b.fleeSpeechAttempted, true);
+  assert.notEqual(b.say?.reason, 'flee-truck');
+  g.clock = 6;
+  b.motionSpeed = 4.8;
+  stepHead(g, b, 1 / 120, false);
+  assert.notEqual(b.say?.reason, 'flee-truck', 'cooldown expiry does not replay the same escape');
+  setState(b, 'loiter');
+  assert.equal(b.fleeSpeechAttempted, undefined, 'leaving flee clears the episode marker');
+  stepHead(g, b, 1 / 120, false);
+  assert.equal(b.state, 'flee');
+  assert.equal(b.fleeSpeechAttempted, false, 'a new escape can speak again');
+}
+
+// Saves and snapshots preserve whether this escape has already tried to speak.
+for (const attempted of [false, true]) {
+  const source = newGame(4, 0);
+  Object.assign(source.bot, { state: 'flee', fleeSpeechAttempted: attempted });
+  const restored = deserializeGame(JSON.parse(JSON.stringify(serializeGame(source))));
+  const guest = newGame(4, 0);
+  applySnapshot(guest, JSON.parse(JSON.stringify(snapshot(source))));
+  for (const copy of [restored, guest]) {
+    assert.equal(copy.bot.fleeSpeechAttempted, attempted);
+    const g = solo('bot'), b = g.bot;
+    Object.assign(b, copy.bot, { x: 10, y: 6, a: 0, mode: 'out', show: 1, state: 'flee',
+      fleePath: true, path: [{ x: 18, y: 6 }], repath: 1e9, motionSpeed: 4.8, canSpeakAt: 0 });
+    Object.assign(g.fl, { x: 5.35, y: 6, a: 0, speed: 4 });
+    stepHead(g, b, 1 / 120, false);
+    assert.equal(b.say?.reason === 'flee-truck', !attempted, 'restored escapes speak only if not attempted');
+  }
+}
+
+// Old saves have no episode marker: an existing flee utterance counts as attempted.
+{
+  const g = solo('bot'), b = out(g.bot, { x: 10, y: 6, a: 0, state: 'flee',
+    fleePath: true, path: [{ x: 18, y: 6 }], repath: 1e9, motionSpeed: 4.8,
+    say: { reason: 'flee-truck', text: 'old', until: 1 } });
+  Object.assign(g.fl, { x: 5.35, y: 6, a: 0, speed: 4 });
+  g.clock = 10;
+  stepHead(g, b, 1 / 120, false);
+  assert.equal(b.fleeSpeechAttempted, true);
+  assert.equal(b.say.text, 'old', 'legacy escape does not repeat its existing utterance');
+}
+
 // Faster forklifts are noticed earlier, independently for each approaching truck.
 {
   const g = solo('bot'), b = out(g.bot, { x: 8, y: 6, state: 'loiter' });
@@ -2923,6 +3019,19 @@ for (const [kind, state] of [['inspector', 'working'], ['fixBot', 'right-of-way'
   assert.equal(bot.routeLoiter, null);
   assert.equal(bot.passing, null);
   assert.deepEqual(bot.path, [{ x: 10, y: 6 }], 'restored bot-avoidance detours are discarded');
+}
+
+// An unreachable draw goal still routes toward it without yield/truck-wait fallback searches.
+{
+  const g = solo('tapeBot');
+  const bot = out(g.tapeBot, { x: 5, y: 6, state: 'going-to-work', repath: 0,
+    tapeJob: { key: 'tape', edge: 0, from: 0, to: 1, phase: 'draw' } });
+  g.walls.push({ x: 9.4, y: 5.4, w: 1.2, h: 0.2 }, { x: 9.4, y: 6.4, w: 1.2, h: 0.2 },
+    { x: 9.4, y: 5.4, w: 0.2, h: 1.2 }, { x: 10.4, y: 5.4, w: 0.2, h: 1.2 });
+  work(g, 'tapeBot', 0.05, { x: 10, y: 6 });
+  assert.ok(bot.path.length, 'the draw route still heads toward the unreachable corner');
+  assert.equal(bot.routeLoiter, null, 'drawing does not enter a truck-wait loiter');
+  assert.notEqual(bot.waiting, true, 'drawing does not wait on fallback searches');
 }
 
 // A real tape job completes the same edge after a higher-priority working bot leaves its path.
