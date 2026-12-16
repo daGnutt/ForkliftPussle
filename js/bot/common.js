@@ -374,7 +374,7 @@ export function truckGap(g, p, movingOnly = false, bot = null) {
   return best;
 }
 
-export const STACK_R = 0.75, REACH = 1.45;
+export const STACK_R = 0.75, REACH = 1.25;
 export const underStack = (g, p) => g.stacks.some((s) => Math.hypot(s.x - p.x, s.y - p.y) < STACK_R);
 export const zoneMarkKey = (z) => `${z.x},${z.y},${z.color}`;
 export const areaMarkKey = (a) => `${a.color}:${a.x},${a.y},${a.w},${a.h}`;

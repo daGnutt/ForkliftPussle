@@ -14,7 +14,7 @@ const BRUSH_OFFSET = 0.36, BRUSH_RADIUS = 0.17, MIN_SWEEP_HALF_LENGTH = 0.15, SW
 export function makeBot(g) {
   if (!g.hatch) return null;
   const home = botHome(g.hatch);
-  return { x: home.x, y: home.y, a: g.hatch.a, show: 0, mode: 'hidden', cleaning: false, state: 'loiter', task: null, path: [], repath: 0, clean: 0 };
+  return { x: home.x, y: home.y, a: g.hatch.a, show: 0, mode: 'hidden', cleaning: false, state: 'loiter', task: null, path: [], repath: 0, clean: 0, brushAngle: 0, brushSpeed: 0 };
 }
 
 export function cleanBotShape(bot, g, beacon = null, lit = true) {
@@ -30,8 +30,16 @@ export function cleanBotShape(bot, g, beacon = null, lit = true) {
   ];
   for (const side of [-1, 1]) addTrackTreads(cuboids, bot, side, 0.25, 0.2, 0.05, 0.12);
   const lenses = addLightbar(cuboids, { u: -0.08, hl: 0.045, hw: 0.2, midHw: 0.03, z0: 0.4, z1: 0.46, body: '#f2f2ee' }, beacon, lit);
+  // Covered spill: show the telescopic brush arm reaching in under the stack.
+  if (bot.cleaning && bot.task?.covered && bot.task.goal) {
+    const dist = Math.hypot(bot.task.goal.x - bot.x, bot.task.goal.y - bot.y);
+    if (dist > 0.4) {
+      cuboids.push([(0.36 + dist) / 2, 0, (dist - 0.36) / 2, 0.03, 0.03, 0.09, '#4a4d52']);
+      cuboids.push([dist, 0, 0.05, 0.17, 0, 0.1, '#e8c52e']);
+    }
+  }
   const wheels = [
-    [0.36, 0, 0.12, 0.05, 0.17, '#e8c52e', 4, bot.cleaning ? (g.clock || 0) * 18 : 0],
+    [0.36, 0, 0.05, 0.05, 0.17, '#e8c52e', 4, bot.brushAngle || 0],
   ];
   return { cuboids, wheels, lenses };
 }
@@ -87,17 +95,20 @@ function sweepSpill(g, bot, task, dt) {
   if (!Number.isFinite(task.sweepAngle)) {
     task.sweepAngle = Math.hypot(goal.x - bot.x, goal.y - bot.y) > 1e-6
       ? Math.atan2(goal.y - bot.y, goal.x - bot.x) : bot.a;
-    task.sweepDirection = -1;
+    task.sweepDirection = 1; // head through the centre first instead of backing away
     task.sweepSide = 0;
     task.sweepPasses = 0;
   }
+  if (task.sweepDwell > 0) { task.sweepDwell -= dt; return; }
   if (Math.abs(turnAfterPath(bot, task.sweepAngle, dt)) > 0.05) return;
   const ux = Math.cos(task.sweepAngle), uy = Math.sin(task.sweepAngle);
   const position = (bot.x - goal.x) * ux + (bot.y - goal.y) * uy;
   const direction = task.sweepDirection === 1 ? 1 : -1;
   const limit = -BRUSH_OFFSET + direction * Math.max(MIN_SWEEP_HALF_LENGTH, goal.r - BRUSH_RADIUS);
   const remaining = Math.max(0, (limit - position) * direction);
-  const distance = Math.min(motionDistance(bot, WORK_SPEED, dt, remaining), remaining);
+  // Ease into the pass ends so reversals have some weight.
+  const speed = WORK_SPEED * Math.max(0.35, Math.min(1, remaining / 0.25));
+  const distance = Math.min(motionDistance(bot, speed, dt, remaining), remaining);
   // Steer toward the pass endpoint on the line through the spill centre, so a
   // pass started off-centre (e.g. after an axis change) recentres instead of
   // scrubbing along a line through wherever the bot happened to be.
@@ -107,11 +118,13 @@ function sweepSpill(g, bot, task, dt) {
   const next = { x: bot.x + tx / td * step, y: bot.y + ty / td * step };
   if (distance < 1e-8) {
     task.sweepDirection = -direction;
+    task.sweepDwell = 0.25;
     task.sweepPasses = (task.sweepPasses || 0) + 1;
     if (task.sweepPasses >= SWEEP_PASSES) {
       task.sweepAngle = Math.atan2(goal.y - bot.y, goal.x - bot.x) + Math.PI / 4;
       task.sweepSide = -(bot.x - goal.x) * Math.sin(task.sweepAngle) + (bot.y - goal.y) * Math.cos(task.sweepAngle);
-      task.sweepDirection = 1;
+      const pos = (bot.x - goal.x) * Math.cos(task.sweepAngle) + (bot.y - goal.y) * Math.sin(task.sweepAngle);
+      task.sweepDirection = pos < 0 ? 1 : -1;
       task.sweepPasses = 0;
     }
   } else if (!clearBotSpot(g, bot, next) || !moveBot(g, bot, next.x, next.y)) {
@@ -151,6 +164,10 @@ export function stepBot(g, dt, dropArea, bot = g.bot) {
       else if (!stepHead(g, bot, dt, true)) goHome(g, bot, dt);
     }
   } else cleanBotStep(g, bot, dt, dropArea);
+  // Brush spin ramps up/down per bot instead of snapping with the shared clock.
+  const brushTarget = bot.cleaning ? 18 : 0;
+  bot.brushSpeed = Math.max(0, Math.min(18, (bot.brushSpeed || 0) + Math.sign(brushTarget - (bot.brushSpeed || 0)) * 30 * dt));
+  bot.brushAngle = ((bot.brushAngle || 0) + bot.brushSpeed * dt) % (Math.PI * 2);
   updateTracks(bot, start, 0.25);
 }
 
