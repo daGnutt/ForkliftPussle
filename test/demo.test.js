@@ -81,6 +81,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   }
   let carriedSeen = false, conePlaced = false, coneCollected = false, skidSeen = false, skidCleaned = false, inspected = false, tapeWorking = false, tapeCompleted = false;
   let pickupCount = 0, dropCount = 0, wasCarrying = false, fastest = 0;
+  const pickedColors = [];
   const visited = new Set();
   const coneIds = new Set(), marks = new Map(), conedZones = new Set(), movedConed = new Set(), staged = new Set(), returned = new Set();
   let chase = { heading: g.fl.a, eye2: null, tilt: CHASE_TILT }, previousEye = null;
@@ -129,7 +130,10 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     if (f.x >= 12 && f.y < 9) visited.add('northeast');
     if (f.x < 12 && f.y >= 9) visited.add('southwest');
     if (f.x >= 12 && f.y >= 9) visited.add('southeast');
-    if (g.carried && !wasCarrying) pickupCount++;
+    if (g.carried && !wasCarrying) {
+      pickupCount++;
+      if (g.fl.x > 23) pickedColors.push(g.carried[0]);
+    }
     if (!g.carried && wasCarrying) dropCount++;
     wasCarrying = !!g.carried;
     if (previousMotion) {
@@ -168,6 +172,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.ok(coneCollected, 'cone bot collects cones');
   assert.ok(tapeWorking && tapeCompleted, 'tape bot marks the completed multi-point area');
   assert.ok(movedConed.size > 0, 'forklift moves a coned-off stack');
+  assert.equal(new Set(pickedColors.slice(0, 3)).size, 3, 'available demo jobs are selected before any repeat');
   assert.ok([2, 3].every((color) => staged.has(color)), 'both additional coned-off stacks reach the central staging area');
   assert.ok([2, 3].every((color) => returned.has(color)), 'both additional stacks return to their matching drop zones');
   assert.ok(carriedSeen && pickupCount >= 4 && dropCount >= 4, 'hard-mode pickup and set-down repeat');

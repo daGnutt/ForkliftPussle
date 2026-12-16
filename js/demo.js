@@ -64,6 +64,7 @@ export function createDemo(random = Math.random) {
   let stageX = 20, readyUntil = 0, recoverUntil = 0, phaseSince = 0, previousPhase = phase;
   let approachProgress = null, approachAngle = 0;
   let job = null;
+  const selectedJobs = new Set();
 
   function availableJobs() {
     return g.zones.slice(0, 3).filter((z) => {
@@ -92,7 +93,10 @@ export function createDemo(random = Math.random) {
       if (g.clock >= roamUntil && (roamMax - roamMin >= 2 * Math.PI || g.clock >= roamUntil + 20)) {
         const jobs = availableJobs();
         if (jobs.length) {
-          job = jobs[Math.floor(random() * jobs.length)];
+          let choices = jobs.filter((z) => !selectedJobs.has(z));
+          if (!choices.length) { selectedJobs.clear(); choices = jobs; }
+          job = choices[Math.floor(random() * choices.length)];
+          selectedJobs.add(job);
           roamUntil = 0; target = null; approachProgress = null; phase = 'approach';
         } else roamUntil = g.clock + 5;
         roamAngle = null; roamWinding = 0; roamMin = 0; roamMax = 0;
@@ -101,7 +105,10 @@ export function createDemo(random = Math.random) {
       const side = job.y <= 9 ? 1 : -1;
       const center = { x: APPROACH_CENTER.x, y: job.y + side * APPROACH_RADIUS };
       const angle = Math.atan2(side * (f.y - center.y), f.x - center.x);
-      if (approachProgress == null) approachProgress = (angle + Math.PI / 2 + 2 * Math.PI) % (2 * Math.PI);
+      if (approachProgress == null) {
+        approachProgress = (angle + Math.PI / 2 + 2 * Math.PI) % (2 * Math.PI);
+        if (approachProgress > 2 * Math.PI - 0.5) approachProgress -= 2 * Math.PI;
+      }
       else approachProgress += Math.atan2(Math.sin(angle - approachAngle), Math.cos(angle - approachAngle));
       approachAngle = angle;
       const targetAngle = Math.min(2 * Math.PI, approachProgress + 0.3) - Math.PI / 2;
