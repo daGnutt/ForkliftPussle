@@ -2387,6 +2387,42 @@ for (const kind of ['truck', 'bot']) {
   assert.notEqual(b.say?.reason, 'flee-truck', 'being pushed does not trigger flee speech');
 }
 
+// Turning or waiting for a route cannot use a stale motion speed to speak.
+{
+  const g = solo('bot', 'coneBot'), b = out(g.coneBot, { x: 10, y: 6, a: Math.PI / 2, state: 'flee',
+    fleePath: true, fleeKind: 'truck', fleeSpeechAttempted: false, path: [{ x: 18, y: 6 }],
+    repath: 1e9, motionSpeed: 4.8 });
+  Object.assign(g.fl, { x: 5.35, y: 6, a: 0, speed: 4 });
+  stepHead(g, b, 1 / 120, false);
+  assert.notEqual(b.say?.reason, 'flee-truck', 'turning in place stays silent');
+
+  g.hard = true;
+  g.fl.speed = 0;
+  const other = out(g.bot, { x: 9, y: 6, state: 'right-of-way', rowUntil: 100 });
+  Object.assign(b, { state: 'loiter', fleePath: false, motionSpeed: 5, say: null });
+  beginRouteTick(g);
+  assert.equal(requestRouteTicket(g, other), true);
+  stepHead(g, b, 1 / 120, false);
+  endRouteTick(g);
+  assert.equal(b.state, 'flee');
+  assert.equal(b.waiting, true);
+  assert.notEqual(b.say?.reason, 'flee-bot', 'waiting for a route stays silent');
+}
+
+// A blocked route cannot turn a stale high motion speed into an utterance.
+{
+  const g = solo('bot', 'coneBot'), b = out(g.coneBot, { x: 10, y: 6, a: 0, state: 'flee',
+    fleePath: true, fleeKind: 'truck', fleeSpeechAttempted: false, path: [{ x: 18, y: 6 }],
+    repath: 1e9, motionSpeed: 4.8 });
+  g.hard = true;
+  out(g.bot, { x: 10.5, y: 6, state: 'working' });
+  Object.assign(g.fl, { x: 5.35, y: 6, a: 0, speed: 4 });
+  const x = b.x;
+  stepHead(g, b, 1 / 120, false);
+  assert.ok(b.x <= x, 'the bot ahead blocks forward motion');
+  assert.notEqual(b.say?.reason, 'flee-truck');
+}
+
 // A cooldown-suppressed utterance is not retried during the same escape.
 {
   const g = solo('bot'), b = out(g.bot, { x: 10, y: 6, a: 0, state: 'flee',
@@ -2435,6 +2471,14 @@ for (const attempted of [false, true]) {
   stepHead(g, b, 1 / 120, false);
   assert.equal(b.fleeSpeechAttempted, true);
   assert.equal(b.say.text, 'old', 'legacy escape does not repeat its existing utterance');
+}
+{
+  const g = solo('bot'), b = out(g.bot, { x: 10, y: 6, a: 0, state: 'flee',
+    fleePath: true, path: [{ x: 18, y: 6 }], repath: 1e9, motionSpeed: 4.8 });
+  delete b.fleeSpeechAttempted;
+  Object.assign(g.fl, { x: 5.35, y: 6, a: 0, speed: 4 });
+  stepHead(g, b, 1 / 120, false);
+  assert.equal(b.say?.reason, 'flee-truck', 'legacy escapes without prior speech remain eligible');
 }
 
 // Faster forklifts are noticed earlier, independently for each approaching truck.

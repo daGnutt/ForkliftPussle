@@ -1,4 +1,22 @@
 import assert from 'node:assert/strict';
+import { botVoiceEvent } from '../js/bot/speech.js';
+
+// Flee alarms are tied to the deferred utterance, not state or generic fast travel.
+{
+  const previous = { scared: false, fast: false, say: null };
+  const fleeing = { scared: true, fast: false, say: null };
+  assert.equal(botVoiceEvent(previous, fleeing, 1), null, 'entering flee silently waits for movement');
+  assert.equal(botVoiceEvent(fleeing, { ...fleeing, fast: true }, 2), null, 'generic fast audio does not repeat while fleeing');
+  const say = { reason: 'flee-truck', text: 'escape', until: 5 };
+  const speaking = { ...fleeing, fast: true, say };
+  assert.equal(botVoiceEvent(fleeing, speaking, 2), 'alarm');
+  assert.equal(botVoiceEvent(speaking, { ...speaking, say: { ...say } }, 2.1), null, 'cloned snapshots do not repeat an utterance');
+  assert.equal(botVoiceEvent(speaking, { ...speaking, say: { ...say, until: 10 } }, 3), 'alarm', 'a new utterance is heard');
+  assert.equal(botVoiceEvent(previous, { ...fleeing, say }, 5), null, 'expired events are ignored');
+  assert.equal(botVoiceEvent(previous, { ...previous, fast: true }, 1), 'fast', 'non-flee fast audio is preserved');
+  assert.equal(botVoiceEvent(previous, { ...previous, say: { reason: 'yell', text: 'hey', until: 3 } }, 1), 'alarm');
+  assert.equal(botVoiceEvent(previous, { ...previous, say: { reason: 'work', text: 'work', until: 3 } }, 1), 'mumble');
+}
 
 const values = new Map([['forklift-music-muted', '1']]);
 globalThis.localStorage = {

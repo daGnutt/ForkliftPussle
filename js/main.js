@@ -22,6 +22,7 @@ import { debugEnabled, createDebug } from './debug.js';
 import { laserAllCones } from './bot/conebot.js';
 import { startBotExplosions, spawnAllBots, setBotCrashHook } from './bot/recovery.js';
 import { botSpeedAtLeast } from './bot/common.js';
+import { botVoiceEvent } from './bot/speech.js';
 import { getConsent, setConsent, resolveAnswer, buildBotCrash, buildUserReport, reportCrash, submitUserReport } from './crashreport.js';
 import { setBareForks, bareForksEnabled } from './gl/models.js';
 import { setParticlesEnabled } from './gl/particles.js';
@@ -238,7 +239,7 @@ function watchFires() {
 }
 const hearVol = (x, y) => 1 / (1 + Math.hypot(x - game.fl.x, y - game.fl.y) / 8);
 // The maintenance bots talk in droidspeak, triggered by state changes (first sight of a game is silent): hello on emerging, bye on going home,
-// alarm when a forklift scares them, mumble while mopping, a scanning trill, and the inspector's verdict (perfect / warn).
+// alarm when fleeing at speed, mumble while mopping, a scanning trill, and the inspector's verdict (perfect / warn).
 let galleryGame = null;
 let botGame = null, botPrev = new Map(), botSaid = new WeakSet();
 let sorterCalls = new Map();
@@ -263,13 +264,13 @@ function watchBots() {
     if (!p) continue;
     const voice = key.startsWith('cleaner-') ? 'cleaner' : key;
     const say = (mood) => { playDroid(mood, vol, voice); now.nextTalk = game.clock + 4 + Math.random() * 4; };
-    if (now.fast) {
+    const event = botVoiceEvent(p, now, game.clock);
+    if (event === 'fast') {
       if (game.clock >= now.nextFastTalk) {
         playDroid('alarm', vol, voice);
         now.nextFastTalk = game.clock + 1.5;
       }
-    } else if (now.say && now.say !== p.say && now.say.until > game.clock) say(now.say.reason === 'yell' ? 'alarm' : 'mumble');
-    else if (now.scared && !p.scared) say('alarm');
+    } else if (event) say(event);
     else if (now.show && !p.show) say('hello');
     else if (!now.show && p.show) say('bye');
     else if (now.shoot && !p.shoot) say('scan');
