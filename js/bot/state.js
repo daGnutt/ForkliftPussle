@@ -48,7 +48,7 @@ export function setState(bot, next) {
   if (next === 'flee') { bot.task = null; bot.workKey = null; }
   if (prev === next) return;
   bot.state = next;
-  if (prev === 'flee' && next !== 'flee') { delete bot.fleeFromLoiter; delete bot.fleeFromRoom; }
+  if (prev === 'flee' && next !== 'flee') { delete bot.fleeFromLoiter; delete bot.fleeFromRoom; delete bot.fleeSpeechAttempted; }
   if (next !== 'loiter' && next !== 'flee') { delete bot.loiterAfterFleeFrom; delete bot.loiterTargetRoom; }
   if (prev === 'flee' || prev === 'loiter' || next === 'loiter') {
     bot.path = []; bot.repath = 0; bot.planKey = null; bot.passing = null; bot.loiter = null; bot.blockWait = 0;
@@ -68,11 +68,21 @@ function enterFlee(g, bot) {
   delete bot.loiterTargetRoom;
   if (companion) bot.fleeCompanion = { room: companion.room, door: companion.door };
   else delete bot.fleeCompanion;
-  bot.path = []; bot.repath = 0; bot.fleePath = false; bot.target = null; bot.shooting = 0; bot.passing = null;
+  bot.path = []; bot.repath = 0; bot.fleePath = false; bot.fleeSpeechAttempted = false; bot.target = null; bot.shooting = 0; bot.passing = null;
   bot.routeLoiter = truckWait ? { x: bot.x, y: bot.y, time: 0, elapsed: 0, truckWait } : null;
   bot.waiting = !!truckWait;
   bot.seq = null; bot.ghost = null;
   if (bot === g.tapeBot) bot.tapeJob = null;
+}
+
+function followFleePath(g, bot, threat, dt) {
+  const x = bot.x, y = bot.y;
+  followPath(g, bot, threat.speed * dt, dt);
+  bot.fleeSpeechAttempted ??= bot.say?.reason === 'flee-truck' || bot.say?.reason === 'flee-bot';
+  if (!bot.fleeSpeechAttempted && dt > 0 && Math.hypot(bot.x - x, bot.y - y) / dt >= threat.speed * 0.9 - 1e-6) {
+    bot.fleeSpeechAttempted = true;
+    speak(g, bot, threat.kind === 'truck' ? 'flee-truck' : 'flee-bot');
+  }
 }
 
 // What a bot is running from: a moving forklift, a bot in right-of-way (unless this one outranks it or is itself in right-of-way), or a worker it is blocking.
@@ -158,7 +168,7 @@ export function stepHead(g, bot, dt, hasWork) {
   if (threat.kind) {
     if (bot.state !== 'flee') {
       cancelRouteRequest(g, bot);
-      enterFlee(g, bot); speak(g, bot, threat.kind === 'truck' ? 'flee-truck' : 'flee-bot');
+      enterFlee(g, bot);
     }
     bot.fleeCalmAt = g.clock + FLEE_COOLDOWN;
     bot.fleeKind = threat.kind;
@@ -169,12 +179,12 @@ export function stepHead(g, bot, dt, hasWork) {
       else if (!bot.fleePath) {
         const step = threat.kind === 'truck' ? emergencySidestep(g, bot) : null;
         bot.path = step ? [step] : []; bot.passing = null; bot.waiting = !step;
-        if (step) followPath(g, bot, threat.speed * dt, dt);
+        if (step) followFleePath(g, bot, threat, dt);
         pushOut(g, bot);
         return 'flee';
       }
     }
-    followPath(g, bot, threat.speed * dt, dt);
+    followFleePath(g, bot, threat, dt);
     pushOut(g, bot);
     return 'flee';
   }
