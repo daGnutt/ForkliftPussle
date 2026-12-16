@@ -98,7 +98,13 @@ function sweepSpill(g, bot, task, dt) {
   const limit = -BRUSH_OFFSET + direction * Math.max(MIN_SWEEP_HALF_LENGTH, goal.r - BRUSH_RADIUS);
   const remaining = Math.max(0, (limit - position) * direction);
   const distance = Math.min(motionDistance(bot, WORK_SPEED, dt, remaining), remaining);
-  const next = { x: bot.x + ux * direction * distance, y: bot.y + uy * direction * distance };
+  // Steer toward the pass endpoint on the line through the spill centre, so a
+  // pass started off-centre (e.g. after an axis change) recentres instead of
+  // scrubbing along a line through wherever the bot happened to be.
+  const target = { x: goal.x + ux * limit, y: goal.y + uy * limit };
+  const tx = target.x - bot.x, ty = target.y - bot.y, td = Math.hypot(tx, ty) || 1;
+  const step = Math.min(distance, td);
+  const next = { x: bot.x + tx / td * step, y: bot.y + ty / td * step };
   if (distance < 1e-8) {
     task.sweepDirection = -direction;
     task.sweepPasses = (task.sweepPasses || 0) + 1;

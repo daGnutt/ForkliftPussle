@@ -909,7 +909,7 @@ for (const kind of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterB
     const ux = Math.cos(axis), uy = Math.sin(axis);
     const lateral = (bot.x - spot.x) * -uy + (bot.y - spot.y) * ux;
     side ??= lateral;
-    assert.ok(Math.abs(lateral - side) < 1e-6, 'brush passes do not slide sideways');
+    assert.ok(Math.abs(lateral) <= Math.abs(side) + 1e-6, 'brush passes recentre on the spill instead of drifting beside it');
     const travel = (bot.x - before.x) * ux + (bot.y - before.y) * uy;
     forward ||= travel > 1e-6;
     backward ||= travel < -1e-6;

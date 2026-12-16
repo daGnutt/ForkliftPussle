@@ -1,0 +1,32 @@
+diff --git a/js/bot/cleanbot.js b/js/bot/cleanbot.js
+index 8a950f3..903e0f4 100644
+--- a/js/bot/cleanbot.js
++++ b/js/bot/cleanbot.js
+@@ -98,7 +98,13 @@ function sweepSpill(g, bot, task, dt) {
+   const limit = -BRUSH_OFFSET + direction * Math.max(MIN_SWEEP_HALF_LENGTH, goal.r - BRUSH_RADIUS);
+   const remaining = Math.max(0, (limit - position) * direction);
+   const distance = Math.min(motionDistance(bot, WORK_SPEED, dt, remaining), remaining);
+-  const next = { x: bot.x + ux * direction * distance, y: bot.y + uy * direction * distance };
++  // Steer toward the pass endpoint on the line through the spill centre, so a
++  // pass started off-centre (e.g. after an axis change) recentres instead of
++  // scrubbing along a line through wherever the bot happened to be.
++  const target = { x: goal.x + ux * limit, y: goal.y + uy * limit };
++  const tx = target.x - bot.x, ty = target.y - bot.y, td = Math.hypot(tx, ty) || 1;
++  const step = Math.min(distance, td);
++  const next = { x: bot.x + tx / td * step, y: bot.y + ty / td * step };
+   if (distance < 1e-8) {
+     task.sweepDirection = -direction;
+     task.sweepPasses = (task.sweepPasses || 0) + 1;
+diff --git a/test/bot.test.js b/test/bot.test.js
+index dbc47c9..162cba0 100644
+--- a/test/bot.test.js
++++ b/test/bot.test.js
+@@ -909,7 +909,7 @@ for (const kind of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterB
+     const ux = Math.cos(axis), uy = Math.sin(axis);
+     const lateral = (bot.x - spot.x) * -uy + (bot.y - spot.y) * ux;
+     side ??= lateral;
+-    assert.ok(Math.abs(lateral - side) < 1e-6, 'brush passes do not slide sideways');
++    assert.ok(Math.abs(lateral) <= Math.abs(side) + 1e-6, 'brush passes recentre on the spill instead of drifting beside it');
+     const travel = (bot.x - before.x) * ux + (bot.y - before.y) * uy;
+     forward ||= travel > 1e-6;
+     backward ||= travel < -1e-6;
