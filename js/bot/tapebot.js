@@ -97,7 +97,7 @@ export function addTapeBotMeshes(om, tm, g, beaconKeys) {
       om.cylinder(p.x, p.y, 1.5 * LEVEL_H - 0.08, 1.5 * LEVEL_H + 0.04, 0.065, beaconColor('#78e5f4', on), 8, 0, { emissive: on });
     }
   }
-  addBotShape(om, g.tapeBot, g.hatch, tapeBotShape(g.tapeBot, beaconState(g.tapeBot), beaconPulse(g)), tm);
+  addBotShape(om, g.tapeBot, g.hatch, tapeBotShape(g.tapeBot, beaconState(g.tapeBot, undefined, g.clock), beaconPulse(g)), tm);
 }
 
 // ============================================================================

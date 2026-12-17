@@ -1106,7 +1106,7 @@ export function sorterBotShape(bot, g) {
     [0.233, -0.075, 0.005, 0.035, 0.62 - height / 2, 0.62 + height / 2, eyes, bot.state !== 'disabled'],
     [0.233, 0.075, 0.005, 0.035, 0.62 - height / 2, 0.62 + height / 2, eyes, bot.state !== 'disabled'],
   ];
-  const lenses = addLightbar(parts, { u: 0.02, hl: 0.06, hw: 0.19, midHw: 0.03, z0: 0.78, z1: 0.85, body: '#ef922b' }, beaconState(bot), beaconPulse(g));
+  const lenses = addLightbar(parts, { u: 0.02, hl: 0.06, hw: 0.19, midHw: 0.03, z0: 0.78, z1: 0.85, body: '#ef922b' }, beaconState(bot, undefined, g.clock), beaconPulse(g));
   const links = [];
   const job = bot.jobs?.find((item) => item.id === bot.active);
   const cargo = bot.carry && (job?.fleeCarry || job?.fleeSpring) ? bot.carry : null;

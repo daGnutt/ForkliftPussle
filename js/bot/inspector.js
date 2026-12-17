@@ -110,7 +110,7 @@ export function inspectorBotShape(bot, boxH, pal, beacon = null, lit = true, g =
 export function addInspectorMeshes(om, tm, g) {
   const b = g.inspector;
   if (!b || !g.hatch) return;
-  const shape = inspectorBotShape(b, BOX_H, PAL, beaconState(b), beaconPulse(g), g);
+  const shape = inspectorBotShape(b, BOX_H, PAL, beaconState(b, undefined, g.clock), beaconPulse(g), g);
   if (!shape) return;
   addBotShape(om, b, g.hatch, shape, tm);
   const { x, y, z, dir, active } = shape.lamp;

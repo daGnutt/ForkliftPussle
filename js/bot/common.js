@@ -392,10 +392,14 @@ export const BEACON_COLORS = {
   off: '#3a4044',        // unlit housing when no work
 };
 
-export function beaconState(bot, hasWork = bot?.state === 'working' || bot?.state === 'going-to-work') {
+export function beaconState(bot, hasWork = bot?.state === 'working' || bot?.state === 'going-to-work', clock = null) {
   if (!bot) return { mode: 'off', color: BEACON_COLORS.off, flash: false, emissive: false };
   if (bot.state === 'flee') {
-    return { mode: 'flee', color: BEACON_COLORS.flee, flash: true, emissive: true };
+    // Sitting out the post-flee cooldown: same blink, fading intensity, so
+    // the player can see the bot recovering rather than stuck.
+    const recovering = clock !== null && !bot.fleePath && bot.fleeCalmAt > clock;
+    const intensity = recovering ? Math.max(0.1, Math.min(1, (bot.fleeCalmAt - clock) / 0.75)) : 1;
+    return { mode: 'flee', color: BEACON_COLORS.flee, flash: true, emissive: true, intensity };
   }
   if (bot.state === 'right-of-way') {
     return { mode: 'right-of-way', color: BEACON_COLORS.rightOfWay, flash: true, emissive: true };
@@ -412,5 +416,11 @@ export function beaconPartStyle(beacon, lit = true) {
     return [BEACON_COLORS.off, false];
   }
   const on = !beacon.flash || lit;
-  return on ? [beacon.color, true] : [BEACON_COLORS.off, false];
+  if (!on) return [BEACON_COLORS.off, false];
+  const intensity = beacon.intensity ?? 1;
+  if (intensity >= 1) return [beacon.color, true];
+  const mix = (a, b) => Math.round(parseInt(a, 16) * intensity + parseInt(b, 16) * (1 - intensity))
+    .toString(16).padStart(2, '0');
+  const c = beacon.color, o = BEACON_COLORS.off;
+  return [`#${mix(c.slice(1, 3), o.slice(1, 3))}${mix(c.slice(3, 5), o.slice(3, 5))}${mix(c.slice(5, 7), o.slice(5, 7))}`, true];
 }

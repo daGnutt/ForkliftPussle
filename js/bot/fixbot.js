@@ -85,7 +85,7 @@ export function fixBotBeam(bot, shape, g) {
 export function addFixBotMeshes(om, tm, g, { addPallet, addStack }) {
   const b = g.fixBot;
   if (!b || b.show <= 0) return;
-  const shape = fixBotShape(b.unfold ?? 0, beaconState(b), beaconPulse(g), b);
+  const shape = fixBotShape(b.unfold ?? 0, beaconState(b, undefined, g.clock), beaconPulse(g), b);
   addBotShape(om, b, g.hatch, shape, tm);
   if (b.carry) {
     const k = b.carry, pens = k.pen.map((p) => ({ ...p, loose: p.loose && { ...p.loose, bare: true } }));

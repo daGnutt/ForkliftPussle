@@ -47,7 +47,7 @@ export function cleanBotShape(bot, g, beacon = null, lit = true) {
 export function addCleanBotMeshes(om, tm, g) {
   if (!g.hatch) return;
   for (const bot of [g.bot, ...(g.extraCleaners || [])]) {
-    addBotShape(om, bot, g.hatch, cleanBotShape(bot, g, beaconState(bot), beaconPulse(g)), tm);
+    addBotShape(om, bot, g.hatch, cleanBotShape(bot, g, beaconState(bot, undefined, g.clock), beaconPulse(g)), tm);
   }
 }
 

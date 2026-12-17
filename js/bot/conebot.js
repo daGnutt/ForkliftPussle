@@ -135,7 +135,7 @@ export function addConeBotMeshes(om, tm, g, beaconKeys) {
       om.cylinder(c.x, c.y, 0.27, 0.33, 0.035, beaconColor('#ef941f', on), 8, 0, { emissive: on });
     }
   }
-  addBotShape(om, g.coneBot, g.hatch, coneBotShape(g.coneBot, beaconState(g.coneBot), beaconPulse(g)), tm);
+  addBotShape(om, g.coneBot, g.hatch, coneBotShape(g.coneBot, beaconState(g.coneBot, undefined, g.clock), beaconPulse(g)), tm);
 }
 
 // ============================================================================
