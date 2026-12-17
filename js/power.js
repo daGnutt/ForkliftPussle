@@ -14,8 +14,11 @@ export function canvasDpr(deviceDpr, width, height, lowerResolution) {
   return Math.min(dpr, Math.sqrt(3e6 / pixels));
 }
 
+// Always cap drawing at 120 fps (the simulation rate); the battery-saver
+// option tightens it to 30. The 1 ms tolerance keeps a 120 Hz display from
+// dropping to 60 through timestamp jitter.
 export function shouldDraw(now, lastDraw, limitFrameRate) {
-  return !limitFrameRate || now - lastDraw >= 1000 / 30;
+  return now - lastDraw >= 1000 / (limitFrameRate ? 30 : 120) - 1;
 }
 
 export function createScreenWakeLock(nav, doc) {

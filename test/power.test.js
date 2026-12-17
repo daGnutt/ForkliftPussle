@@ -46,11 +46,12 @@ const storage = (values = {}) => ({ getItem: (key) => values[key] ?? null });
   assert.equal(canvasDpr(3, 2000, 1000, false), Math.sqrt(3e6 / 2e6));
 }
 
-// The frame-rate limit only skips draws inside the 30 fps interval.
+// Drawing is always capped at 120 fps; battery saver tightens it to 30.
 {
   assert.equal(shouldDraw(0, 0, true), false);
   assert.equal(shouldDraw(1000 / 30, 0, true), true);
-  assert.equal(shouldDraw(1, 0, false), true);
+  assert.equal(shouldDraw(1000 / 240, 0, false), false);
+  assert.equal(shouldDraw(1000 / 120, 0, false), true);
 }
 
 // Splash loops cancel both callback types while hidden and resume with fresh timing.
