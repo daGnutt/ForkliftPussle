@@ -470,6 +470,23 @@ assert.deepEqual(newGame(4, 0).hatch, newGame(4, 0).hatch, 'the hatch is determi
   assert.deepEqual(setJobs(801), [true, true, false], 'hidden cleaners are reused when demand returns');
 }
 
+// Once solved, extras arrive per 40 dirt and leave per 20 cleaned, FIFO.
+{
+  const g = botGame();
+  const setJobs = (n) => {
+    g.oil = []; g.skidMarks = Array.from({ length: n }, (_, i) => ({ id: `s${i}`, x: 6, y: 6, a: 0, left: 1 }));
+    scaleCleaners(g, true);
+    return g.extraCleaners.map((b) => b.enabled);
+  };
+  assert.deepEqual(setJobs(39), []);
+  assert.deepEqual(setJobs(40), [true]);
+  assert.deepEqual(setJobs(100), [true, true]);
+  assert.deepEqual(setJobs(60), [true, true]);
+  assert.deepEqual(setJobs(59), [false, true], 'first spawned leaves first');
+  assert.deepEqual(setJobs(20), [false, true]);
+  assert.deepEqual(setJobs(19), [false, false]);
+}
+
 // Merged spills count their remaining drops, including legacy spills without an explicit drop count.
 {
   const g = botGame();

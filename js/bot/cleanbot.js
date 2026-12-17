@@ -173,10 +173,27 @@ export function stepBot(g, dt, dropArea, bot = g.bot) {
 
 export const cleaningJobCount = (g) => Math.ceil((g.oil || []).reduce((sum, sp) => sum + spillDrops(sp, OIL_DROP_AREA), 0) - 1e-9) + (g.skidMarks?.length || 0);
 
-export function scaleCleaners(g) {
+export function scaleCleaners(g, solved = false) {
   if (!g.bot || !g.hatch) return;
   const count = cleaningJobCount(g);
   const extras = g.extraCleaners ||= [];
+  if (solved) {
+    // All zones filled: call in an extra cleaner per 40 dirt, send one
+    // home per 20 cleaned, first in first out.
+    let enabled = extras.filter((bot) => bot.enabled).length;
+    while (enabled < Math.floor(count / 40)) {
+      let bot = extras.find((b) => !b.enabled);
+      if (!bot) extras.push(bot = { ...makeBot(g), enabled: false, debugSpawn: true });
+      bot.enabled = true;
+      if (bot.mode === 'hidden') bot.debugSpawn = true;
+      enabled++;
+    }
+    while (enabled > 0 && count < enabled * 40 - 20) {
+      extras.find((b) => b.enabled).enabled = false;
+      enabled--;
+    }
+    return;
+  }
   while (count > (extras.length + 1) * 400) extras.push({ ...makeBot(g), enabled: true, debugSpawn: true });
   extras.forEach((bot, i) => {
     if (count < i * 400 + 200) bot.enabled = false;

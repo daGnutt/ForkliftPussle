@@ -1865,7 +1865,7 @@ function updateStep(g, input, dt) {
   if (!root.truck.gone) watchForkedStack(root);
   stepRepair(root, dt, root.trucks.flatMap((t, i) => (t.gone ? [] : [truckView(root, i).fl])));
   stepBotImpacts(root);
-  scaleCleaners(root);
+  scaleCleaners(root, root.zones.length > 0 && isSolved(root));
   const botStarts = new Map(bots(root).map((b) => [b, { x: b.x, y: b.y, show: b.show }]));
   stepBot(root, dt, OIL_DROP_AREA);
   for (const bot of root.extraCleaners || []) stepBot(root, dt, OIL_DROP_AREA, bot);
