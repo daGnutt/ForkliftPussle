@@ -130,6 +130,9 @@ function refreshBest() {
 let mp = null;
 let galleryPhase = null, gallerySeen = null, galleryReadyGame = null, galleryPadPrev = new Map(), galleryPadBlocked = false;
 const screenWakeLock = createScreenWakeLock(navigator, document);
+let wakeObserver = false;
+// Keep the screen awake for observers and in fullscreen (mobile play).
+const updateWakeLock = () => screenWakeLock.setActive(wakeObserver || !!document.fullscreenElement);
 const stateHistory = isTesting() ? createStateHistory() : null;
 const roundPanel = document.getElementById('roundReady');
 const roundCountdown = document.getElementById('roundCountdown');
@@ -475,7 +478,7 @@ function wakeCursor() {
   if (document.fullscreenElement) cursorTimer = setTimeout(() => canvas.classList.add('idle'), 2000);
 }
 canvas.addEventListener('mousemove', wakeCursor);
-document.addEventListener('fullscreenchange', wakeCursor);
+document.addEventListener('fullscreenchange', () => { wakeCursor(); updateWakeLock(); });
 
 function nextLevel() {
   if (game.daily) {
@@ -1256,7 +1259,7 @@ hostBtn.addEventListener('click', () => { startAudio(); hostParty(partyName.valu
 observerStart.addEventListener('click', () => { startAudio(); startObserver(); });
 joinBtn.addEventListener('click', () => { startAudio(); joinParty(); });
 const leaveParty = () => {
-  screenWakeLock.setActive(false);
+  wakeObserver = false; updateWakeLock();
   mp?.host?.close(); mp?.guest?.close(); mp = null;
   returnToSplash();
 };
@@ -1284,7 +1287,7 @@ function playerName() {
 // The party ended or the connection dropped: back to a clean splash with a note.
 function partyClosed(why) {
   if (why === 'left') return;
-  screenWakeLock.setActive(false);
+  wakeObserver = false; updateWakeLock();
   sessionStorage.setItem('forklift-party-msg', why);
   returnToSplash();
 }
@@ -1515,7 +1518,7 @@ async function hostParty(nameText = partyName.value, observer = false) {
   stopLocal();
   mp = { role: 'host', code: host.code, name, host, observer };
   refreshSplashMode();
-  screenWakeLock.setActive(observer);
+  wakeObserver = observer; updateWakeLock();
   if (observer) {
     removeTruck(game, 0);
     view.fullMap = true;
@@ -1565,7 +1568,7 @@ async function joinParty() {
 function onGuestGame(m) {
   if (mp?.role !== 'guest') return;
   mp.hostObserver = !!m.observer;
-  screenWakeLock.setActive(mp.hostObserver);
+  wakeObserver = mp.hostObserver; updateWakeLock();
   showRound(null);
   if (m.t === 'welcome') history.replaceState(null, '', withoutJoinParam(location.href));
   mp.connected = true;
