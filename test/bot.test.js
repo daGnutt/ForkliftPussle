@@ -2324,8 +2324,9 @@ for (const interruption of ['moved', 'flee']) {
     assert.equal(b.task, null, `${kind} drops its task on fleeing`);
     const run1 = Math.hypot(b.x - x0, b.y - y0);
     assert.ok(run1 < FL_SPEED * 1.2 * 0.05, `${kind} does not jump instantly to flee speed`);
-    for (let i = 0; i < 20; i++) { g.clock += 0.05; work(g, kind, 0.05); }
-    assert.ok(b.motionSpeed > FL_SPEED * 0.75, `${kind} accelerates toward flee speed`);
+    let maxMotion = 0;
+    for (let i = 0; i < 20; i++) { g.clock += 0.05; work(g, kind, 0.05); maxMotion = Math.max(maxMotion, b.motionSpeed || 0); }
+    assert.ok(maxMotion > FL_SPEED * 0.75, `${kind} accelerates toward flee speed`);
   }
 }
 

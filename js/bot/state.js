@@ -92,10 +92,26 @@ export function threatOf(g, bot, preview = false) {
   const out = { speed: 0, kind: null, keys: [] };
   const activelyFleeing = was && bot.fleePath && bot.fleeKind === 'truck';
   const progress = laneEscapeProgress.get(bot);
-  if (approachingTrucks(g, bot).some(({ truck, gap }) =>
-    gap < (activelyFleeing ? truckCalmDistance(bot, truck) : truckScareDistance(bot, truck))
+  if (approachingTrucks(g, bot).some(({ truck, gap }) => {
+    const inLane = inTruckLane(g, bot, truck);
+    // Lane-aware persistence: once a fleeing bot is out of the truck's lane
+    // with some clearance, the radial distance alone no longer keeps it
+    // fleeing (or renewing its cooldown) while the truck passes. It stays
+    // protected from re-scaring by that same truck while safely aside.
+    if (!inLane && gap > 0.3) {
+      if (bot.fleeSafeFrom?.[truck.id] > g.clock) return false;
+      if (activelyFleeing && gap > truckScareDistance(bot, truck) * 0.6) {
+        if (!preview) {
+          (bot.fleeSafeFrom ||= {})[truck.id] = g.clock + 3;
+          if (bot.fleeCalmAt) bot.fleeCalmAt = Math.min(bot.fleeCalmAt, g.clock + 0.25);
+        }
+        return false;
+      }
+    }
+    return gap < (activelyFleeing ? truckCalmDistance(bot, truck) : truckScareDistance(bot, truck))
       || activelyFleeing && (!progress || g.clock - progress.at < 1)
-        && gap < truckCalmDistance(bot, truck) + Math.abs(truck.fl.speed) * 1.5 && inTruckLane(g, bot, truck))) {
+        && gap < truckCalmDistance(bot, truck) + Math.abs(truck.fl.speed) * 1.5 && inLane;
+  })) {
     out.speed = FLEE_SPEED; out.kind = 'truck';
     if (!preview) bot.spookedUntil = g.clock + SPOOK_SECS;
   }
