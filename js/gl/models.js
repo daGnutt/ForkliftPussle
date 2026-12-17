@@ -2,7 +2,7 @@ import { COLORS } from '../level.js';
 import { theme } from '../theme.js';
 import { FL, MAX_LAYERS, toWorld, truckColor } from '../forklift.js';
 import { topShapes, DENT_FILL } from '../dents.js';
-import { tapeShapes, TAPE_FILL } from '../repair.js';
+import { tapeShapes, TAPE_FILL, TAPE_EDGE } from '../repair.js';
 import { decalsEnabled, boxDeco, boxDecalShapes, OPEN_BOX_DECAL_EDGES } from '../decals.js';
 import { carriedDrawH, carriedWorldOffs, carriedJoltZ, liftedHf, crashBlink } from '../game.js';
 import { Mesh, parseColor, shade, mix } from './mesh.js';
@@ -110,7 +110,11 @@ function addParts(m, tm, x, y, r, z, col, pen, level, withPallet) {
   const place = (u, v) => [x + (u * co - v * si) * scale, y + (u * si + v * co) * scale];
   if (pen?.tape && !pen.wide && !pen.barrelPart) addFilmWrap(tm, x, y, r, z0, hx, hy);
   if (dented) for (const poly of topShapes(pen, level + Math.round(col * 7))) tm.poly(poly.map(([u, v]) => place(u, v)), top, [...parseColor(DENT_FILL).slice(0, 3), 0.6]);
-  if (pen?.tape) for (const poly of tapeShapes(pen)) tm.poly(poly.map(([u, v]) => place(u, v)), top + 0.002, [...parseColor(TAPE_FILL).slice(0, 3), 0.9]);
+  if (pen?.tape) {
+    // White tape with a dark edge: readable on every box color, even at low brightness.
+    for (const poly of tapeShapes(pen, 0.09)) tm.poly(poly.map(([u, v]) => place(u, v)), top + 0.001, [...parseColor(TAPE_EDGE).slice(0, 3), 0.95]);
+    for (const poly of tapeShapes(pen)) tm.poly(poly.map(([u, v]) => place(u, v)), top + 0.002, [...parseColor(TAPE_FILL).slice(0, 3), 0.95]);
+  }
   if (pen?.open && decalsEnabled()) {
     // The "do not stack" sign appears only on the two pallet-entry sides.
     const corners = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];

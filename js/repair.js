@@ -122,8 +122,8 @@ export function padPolys(r) {
 }
 
 // Tape on a box lid, box-local (-0.5..0.5): `tapeCount(pen)` diagonal strips, alternating direction, clipped to the lid.
-export function tapeShapes(pen) {
-  const n = pen.tape || 0, out = [], w = 0.045;
+export function tapeShapes(pen, w = 0.065) {
+  const n = pen.tape || 0, out = [];
   for (let i = 0; i < n; i++) {
     const dir = i % 2 ? -1 : 1, c = (i - (n - 1) / 2) * 0.2, strip = [[-1, c - 1 - w], [1, c + 1 - w], [1, c + 1 + w], [-1, c - 1 + w]].map(([u, v]) => [u, dir * v]);
     let poly = strip;
@@ -140,4 +140,5 @@ export function tapeShapes(pen) {
   }
   return out;
 }
-export const TAPE_FILL = '#e8d9a0';
+export const TAPE_FILL = '#f5f5f5';
+export const TAPE_EDGE = '#2b2b2b';
