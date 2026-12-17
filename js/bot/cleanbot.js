@@ -7,6 +7,7 @@ import { goHome } from './loiter.js';
 import { OIL_DROP_AREA } from '../game.js';
 
 export const CLEAN_SECS = 5; // seconds per oil drop
+export const SOLVED_CLEAN_MULT = 3; // oil cleaning speed-up once every zone is filled
 export const SKID_CLEAN_SECS = 0.3;
 export const SKID_TRUCK_CLEARANCE = 1.5;
 const BRUSH_OFFSET = 0.36, BRUSH_RADIUS = 0.17, MIN_SWEEP_HALF_LENGTH = 0.15, SWEEP_PASSES = 4;
@@ -185,6 +186,7 @@ function retireOne(extras, candidate) {
 }
 
 export function scaleCleaners(g, solved = false) {
+  g.solvedCleanBoost = solved;
   if (!g.bot || !g.hatch) return;
   const count = cleaningJobCount(g);
   const extras = g.extraCleaners ||= [];
@@ -365,7 +367,7 @@ function cleanBotStep(g, bot, dt, dropArea) {
     bot.cleaning = true;
     if (reaching) turnAfterPath(bot, Math.atan2(goal.y - bot.y, goal.x - bot.x), dt);
     if (task.type === 'spill') {
-      const drops = spillDrops(target, dropArea) - dt / CLEAN_SECS;
+      const drops = spillDrops(target, dropArea) - dt * (g.solvedCleanBoost ? SOLVED_CLEAN_MULT : 1) / CLEAN_SECS;
       if (drops <= 1e-9) { bot.lastJobTruck = target.sourceTruck ?? null; g.oil.splice(g.oil.indexOf(target), 1); bot.task = null; }
       else { target.drops = drops; target.r = Math.sqrt(drops * dropArea); }
     } else {
