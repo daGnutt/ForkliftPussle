@@ -33,11 +33,20 @@ const sorterPlanCache = (g) => ({
   zones: g.zones || [],
 });
 
+// Try fan orientations nearest the bot first, not west first.
+const fanAngles = (g, anchor) => Array.from({ length: 16 }, (_, i) => i * Math.PI / 8)
+  .sort((a, b) => {
+    const bot = g.sorterBot;
+    if (!bot) return a - b;
+    const d = (angle) => Math.hypot(anchor.x - Math.cos(angle) * SORTER_FAN_RADIUS - bot.x,
+      anchor.y - Math.sin(angle) * SORTER_FAN_RADIUS - bot.y);
+    return d(a) - d(b);
+  });
+
 export function planSorterAlignment(g, source) {
   const cache = sorterPlanCache(g);
   const radius = source.pen?.some((p) => p?.wide) ? Math.hypot(0.5, 1) + 0.06 : SORTER_SLOT_RADIUS;
-  for (let i = 0; i < 16; i++) {
-    const a = i * Math.PI / 8;
+  for (const a of fanAngles(g, source)) {
     const center = { x: source.x - Math.cos(a) * SORTER_FAN_RADIUS, y: source.y - Math.sin(a) * SORTER_FAN_RADIUS };
     if (nearBox(source, center.x, center.y, BOT_R + 0.1)
       || !clearSorterPoint(g, source, radius, [source], cache)
@@ -60,8 +69,7 @@ export function planSorterFan(g, source, anchor = source, { layers = source?.lay
   const buffer = !!pen?.at(-1)?.open && counts.get(top) > 1;
   const offsets = [1, -1, 2, -2, 3];
   if (colors.length + Number(buffer) + extraSlots > offsets.length) return null;
-  for (let i = 0; i < 16; i++) {
-    const a = i * Math.PI / 8;
+  for (const a of fanAngles(g, anchor)) {
     const center = { x: anchor.x - Math.cos(a) * SORTER_FAN_RADIUS, y: anchor.y - Math.sin(a) * SORTER_FAN_RADIUS };
     if (!clearSorterPoint(g, anchor, SORTER_SLOT_RADIUS, [source], cache)
       || !clearSorterPoint(g, center, BOT_R + 0.1, [source], cache)) continue;

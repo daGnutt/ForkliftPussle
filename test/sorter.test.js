@@ -22,6 +22,9 @@ const source = { x: 10, y: 10, layers: [1, 2, 1, 3, 4], rots: [0, 0, 0, 0, 0], p
 const g = { w: 20, h: 20, walls: [], stacks: [source], zones: [], trucks: [] };
 const plan = planSorterFan(g, source);
 assert.ok(plan);
+g.sorterBot = { x: 16, y: 10, show: 1 };
+assert.ok(planSorterFan(g, source).center.x > source.x, 'the fan opens on the side nearest the bot, not always west');
+delete g.sorterBot;
 assert.ok(Math.abs(Math.hypot(plan.anchor.x - plan.center.x, plan.anchor.y - plan.center.y) - SORTER_FAN_RADIUS) < 1e-9);
 assert.equal(plan.slots.length, 4);
 assert.equal(plan.slots[0].color, 1);
