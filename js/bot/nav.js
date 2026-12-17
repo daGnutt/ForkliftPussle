@@ -207,7 +207,7 @@ export function routeDistances(grid, bot, points, radius = 1.5, maxCost = 80, ac
 }
 
 const DOOR_ROUTE_APPROACH = 3.5;
-const DOOR_FLOW_PREFERENCE = 1.5;
+const DOOR_FLOW_PREFERENCE = 25;
 const doorwayFrames = new WeakMap();
 
 function cachedDoorwayFrame(door) {
@@ -243,7 +243,7 @@ function doorwayRoutePenalty(doors, point, distance) {
   for (const { frame, offset, sign } of doors) {
     const along = frame.along(point) * sign, across = frame.across(point) * sign;
     if (along < -DOOR_ROUTE_APPROACH || along > frame.depth / 2 || Math.abs(across) > frame.span / 2 + 2) continue;
-    penalty += distance * Math.max(0, Math.min(1, (offset - across) / offset));
+    penalty += 2 * distance * Math.max(0, Math.min(1, (offset - across) / offset));
   }
   return penalty;
 }
@@ -355,7 +355,7 @@ export function plan(grid, from, maxCost, score, goal = null, traffic = null, op
   if (traffic || grid.fleeing) return original;
   const doors = routeDoorways(grid, from, original);
   if (doors.length) {
-    const end = original.at(-1), limit = Math.min(maxCost, pathLength(from, original) + 2);
+    const end = original.at(-1), limit = Math.min(maxCost, pathLength(from, original) + 4);
     const preferred = plan(grid, from, maxCost + doors.length * DOOR_ROUTE_APPROACH,
       (x, y) => Math.hypot(x - end.x, y - end.y), { ...end, radius: 0.01, maxNodes: Math.min(goal?.maxNodes || 3000, 3000), weight: 2 }, doors);
     const preferredDoors = routeDoorways(grid, from, preferred);

@@ -338,6 +338,8 @@ const idleStep = (g, kind, dt) => {
     'eastbound normal traffic uses only its assigned doorway');
   assert.deepEqual(normalRoute({ x: 16, y: 8 }, { x: 4, y: 8 }).map(({ index, sign }) => ({ index, sign })), [{ index: 0, sign: -1 }],
     'westbound normal traffic uses the other doorway');
+  assert.deepEqual(normalRoute({ x: 4, y: 3.8 }, { x: 16, y: 3.8 }).map(({ index, sign }) => ({ index, sign })), [{ index: 1, sign: 1 }],
+    'eastbound traffic detours to its doorway even when starting beside the wrong one');
 
   const bot = Object.assign(g.bot, { x: 10.8, y: 11.8, show: 1, mode: 'out', state: 'loiter', path: [], repath: 0 });
   Object.assign(g.fl, { x: 12.3, y: 11.8, a: Math.PI, speed: 2 });
