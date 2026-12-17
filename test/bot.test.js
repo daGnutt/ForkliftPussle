@@ -485,6 +485,16 @@ assert.deepEqual(newGame(4, 0).hatch, newGame(4, 0).hatch, 'the hatch is determi
   assert.deepEqual(setJobs(59), [false, true], 'first spawned leaves first');
   assert.deepEqual(setJobs(20), [false, true]);
   assert.deepEqual(setJobs(19), [false, false]);
+  // A busy cleaner finishes its current job before going home, one at a time.
+  setJobs(100);
+  g.extraCleaners[0].task = { type: 'skid', id: 'busy', goal: { x: 6, y: 6 } };
+  g.extraCleaners[1].task = { type: 'skid', id: 'busy2', goal: { x: 6, y: 6 } };
+  setJobs(0);
+  assert.equal(g.extraCleaners[0].retiring, true, 'first busy cleaner retires after its job');
+  assert.equal(g.extraCleaners[1].retiring, undefined, 'only one leaves at a time');
+  g.extraCleaners[0].task = null;
+  stepBot(g, 1 / 120, OIL_DROP_AREA, g.extraCleaners[0]);
+  assert.equal(g.extraCleaners[0].enabled, false, 'retired cleaner heads home once idle');
 }
 
 // Merged spills count their remaining drops, including legacy spills without an explicit drop count.

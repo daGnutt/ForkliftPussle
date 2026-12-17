@@ -173,6 +173,17 @@ export function stepBot(g, dt, dropArea, bot = g.bot) {
 
 export const cleaningJobCount = (g) => Math.ceil((g.oil || []).reduce((sum, sp) => sum + spillDrops(sp, OIL_DROP_AREA), 0) - 1e-9) + (g.skidMarks?.length || 0);
 
+// Send at most one extra cleaner home at a time, and let it finish the
+// job it is on first (retiring bots pick no new work).
+function retireOne(extras, candidate) {
+  if (extras.some((b) => b.retiring || (!b.enabled && b.show > 0 && b.mode !== 'hidden'))) return false;
+  const bot = extras.find(candidate);
+  if (!bot) return false;
+  if (bot.task) bot.retiring = true;
+  else bot.enabled = false;
+  return true;
+}
+
 export function scaleCleaners(g, solved = false) {
   if (!g.bot || !g.hatch) return;
   const count = cleaningJobCount(g);
@@ -189,23 +200,24 @@ export function scaleCleaners(g, solved = false) {
       enabled++;
     }
     while (enabled > 0 && count < enabled * 40 - 20) {
-      extras.find((b) => b.enabled).enabled = false;
+      if (!retireOne(extras, (b) => b.enabled)) break;
       enabled--;
     }
     return;
   }
   while (count > (extras.length + 1) * 400) extras.push({ ...makeBot(g), enabled: true, debugSpawn: true });
   extras.forEach((bot, i) => {
-    if (count < i * 400 + 200) bot.enabled = false;
-    else if (count > (i + 1) * 400 && !bot.enabled) {
+    if (count > (i + 1) * 400 && !bot.enabled) {
       bot.enabled = true;
       if (bot.mode === 'hidden') bot.debugSpawn = true;
     }
   });
+  retireOne(extras, (b, i) => b.enabled && count < i * 400 + 200);
 }
 
 function cleanBotStep(g, bot, dt, dropArea) {
   if (!bot || !g.hatch) return;
+  if (bot.retiring && !bot.task) { bot.retiring = false; bot.enabled = false; return; }
   if (bot !== g.bot && bot.leaving && bot.show < 1) {
     stepHead(g, bot, dt, false);
     if (bot.mode === 'hidden') bot.debugSpawn = true;
