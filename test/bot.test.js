@@ -492,6 +492,11 @@ assert.deepEqual(newGame(4, 0).hatch, newGame(4, 0).hatch, 'the hatch is determi
   setJobs(0);
   assert.equal(g.extraCleaners[0].retiring, true, 'first busy cleaner retires after its job');
   assert.equal(g.extraCleaners[1].retiring, undefined, 'only one leaves at a time');
+  // Re-solving before it finishes cancels the retirement.
+  setJobs(100);
+  assert.equal(g.extraCleaners[0].retiring, false, 're-solving cancels a pending retirement');
+  setJobs(0);
+  assert.equal(g.extraCleaners[0].retiring, true);
   g.extraCleaners[0].task = null;
   stepBot(g, 1 / 120, OIL_DROP_AREA, g.extraCleaners[0]);
   assert.equal(g.extraCleaners[0].enabled, false, 'retired cleaner heads home once idle');

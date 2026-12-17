@@ -179,7 +179,7 @@ function retireOne(extras, candidate) {
   if (extras.some((b) => b.retiring || (!b.enabled && b.show > 0 && b.mode !== 'hidden'))) return false;
   const bot = extras.find(candidate);
   if (!bot) return false;
-  if (bot.task) bot.retiring = true;
+  if (bot.task || bot.photoSkidTask) bot.retiring = true;
   else bot.enabled = false;
   return true;
 }
@@ -191,6 +191,10 @@ export function scaleCleaners(g, solved = false) {
   if (solved) {
     // All zones filled: call in an extra cleaner per 40 dirt, send one
     // home per 20 cleaned, first in first out.
+    // Demand is back (level re-solved): cancel a pending retirement for
+    // every cleaner the solved thresholds still want.
+    let rank = 0;
+    for (const bot of extras) if (bot.enabled && rank++ < Math.floor(count / 40)) bot.retiring = false;
     let enabled = extras.filter((bot) => bot.enabled).length;
     while (enabled < Math.floor(count / 40)) {
       let bot = extras.find((b) => !b.enabled);
@@ -207,6 +211,7 @@ export function scaleCleaners(g, solved = false) {
   }
   while (count > (extras.length + 1) * 400) extras.push({ ...makeBot(g), enabled: true, debugSpawn: true });
   extras.forEach((bot, i) => {
+    if (bot.retiring && count >= i * 400 + 200) bot.retiring = false;
     if (count > (i + 1) * 400 && !bot.enabled) {
       bot.enabled = true;
       if (bot.mode === 'hidden') bot.debugSpawn = true;
@@ -217,7 +222,7 @@ export function scaleCleaners(g, solved = false) {
 
 function cleanBotStep(g, bot, dt, dropArea) {
   if (!bot || !g.hatch) return;
-  if (bot.retiring && !bot.task) { bot.retiring = false; bot.enabled = false; return; }
+  if (bot.retiring && !bot.task && !bot.photoSkidTask) { bot.retiring = false; bot.enabled = false; return; }
   if (bot !== g.bot && bot.leaving && bot.show < 1) {
     stepHead(g, bot, dt, false);
     if (bot.mode === 'hidden') bot.debugSpawn = true;
