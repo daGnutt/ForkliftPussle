@@ -59,9 +59,16 @@ export function roomWaypoint(g, from, goal) {
     }
   }
   if (!prev.has(target)) return null;
-  let room = target, door = null;
-  while (room !== start) { const step = prev.get(room); door = step.door; room = step.room; }
-  return door ? { x: door.x + door.w / 2, y: door.y + door.h / 2 } : null;
+  let room = target, door = null, nextRoom = null;
+  while (room !== start) { const step = prev.get(room); door = step.door; nextRoom = room; room = step.room; }
+  if (!door) return null;
+  // Aim past the door into the next room: stopping at its centre leaves the
+  // bot on the threshold, where the next plan can turn it back.
+  const c = centre(door), nr = g.rooms[nextRoom];
+  const dx = nr.x + nr.w / 2 - c.x, dy = nr.y + nr.h / 2 - c.y;
+  return door.w > door.h
+    ? { x: c.x, y: c.y + Math.sign(dy || 1) * (door.h / 2 + 0.4) }
+    : { x: c.x + Math.sign(dx || 1) * (door.w / 2 + 0.4), y: c.y };
 }
 
 export function buildGrid(g, margin, slim = false, avoidBots = null, ignoreTrucks = false, ignoreBots = false) {

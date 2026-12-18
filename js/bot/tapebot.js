@@ -486,7 +486,10 @@ function stepTapeWork(g, bot, dt, doneZones, stackAt, shapes, grid) {
   const task = bot.task, goal = task.goal;
   if (bot.routeLoiter) { stepWorker(g, bot, dt, true, goal, task.key); return; }
   const distance = Math.hypot(bot.x - goal.x, bot.y - goal.y);
-  if (distance > 0.2 && distance < (task.bestDist ?? Infinity) - 0.02) {
+  // Heading door-to-door through other rooms moves away from the goal first;
+  // that is progress, not blockage, so do not skip the task mid-detour.
+  if (bot.viaDoor && Math.hypot(bot.x - bot.viaDoor.x, bot.y - bot.viaDoor.y) > 0.6) task.blocked = 0;
+  else if (distance > 0.2 && distance < (task.bestDist ?? Infinity) - 0.02) {
     task.bestDist = distance; task.blocked = 0;
   } else if (distance > 0.2) task.blocked = (task.blocked || 0) + dt;
   else task.blocked = 0;
