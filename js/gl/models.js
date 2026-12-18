@@ -104,8 +104,8 @@ function addParts(m, tm, x, y, r, z, col, pen, level, withPallet) {
   } else {
     m.cuboid(x, y, r, 0.46 * scale, hy - 0.04 * scale, z1, z1 + 0.012, shade(mix(body, WHITE, 0.18), 1), { bottom: false });
     // Lid tape shows the fork-entry direction: white with a dark edge, readable on every color.
-    m.cuboid(x, y, r, 0.095 * scale, hy + 0.005 * scale, z0, z1 + 0.016, '#2b2b2b', { bottom: false });
-    m.cuboid(x, y, r, 0.07 * scale, hy + 0.005 * scale, z0, z1 + 0.018, '#f5f5f5', { bottom: false });
+    m.cuboid(x, y, r, 0.095 * scale, hy + 0.002 * scale, z0, z1 + 0.016, '#2b2b2b', { bottom: false });
+    m.cuboid(x, y, r, 0.07 * scale, hy + 0.006 * scale, z0, z1 + 0.018, '#f5f5f5', { bottom: false });
     if (pen?.wide) m.cuboid(x, y, r, 0.505 * scale, 0.012 * scale, z0, z1 + 0.016, shade(body, 0.55), { bottom: false }); // seam between the two pallets
   }
   const top = z1 + (pen?.open ? 0.03 : 0.02);
