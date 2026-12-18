@@ -1761,6 +1761,10 @@ if (new URLSearchParams(location.search).has('local')) {
 }
 const autoFsOpt = document.getElementById('autoFsOpt');
 autoFsOpt.checked = autoFs;
+if (installedPwa()) { // fullscreen is the manifest's job here; the options would do nothing
+  document.getElementById('autoFsLabel').hidden = true;
+  document.getElementById('menuFullscreen').hidden = true;
+}
 autoFsOpt.addEventListener('change', () => {
   autoFs = autoFsOpt.checked;
   localStorage.setItem('forklift-auto-fullscreen', autoFs ? '1' : '0');
