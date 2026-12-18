@@ -458,7 +458,11 @@ function partyGameChanged() {
 // Saved choice wins; with none, full screen is on for touch devices (the default is not written to storage).
 const savedFs = localStorage.getItem('forklift-auto-fullscreen');
 let autoFs = savedFs === null ? matchMedia('(pointer: coarse)').matches : savedFs === '1';
+const installedPwa = () => matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches;
 function enterFullscreen() {
+  // Already fullscreen via the PWA manifest: requestFullscreen would only
+  // trigger Chrome's "you are in fullscreen" toast over the controls.
+  if (installedPwa()) return;
   if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
 }
 function setFullscreen(on) {
