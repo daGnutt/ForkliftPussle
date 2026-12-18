@@ -125,7 +125,7 @@ function addParts(m, tm, x, y, r, z, col, pen, level, withPallet) {
       const [a, b] = [place(...corners[k]), place(...corners[(k + 1) % 4])];
       const du = corners[(k + 1) % 4][0] - corners[k][0], dv = corners[(k + 1) % 4][1] - corners[k][1];
       const nx = dv * co + du * si, ny = dv * si - du * co;
-      for (const d of boxDecalShapes(4)) tm.vpoly(a[0], a[1], b[0], b[1], nx, ny, 0.004, d.pts.map(([u, v]) => [0.5 - u * 0.46, (z0 + z1) / 2 + v * BOX_H * 0.92]), d.fill);
+      for (const d of boxDecalShapes(4)) tm.vpoly(a[0], a[1], b[0], b[1], nx, ny, 0.008, d.pts.map(([u, v]) => [0.5 - u * 0.46, (z0 + z1) / 2 + v * BOX_H * 0.92]), d.fill);
     }
   }
   if (decalsEnabled()) {
