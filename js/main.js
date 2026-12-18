@@ -905,7 +905,8 @@ document.getElementById('recordForm').addEventListener('submit', (e) => {
       localStorage.setItem('forklift-level', String(level + 1));
       localStorage.removeItem('forklift-state');
     }
-    returnToSplash(normalLevel);
+    if (installedPwa()) { window.close(); setTimeout(() => returnToSplash(normalLevel), 400); }
+    else returnToSplash(normalLevel);
   } else if (action === 'continue') {
     if (mp?.role === 'guest' && roundDisplay?.eligible) roundReadyButton.click();
     else if (mp?.role === 'guest' && mp.hostObserver && !roundDisplay) galleryReadyGame = game;
