@@ -123,12 +123,16 @@ export function createInput(handlers) {
   for (const type of ['pointerup', 'pointercancel']) stickEl?.addEventListener(type, (e) => { if (e.pointerType !== 'touch' && e.pointerId === stickId) stickRelease(); });
   const padTouches = new Set();
   const touchKeys = new Set();
+  // A tap shorter than a frame (easy in an installed PWA, where touch
+  // delivery can batch) must still register: hold the key briefly.
+  const TOUCH_MIN_HOLD_MS = 90;
+  const touchKeySince = new Map(), touchLingerUntil = new Map();
   let twoFingerHorn = false;
   const syncTouches = (e) => {
     if (handlers.blocked?.()) { // menu open: drop all pad touches so they neither steer nor steal taps from the menu
       stickRelease();
       twoFingerHorn = false;
-      if (padTouches.size || touchKeys.size) { padTouches.clear(); touchKeys.clear(); down.clear(); buttons.forEach((b) => b.classList.remove('on')); }
+      if (padTouches.size || touchKeys.size) { padTouches.clear(); touchKeys.clear(); touchKeySince.clear(); touchLingerUntil.clear(); down.clear(); buttons.forEach((b) => b.classList.remove('on')); }
       return;
     }
     const live = new Map();
@@ -153,8 +157,15 @@ export function createInput(handlers) {
       if (b) keys.add(b.dataset.key);
     }
     for (const b of buttons) b.classList.toggle('on', keys.has(b.dataset.key));
-    for (const c of [...touchKeys]) if (!keys.has(c)) { touchKeys.delete(c); if (![...held.values()].includes(c)) down.delete(c); }
-    for (const c of keys) if (!touchKeys.has(c)) { touchKeys.add(c); press(c); }
+    const now = performance.now();
+    for (const c of [...touchKeys]) if (!keys.has(c)) {
+      touchKeys.delete(c);
+      const since = touchKeySince.get(c) ?? now;
+      touchKeySince.delete(c);
+      if (now - since < TOUCH_MIN_HOLD_MS) touchLingerUntil.set(c, since + TOUCH_MIN_HOLD_MS);
+      else if (![...held.values()].includes(c)) down.delete(c);
+    }
+    for (const c of keys) if (!touchKeys.has(c)) { touchKeys.add(c); touchKeySince.set(c, now); touchLingerUntil.delete(c); press(c); }
     if (e.cancelable && [...e.changedTouches].some((t) => padTouches.has(t.identifier) || (stickByTouch && t.identifier === stickId))) e.preventDefault();
   };
   for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) window.addEventListener(type, syncTouches, { passive: false, capture: true });
@@ -171,7 +182,7 @@ export function createInput(handlers) {
     press(code);
   });
   window.addEventListener('keyup', (e) => down.delete(keyOf(e.code)));
-  window.addEventListener('blur', () => { stickRelease(); twoFingerHorn = false; down.clear(); held.clear(); padTouches.clear(); touchKeys.clear(); });
+  window.addEventListener('blur', () => { stickRelease(); twoFingerHorn = false; down.clear(); held.clear(); padTouches.clear(); touchKeys.clear(); touchKeySince.clear(); touchLingerUntil.clear(); });
   // Gamepad (standard mapping), polled on every state() call. Held controls are merged into state(); buttons act on their press edge.
   // Drive: right trigger forward, left trigger back; steer: left stick X; fork up: A/RB; fork down: B/LB (hard mode: tap = next level, hold = fluid);
   // horn: X; look: right stick X; camera: d-pad up overview / left cabin / right chase / down reset; menu: Start (also closes it).
@@ -240,8 +251,13 @@ export function createInput(handlers) {
     setScheme: (name) => { scheme = SCHEMES[name] ?? SCHEMES.arrows; down.clear(); },
     setLocalMode: (on) => { localMode = on; },
     setPadBlocked: (on) => { padBlocked = on; },
-    clear: () => { stickRelease(); twoFingerHorn = false; down.clear(); held.clear(); padTouches.clear(); touchKeys.clear(); buttons.forEach((b) => b.classList.remove('on')); },
+    clear: () => { stickRelease(); twoFingerHorn = false; down.clear(); held.clear(); padTouches.clear(); touchKeys.clear(); touchKeySince.clear(); touchLingerUntil.clear(); buttons.forEach((b) => b.classList.remove('on')); },
     state: () => {
+      const now = performance.now();
+      for (const [c, until] of touchLingerUntil) if (now >= until) {
+        touchLingerUntil.delete(c);
+        if (!touchKeys.has(c) && ![...held.values()].includes(c)) down.delete(c);
+      }
       pollPad();
       const kUp = down.has('ArrowUp'), kDown = down.has('ArrowDown');
       const kLeft = down.has('ArrowLeft'), kRight = down.has('ArrowRight');

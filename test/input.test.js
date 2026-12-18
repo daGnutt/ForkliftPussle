@@ -399,7 +399,9 @@ assert.equal(hasGameplayInput({ forkUp: true }), true, 'fork input resumes a sav
   emit('touchmove', [t], [t]);
   assert.equal(inp.state().right, true, 'a touch starting on a button can slide to another');
   emit('touchend', [], [t]);
-  assert.equal(inp.state().right, false);
+  assert.equal(inp.state().right, true, 'a tap shorter than a frame still registers');
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 120);
+  assert.equal(inp.state().right, false, 'the minimum hold expires');
   t = touch(4, 180, stick);
   assert.equal(emit('touchstart', [t], [t]), true);
   assert.ok(inp.state().str > 0, 'a touch on the joystick still steers');
