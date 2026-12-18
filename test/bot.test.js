@@ -6702,7 +6702,7 @@ for (const startsAhead of [false, true]) {
   const lens = { x: view.x - Math.cos(photo.view) * photo.dist, y: view.y - Math.sin(photo.view) * photo.dist };
   assert.ok(!g.walls.some((w) => sightHits(lens, view, w.x + w.w / 2, w.y + w.h / 2, w.w / 2, w.h / 2)),
     'the Inspector has line of sight to the zone');
-  const usualDistance = Math.hypot(area.w / 2 + 0.3 + BOT_R, area.h / 2 + 0.3 + BOT_R) + 2.5;
+  const usualDistance = Math.hypot(area.w / 2 + 0.3 + BOT_R, area.h / 2 + 0.3 + BOT_R) + 4.5;
   assert.ok(photo.dist < usualDistance, 'the Inspector moves closer when distant viewpoints are blocked');
 }
 

@@ -23,7 +23,7 @@ export function photoCamera(photo, w, h) {
   if (photo.frameArea) {
     const areaHeight = Math.max(stackHeight, (photo.frameArea.layers || 1) * (BOX_H + PAL));
     const points = [-1, 1].flatMap((x) => [-1, 1].flatMap((y) => [0, areaHeight].map((z) => {
-      const dx = x * (photo.frameArea.w / 2 + 0.6), dy = y * (photo.frameArea.h / 2 + 0.6);
+      const dx = x * (photo.frameArea.w / 2 + 0.95), dy = y * (photo.frameArea.h / 2 + 0.95); // include posing bots at the edges
       return { forward: d + dx * c + dy * s, side: -dx * s + dy * c, z: z - CAM_H };
     })));
     const angles = points.map((p) => Math.atan2(p.z, p.forward));

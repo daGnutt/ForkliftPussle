@@ -355,7 +355,7 @@ function pickAreaPhotoJob(g, bot, jobs) {
       return obstacles.some((obstacle) => polygonsOverlap(hull, obstacle)) ? 0.5 : 0;
     };
     const perimeter = Math.hypot(area.w / 2 + 0.3 + BOT_R, area.h / 2 + 0.3 + BOT_R);
-    const radius = perimeter + 2.5;
+    const radius = perimeter + 4.5; // back up so posing bots around the area fit in frame
     const score = (x, y, cost, bestScore = Infinity) => {
       const distance = Math.hypot(x - center.x, y - center.y);
       if (distance < 1e-6) return Infinity;
