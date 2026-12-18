@@ -368,9 +368,9 @@
       (await caches.keys()).forEach((k) => caches.delete(k));
       return;
     }
-    // A new worker waits; the menu button applies it (reload on takeover).
-    let reloaded = false;
-    navigator.serviceWorker.addEventListener('controllerchange', () => { if (!reloaded) { reloaded = true; location.reload(); } });
+    // A new worker waits; the menu button applies it (reload on takeover, but not on first install).
+    let reloaded = false, had = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !reloaded) { reloaded = true; location.reload(); } had = true; });
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((r) => {
       const btn = document.getElementById('menuUpdate');
       const offer = (worker) => {

@@ -1258,11 +1258,15 @@ joinCode.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.prevent
 hostBtn.addEventListener('click', () => { startAudio(); hostParty(partyName.value); });
 observerStart.addEventListener('click', () => { startAudio(); startObserver(); });
 joinBtn.addEventListener('click', () => { startAudio(); joinParty(); });
-const leaveParty = () => {
+const leaveParty = (closeApp = false) => {
   wakeObserver = false; updateWakeLock();
   mp?.host?.close(); mp?.guest?.close(); mp = null;
-  // In the installed PWA, End game closes the app instead of returning to splash.
-  if (matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches) {
+  // In the installed PWA, End game (only) closes the app instead of returning to splash.
+  // Leave party / multiplayer leave also come through here and must stay in the app.
+  // Element fullscreen in a browser tab also matches display-mode: fullscreen, hence the check.
+  const installed = matchMedia('(display-mode: standalone)').matches
+    || (matchMedia('(display-mode: fullscreen)').matches && !document.fullscreenElement);
+  if (closeApp && installed) {
     window.close();
     setTimeout(returnToSplash, 400); // fallback if the browser refuses to close
     return;
@@ -1276,8 +1280,8 @@ function returnToSplash(clearLevel = false) {
   history.replaceState(null, '', url);
   location.reload();
 }
-document.getElementById('partyLeave').addEventListener('click', leaveParty);
-menuLeave.addEventListener('click', leaveParty);
+document.getElementById('partyLeave').addEventListener('click', () => leaveParty());
+menuLeave.addEventListener('click', () => leaveParty(true));
 window.addEventListener('pagehide', () => {
   if (game.daily && !splashOn) saveState();
   screenWakeLock.release();
