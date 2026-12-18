@@ -80,7 +80,8 @@ export function reachableCells(grid, bot) {
   seen[start] = 1;
   for (let k = 0; k < queue.length; k++) {
     const id = queue[k], i = id % nx, j = (id - i) / nx;
-    for (const [di, dj] of NB) {
+    for (let d = 0; d < 8; d++) {
+      const di = NB[d][0], dj = NB[d][1];
       const x = i + di, y = j + dj, next = y * nx + x;
       if (x < 0 || y < 0 || x >= nx || y >= ny || seen[next] || blocked[next]) continue;
       if (di && dj && (blocked[j * nx + x] || blocked[y * nx + i])) continue;
@@ -248,10 +249,15 @@ function doorwayRoutePenalty(doors, point, distance) {
   return penalty;
 }
 
-function doorwayDirectionPenalty(rules, from, to) {
+function doorwayDirectionPenalty(rules, fx, fy, tx, ty) {
   if (!rules.length) return 0;
   let penalty = 0;
   for (const [frame, direction] of rules) {
+    // Cheap reject: a crossing edge starts within one cell of the door centre
+    // line and within the span; most A* edges are nowhere near a door.
+    if (frame.vertical ? Math.abs(fx - frame.x) > CELL || Math.abs(fy - frame.y) > frame.span / 2 + CELL
+      : Math.abs(fy - frame.y) > CELL || Math.abs(fx - frame.x) > frame.span / 2 + CELL) continue;
+    const from = { x: fx, y: fy }, to = { x: tx, y: ty };
     const a = frame.along(from), b = frame.along(to);
     const crossing = a < 0 && b >= 0 || a === 0 && b > 0 ? 1
       : a > 0 && b <= 0 || a === 0 && b < 0 ? -1 : 0;
@@ -338,10 +344,8 @@ export function plan(grid, from, maxCost, score, goal = null, traffic = null, op
       const distance = w * CELL;
       let nc = c + distance;
       if (penalised) {
-        const from = { x: (i + 0.5) * CELL, y: (j + 0.5) * CELL };
-        const to = { x: (ni + 0.5) * CELL, y: (nj + 0.5) * CELL };
-        nc += doorwayDirectionPenalty(directionRules, from, to)
-          + (traffic ? doorwayRoutePenalty(traffic, to, distance) : 0);
+        nc += doorwayDirectionPenalty(directionRules, (i + 0.5) * CELL, (j + 0.5) * CELL, (ni + 0.5) * CELL, (nj + 0.5) * CELL)
+          + (traffic ? doorwayRoutePenalty(traffic, { x: (ni + 0.5) * CELL, y: (nj + 0.5) * CELL }, distance) : 0);
       }
       if (nc > maxCost || nc >= cost[nj * nx + ni]) continue;
       cost[nj * nx + ni] = nc; prev[nj * nx + ni] = id;

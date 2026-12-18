@@ -58,6 +58,7 @@ export function doorwayFrame(d) {
   const vertical = d.h > d.w;
   const x = d.x + d.w / 2, y = d.y + d.h / 2;
   return {
+    x, y, vertical,
     span: vertical ? d.h : d.w,
     depth: vertical ? d.w : d.h,
     along: (p) => vertical ? p.x - x : p.y - y,
