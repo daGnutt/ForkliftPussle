@@ -67,7 +67,18 @@ export function createInput(handlers) {
   const held = new Map();
   const release = (id) => { const c = held.get(id); if (c) { held.delete(id); if (![...held.values()].includes(c)) down.delete(c); } };
   const buttons = [...document.querySelectorAll('#touch [data-key]')];
-  const buttonAt = (x, y) => buttons.find((b) => { const r = b.getBoundingClientRect(); return r.width > 0 && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; });
+  // Cached button rects: getBoundingClientRect on every touchmove forces layout
+  // mid-frame (visible as stutter while steering). Hit area grows 6px into the
+  // gaps so a thumb resting on a button edge does not drop the key.
+  let buttonRects = null;
+  const refreshRects = () => { buttonRects = buttons.map((b) => b.getBoundingClientRect()); };
+  window.addEventListener('resize', () => { buttonRects = null; });
+  window.addEventListener('orientationchange', () => { buttonRects = null; });
+  const buttonAt = (x, y) => {
+    if (!buttonRects) refreshRects();
+    const i = buttonRects.findIndex((r) => r.width > 0 && x >= r.left - 6 && x <= r.right + 6 && y >= r.top - 6 && y <= r.bottom + 6);
+    return i >= 0 ? buttons[i] : undefined;
+  };
   buttons.forEach((b) => {
     b.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'touch' || handlers.blocked?.()) return; // touches are handled by the touch listeners below
