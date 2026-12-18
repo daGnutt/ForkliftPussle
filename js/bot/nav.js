@@ -255,7 +255,7 @@ function cachedDoorwayFrame(door) {
 
 function routeDoorways(grid, from, path) {
   const points = [from, ...path], crossings = [];
-  for (const door of grid.doors || []) {
+  for (const [index, door] of (grid.doors || []).entries()) {
     const frame = doorwayFrame(door), offset = doorwayLane(frame, grid.radius ?? BOT_R);
     if (offset <= 0.1 || frame.span < 2 * (grid.radius ?? BOT_R) + 0.4) continue;
     if (Math.abs(frame.along(points.at(-1))) <= frame.depth / 2 + DOOR_APPROACH
@@ -266,7 +266,7 @@ function routeDoorways(grid, from, path) {
       const t = -a / (b - a);
       const across = frame.across(points[i - 1]) * (1 - t) + frame.across(points[i]) * t;
       if (Math.abs(across) >= frame.span / 2) continue;
-      crossings.push({ door, frame, offset, sign: Math.sign(b - a) });
+      crossings.push({ door, frame, offset, sign: Math.sign(b - a), direction: grid.doorDirections?.get(index) });
       break;
     }
   }
@@ -275,7 +275,8 @@ function routeDoorways(grid, from, path) {
 
 function doorwayRoutePenalty(doors, point, distance) {
   let penalty = 0;
-  for (const { frame, offset, sign } of doors) {
+  for (const { frame, offset, sign, direction } of doors) {
+    if (direction === sign) continue; // one-way door travelled with the flow: full width, no keep-right
     const along = frame.along(point) * sign, across = frame.across(point) * sign;
     if (along < -DOOR_ROUTE_APPROACH || along > frame.depth / 2 || Math.abs(across) > frame.span / 2 + 2) continue;
     penalty += 2 * distance * Math.max(0, Math.min(1, (offset - across) / offset));
@@ -435,7 +436,7 @@ function biasRightDoorways(grid, from, path, approach = DOOR_APPROACH) {
     }
     return true;
   };
-  for (const door of grid.doors) {
+  for (const [index, door] of grid.doors.entries()) {
     const frame = doorwayFrame(door), offset = doorwayLane(frame, grid.radius ?? BOT_R);
     if (offset <= 0.1 || frame.span < 2 * (grid.radius ?? BOT_R) + 0.4) continue;
     let crossing = 0, crossingIndex = -1;
@@ -448,6 +449,7 @@ function biasRightDoorways(grid, from, path, approach = DOOR_APPROACH) {
       crossing = Math.sign(b - a); crossingIndex = i; break;
     }
     if (!crossing) continue;
+    if (grid.doorDirections?.get(index) === crossing) continue; // with the one-way flow: no keep-right
     const inside = (p) => Math.abs(frame.along(p)) <= frame.depth / 2 + approach
       && Math.abs(frame.across(p)) < frame.span / 2;
     if (Math.abs(frame.along(points.at(-1))) <= frame.depth / 2 + DOOR_APPROACH

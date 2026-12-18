@@ -340,6 +340,14 @@ const idleStep = (g, kind, dt) => {
     'westbound normal traffic uses the other doorway');
   assert.deepEqual(normalRoute({ x: 4, y: 3.8 }, { x: 16, y: 3.8 }).map(({ index, sign }) => ({ index, sign })), [{ index: 1, sign: 1 }],
     'eastbound traffic detours to its doorway even when starting beside the wrong one');
+  const withFlow = normalRoute({ x: 4, y: 11.8 }, { x: 16, y: 11.8 });
+  assert.ok(withFlow.length === 1 && Math.abs(withFlow[0].across) < 0.3,
+    'with the one-way flow the full door width is used, no keep-right lane');
+  g.walls.push({ x: 9, y: 2, w: 1, h: 3.6 }); // north door blocked: westbound must go wrong-way through the south door
+  const wrongWay = normalRoute({ x: 16, y: 11.8 }, { x: 4, y: 11.8 });
+  assert.ok(wrongWay.some(({ index, sign, across }) => index === 1 && sign === -1 && across * sign > 0.3),
+    'wrong-way one-way traversal still keeps right');
+  g.walls.pop();
 
   const bot = Object.assign(g.bot, { x: 10.8, y: 11.8, show: 1, mode: 'out', state: 'loiter', path: [], repath: 0 });
   Object.assign(g.fl, { x: 12.3, y: 11.8, a: Math.PI, speed: 2 });
