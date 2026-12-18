@@ -84,7 +84,39 @@ export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, at
       && (preplanned.state === bot.state || preplanned.state === 'loiter' && bot.state === 'going-to-work')
       && reachedGoal(preplanned.path.at(-1));
     const grid = reuse ? null : buildGrid(g, 0.45, bot === g.tapeBot, bot, layingTape, layingTape);
-    bot.path = reuse ? preplanned.path : plan(grid, bot, maxCost, score, directed, null, { scoreBound, stats });
+    // Primary room navigation: a goal in another room, far away or without a
+    // clear sight line, goes door-to-door on the room graph immediately
+    // instead of first exhausting a detail search against the wrong wall.
+    // Near goals with clear sight keep the local search (genuine shortcut
+    // through a doorway), same-room goals get no door (roomWaypoint null),
+    // and flee/yield never come through here.
+    let primaryDoor = null;
+    if (!reuse && !layingTape && directed) {
+      const target = approach || goal;
+      const door = roomWaypoint(g, bot, target);
+      if (door && Math.hypot(door.x - bot.x, door.y - bot.y) > 0.6) {
+        const dist = Math.hypot(target.x - bot.x, target.y - bot.y);
+        let sightClear = true;
+        if (dist <= 6) {
+          const steps = Math.max(1, Math.ceil(dist / (CELL / 2)));
+          for (let i = 1; i < steps && sightClear; i++) {
+            const x = bot.x + (target.x - bot.x) * i / steps, y = bot.y + (target.y - bot.y) * i / steps;
+            if (grid.blocked[Math.floor(y / CELL) * grid.nx + Math.floor(x / CELL)]) sightClear = false;
+          }
+        }
+        const doorKey = `${goalKey}@${door.x.toFixed(1)},${door.y.toFixed(1)}`;
+        const continuing = bot.viaDoor && Math.hypot(bot.viaDoor.x - door.x, bot.viaDoor.y - door.y) < 0.1;
+        if ((dist > 6 || !sightClear) && (bot.roomDoorKey !== doorKey || continuing)) {
+          const doorPath = plan(grid, bot, maxCost,
+            (x, y, c) => Math.hypot(x - door.x, y - door.y) * 10 + c * 0.02,
+            { ...door, radius: 0.5, maxNodes: directed.maxNodes }, null, { scoreBound, stats });
+          const doorEnd = doorPath.at(-1);
+          if (doorEnd && Math.hypot(doorEnd.x - door.x, doorEnd.y - door.y) < 0.6) primaryDoor = { door, doorKey, doorPath };
+        }
+      }
+    }
+    bot.path = reuse ? preplanned.path : primaryDoor ? primaryDoor.doorPath
+      : plan(grid, bot, maxCost, score, directed, null, { scoreBound, stats });
     if (approach && !bot.path.length && Math.floor(bot.x / CELL) === Math.floor(approach.x / CELL)
         && Math.floor(bot.y / CELL) === Math.floor(approach.y / CELL)
         && !grid.blocked[Math.floor(approach.y / CELL) * grid.nx + Math.floor(approach.x / CELL)]) {
@@ -102,10 +134,11 @@ export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, at
     // through to normal failure counting/escalation, and the same door is
     // never chosen twice in a row for one goal (that would loop; escalation
     // with a doubled cap is the right answer then).
-    let viaDoor = false;
+    let viaDoor = !!primaryDoor;
+    if (primaryDoor) { bot.roomDoorKey = primaryDoor.doorKey; bot.viaDoor = primaryDoor.door; }
     const cappedEnd = bot.path.at(-1) || bot;
-    if (!stats.capped || reachedGoal(cappedEnd)) bot.viaDoor = null;
-    if (!layingTape && directed && (stats.capped || stats.costPruned) && !reachedGoal(cappedEnd)) {
+    if (!primaryDoor && (!stats.capped || reachedGoal(cappedEnd))) bot.viaDoor = null;
+    if (!primaryDoor && !layingTape && directed && (stats.capped || stats.costPruned) && !reachedGoal(cappedEnd)) {
       const door = roomWaypoint(g, bot, approach || goal);
       const doorKey = door && `${goalKey}@${door.x.toFixed(1)},${door.y.toFixed(1)}`;
       const continuing = bot.viaDoor && Math.hypot(bot.viaDoor.x - door?.x, bot.viaDoor.y - door?.y) < 0.1;
@@ -138,7 +171,8 @@ export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, at
       startTruckWait(g, bot, grid, score, bot === g.tapeBot, directed, scoreBound, null, maxCost);
       return;
     }
-    if (bot === g.tapeBot && bot.task && !reached) bot.routeRetryAt = g.clock + REPLAN;
+    if (primaryDoor) routeResult(g, bot, true); // a reached door is a successful route
+    else if (bot === g.tapeBot && bot.task && !reached) bot.routeRetryAt = g.clock + REPLAN;
     else if (partial) bot.routeRetryAt = g.clock + REPLAN;
     else routeResult(g, bot, reached);
     if (bot.routeFailed) return;

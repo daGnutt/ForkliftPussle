@@ -1430,6 +1430,7 @@ for (const kind of [...botKinds, 'fixBot', 'sorterBot']) {
 // Forklift-blocked routes approach the blocker, then wait for it to move one tile without consuming failures.
 {
   const g = solo('coneBot'), mx = g.w / 2, cy = g.h / 2, gap = 1.6;
+  g.rooms = []; g.doors = []; // isolate truck-wait from room-graph routing around the artificial wall
   const b = out(g.coneBot, { x: mx - 4.5, y: cy, state: 'going-to-work', repath: 0 });
   const wall = (y, h) => g.walls.push({ x: mx - 0.1, y, w: 0.2, h });
   wall(0, cy - gap / 2);
@@ -1506,6 +1507,7 @@ for (const kind of [...botKinds, 'fixBot', 'sorterBot']) {
 // Persistent bot traffic defers a tape task instead of exhausting the replacement budget.
 {
   const g = solo('tapeBot', 'inspector'), mx = g.w / 2, cy = g.h / 2;
+  g.rooms = []; g.doors = []; // isolate traffic deferral from room-graph routing
   g.hard = true;
   const b = out(g.tapeBot, { x: mx - 4.5, y: cy, state: 'going-to-work', repath: 0,
     task: { key: 'tape-traffic', skipKey: 'tape-edge' } });
@@ -2081,6 +2083,7 @@ for (const { x, y, a, cones } of [
 // Moving or removing a target cannot redirect a committed bot before it arrives.
 {
   const g = solo('coneBot'), b = out(g.coneBot, { x: 3, y: 6, state: 'going-to-work', repath: 0 });
+  g.rooms = []; g.doors = []; // isolate committed-target behaviour from room routing
   g.zones = []; g.oil = [];
   const old = { id: 'old', goalId: 'obsolete:0', x: 12, y: 6 };
   g.cones = [old];
@@ -2373,6 +2376,7 @@ for (const interruption of ['moved', 'flee']) {
 
   for (const kind of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot']) {
     const g = solo(kind);
+    g.rooms = []; g.doors = []; // straight-line speed test, no room routing
     const b = out(g[kind], { x: 5, y: 6, state: 'loiter', path: [{ x: 14, y: 6 }] });
     work(g, kind, 0.05);
     b.task = { key: 'job', goal: { x: 14, y: 6 } };
@@ -2905,6 +2909,7 @@ for (const wallGap of [0.9, 1.2]) {
 // A right-of-way burst is faster, expires after three seconds, and cannot immediately restart.
 {
   const g = solo('bot', 'coneBot');
+  g.rooms = []; g.doors = []; // straight-line burst test, no room routing
   g.hard = true;
   const b = out(g.bot, { x: 5, y: 6, state: 'going-to-work', path: [{ x: 14, y: 6 }] });
   const blocker = out(g.coneBot, { x: 6.1, y: 6, state: 'loiter' });
