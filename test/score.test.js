@@ -42,7 +42,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
       history: { replaceState: (_, __, url) => { location.href = url.href; } },
       game: daily ? { daily: '2026-12-08', status: 'won' } : { status: 'won' }, level: 4, seed: 1,
       pending: { seed: 1, level: daily ? -1 : 4, result: {}, needsName: true }, recordName: { value: 'Player' },
-      mp: null, gallerySeen: null,
+      mp: null, gallerySeen: null, installedPwa: () => false,
       savePlayerName() {}, addTop() {}, saveBest() { saves++; }, boardLevel: () => daily ? -1 : 4,
       getBest() {}, getTop() {}, view: {}, closeRecord() {},
       syncScores: () => Promise.resolve(), refreshGlobal() {}, refreshDailyPositions() {},
