@@ -779,8 +779,13 @@ function springBack(dt) {
   if (l && !view.manualCab) { l.yaw -= l.yaw * k; l.pitch -= l.pitch * k; if (Math.abs(l.yaw) + Math.abs(l.pitch) < 0.003) view.look = null; }
   if ((!view.orbit || view.mode === 'chase' || view.orbit.yaw === Math.round(view.orbit.yaw / (Math.PI / 2)) * (Math.PI / 2)) && !view.look) view.snap = false;
 }
-canvas.addEventListener('pointerdown', () => { if (!splashOn) view.startHidden = true; view.flashAt = null; }, true);
-document.addEventListener('touchstart', () => { view.flashAt = null; }, { capture: true, passive: true });
+canvas.addEventListener('pointerdown', () => { if (!splashOn) view.startHidden = true; }, true);
+// The parking banner dismisses only when tapped itself, not via the controls.
+document.addEventListener('touchstart', (e) => {
+  if (view.flashAt == null) return;
+  const w = Math.min(innerWidth - 40, 340), x = (innerWidth - w) / 2, y = innerHeight * 0.3 - 27;
+  for (const t of e.changedTouches) if (t.clientX >= x && t.clientX <= x + w && t.clientY >= y && t.clientY <= y + 54) view.flashAt = null;
+}, { capture: true, passive: true });
 // Double tap (or double click) on the GL overview toggles the third-person camera.
 const DOUBLE_TAP_MS = 350, DOUBLE_TAP_PX = 30;
 function tapped(e) {
