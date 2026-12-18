@@ -1393,6 +1393,32 @@ for (const kind of [...botKinds, 'fixBot', 'sorterBot']) {
   assert.ok(b.path.length);
 }
 
+// Search-budget exhaustion on a large map is not a failed route: this level-102
+// route (~73 tiles) exceeds the 6000-node cap, so the bot follows the partial
+// route and replans closer; a counted failure doubles the cap, so a reachable
+// goal is found long before five failures could explode the bot.
+{
+  const g = newGame(102, 0, true), b = g.coneBot;
+  for (const kind of ['bot', 'inspector', 'tapeBot', 'fixBot', 'sorterBot']) g[kind] = null;
+  g.trucks = [];
+  out(b, { x: 1.375, y: 1.375, state: 'going-to-work', repath: 0, task: { type: 'retrieve', key: 'cone:x' } });
+  const goal = { x: 23.375, y: 1.375 };
+  let reached = false;
+  for (let attempt = 1; attempt <= 8 && !reached; attempt++) {
+    g.clock = attempt * 10;
+    b.repath = 0;
+    stepWorker(g, b, 1 / 120, true, goal, 'cone:x');
+    assert.ok(!b.routeFailed, 'budget exhaustion does not explode the cone bot');
+    assert.ok((b.routeFailures || 0) < MAX_ROUTE_FAILURES);
+    if (attempt === 1) assert.equal(b.routeFailures || 0, 0, 'a partial route with progress does not count as a failure');
+    const end = b.path.at(-1) || b;
+    reached = Math.hypot(end.x - goal.x, end.y - goal.y) < 0.5;
+    if (!reached && b.path.length) Object.assign(b, { x: end.x, y: end.y, path: [], passing: null });
+  }
+  assert.ok(reached, 'the cone bot eventually routes across the large map');
+  assert.equal(b.routeFailures, 0);
+}
+
 // Forklift-blocked routes approach the blocker, then wait for it to move one tile without consuming failures.
 {
   const g = solo('coneBot'), mx = g.w / 2, cy = g.h / 2, gap = 1.6;

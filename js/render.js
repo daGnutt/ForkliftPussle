@@ -393,30 +393,30 @@ function drawPortraitStatus(ctx, g, scoreLine, lost, hint, width) {
   if (hint) line('All zones filled – return to parking (P)', 4, '#ffe082', true);
 }
 
-// Pulsing banner in the middle of the screen when the parking space unlocks.
+// Small banner when the parking space unlocks; a touch dismisses it (main.js).
 function drawReadyFlash(ctx, width, height, t) {
-  const DUR = 3;
+  const DUR = 2.5;
   if (t < 0 || t > DUR) return;
   const fade = Math.min(1, (DUR - t) / 0.6);
   const pulse = 0.5 + 0.5 * Math.sin(t * Math.PI * 6);
-  const pop = 1 + 0.25 * Math.max(0, 1 - t * 4);
+  const pop = 1 + 0.08 * Math.max(0, 1 - t * 4);
   ctx.save();
-  ctx.translate(width / 2, height / 2);
+  ctx.translate(width / 2, height * 0.3);
   ctx.scale(pop, pop);
   ctx.globalAlpha = fade;
-  const w = Math.min(width - 20, 520), h = 90;
-  ctx.fillStyle = `rgba(0,0,0,${0.55 + 0.15 * pulse})`;
+  const w = Math.min(width - 40, 340), h = 54;
+  ctx.fillStyle = `rgba(0,0,0,${0.4 + 0.1 * pulse})`;
   ctx.fillRect(-w / 2, -h / 2, w, h);
   ctx.strokeStyle = `rgba(255,224,130,${0.4 + 0.6 * pulse})`;
-  ctx.lineWidth = 4;
+  ctx.lineWidth = 2;
   ctx.strokeRect(-w / 2, -h / 2, w, h);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = pulse > 0.5 ? '#fff59d' : '#ffe082';
-  ctx.font = 'bold 34px sans-serif';
-  ctx.fillText('PARKING SPOT UNLOCKED', 0, -10, w - 20);
-  ctx.font = 'bold 18px sans-serif';
-  ctx.fillText('Return to the parking spot (P)', 0, 26, w - 20);
+  ctx.font = 'bold 19px sans-serif';
+  ctx.fillText('PARKING SPOT UNLOCKED', 0, -8, w - 16);
+  ctx.font = '14px sans-serif';
+  ctx.fillText('Return to the parking spot (P)', 0, 14, w - 16);
   ctx.restore();
 }
 
@@ -931,6 +931,21 @@ export function draw(ctx, g, view) {
 
   if (view.fullscreen && view.flashAt != null && ready) drawReadyFlash(ctx, width, height, (now - view.flashAt) / 1000);
   if (!view.fullMap && g.status === 'play' && !g.started && !view.startHidden && !view.paused && !view.menuOpen) drawStartBoard(ctx, g, view, width, height);
+  if (view.waitingForInput && !view.menuOpen) {
+    const w = Math.min(width - 40, 360), h = 52, x = (width - w) / 2, y = height * 0.62;
+    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = 'rgba(255,224,130,0.8)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x, y, w, h);
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#ffe082';
+    ctx.font = 'bold 17px sans-serif';
+    ctx.fillText('Paused – start driving to resume', width / 2, y + 17, w - 16);
+    ctx.font = '13px sans-serif';
+    ctx.fillStyle = '#eee';
+    ctx.fillText('The clock starts when you move', width / 2, y + 37, w - 16);
+  }
   if (view.paused) {
     ctx.fillStyle = 'rgba(0,0,0,0.5)';
     ctx.fillRect(0, 0, width, height);
@@ -963,7 +978,7 @@ export function drawResults(ctx, g, view) {
       ctx.save();
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.font = 'bold 18px sans-serif';
+      ctx.font = '14px sans-serif';
       ctx.fillStyle = 'rgba(0,0,0,0.75)';
       ctx.fillRect(0, height - 44, width, 44);
       ctx.fillStyle = '#fff';

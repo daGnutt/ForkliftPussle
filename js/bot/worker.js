@@ -1,5 +1,5 @@
 import { BOT_R, CELL, FL_SPEED, SPEED, WORK_SPEED, TURN_FIRST, turnAfterPath, botKey, tapeDeploying, truckCircles } from './common.js';
-import { buildGrid, plan, simplifyTapePath, REPLAN, KEEP_ROUTE, blockedAhead, moveBot, followPath, pushOut, watchStuck, reachableWithoutTrucks, startTruckWait, yieldToBots, requestRouteTicket, cancelRouteRequest } from './nav.js';
+import { buildGrid, plan, routeMaxCost, simplifyTapePath, REPLAN, KEEP_ROUTE, blockedAhead, moveBot, followPath, pushOut, watchStuck, reachableWithoutTrucks, startTruckWait, yieldToBots, requestRouteTicket, cancelRouteRequest } from './nav.js';
 import { stepHead, settle, yellIfBlocked } from './state.js';
 import { routeReady, routeResult } from './recovery.js';
 
@@ -72,15 +72,19 @@ export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, at
       : Math.hypot(x - goal.x, y - goal.y) * 10 + c * 0.02;
     const scoreBound = (cost) => cost * 0.02;
     // Worker routes are directed (and node-capped) so starting a job does not
-    // run an undirected full-map search in one tick.
+    // run an undirected full-map search in one tick. A counted failure doubles
+    // the next cap, so a reachable goal is proven reachable (cap past the
+    // whole grid) long before the five-failure replacement budget runs out.
     const directed = !goalRegion
       ? { ...(approach || goal), radius: approach ? 0.01 : bot === g.tapeBot ? 0.5 : 0.2,
-        maxNodes: bot === g.tapeBot ? 1500 : 6000 } : null;
+        maxNodes: (bot === g.tapeBot ? 1500 : 6000) << Math.min(bot.routeFailures || 0, 3) } : null;
+    const maxCost = directed ? routeMaxCost(g) : 80;
+    const stats = {};
     const reuse = preplanned && newGoal && preplanned.x === bot.x && preplanned.y === bot.y
       && (preplanned.state === bot.state || preplanned.state === 'loiter' && bot.state === 'going-to-work')
       && reachedGoal(preplanned.path.at(-1));
     const grid = reuse ? null : buildGrid(g, 0.45, bot === g.tapeBot, bot, layingTape, layingTape);
-    bot.path = reuse ? preplanned.path : plan(grid, bot, 80, score, directed, null, { scoreBound });
+    bot.path = reuse ? preplanned.path : plan(grid, bot, maxCost, score, directed, null, { scoreBound, stats });
     if (approach && !bot.path.length && Math.floor(bot.x / CELL) === Math.floor(approach.x / CELL)
         && Math.floor(bot.y / CELL) === Math.floor(approach.y / CELL)
         && !grid.blocked[Math.floor(approach.y / CELL) * grid.nx + Math.floor(approach.x / CELL)]) {
@@ -89,16 +93,28 @@ export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, at
     if (layingTape) bot.path = simplifyTapePath(grid, bot, bot.path, goal);
     const end = bot.path.at(-1) || bot;
     const reached = reachedGoal(end);
+    // Running out of search budget on a large map is not a failed route: the
+    // best cell found is usually most of the way there, so follow that partial
+    // route and replan closer instead of counting a failure (five of those
+    // explode the bot). The yield/truck fallbacks share the same budget, so
+    // they cannot prove anything either; skip them unless the partial route
+    // is immediately blocked, where waiting for traffic is still the answer.
+    const target = approach || goal;
+    const partial = !reached && !layingTape && (stats.capped || stats.costPruned)
+      && bot.path.length && Math.hypot(end.x - target.x, end.y - target.y)
+        < Math.hypot(bot.x - target.x, bot.y - target.y) - 1;
+    const skipFallbacks = partial && !blockedAhead(g, bot, layingTape);
     // A draw route already ignores bots and trucks, so the yield/truck-wait
     // fallback searches cannot help it; skip their chained full searches.
-    if (!reached && !layingTape && yieldToBots(g, bot, score, reachedGoal, grid, bot === g.tapeBot, directed, scoreBound)) return;
-    const truckBlocked = !reached && !layingTape && reachableWithoutTrucks(g, bot, score, reachedGoal, bot === g.tapeBot, directed, scoreBound);
+    if (!skipFallbacks && !reached && !layingTape && yieldToBots(g, bot, score, reachedGoal, grid, bot === g.tapeBot, directed, scoreBound, maxCost)) return;
+    const truckBlocked = !skipFallbacks && !reached && !layingTape && reachableWithoutTrucks(g, bot, score, reachedGoal, bot === g.tapeBot, directed, scoreBound, maxCost);
     if (truckBlocked) {
       if (bot === g.tapeBot && bot.task) bot.routeRetryAt = g.clock + REPLAN;
-      startTruckWait(g, bot, grid, score, bot === g.tapeBot, directed, scoreBound);
+      startTruckWait(g, bot, grid, score, bot === g.tapeBot, directed, scoreBound, null, maxCost);
       return;
     }
     if (bot === g.tapeBot && bot.task && !reached) bot.routeRetryAt = g.clock + REPLAN;
+    else if (partial) bot.routeRetryAt = g.clock + REPLAN;
     else routeResult(g, bot, reached);
     if (bot.routeFailed) return;
     bot.waiting = false;

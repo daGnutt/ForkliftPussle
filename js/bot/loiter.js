@@ -2,7 +2,7 @@ import { toWorld } from '../forklift.js';
 import { zoneDone } from '../game.js';
 import { BOX_HALF_X, halfY } from '../geom.js';
 import { BOT_R, FL_SPEED, SPEED, CELL, TURN_FIRST, turnTo, turnAfterPath, truckGap, rectDist, STACK_R, BOT_SPACE, bots, botLane, retract, requestHatch, areaMarkKey, zoneMarkKey, zonesInArea, tapeDeploying } from './common.js';
-import { buildGrid, plan, pathLength, pathDistance, botAhead, REPLAN, KEEP_ROUTE, blockedAhead, clearBotSpot, followPath, pushOut, moveBot, watchStuck, reachableWithoutTrucks, startTruckWait, waitPlan, waitingPenalty, yieldToBots, requestRouteTicket } from './nav.js';
+import { buildGrid, plan, routeMaxCost, pathLength, pathDistance, botAhead, REPLAN, KEEP_ROUTE, blockedAhead, clearBotSpot, followPath, pushOut, moveBot, watchStuck, reachableWithoutTrucks, startTruckWait, waitPlan, waitingPenalty, yieldToBots, requestRouteTicket } from './nav.js';
 import { roomAt, reserveCompanionAttempt } from './companion.js';
 import { adjacentRoomIndices, doorwayConnections } from '../doorways.js';
 import { routeReady, routeResult, hatchBlocked } from './recovery.js';
@@ -552,18 +552,24 @@ export function goHome(g, bot, dt) {
     const grid = buildGrid(g, 0.45, bot === g.tapeBot, bot);
     const score = (x, y, c) => Math.hypot(x - lane.x, y - lane.y) * 10 + c * 0.02;
     const scoreBound = (cost) => cost * 0.02;
-    const goal = { ...lane, radius: 0.2, maxNodes: 3000 };
-    bot.path = plan(grid, bot, 80, score, goal, null, { scoreBound });
+    const goal = { ...lane, radius: 0.2, maxNodes: 3000 << Math.min(bot.routeFailures || 0, 3) };
+    const maxCost = routeMaxCost(g), stats = {};
+    bot.path = plan(grid, bot, maxCost, score, goal, null, { scoreBound, stats });
     const end = bot.path.at(-1) || bot;
     const reached = Math.hypot(end.x - lane.x, end.y - lane.y) < 0.2;
-    if (!reached && yieldToBots(g, bot, score, (p) => Math.hypot(p.x - lane.x, p.y - lane.y) < 0.2, grid, bot === g.tapeBot, goal, scoreBound)) return;
-    const truckBlocked = !reached && reachableWithoutTrucks(g, bot, score,
-      (p) => Math.hypot(p.x - lane.x, p.y - lane.y) < 0.2, bot === g.tapeBot, goal, scoreBound);
+    // Budget exhaustion with progress toward home is not a failed route (see worker.js).
+    const partial = !reached && (stats.capped || stats.costPruned) && bot.path.length
+      && Math.hypot(end.x - lane.x, end.y - lane.y) < Math.hypot(bot.x - lane.x, bot.y - lane.y) - 1;
+    const skipFallbacks = partial && !blockedAhead(g, bot);
+    if (!skipFallbacks && !reached && yieldToBots(g, bot, score, (p) => Math.hypot(p.x - lane.x, p.y - lane.y) < 0.2, grid, bot === g.tapeBot, goal, scoreBound, maxCost)) return;
+    const truckBlocked = !skipFallbacks && !reached && reachableWithoutTrucks(g, bot, score,
+      (p) => Math.hypot(p.x - lane.x, p.y - lane.y) < 0.2, bot === g.tapeBot, goal, scoreBound, maxCost);
     if (truckBlocked) {
-      startTruckWait(g, bot, grid, score, bot === g.tapeBot, goal, scoreBound);
+      startTruckWait(g, bot, grid, score, bot === g.tapeBot, goal, scoreBound, null, maxCost);
       return;
     }
-    routeResult(g, bot, reached);
+    if (partial) bot.routeRetryAt = g.clock + REPLAN;
+    else routeResult(g, bot, reached);
     if (bot.routeFailed) return;
     bot.waiting = false;
     bot.repath = bot.path.length ? KEEP_ROUTE : REPLAN;

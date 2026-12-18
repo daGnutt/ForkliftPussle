@@ -1,7 +1,7 @@
 import { repairable } from '../repair.js';
 import { BOX_HALF_X, halfY, zoneExt } from '../geom.js';
 import { BOT_R, CELL, hash, turnTo, botHome, place, rectDist, circlesOf, truckCircles, clearOfTrucks, JOB_TRUCK_CLEARANCE, STACK_R, zoneMarkKey, areaMarkKey, zonesInArea, bots, botKey, beaconState } from './common.js';
-import { nearBox, buildGrid, plan, reachableCells, waitPlan, SKIP_SECS, REPLAN, preferLive, clearWorkingSpot, requestRouteTicket } from './nav.js';
+import { nearBox, buildGrid, plan, routeMaxCost, reachableCells, waitPlan, SKIP_SECS, REPLAN, preferLive, clearWorkingSpot, requestRouteTicket } from './nav.js';
 import { sightHits } from './loiter.js';
 import { playerOf } from './companion.js';
 import { tapeCorners } from './tapebot.js';
@@ -477,7 +477,7 @@ export function conePlacement(g, bot, target, areas = [], ignoreTrucks = false) 
   for (const candidates of [points, projected]) {
     const reachable = nav.reachable ? candidates.filter((p) => nav.reachable[Math.floor(p.y / CELL) * grid.nx + Math.floor(p.x / CELL)]) : candidates;
     if (!reachable.length) continue;
-    const path = plan(grid, bot, 80, () => Infinity, { points: reachable, radius: 0.01 });
+    const path = plan(grid, bot, routeMaxCost(g), () => Infinity, { points: reachable, radius: 0.01 });
     let end = path.at(-1);
     if (!end) {
       const i = Math.floor(bot.x / CELL), j = Math.floor(bot.y / CELL);

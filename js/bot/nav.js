@@ -269,8 +269,15 @@ function doorwayDirectionPenalty(rules, fx, fy, tx, ty) {
   return penalty;
 }
 
+// Travel budget for a directed route: a winding route across a 44x31 map can
+// legitimately exceed 80 tiles, and each wrong-way paired door adds a 25
+// preference penalty to the same cost. The node cap remains the spike bound.
+export const routeMaxCost = (g) => Math.max(80, 2 * (g.w + g.h) + DOOR_FLOW_PREFERENCE * (g.doors?.length || 0));
+
 // A goal enables A* and early completion; unreachable goals retain the best-scored fallback.
 // For score-only searches, scoreBound(cost) must bound every score at or beyond that route cost.
+// options.stats, when given, receives { visited, capped, costPruned }: capped/costPruned
+// mean the search ran out of budget, which is not evidence that the goal is unreachable.
 export function plan(grid, from, maxCost, score, goal = null, traffic = null, options = null) {
   const { nx, ny, blocked } = grid, n = nx * ny;
   const directionRules = [];
@@ -323,13 +330,13 @@ export function plan(grid, from, maxCost, score, goal = null, traffic = null, op
     }
     return top;
   };
-  let best = start, bestScore = Infinity, visited = 0;
+  let best = start, bestScore = Infinity, visited = 0, capped = false, costPruned = false;
+  const nodeCap = goal?.maxNodes || options?.maxNodes;
   while (open.length) {
     if (!goal && options?.scoreBound && options.scoreBound(open[0][2]) >= bestScore) break;
     const [, id, c] = pop();
     if (c > cost[id]) continue;
-    const nodeCap = goal?.maxNodes || options?.maxNodes;
-    if (nodeCap && ++visited > nodeCap) break;
+    if (++visited > (nodeCap || Infinity)) { capped = true; break; }
     const i = id % nx, j = (id - i) / nx;
     const sc = score((i + 0.5) * CELL, (j + 0.5) * CELL, c, bestScore);
     if (sc < bestScore) { bestScore = sc; best = id; }
@@ -347,11 +354,13 @@ export function plan(grid, from, maxCost, score, goal = null, traffic = null, op
         nc += doorwayDirectionPenalty(directionRules, (i + 0.5) * CELL, (j + 0.5) * CELL, (ni + 0.5) * CELL, (nj + 0.5) * CELL)
           + (traffic ? doorwayRoutePenalty(traffic, { x: (ni + 0.5) * CELL, y: (nj + 0.5) * CELL }, distance) : 0);
       }
-      if (nc > maxCost || nc >= cost[nj * nx + ni]) continue;
+      if (nc > maxCost) { if (nc < cost[nj * nx + ni]) costPruned = true; continue; }
+      if (nc >= cost[nj * nx + ni]) continue;
       cost[nj * nx + ni] = nc; prev[nj * nx + ni] = id;
       push([nc + heuristic(ni, nj), nj * nx + ni, nc]);
     }
   }
+  if (options?.stats) Object.assign(options.stats, { visited, capped, costPruned });
   const path = [];
   for (let id = best; id !== start && id >= 0; id = prev[id]) path.push({ x: ((id % nx) + 0.5) * CELL, y: (Math.floor(id / nx) + 0.5) * CELL });
   path.reverse();
@@ -635,14 +644,14 @@ export function waitPlan(g, bot, grid, minTravel = 0) {
     && Number.isFinite(score(0, false)(bot.x, bot.y, 0, Infinity)));
 }
 
-function planWithoutTrucks(g, bot, score, reached, slim, goal, scoreBound) {
+function planWithoutTrucks(g, bot, score, reached, slim, goal, scoreBound, maxCost = 80) {
   const grid = buildGrid(g, 0.45, slim, bot, true);
-  const path = plan(grid, bot, 80, score, goal, null, { scoreBound });
+  const path = plan(grid, bot, maxCost, score, goal, null, { scoreBound });
   return { path, reachable: reached(path.at(-1) || bot) };
 }
 
-export function reachableWithoutTrucks(g, bot, score, reached, slim = false, goal = null, scoreBound = null) {
-  return planWithoutTrucks(g, bot, score, reached, slim, goal, scoreBound).reachable;
+export function reachableWithoutTrucks(g, bot, score, reached, slim = false, goal = null, scoreBound = null, maxCost = 80) {
+  return planWithoutTrucks(g, bot, score, reached, slim, goal, scoreBound, maxCost).reachable;
 }
 
 export const BOT_TRAFFIC_SECS = 10;
@@ -651,9 +660,9 @@ export function reachableWithoutBots(g, bot, score, reached, slim = false, score
   return reached(path.at(-1) || bot);
 }
 
-export function yieldToBots(g, bot, score, reached, grid, slim = bot === g.tapeBot, goal = null, scoreBound = null) {
+export function yieldToBots(g, bot, score, reached, grid, slim = bot === g.tapeBot, goal = null, scoreBound = null, maxCost = 80) {
   if (!bots(g).some((b) => b !== bot && b.show > 0)) { bot.botWaitSince = null; return false; }
-  const path = plan(buildGrid(g, 0.45, slim, bot, false, true), bot, 80, score, goal, null, { scoreBound });
+  const path = plan(buildGrid(g, 0.45, slim, bot, false, true), bot, maxCost, score, goal, null, { scoreBound });
   if (!reached(path.at(-1) || bot)) { bot.botWaitSince = null; return false; }
   bot.botWaitSince ??= g.clock;
   bot.routeRetryAt = g.clock + REPLAN;
@@ -693,9 +702,9 @@ function truckWaitAside(g, bot, grid, approach) {
   }), () => !inHallway(g, bot, bot.navRadius ?? BOT_R) && clearBotSpot(g, bot, bot));
 }
 
-export function startTruckWait(g, bot, grid, score, slim = false, goal = null, scoreBound = null, knownOpenPath = null) {
+export function startTruckWait(g, bot, grid, score, slim = false, goal = null, scoreBound = null, knownOpenPath = null, maxCost = 80) {
   const openGrid = buildGrid(g, 0.45, slim, bot, true);
-  const openPath = knownOpenPath ?? plan(openGrid, bot, 80, score, goal, null, { scoreBound });
+  const openPath = knownOpenPath ?? plan(openGrid, bot, maxCost, score, goal, null, { scoreBound });
   const radius = bot.navRadius ?? BOT_R;
   const circles = g.trucks.flatMap((truck, index) => truck.gone ? []
     : circlesOf(truck, botHeight(g, bot)).map((circle) => ({ ...circle, index })));
@@ -727,7 +736,7 @@ export function startTruckWait(g, bot, grid, score, slim = false, goal = null, s
 
   const approachGoal = { ...approach, radius: 0.3 };
   const approachScore = (x, y, cost) => Math.hypot(x - approach.x, y - approach.y) * 10 + cost * 0.02;
-  const path = plan(grid, bot, 80, approachScore, approachGoal);
+  const path = plan(grid, bot, maxCost, approachScore, approachGoal);
   const end = path.at(-1) || bot;
   bot.path = Math.hypot(end.x - approach.x, end.y - approach.y) <= 0.4 ? path : [];
   if (inHallway(g, bot.path.at(-1) || bot, radius)) {
