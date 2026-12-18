@@ -91,21 +91,29 @@ export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, at
       bot.path.push({ ...approach });
     }
     if (layingTape) bot.path = simplifyTapePath(grid, bot, bot.path, goal);
-    // Budget exhausted without reaching (or even approaching) the goal: the
-    // goal is likely rooms away behind walls the directed search cannot see
-    // past. Aim the same capped search at the next door on the room graph
-    // instead; arriving there replans for the following door.
+    // Detail navigation failed early: budget exhausted without reaching the
+    // goal or making progress toward it (empty path, or best cell no closer).
+    // The goal is likely rooms away behind walls the directed search cannot
+    // see past, so aim the same capped search at the next door on the room
+    // graph instead; arriving there replans for the following door.
+    // roomWaypoint returns null for a same-room goal, and flee/yield never
+    // come through here. A capped search that did make progress keeps the
+    // partial-route behaviour below, a door route that also fails falls
+    // through to normal failure counting/escalation, and the same door is
+    // never chosen twice in a row for one goal (that would loop; escalation
+    // with a doubled cap is the right answer then).
     let viaDoor = false;
     const cappedEnd = bot.path.at(-1) || bot;
-    if (!layingTape && bot === g.tapeBot && directed && stats.capped && !bot.path.length && !reachedGoal(cappedEnd)
+    if (!layingTape && directed && stats.capped && !reachedGoal(cappedEnd)
         && Math.hypot(cappedEnd.x - (approach || goal).x, cappedEnd.y - (approach || goal).y)
           >= Math.hypot(bot.x - (approach || goal).x, bot.y - (approach || goal).y) - 1) {
       const door = roomWaypoint(g, bot, approach || goal);
-      if (door && Math.hypot(door.x - bot.x, door.y - bot.y) > 0.6) {
+      const doorKey = door && `${goalKey}@${door.x.toFixed(1)},${door.y.toFixed(1)}`;
+      if (door && Math.hypot(door.x - bot.x, door.y - bot.y) > 0.6 && bot.roomDoorKey !== doorKey) {
         const doorPath = plan(grid, bot, maxCost,
           (x, y, c) => Math.hypot(x - door.x, y - door.y) * 10 + c * 0.02,
           { ...door, radius: 0.5, maxNodes: directed.maxNodes }, null, { scoreBound });
-        if (doorPath.length) { bot.path = doorPath; viaDoor = true; }
+        if (doorPath.length) { bot.path = doorPath; viaDoor = true; bot.roomDoorKey = doorKey; }
       }
     }
     const end = bot.path.at(-1) || bot;
