@@ -130,9 +130,12 @@ function refreshBest() {
 let mp = null;
 let galleryPhase = null, gallerySeen = null, galleryReadyGame = null, galleryPadPrev = new Map(), galleryPadBlocked = false;
 const screenWakeLock = createScreenWakeLock(navigator, document);
-let wakeObserver = false;
-// Keep the screen awake for observers and in fullscreen (mobile play).
-const updateWakeLock = () => screenWakeLock.setActive(wakeObserver || !!document.fullscreenElement);
+const installedPwa = () => matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches;
+let wakeObserver = false, wakePlay = false;
+// Keep the screen awake for observers and in fullscreen (mobile play). The
+// installed PWA is fullscreen via its manifest and never sets
+// fullscreenElement, so play there is tracked explicitly in wakePlay.
+const updateWakeLock = () => screenWakeLock.setActive(wakeObserver || wakePlay || !!document.fullscreenElement);
 const stateHistory = isTesting() ? createStateHistory() : null;
 const roundPanel = document.getElementById('roundReady');
 const roundCountdown = document.getElementById('roundCountdown');
@@ -458,14 +461,17 @@ function partyGameChanged() {
 // Saved choice wins; with none, full screen is on for touch devices (the default is not written to storage).
 const savedFs = localStorage.getItem('forklift-auto-fullscreen');
 let autoFs = savedFs === null ? matchMedia('(pointer: coarse)').matches : savedFs === '1';
-const installedPwa = () => matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches;
 function enterFullscreen() {
   // Already fullscreen via the PWA manifest: requestFullscreen would only
   // trigger Chrome's "you are in fullscreen" toast over the controls.
-  if (installedPwa()) return;
+  if (installedPwa()) { wakePlay = true; updateWakeLock(); return; }
   if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
 }
 function setFullscreen(on) {
+  // The auto-fullscreen option is hidden in the PWA, so a stale off value
+  // must not disable the wake lock there.
+  wakePlay = on && (autoFs || installedPwa());
+  updateWakeLock();
   if (!autoFs) return;
   if (on) enterFullscreen();
   else if (!on && document.fullscreenElement) document.exitFullscreen().catch(() => {});
@@ -1269,7 +1275,7 @@ hostBtn.addEventListener('click', () => { startAudio(); hostParty(partyName.valu
 observerStart.addEventListener('click', () => { startAudio(); startObserver(); });
 joinBtn.addEventListener('click', () => { startAudio(); joinParty(); });
 const leaveParty = (closeApp = false) => {
-  wakeObserver = false; updateWakeLock();
+  wakeObserver = false; wakePlay = false; updateWakeLock();
   mp?.host?.close(); mp?.guest?.close(); mp = null;
   // In the installed PWA, End game (only) closes the app instead of returning to splash.
   // Leave party / multiplayer leave also come through here and must stay in the app.
@@ -1307,7 +1313,7 @@ function playerName() {
 // The party ended or the connection dropped: back to a clean splash with a note.
 function partyClosed(why) {
   if (why === 'left') return;
-  wakeObserver = false; updateWakeLock();
+  wakeObserver = false; wakePlay = false; updateWakeLock();
   sessionStorage.setItem('forklift-party-msg', why);
   returnToSplash();
 }
@@ -2454,7 +2460,7 @@ function frame(now) {
   if (shouldDraw(now, lastDraw, limitFrameRateOn)) {
     lastDraw = now;
     const t2 = performance.now();
-    view.fullscreen = !!document.fullscreenElement;
+    view.fullscreen = !!document.fullscreenElement || installedPwa();
     view.tutorialBottom = isTouch && view.height > view.width && !tutorialEl.classList.contains('hide')
       ? tutorialEl.getBoundingClientRect().bottom - canvas.getBoundingClientRect().top : 0;
     draw(ctx, game, view);
