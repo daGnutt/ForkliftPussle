@@ -76,8 +76,16 @@ export function createInput(handlers) {
   window.addEventListener('orientationchange', () => { buttonRects = null; });
   const buttonAt = (x, y) => {
     if (!buttonRects) refreshRects();
-    const i = buttonRects.findIndex((r) => r.width > 0 && x >= r.left - 6 && x <= r.right + 6 && y >= r.top - 6 && y <= r.bottom + 6);
-    return i >= 0 ? buttons[i] : undefined;
+    // Expanded hit areas overlap in the 8px gaps; nearest centre wins, so a
+    // press on the inner edge of the right steering button is not read as left.
+    let best, bestD = Infinity;
+    buttonRects.forEach((r, i) => {
+      if (r.width > 0 && x >= r.left - 6 && x <= r.right + 6 && y >= r.top - 6 && y <= r.bottom + 6) {
+        const d = Math.hypot(x - (r.left + r.right) / 2, y - (r.top + r.bottom) / 2);
+        if (d < bestD) { bestD = d; best = buttons[i]; }
+      }
+    });
+    return best;
   };
   buttons.forEach((b) => {
     b.addEventListener('pointerdown', (e) => {
@@ -153,8 +161,9 @@ export function createInput(handlers) {
     for (const t of e.changedTouches) {
       if (e.type !== 'touchstart') continue;
       if (stickId === null && stickEl?.contains(t.target) && inStick(t.clientX, t.clientY)) { stickId = t.identifier; stickByTouch = true; handlers.anyKey?.(); }
+      buttonRects = null; // layout may have settled since the last resize (rotation, fullscreen)
       const b = buttonAt(t.clientX, t.clientY);
-      if (b?.contains(t.target)) padTouches.add(t.identifier);
+      if (b && (b.contains(t.target) || t.target?.id === 'game' || t.target?.id === 'touch')) padTouches.add(t.identifier); // expanded hit area counts; overlays keep their taps
     }
     if (stickByTouch) {
       const st = live.get(stickId);
