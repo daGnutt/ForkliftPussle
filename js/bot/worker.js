@@ -173,7 +173,7 @@ export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, at
     }
     if (primaryDoor) routeResult(g, bot, true); // a reached door is a successful route
     else if (bot === g.tapeBot && bot.task && !reached) bot.routeRetryAt = g.clock + REPLAN;
-    else if (partial) bot.routeRetryAt = g.clock + REPLAN;
+    else if (partial) { bot.routeFailures = 0; bot.routeRetryAt = g.clock + REPLAN; } // progress is not a failed route; stale failures from earlier goals must not explode a bot that is getting somewhere
     else routeResult(g, bot, reached);
     if (bot.routeFailed) return;
     bot.waiting = false;
