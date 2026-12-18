@@ -1,5 +1,5 @@
 import { BOT_R, CELL, FL_SPEED, SPEED, WORK_SPEED, TURN_FIRST, turnAfterPath, botKey, tapeDeploying, truckCircles } from './common.js';
-import { buildGrid, plan, routeMaxCost, simplifyTapePath, REPLAN, KEEP_ROUTE, blockedAhead, moveBot, followPath, pushOut, watchStuck, reachableWithoutTrucks, startTruckWait, yieldToBots, requestRouteTicket, cancelRouteRequest } from './nav.js';
+import { buildGrid, plan, roomWaypoint, routeMaxCost, simplifyTapePath, REPLAN, KEEP_ROUTE, blockedAhead, moveBot, followPath, pushOut, watchStuck, reachableWithoutTrucks, startTruckWait, yieldToBots, requestRouteTicket, cancelRouteRequest } from './nav.js';
 import { stepHead, settle, yellIfBlocked } from './state.js';
 import { routeReady, routeResult } from './recovery.js';
 
@@ -91,6 +91,23 @@ export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, at
       bot.path.push({ ...approach });
     }
     if (layingTape) bot.path = simplifyTapePath(grid, bot, bot.path, goal);
+    // Budget exhausted without reaching (or even approaching) the goal: the
+    // goal is likely rooms away behind walls the directed search cannot see
+    // past. Aim the same capped search at the next door on the room graph
+    // instead; arriving there replans for the following door.
+    let viaDoor = false;
+    const cappedEnd = bot.path.at(-1) || bot;
+    if (!layingTape && bot === g.tapeBot && directed && stats.capped && !bot.path.length && !reachedGoal(cappedEnd)
+        && Math.hypot(cappedEnd.x - (approach || goal).x, cappedEnd.y - (approach || goal).y)
+          >= Math.hypot(bot.x - (approach || goal).x, bot.y - (approach || goal).y) - 1) {
+      const door = roomWaypoint(g, bot, approach || goal);
+      if (door && Math.hypot(door.x - bot.x, door.y - bot.y) > 0.6) {
+        const doorPath = plan(grid, bot, maxCost,
+          (x, y, c) => Math.hypot(x - door.x, y - door.y) * 10 + c * 0.02,
+          { ...door, radius: 0.5, maxNodes: directed.maxNodes }, null, { scoreBound });
+        if (doorPath.length) { bot.path = doorPath; viaDoor = true; }
+      }
+    }
     const end = bot.path.at(-1) || bot;
     const reached = reachedGoal(end);
     // Running out of search budget on a large map is not a failed route: the
@@ -100,7 +117,7 @@ export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, at
     // they cannot prove anything either; skip them unless the partial route
     // is immediately blocked, where waiting for traffic is still the answer.
     const target = approach || goal;
-    const partial = !reached && !layingTape && (stats.capped || stats.costPruned)
+    const partial = viaDoor || !reached && !layingTape && (stats.capped || stats.costPruned)
       && bot.path.length && Math.hypot(end.x - target.x, end.y - target.y)
         < Math.hypot(bot.x - target.x, bot.y - target.y) - 1;
     const skipFallbacks = partial && !blockedAhead(g, bot, layingTape);

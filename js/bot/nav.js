@@ -2,7 +2,7 @@ import { BOX_HALF_X, halfY } from '../geom.js';
 import { BOT_R, CELL, SPEED, FLEE_SPEED, BOT_DECELERATION, TURN_RATE, TURN_FIRST, FLEE_TURN_RATE, truckCalmDistance, approachingTrucks, botHeight, circlesOf, angDiff, turnTo, motionDistance, BOT_SPACE, BOT_WORK_SPACE, HATCH_CLEARANCE, hatchGap, rectDist, truckCircles, truckGap, STACK_R, bots, botKey, botsCollide, outranks, tapeDeploying } from './common.js';
 import { routeResult, MAX_ROUTE_FAILURES } from './recovery.js';
 import { inHallway, hallwayParkingCost, preferHallwayClear } from '../hallways.js';
-import { DOOR_APPROACH, adjacentRoomIndices, doorwayFrame, doorwayLane, pairedDoorDirections, roomAtPoint } from '../doorways.js';
+import { DOOR_APPROACH, adjacentRoomIndices, doorwayConnections, doorwayFrame, doorwayLane, pairedDoorDirections, roomAtPoint } from '../doorways.js';
 // Drawing tape also requests passage from higher-priority bots.
 export const canYield = (g, me, other) => other.show === 1 && (me === g.tapeBot && tapeDeploying(me) || outranks(g, me, other));
 
@@ -28,6 +28,40 @@ export function nearBox(s, x, y, margin) {
     return Math.abs(dx * c + dy * sn) < BOX_HALF_X + margin
       && Math.abs(-dx * sn + dy * c) < halfY(s.pen?.[i]) + margin;
   });
+}
+
+// Coarse room-to-room guidance: the centre of the first door on the room
+// graph route from `from` to `goal`, or null when same room / no route.
+// Lets a capped local A* aim at the next door (e.g. head south first)
+// instead of exhausting its budget against the wrong wall.
+export function roomWaypoint(g, from, goal) {
+  if (!g.rooms?.length || !g.doors?.length) return null;
+  const start = roomAtPoint(g.rooms, from), target = roomAtPoint(g.rooms, goal);
+  if (start < 0 || target < 0 || start === target) return null;
+  const conns = doorwayConnections(g.rooms, g.doors);
+  const centre = (door) => ({ x: door.x + door.w / 2, y: door.y + door.h / 2 });
+  // Dijkstra over rooms, weighted by door-to-door travel distance, so the
+  // first door is on the shortest room route, not just the fewest rooms.
+  const dist = new Map([[start, 0]]), prev = new Map(), at = new Map([[start, from]]);
+  const queue = [start];
+  while (queue.length) {
+    queue.sort((a, b) => dist.get(a) - dist.get(b));
+    const room = queue.shift();
+    for (const c of conns) {
+      const next = c.a === room ? c.b : c.b === room ? c.a : null;
+      if (next == null) continue;
+      const dc = centre(c.door), fromPoint = at.get(room);
+      const cost = dist.get(room) + Math.hypot(dc.x - fromPoint.x, dc.y - fromPoint.y)
+        + (next === target ? Math.hypot(goal.x - dc.x, goal.y - dc.y) : 0);
+      if (cost >= (dist.get(next) ?? Infinity)) continue;
+      dist.set(next, cost); prev.set(next, { room, door: c.door }); at.set(next, dc);
+      queue.push(next);
+    }
+  }
+  if (!prev.has(target)) return null;
+  let room = target, door = null;
+  while (room !== start) { const step = prev.get(room); door = step.door; room = step.room; }
+  return door ? { x: door.x + door.w / 2, y: door.y + door.h / 2 } : null;
 }
 
 export function buildGrid(g, margin, slim = false, avoidBots = null, ignoreTrucks = false, ignoreBots = false) {
