@@ -1,5 +1,6 @@
 // Bump CACHE when shipping changes so clients drop stale files.
-const CACHE = 'forklift-v131';
+// Format: date-serial, e.g. '20261218-1', '20261218-2' for a second ship that day.
+const CACHE = '20261218-1';
 const CORE = [
   './', 'index.html', 'style.css', 'assets/icons/favicon.svg', 'manifest.webmanifest',
   'assets/icons/icon-192.png', 'assets/icons/icon-512.png', 'assets/icons/maskable-512.png',
@@ -13,8 +14,10 @@ const CORE = [
 ];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(CORE)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(CORE))); // no skipWaiting: the menu update button sends SKIP_WAITING
 });
+
+self.addEventListener('message', e => { if (e.data === 'SKIP_WAITING') self.skipWaiting(); });
 
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys()

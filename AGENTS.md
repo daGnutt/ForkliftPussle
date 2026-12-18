@@ -25,3 +25,7 @@
 - Keep the final response concise: summarize what changed and which relevant check was run.
 - Mention important limitations or unverified behavior. Do not include a long exploration transcript.
 
+
+## Shipping / PWA cache
+- When shipping changes to shipped files (JS, CSS, HTML, assets), bump `CACHE` in `sw.js` so installed PWAs pick up the update.
+- Cache name format is date-serial: `YYYYMMDD-N`, e.g. `20261218-1`; a second ship the same day is `20261218-2`, and so on. The serial resets each day.

@@ -73,6 +73,7 @@
       <div class="page" data-page="main">
         <button type="button" id="menuResume" class="primary" data-observer>Resume</button>
         <button type="button" id="menuLeave" class="sec" data-observer>End game</button>
+        <button type="button" id="menuUpdate" class="primary" data-observer hidden>Update available &ndash; reload</button>
         <label class="item"><input type="checkbox" id="muteOpt"> <u>M</u>ute all sounds</label>
         <button type="button" id="menuRestart" class="sec" data-hostonly data-observer>Restart level</button>
         <div class="row" id="crashOpt" role="radiogroup" aria-label="Send crash reports" title="Send a report when a bot explodes: ✓ always, ? ask each time, ✗ never"><span>Send crash reports</span> <span class="tri"><button type="button" data-consent="yes" role="radio" aria-label="Always">&#10003;</button><button type="button" data-consent="ask" role="radio" aria-label="Ask">?</button><button type="button" data-consent="no" role="radio" aria-label="Never">&#10007;</button></span></div>
@@ -367,13 +368,25 @@
       (await caches.keys()).forEach((k) => caches.delete(k));
       return;
     }
-    // Reload once when a new worker takes over; skip the first install.
-    let reloaded = false, had = !!navigator.serviceWorker.controller;
-    navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !reloaded) { reloaded = true; location.reload(); } had = true; });
+    // A new worker waits; the menu button applies it (reload on takeover).
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (!reloaded) { reloaded = true; location.reload(); } });
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((r) => {
+      const btn = document.getElementById('menuUpdate');
+      const offer = (worker) => {
+        if (!worker || !navigator.serviceWorker.controller) return;
+        btn.hidden = false;
+        btn.onclick = () => worker.postMessage('SKIP_WAITING');
+      };
+      offer(r.waiting);
+      r.addEventListener('updatefound', () => {
+        const worker = r.installing;
+        worker?.addEventListener('statechange', () => { if (worker.state === 'installed') offer(worker); });
+      });
       const check = () => { if (!document.hidden) r.update(); };
       document.addEventListener('visibilitychange', check);
       addEventListener('pageshow', check);
+      setInterval(check, 15 * 60 * 1000);
     });
   });</script>
 </body>

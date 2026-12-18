@@ -1261,6 +1261,12 @@ joinBtn.addEventListener('click', () => { startAudio(); joinParty(); });
 const leaveParty = () => {
   wakeObserver = false; updateWakeLock();
   mp?.host?.close(); mp?.guest?.close(); mp = null;
+  // In the installed PWA, End game closes the app instead of returning to splash.
+  if (matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches) {
+    window.close();
+    setTimeout(returnToSplash, 400); // fallback if the browser refuses to close
+    return;
+  }
   returnToSplash();
 };
 function returnToSplash(clearLevel = false) {
