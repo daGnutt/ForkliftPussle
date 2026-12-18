@@ -80,6 +80,14 @@ function addBox(m, tm, x, y, r, z, col, pen, level) {
   m.tilt = tm.tilt = null;
 }
 
+// Fork-entry tape on a box lid: white with a dark edge, readable on every
+// color. Shared by closed and open-top boxes.
+function addLidTape(m, x, y, r, halfLength, zBottom, zTop) {
+  const scale = BOX_SCALE;
+  m.cuboid(x, y, r, 0.095 * scale, halfLength - 0.002 * scale, zBottom, zTop - 0.002, '#2b2b2b', { bottom: false });
+  m.cuboid(x, y, r, 0.07 * scale, halfLength + 0.002 * scale, zBottom, zTop, '#f5f5f5', { bottom: false });
+}
+
 function addParts(m, tm, x, y, r, z, col, pen, level, withPallet) {
   const co = Math.cos(r), si = Math.sin(r);
   const scale = BOX_SCALE, hx = BOX_HALF_X, hy = halfY(pen);
@@ -100,14 +108,11 @@ function addParts(m, tm, x, y, r, z, col, pen, level, withPallet) {
   m.cuboid(x, y, r, hx, hy, z0, z1, body, { bottom: !!m.tilt || (level === 0 && z > 0.02) }); // an underside for raised cargo: the shadow height maps need it
   if (pen?.open) {
     m.cuboid(x, y, r, 0.4 * scale, 0.4 * scale, z1, z1 + 0.012, shade(body, 0.2), { bottom: false });
-    m.cuboid(x, y, r, 0.07 * scale, 0.4 * scale, z1 + 0.012, z1 + 0.024, '#555b60', { bottom: false });
   } else {
     m.cuboid(x, y, r, 0.46 * scale, hy - 0.04 * scale, z1, z1 + 0.012, shade(mix(body, WHITE, 0.18), 1), { bottom: false });
-    // Lid tape shows the fork-entry direction: white with a dark edge, readable on every color.
-    m.cuboid(x, y, r, 0.095 * scale, hy + 0.002 * scale, z0, z1 + 0.016, '#2b2b2b', { bottom: false });
-    m.cuboid(x, y, r, 0.07 * scale, hy + 0.006 * scale, z0, z1 + 0.018, '#f5f5f5', { bottom: false });
     if (pen?.wide) m.cuboid(x, y, r, 0.505 * scale, 0.012 * scale, z0, z1 + 0.016, shade(body, 0.55), { bottom: false }); // seam between the two pallets
   }
+  addLidTape(m, x, y, r, hy + 0.004 * scale, z0, z1 + 0.018);
   const top = z1 + (pen?.open ? 0.03 : 0.02);
   const place = (u, v) => [x + (u * co - v * si) * scale, y + (u * si + v * co) * scale];
   if (pen?.tape && !pen.wide && !pen.barrelPart) addFilmWrap(tm, x, y, r, z0, hx, hy);

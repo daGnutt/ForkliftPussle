@@ -1221,7 +1221,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     addGLStack(mesh, new Mesh(), 0, 0, [rot], [0], 0, [], 0, 0, [{ open: true }]);
     const strap = [];
     for (let i = 0; i < mesh.n; i += 10) {
-      if (Math.abs(mesh.a[i + 6] - 85 / 255) < 1e-4 && Math.abs(mesh.a[i + 7] - 91 / 255) < 1e-4 && Math.abs(mesh.a[i + 8] - 96 / 255) < 1e-4) strap.push([mesh.a[i], mesh.a[i + 1]]);
+      if (Math.abs(mesh.a[i + 6] - 245 / 255) < 1e-4 && Math.abs(mesh.a[i + 7] - 245 / 255) < 1e-4 && Math.abs(mesh.a[i + 8] - 245 / 255) < 1e-4) strap.push([mesh.a[i], mesh.a[i + 1]]);
     }
     const xs = strap.map(([x]) => x), ys = strap.map(([, y]) => y);
     return [Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)];
@@ -1235,7 +1235,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   for (const rot of [0, Math.PI / 2, 0.37]) {
     const mesh = new Mesh(), decals = new Mesh();
     addGLStack(mesh, decals, 0, 0, [rot], [0], 0, [], 0, 0, [{ open: true, tape: 2 }]);
-    const strap = parseColor('#555b60'), heights = [], overlays = [];
+    const strap = parseColor('#f5f5f5'), heights = [], overlays = [];
     for (let i = 0; i < mesh.n; i += 10)
       if (strap.slice(0, 3).every((v, j) => Math.abs(mesh.a[i + 6 + j] - v) < 1e-6)) heights.push(mesh.a[i + 2]);
     for (let i = 0; i < decals.n; i += 10)
