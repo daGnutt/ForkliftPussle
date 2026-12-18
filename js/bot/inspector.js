@@ -1,7 +1,7 @@
 import { repairable } from '../repair.js';
 import { recordBoxFindings } from '../inspection-findings.js';
 import { BOT_R, CELL, FL_SPEED, SPEED, turnTo, botHome, botDrawPos, bots, truckCircles, clearOfTrucks, beaconState, areaMarkKey, zonesInArea } from './common.js';
-import { buildGrid, plan, pathLength, REPLAN, KEEP_ROUTE, blockedAhead, followPath, pushOut, watchStuck, skipped, reachableWithoutTrucks, startTruckWait, reachableWithoutBots, yieldToBots, clearBotSpot, requestRouteTicket, cancelRouteRequest } from './nav.js';
+import { buildGrid, plan, pathLength, roomWaypoint, REPLAN, KEEP_ROUTE, blockedAhead, followPath, pushOut, watchStuck, skipped, reachableWithoutTrucks, startTruckWait, reachableWithoutBots, yieldToBots, clearBotSpot, requestRouteTicket, cancelRouteRequest } from './nav.js';
 import { stepHead, settle, beaconPulse, threatOf } from './state.js';
 import { capturePhotoScene } from '../photo-scene.js';
 import { BOX_HALF_X, BOX_H, PAL, halfY, pointRectDist } from '../geom.js';
@@ -370,8 +370,20 @@ function pickAreaPhotoJob(g, bot, jobs) {
     const path = plan(grid, bot, 80, score, null, null, { scoreBound: (cost) => cost * 0.02, maxNodes: 4000 });
     const end = path.at(-1) || bot, length = pathLength(bot, path);
     const quality = score(end.x, end.y, length);
-    if (Number.isFinite(quality) && (!best || quality < best.quality)) {
+    if (Number.isFinite(quality) && (quality < 1000 || Math.hypot(end.x - center.x, end.y - center.y) <= radius + 2) && (!best || quality < best.quality)) {
       best = { ...job, path, goal: end, length, quality };
+    } else if (!best) {
+      // No clear viewpoint within the search budget (inspector far away):
+      // drive toward the area first and re-pick from closer, instead of
+      // photographing through walls from wherever the search gave up.
+      const door = roomWaypoint(g, bot, center);
+      const target = door || center;
+      const approach = plan(grid, bot, 80, (x, y, c) => Math.hypot(x - target.x, y - target.y) * 10 + c * 0.02,
+        { ...target, radius: door ? 0.75 : radius }, null, { maxNodes: 12000 });
+      const aEnd = approach.at(-1);
+      if (aEnd && Math.hypot(aEnd.x - target.x, aEnd.y - target.y) < (door ? 1 : radius + 1)) {
+        best = { ...job, path: approach, goal: aEnd, length: pathLength(bot, approach), quality: 2000, approach: true };
+      }
     }
   }
   return best;
@@ -645,7 +657,7 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
       if (area) {
         bot.job = { key, area, phase: 'zone-photo' };
         bot.task = { type: 'zone-photo', key, area, zones: best.zones, center: best.center,
-          target: best.center, goal: { x: end.x, y: end.y } };
+          target: best.center, goal: { x: end.x, y: end.y }, approach: !!best.approach };
       } else {
         bot.job = { key, zone, phase: 'inspect' };
         bot.task = { type: 'inspect', key, id: key,
@@ -705,6 +717,7 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
     const d = Math.hypot(target.x - bot.x, target.y - bot.y);
     const close = task.type === 'zone-photo' || d < PHOTO_MAX_DIST;
     if (!bot.path.length && Math.hypot(task.goal.x - bot.x, task.goal.y - bot.y) < 0.35 && close) {
+      if (task.approach) { abortInspectorJob(g, bot); bot.repath = 0; settle(g, bot, true, false); return; }
       atJob = true;
       if (!stepInspectorWork(g, bot, dt, task, done, stackAt, wonky)) return;
     }
