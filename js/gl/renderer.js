@@ -501,7 +501,7 @@ export function drawGl(ctx, g, mode, cam, x, y, dpr) {
   gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
   gl.depthMask(false);
   gl.enable(gl.POLYGON_OFFSET_FILL);
-  gl.polygonOffset(-2, -2);
+  gl.polygonOffset(-1, -1);
   gl.uniform4fv(u.uClip, clip);
   drawBuffer(r, st.trans.buf, st.trans.count);
   gl.uniform4fv(u.uClip, off);
@@ -567,7 +567,7 @@ export function renderPhotoScene(opaque, trans, cam, w, h, bg) {
   gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
   gl.depthMask(false);
   gl.enable(gl.POLYGON_OFFSET_FILL);
-  gl.polygonOffset(-2, -2);
+  gl.polygonOffset(-1, -1);
   drawMesh(r, trans);
   gl.disable(gl.POLYGON_OFFSET_FILL);
   gl.depthMask(true);

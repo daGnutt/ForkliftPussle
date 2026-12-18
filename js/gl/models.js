@@ -129,7 +129,7 @@ function addParts(m, tm, x, y, r, z, col, pen, level, withPallet) {
     }
   }
   if (decalsEnabled()) {
-    for (const d of boxDecalShapes(boxDeco(pen, col, level))) tm.poly(d.pts.map(([u, v]) => place(u * 0.4, -v * 0.4)), top, d.fill);
+    for (const d of boxDecalShapes(boxDeco(pen, col, level))) tm.poly(d.pts.map(([u, v]) => place(u * 0.4, -v * 0.4)), top - 0.006, d.fill); // below a tine tip at the next fork height
   }
 }
 
