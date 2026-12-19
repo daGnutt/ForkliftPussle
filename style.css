@@ -226,7 +226,7 @@ body.observer-party #mpLeave { display: none; }
 }
 /* Landscape touch: steering bottom left, drive/forks bottom right, minimap (drawn in render.js) between; the field extends down between them. */
 @media (pointer: coarse) and (orientation: landscape) {
-  #touch .left { left: max(100px, env(safe-area-inset-left)); bottom: max(32px, env(safe-area-inset-bottom)); gap: 10px; }
+  #touch .left { left: max(68px, env(safe-area-inset-left)); bottom: max(32px, env(safe-area-inset-bottom)); gap: 10px; }
   #touch .right { right: max(108px, env(safe-area-inset-right)); bottom: max(32px, env(safe-area-inset-bottom)); gap: 10px; grid-template-columns: repeat(2, 64px); }
   #touch button { width: 64px; height: 64px; border-radius: 12px; }
   #touch .right button { font-size: 12px; }
