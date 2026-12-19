@@ -693,12 +693,14 @@ export function drawForkGauge(ctx, g, gx, gy) {
   if (g.hard) ctx.fillRect(gx + 34, yOf(forkHeight(g)) + cell - 4, 8, 4); // exact box-bottom height between levels
 }
 
-function drawCompass(ctx, g, view, width) {
+function drawCompass(ctx, g, view, width, height) {
   let a; // world heading of the screen's "up"
   if (view.mode === 'cabin') a = g.fl.a + (view.look ? view.look.yaw : 0) + (autoCabinHead(view) ? headTurn(g.fl) : 0);
   else if (view.mode === 'chase') a = (view.camA ?? g.fl.a) + (view.orbit ? view.orbit.yaw : 0);
   else a = overviewYaw(view) - Math.PI / 2;
-  const theta = Math.atan2(-Math.cos(a), -Math.sin(a)), cx = width - 29, cy = 262, r = 18;
+  const theta = Math.atan2(-Math.cos(a), -Math.sin(a)), r = 18;
+  const touchLand = view.touch && width > height;
+  const cx = touchLand ? 30 : width - 29, cy = touchLand ? 30 : 262;
   if (view.mode !== 'chase' && Math.abs(wrapAngle(theta)) < 0.02) return; // north is straight up: no need for a compass (the chase camera always shows it)
   addHudRect(cx - r - 4, cy - r - 4, cx + r + 4, cy + r + 4);
   ctx.save();
@@ -926,7 +928,7 @@ export function draw(ctx, g, view) {
   // fork height gauge(s): one per live truck in local multiplayer, extra ones to the left
   const gauged = view.fullMap ? [] : view.shared ? g.trucks.map((_, i) => i).filter((i) => !g.trucks[i].gone) : [g.self];
   gauged.forEach((i, k) => drawForkGauge(ctx, i === g.self ? g : truckView(g, i), width - 70 - k * GAUGE_W, 70));
-  drawCompass(ctx, g, view, width);
+  drawCompass(ctx, g, view, width, height);
   if (g.endless) drawDockWaits(ctx, g, width, view.touch && width > height);
 
   if (view.fullscreen && view.flashAt != null && ready) drawReadyFlash(ctx, width, height, (now - view.flashAt) / 1000);
