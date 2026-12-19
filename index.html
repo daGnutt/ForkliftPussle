@@ -115,6 +115,9 @@
         <label data-observer><input type="checkbox" data-debug-overlay="crashSites"> Crash sites</label>
         <label data-observer><input type="checkbox" data-debug-overlay="coneTargets"> Cone targets</label>
         <label data-observer><input type="checkbox" id="touchDebugOpt"> Touch debug log</label>
+        <label data-observer><input type="checkbox" id="moveControlsOpt"> Controls learn from presses</label>
+        <input type="text" id="padPositions" readonly data-observer placeholder="Pad positions appear here">
+        <button type="button" id="resetPads" class="primary" data-observer>Reset pad positions</button>
         <button type="button" id="menuForceUpdate" class="primary" data-observer>Force update (clear cache)</button>
         <small>Unregisters the service worker, deletes all caches and reloads. Saved games and settings are kept.</small>
         <button type="button" id="menuExplodeBots" class="primary" data-hostonly data-observer>Explode current bots</button>

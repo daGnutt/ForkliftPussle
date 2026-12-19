@@ -2252,6 +2252,63 @@ touchDebugOpt.addEventListener('change', () => {
   localStorage.setItem('forklift-touchdebug', touchDebugOpt.checked ? '1' : '0');
   input.setTouchDebug(touchDebugOpt.checked);
 });
+// Debug: pads learn from presses. Each press nudges its pad toward the
+// press point relative to the button centre, with a learning rate that
+// decays as presses accumulate, so the pads settle where the thumbs land.
+// The text box reports the resulting offsets for style.css.
+const moveControlsOpt = document.getElementById('moveControlsOpt');
+const padPositions = document.getElementById('padPositions');
+const pads = { left: document.querySelector('#touch .left'), right: document.querySelector('#touch .right') };
+const savedPads = JSON.parse(localStorage.getItem('forklift-pad-pos') || '{}');
+for (const [side, pad] of Object.entries(pads)) {
+  if (!pad || !savedPads[side]) continue;
+  pad.style[side] = savedPads[side][side] + 'px';
+  pad.style.bottom = savedPads[side].bottom + 'px';
+}
+function reportPads() {
+  const parts = [];
+  for (const [side, pad] of Object.entries(pads)) {
+    if (!pad) continue;
+    const r = pad.getBoundingClientRect();
+    const x = side === 'left' ? Math.round(r.left) : Math.round(innerWidth - r.right);
+    const bottom = Math.round(innerHeight - r.bottom);
+    const n = savedPads[side]?.n || 0;
+    parts.push(`${side} pad: ${side} ${x}px, bottom ${bottom}px (${n} presses)`);
+    savedPads[side] = { [side]: x, bottom, n };
+  }
+  padPositions.value = parts.join('; ');
+  localStorage.setItem('forklift-pad-pos', JSON.stringify(savedPads));
+}
+moveControlsOpt.checked = localStorage.getItem('forklift-move-controls') === '1';
+moveControlsOpt.addEventListener('change', () => {
+  localStorage.setItem('forklift-move-controls', moveControlsOpt.checked ? '1' : '0');
+  reportPads();
+});
+for (const [side, pad] of Object.entries(pads)) {
+  if (!pad) continue;
+  pad.addEventListener('pointerdown', (e) => {
+    if (!moveControlsOpt.checked) return;
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    const r = btn.getBoundingClientRect();
+    const dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+    const n = (savedPads[side]?.n || 0) + 1;
+    if (savedPads[side]) savedPads[side].n = n; else savedPads[side] = { n };
+    const alpha = 0.5 / (1 + n / 20); // early presses move more, then it settles
+    const pr = pad.getBoundingClientRect();
+    const x = side === 'left' ? pr.left + dx * alpha : innerWidth - pr.right - dx * alpha;
+    pad.style[side] = Math.max(0, Math.round(x)) + 'px';
+    pad.style.bottom = Math.max(0, Math.round(innerHeight - pr.bottom - dy * alpha)) + 'px';
+    reportPads();
+  }, true);
+}
+reportPads();
+document.getElementById('resetPads').addEventListener('click', () => {
+  for (const side of Object.keys(savedPads)) delete savedPads[side];
+  for (const pad of Object.values(pads)) if (pad) { pad.style.left = ''; pad.style.right = ''; pad.style.bottom = ''; }
+  localStorage.removeItem('forklift-pad-pos');
+  reportPads();
+});
 document.getElementById('menuForceUpdate').addEventListener('click', async () => {
   try {
     for (const r of await navigator.serviceWorker?.getRegistrations() || []) await r.unregister();
