@@ -10,6 +10,11 @@ export function initTestingBanner() {
   if (!isTesting()) return;
   const banner = document.getElementById('testingBanner');
   banner.classList.remove('hide');
+  // Show which CACHE the service worker runs, so stale-cache mixups are visible at a glance.
+  fetch('sw.js', { cache: 'no-cache' }).then((r) => r.text()).then((t) => {
+    const m = t.match(/const CACHE = '([^']+)'/);
+    if (m) banner.textContent = `TESTING · CACHE ${m[1]}`;
+  }).catch(() => {});
   document.querySelectorAll('link[rel="icon"]').forEach((l) => { l.href = 'data:image/svg+xml,' + encodeURIComponent(FAVICON); });
   document.title = 'TESTING - ' + document.title;
 }
