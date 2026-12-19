@@ -2253,27 +2253,34 @@ touchDebugOpt.addEventListener('change', () => {
   input.setTouchDebug(touchDebugOpt.checked);
 });
 // Debug: pads learn from presses. Each press nudges its pad toward the
-// press point relative to the button centre, with a learning rate that
-// decays as presses accumulate, so the pads settle where the thumbs land.
-// The text box reports the resulting offsets for style.css.
+// press point relative to the button centre, with a learning rate of
+// 1/(n+9), so the position is close to a running mean of all presses
+// (the last ten presses weigh ~15% at n=58, not ~77% as with the old
+// 0.5/(1+n/20) rate). The saved position is virtual and unclamped: it
+// may go negative, meaning the thumbs want the pad past the screen
+// edge, while the drawn pad stays clamped on screen. The text box
+// reports the virtual offsets for style.css.
 const moveControlsOpt = document.getElementById('moveControlsOpt');
 const padPositions = document.getElementById('padPositions');
 const pads = { left: document.querySelector('#touch .left'), right: document.querySelector('#touch .right') };
 const savedPads = JSON.parse(localStorage.getItem('forklift-pad-pos') || '{}');
 for (const [side, pad] of Object.entries(pads)) {
   if (!pad || !savedPads[side]) continue;
-  pad.style[side] = savedPads[side][side] + 'px';
-  pad.style.bottom = savedPads[side].bottom + 'px';
+  pad.style[side] = Math.max(0, savedPads[side][side] || 0) + 'px';
+  pad.style.bottom = Math.max(0, savedPads[side].bottom || 0) + 'px';
 }
 function reportPads() {
   const parts = [];
   for (const [side, pad] of Object.entries(pads)) {
     if (!pad) continue;
     const r = pad.getBoundingClientRect();
-    const x = side === 'left' ? Math.round(r.left) : Math.round(innerWidth - r.right);
-    const bottom = Math.round(innerHeight - r.bottom);
-    const n = savedPads[side]?.n || 0;
-    parts.push(`${side} pad: ${side} ${x}px, bottom ${bottom}px (${n} presses)`);
+    const saved = savedPads[side];
+    const x = Number.isFinite(saved?.[side]) ? saved[side]
+      : side === 'left' ? r.left : innerWidth - r.right;
+    const bottom = Number.isFinite(saved?.bottom) ? saved.bottom
+      : innerHeight - r.bottom;
+    const n = saved?.n || 0;
+    parts.push(`${side} pad: ${side} ${Math.round(x)}px, bottom ${Math.round(bottom)}px (${n} presses)`);
     savedPads[side] = { [side]: x, bottom, n };
   }
   padPositions.value = parts.join('; ');
@@ -2294,11 +2301,18 @@ for (const [side, pad] of Object.entries(pads)) {
     const dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
     const n = (savedPads[side]?.n || 0) + 1;
     if (savedPads[side]) savedPads[side].n = n; else savedPads[side] = { n };
-    const alpha = 0.5 / (1 + n / 20); // early presses move more, then it settles
+    const alpha = 1 / (n + 9); // running-mean-like: every press counts alike
     const pr = pad.getBoundingClientRect();
-    const x = side === 'left' ? pr.left + dx * alpha : innerWidth - pr.right - dx * alpha;
+    const cur = savedPads[side];
+    const curX = Number.isFinite(cur[side]) ? cur[side]
+      : side === 'left' ? pr.left : innerWidth - pr.right;
+    const curBottom = Number.isFinite(cur.bottom) ? cur.bottom
+      : innerHeight - pr.bottom;
+    const x = side === 'left' ? curX + dx * alpha : curX - dx * alpha;
+    const bottom = curBottom - dy * alpha;
+    cur[side] = x; cur.bottom = bottom; // virtual, may go negative
     pad.style[side] = Math.max(0, Math.round(x)) + 'px';
-    pad.style.bottom = Math.max(0, Math.round(innerHeight - pr.bottom - dy * alpha)) + 'px';
+    pad.style.bottom = Math.max(0, Math.round(bottom)) + 'px';
     reportPads();
   }, true);
 }
