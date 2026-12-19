@@ -147,7 +147,22 @@ export function createInput(handlers) {
   const TOUCH_MIN_HOLD_MS = 90;
   const touchKeySince = new Map(), touchLingerUntil = new Map();
   let twoFingerHorn = false;
+  let debug = typeof location !== 'undefined' && new URLSearchParams(location.search).has('touchdebug');
+  let debugEl = null, debugLog = [];
+  const setTouchDebug = (on) => {
+    debug = on;
+    if (on && !debugEl) {
+      debugEl = document.createElement('div');
+      debugEl.style.cssText = 'position:fixed;left:8px;top:44px;z-index:99;background:rgba(0,0,0,.8);color:#0f0;font:11px monospace;padding:6px;pointer-events:none;white-space:pre';
+      document.body.append(debugEl);
+    }
+    if (debugEl) debugEl.style.display = on ? '' : 'none';
+  };
+  if (debug) setTouchDebug(true);
+  const dbg = (line) => { if (debug) { debugLog = [...debugLog.slice(-9), line]; if (debugEl) debugEl.textContent = debugLog.join('\n'); } };
   const syncTouches = (e) => {
+    if (debug && e.type === 'touchstart') for (const t of e.changedTouches) dbg(`start ${Math.round(t.clientX)},${Math.round(t.clientY)} target=${t.target?.id || t.target?.dataset?.key || t.target?.tagName} btn=${buttonAt(t.clientX, t.clientY)?.dataset.key ?? '-'} blocked=${!!handlers.blocked?.()}`);
+    if (debug && e.type !== 'touchmove') dbg(`${e.type} live=${e.touches.length} pad=${padTouches.size} keys=${[...touchKeys].join('+') || '-'}`);
     if (handlers.blocked?.()) { // menu open: drop all pad touches so they neither steer nor steal taps from the menu
       stickRelease();
       twoFingerHorn = false;
@@ -268,6 +283,7 @@ export function createInput(handlers) {
     pad.forkUp = b(0) || b(5);
   }
   return {
+    setTouchDebug,
     setScheme: (name) => { scheme = SCHEMES[name] ?? SCHEMES.arrows; down.clear(); },
     setLocalMode: (on) => { localMode = on; },
     setPadBlocked: (on) => { padBlocked = on; },

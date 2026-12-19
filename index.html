@@ -113,6 +113,9 @@
         <label data-observer><input type="checkbox" data-debug-overlay="hallways"> Hallways</label>
         <label data-observer><input type="checkbox" data-debug-overlay="crashSites"> Crash sites</label>
         <label data-observer><input type="checkbox" data-debug-overlay="coneTargets"> Cone targets</label>
+        <label data-observer><input type="checkbox" id="touchDebugOpt"> Touch debug log</label>
+        <button type="button" id="menuForceUpdate" class="primary" data-observer>Force update (clear cache)</button>
+        <small>Unregisters the service worker, deletes all caches and reloads. Saved games and settings are kept.</small>
         <button type="button" id="menuExplodeBots" class="primary" data-hostonly data-observer>Explode current bots</button>
         <small>Explodes one current bot per second, then stops. Replacement bots are not targeted.</small>
         <button type="button" id="menuSpawnBots" class="primary" data-hostonly data-observer>Spawn all bots</button>

@@ -2245,6 +2245,20 @@ for (const input of document.querySelectorAll('[data-debug-overlay]')) {
   });
 }
 document.getElementById('menuDebug').hidden = !debug;
+const touchDebugOpt = document.getElementById('touchDebugOpt');
+touchDebugOpt.checked = localStorage.getItem('forklift-touchdebug') === '1' || new URLSearchParams(location.search).has('touchdebug');
+input.setTouchDebug(touchDebugOpt.checked);
+touchDebugOpt.addEventListener('change', () => {
+  localStorage.setItem('forklift-touchdebug', touchDebugOpt.checked ? '1' : '0');
+  input.setTouchDebug(touchDebugOpt.checked);
+});
+document.getElementById('menuForceUpdate').addEventListener('click', async () => {
+  try {
+    for (const r of await navigator.serviceWorker?.getRegistrations() || []) await r.unregister();
+    for (const key of await caches?.keys() || []) await caches.delete(key);
+  } catch {}
+  location.reload();
+});
 document.getElementById('menuExplodeBots').addEventListener('click', () => {
   if (!debug || mp?.role === 'guest') return;
   startBotExplosions(game.root);
