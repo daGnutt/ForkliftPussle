@@ -256,7 +256,8 @@ body.observer-party #mpLeave { display: none; }
 @media (pointer: coarse) {
   #menu, #record, #splash { z-index: 30; }
 }
-#testingBanner { position: fixed; top: 0; left: 50%; transform: translateX(-50%); z-index: 50; padding: 4px 24px; background: #d32f2f; color: #fff; font: bold 18px sans-serif; letter-spacing: 3px; border-radius: 0 0 8px 8px; pointer-events: none; }
+#testingBanner { position: fixed; top: 0; left: 50%; transform: translateX(-50%); z-index: 50; padding: 4px 24px; background: #d32f2f; color: #fff; font: bold 18px sans-serif; letter-spacing: 3px; border-radius: 0 0 8px 8px; pointer-events: none; white-space: nowrap; max-width: 96vw; box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; }
+@media (orientation: portrait) { #testingBanner { font-size: 13px; letter-spacing: 1px; padding: 3px 12px; } }
 #testingBanner.hide { display: none; }
 
 #menu [hidden] { display: none !important; }
