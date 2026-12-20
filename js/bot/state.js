@@ -98,6 +98,11 @@ export function threatOf(g, bot, preview = false) {
     // with some clearance, the radial distance alone no longer keeps it
     // fleeing (or renewing its cooldown) while the truck passes. It stays
     // protected from re-scaring by that same truck while safely aside.
+    // Personal space floor: however safely aside it felt a moment ago, a
+    // bot the truck is now right up against (reversing tail included)
+    // always moves. Without this they stand blinking red against the
+    // truck while it backs into them.
+    if (gap < 0.45) return true;
     if (!inLane && gap > 0.3) {
       if (bot.fleeSafeFrom?.[truck.id] > g.clock) return false;
       if (activelyFleeing && gap > truckScareDistance(bot, truck) * 0.6) {
