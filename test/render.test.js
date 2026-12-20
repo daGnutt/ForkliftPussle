@@ -536,7 +536,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.ok(dynamicMeshes(g, 'ov', [10, 5]).opaque.count > hidden, 'visible extra cleaner is drawn');
 }
 
-// Visible working bots have beacons but cast no headlights in either theme or GL view.
+// Visible working bots cast a beacon glow in either theme or GL view; the graphics toggle turns it off.
 {
   const g = newGame(1, 0), keys = BOT_KEYS;
   g.truck.gone = true; g.stacks = []; g.tapes = []; g.cones = [];
@@ -546,7 +546,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     for (const theme of ['light', 'dark']) {
       setThemeMode(theme);
       for (const mode of ['pov', 'ov']) {
-        assert.equal(dynamicMeshes(g, mode, [7, 5]).lights.length, 0, `${theme} ${mode}: bots cast no light`);
+        assert.equal(dynamicMeshes(g, mode, [7, 5]).lights.length, keys.length, `${theme} ${mode}: one beacon light per bot`);
       }
     }
   } finally {

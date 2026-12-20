@@ -1,4 +1,7 @@
 import { addBotMeshes } from '../bot/render.js';
+import { beaconState, bots } from '../bot/common.js';
+import { beaconPulse } from '../bot/state.js';
+import { beaconLightsOn } from '../beacon-lights.js';
 import { inspectorFlashlight } from '../bot/inspector.js';
 import { decalsEnabled, floorDecals, floorGrateDecal, overheadDecals, skidMark } from '../decals.js';
 import { BALL_DROP, BALL_R, discoBalls, discoOn, discoSources, discoSpots, SPOT_R } from '../disco.js';
@@ -517,6 +520,23 @@ function truckLights(g, out, headsOnly = false) {
   if (f.brake) for (const side of [-1, 1]) lamp(TAIL_X, side * LAMP_Y, TAIL_Z, 2.2, [0.8, 0.1, 0.06], back, 0.3);
 }
 
+// A coloured glow from each bot's lit light-bar side, in its beacon colour.
+function beaconLights(g, eye) {
+  if (!beaconLightsOn()) return [];
+  const side = beaconPulse(g) ? -1 : 1, out = [];
+  for (const bot of bots(g)) {
+    const beacon = beaconState(bot, undefined, g.clock);
+    if (!beacon.emissive) continue;
+    const c = Math.cos(bot.a), sn = Math.sin(bot.a);
+    const x = bot.x - sn * side * 0.16, y = bot.y + c * side * 0.16;
+    const d = Math.hypot(x - eye[0], y - eye[1]);
+    if (d > 25) continue;
+    const col = parseColor(beacon.color).slice(0, 3).map((v) => v * 0.55 * (beacon.intensity ?? 1));
+    out.push({ x, y, z: 0.9, r: 3.2, col, d, noShadow: true, decay: 1.4 });
+  }
+  return out.sort((p, q) => p.d - q.d);
+}
+
 function addDisco(om, g, eye) {
   const t = g.clock || 0;
   for (const b of discoBalls(g)) {
@@ -598,6 +618,7 @@ export function dynamicMeshes(g, mode, eye, driverCamera = null, reusable = fals
   if (!theme().dark) for (const t of [...(!g.truck.gone ? [g] : []), ...otherTrucksShown(g)]) if (crashBlink(t)) truckLights(t, lights, true);
   lights.length = Math.min(lights.length, LIGHT_MAX);
   lights.push(...sparkLights.slice(0, Math.max(0, LIGHT_MAX - lights.length)));
+  lights.push(...beaconLights(g, eye).slice(0, Math.max(0, LIGHT_MAX - lights.length)));
   if (disco) lights.push(...discoLights(g, eye).slice(0, LIGHT_MAX - lights.length));
   return { opaque: om, trans: tm, lights };
 }

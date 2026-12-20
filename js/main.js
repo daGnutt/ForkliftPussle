@@ -31,6 +31,7 @@ import { glAvailable, attachGlCanvas, onGlLost } from './gl/renderer.js';
 import { themeMode, setThemeMode, theme } from './theme.js';
 import { shadowQuality, setShadowQuality } from './gl/shadow.js';
 import { setDiscoEnabled } from './disco.js';
+import { setBeaconLightsEnabled } from './beacon-lights.js';
 import { chaseDrift, chaseOrbit, lookYawDelta, toggleCabinView, enterRotatedChase, springRotatedChase, holdingRotatedChase, advanceRotatedChase, overviewRotation, CHASE_TILES, CHASE_DEFAULT, CHASE_TILT, chaseZoom as chaseZoomOf, cameraLook } from './gl/camera.js';
 import { initTestingBanner, isTesting } from './testing.js';
 import { startSplash3d } from './splash3d.js';
@@ -1738,6 +1739,9 @@ setBareForks(localStorage.getItem('forklift-bare-forks') === '1');
 const discoOpt = document.getElementById('discoOpt');
 let discoPreference = localStorage.getItem('forklift-disco') === '1';
 setDiscoEnabled(discoPreference && !reduceEffectsOn);
+const beaconLightsOpt = document.getElementById('beaconLightsOpt');
+let beaconLightsPreference = localStorage.getItem('forklift-beacon-lights') !== '0';
+setBeaconLightsEnabled(beaconLightsPreference);
 setParticlesEnabled(!reduceEffectsOn);
 const menuHardOpt = document.getElementById('menuHardOpt');
 menuHardOpt.addEventListener('change', () => {
@@ -1838,6 +1842,7 @@ function toggleMenu(open) {
     batteryEffectsOpt.checked = reduceEffectsOn;
     decalOpt.checked = decalsPreference;
     discoOpt.checked = discoPreference;
+    beaconLightsOpt.checked = beaconLightsPreference;
     bareOpt.checked = bareForksEnabled();
     chaseOpt.checked = view.mode === 'chase' || (view.mode === 'cabin' && view.cabReturnMode === 'chase');
     chaseZoomSel.value = view.chaseZoom ?? chaseZoomOf(Math.max(CHASE_TILES, (view.ovTiles || 14) * CHASE_DEFAULT));
@@ -1913,6 +1918,11 @@ shadowSel.addEventListener('change', () => {
 themeSel.addEventListener('change', () => {
   setThemeMode(themeSel.value);
   localStorage.setItem('forklift-theme', themeMode());
+});
+beaconLightsOpt.addEventListener('change', () => {
+  beaconLightsPreference = beaconLightsOpt.checked;
+  setBeaconLightsEnabled(beaconLightsPreference);
+  localStorage.setItem('forklift-beacon-lights', beaconLightsPreference ? '1' : '0');
 });
 discoOpt.addEventListener('change', () => {
   discoPreference = discoOpt.checked;
