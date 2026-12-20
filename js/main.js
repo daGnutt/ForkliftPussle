@@ -2269,7 +2269,7 @@ for (const [side, pad] of Object.entries(pads)) {
   pad.style[side] = Math.max(0, savedPads[side][side] || 0) + 'px';
   pad.style.bottom = Math.max(0, savedPads[side].bottom || 0) + 'px';
 }
-function reportPads() {
+function reportPads(persist = false) {
   const parts = [];
   for (const [side, pad] of Object.entries(pads)) {
     if (!pad) continue;
@@ -2281,10 +2281,10 @@ function reportPads() {
       : innerHeight - r.bottom;
     const n = saved?.n || 0;
     parts.push(`${side} pad: ${side} ${Math.round(x)}px, bottom ${Math.round(bottom)}px (${n} presses)`);
-    savedPads[side] = { [side]: x, bottom, n };
+    if (persist) savedPads[side] = { [side]: x, bottom, n };
   }
   padPositions.value = parts.join('; ');
-  localStorage.setItem('forklift-pad-pos', JSON.stringify(savedPads));
+  if (persist) localStorage.setItem('forklift-pad-pos', JSON.stringify(savedPads));
 }
 moveControlsOpt.checked = localStorage.getItem('forklift-move-controls') === '1';
 moveControlsOpt.addEventListener('change', () => {
@@ -2313,7 +2313,7 @@ for (const [side, pad] of Object.entries(pads)) {
     cur[side] = x; cur.bottom = bottom; // virtual, may go negative
     pad.style[side] = Math.max(0, Math.round(x)) + 'px';
     pad.style.bottom = Math.max(0, Math.round(bottom)) + 'px';
-    reportPads();
+    reportPads(true);
   }, true);
 }
 reportPads();
