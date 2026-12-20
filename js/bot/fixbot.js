@@ -221,8 +221,10 @@ function stepFixLeave(g, bot, dt) {
   if (leave.dir && !leaveClear(g, bot, leave, heading, leave.dir, remaining(heading, leave.dir))) {
     delete leave.dir; delete leave.heading;
   }
+  leave.t = (leave.t || 0) + dt;
+  if (leave.t > 5) { bot.fixLeave = null; return; } // boxed in: give up rather than stand here forever
   if (!leave.dir) {
-    for (const candidate of [leave.a, leave.a + Math.PI / 2]) {
+    for (const candidate of [leave.a, leave.a + Math.PI / 2, leave.a + Math.PI / 4, leave.a - Math.PI / 4]) {
       for (const dir of [1, -1]) {
         if (leaveClear(g, bot, leave, candidate, dir, remaining(candidate, dir))) {
           leave.heading = candidate; leave.dir = dir; break;
