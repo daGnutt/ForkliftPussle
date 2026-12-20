@@ -2883,7 +2883,7 @@ for (const wallGap of [0.9, 1.2]) {
 // Right of way is entered only from going-to-work when a bot is in the way; lower-priority bots flee from it.
 {
   const g = solo('coneBot', 'bot', 'inspector');
-  g.hard = true;
+  g.hard = true; g.rooms = [{ x: 0, y: 0, w: g.w, h: g.h }]; g.doors = [];
   const asker = out(g.bot, { x: 6, y: 6, state: 'going-to-work', path: [{ x: 14, y: 6 }] });
   const lower = out(g.coneBot, { x: 7.1, y: 6, state: 'loiter' });
   const higher = out(g.inspector, { x: 7.1, y: 7.6, state: 'loiter' });

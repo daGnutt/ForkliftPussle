@@ -39,6 +39,7 @@ export function roomWaypoint(g, from, goal) {
   const start = roomAtPoint(g.rooms, from), target = roomAtPoint(g.rooms, goal);
   if (start < 0 || target < 0 || start === target) return null;
   const conns = doorwayConnections(g.rooms, g.doors);
+  const directions = pairedDoorDirections(g.rooms, g.doors);
   const centre = (door) => ({ x: door.x + door.w / 2, y: door.y + door.h / 2 });
   // Dijkstra over rooms, weighted by door-to-door travel distance, so the
   // first door is on the shortest room route, not just the fewest rooms.
@@ -51,7 +52,16 @@ export function roomWaypoint(g, from, goal) {
       const next = c.a === room ? c.b : c.b === room ? c.a : null;
       if (next == null) continue;
       const dc = centre(c.door), fromPoint = at.get(room);
-      const cost = dist.get(room) + Math.hypot(dc.x - fromPoint.x, dc.y - fromPoint.y)
+      // One-way doors: crossing against the flow costs the same 25 tiles
+      // the local A* charges, so the waypoint is the entry door, not the
+      // nearer exit door the bot would then trek to inside the room.
+      const dir = directions.get(c.index);
+      const vertical = c.door.h > c.door.w;
+      const travel = Math.sign(vertical
+        ? (g.rooms[next].x + g.rooms[next].w / 2) - (g.rooms[room].x + g.rooms[room].w / 2)
+        : (g.rooms[next].y + g.rooms[next].h / 2) - (g.rooms[room].y + g.rooms[room].h / 2));
+      const wrongWay = dir && travel && dir !== travel ? 25 : 0;
+      const cost = dist.get(room) + wrongWay + Math.hypot(dc.x - fromPoint.x, dc.y - fromPoint.y)
         + (next === target ? Math.hypot(goal.x - dc.x, goal.y - dc.y) : 0);
       if (cost >= (dist.get(next) ?? Infinity)) continue;
       dist.set(next, cost); prev.set(next, { room, door: c.door }); at.set(next, dc);
