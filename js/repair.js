@@ -98,6 +98,19 @@ export function stepRepair(g, dt, fls) {
   const turn = pen.crash > 0 ? SPIN * dt : Math.min(SPIN * dt, remaining);
   r.ang = ((r.ang || 0) + turn) % (2 * Math.PI);
   s.a = (s.a || 0) + turn; s.rots[0] += turn;
+  // The box rides the turntable: an off-centre box orbits the pad centre
+  // instead of spinning in place. If the orbit swings it into the mast,
+  // the mast shoves it toward the centre until it clears.
+  const dx = s.x - r.x, dy = s.y - r.y, c = Math.cos(turn), sn = Math.sin(turn);
+  s.x = r.x + dx * c - dy * sn; s.y = r.y + dx * sn + dy * c;
+  if (r.mast) {
+    const m = r.mast, bc = Math.cos(s.rots[0]), bs = Math.sin(s.rots[0]);
+    const hits = () => [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]].some(([u, v]) => {
+      const x = s.x + u * bc - v * bs, y = s.y + u * bs + v * bc;
+      return x > m.x && x < m.x + m.w && y > m.y && y < m.y + m.h;
+    });
+    for (let i = 0; i < 50 && hits(); i++) { s.x += (r.x - s.x) * 0.05; s.y += (r.y - s.y) * 0.05; }
+  }
   r.acc += RATE * dt;
   while (r.acc >= 1 && pen.crash > 0) { r.acc -= 1; pen.crash -= 1; pen.fix = (pen.fix || 0) + 1; }
   pen.tape = tapeCount(pen);
