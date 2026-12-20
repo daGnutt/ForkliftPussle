@@ -90,6 +90,7 @@ let hard = localStorage.getItem('forklift-hard') === '1';
 let game = newGame(level, seed, hard);
 const MIN_SAVE_TIME = 10;
 let waitingForInput = false;
+let focusMenuOpen = false; // menu was opened by losing focus, not by the player
 let gameplayInputSeen = false;
 function loadSaved() {
   try {
@@ -1873,6 +1874,13 @@ function toggleMenu(open) {
     showPage('main');
   } else {
     document.activeElement?.blur();
+    // After a focus-loss menu, hold the clock until the player drives,
+    // exactly like a resumed save.
+    if (focusMenuOpen && !mp && !localOpt.checked && game.status === 'play') {
+      waitingForInput = true;
+      gameplayInputSeen = false;
+    }
+    focusMenuOpen = false;
   }
   input.clear();
   applyPause();
@@ -2230,7 +2238,7 @@ function applyPause() {
   if (!p) scheduleFrame();
 }
 // Losing focus opens the same pause menu as Esc/P; the player must click Resume (or press Esc/P) to continue, just like any other pause.
-const pauseOnBlur = () => { if (!splashOn && !recordOpen && !crashOpen && !mp && lostFocus()) toggleMenu(true); };
+const pauseOnBlur = () => { if (!splashOn && !recordOpen && !crashOpen && !mp && lostFocus()) { focusMenuOpen = true; toggleMenu(true); } };
 window.addEventListener('blur', pauseOnBlur);
 window.addEventListener('focus', applyPause);
 document.addEventListener('visibilitychange', () => {
