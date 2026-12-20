@@ -133,6 +133,21 @@ function sweepSpill(g, bot, task, dt) {
   }
 }
 
+// Endgame spread: when the extra cleaners pour in, prefer jobs far from
+// the other cleaners' current targets. Cheap: one distance per colleague
+// per candidate, no extra routing. Penalty fades out at SPREAD_R tiles.
+const SPREAD_R = 10, SPREAD_W = 1.5;
+export function spreadPenalty(g, bot, x, y) {
+  if (!g.solvedCleanBoost) return 0;
+  let nearest = Infinity;
+  for (const other of [g.bot, ...(g.extraCleaners || [])]) {
+    if (!other || other === bot || !other.enabled && other !== g.bot) continue;
+    const t = other.task?.goal || other;
+    nearest = Math.min(nearest, Math.hypot(x - t.x, y - t.y));
+  }
+  return nearest < SPREAD_R ? (SPREAD_R - nearest) * SPREAD_W : 0;
+}
+
 export function pickSpill(g, bot, dropArea, canRoute = () => true) {
   const claimed = new Set([g.bot, ...(g.extraCleaners || [])].filter((b) => b && b !== bot && b.task?.type === 'spill').map((b) => b.task.id));
   const spills = preferLive(g, bot, g.oil || [], (o) => o.id).filter((sp) => !claimed.has(sp.id) && outsideSorterZones(g, bot, sp));
@@ -144,7 +159,7 @@ export function pickSpill(g, bot, dropArea, canRoute = () => true) {
   for (const [index, sp] of candidates.entries()) {
     const found = distances[index];
     const route = Number.isFinite(found) ? found : Math.hypot(sp.x - bot.x, sp.y - bot.y);
-    const sc = (underStack(g, sp) ? 1e6 : 0) + Math.round(spillDrops(sp, dropArea) * 4) * 100 + route - (bot.spookedUntil > g.clock ? farWeight(g, bot, CLEAN_FAR_WEIGHT) * farFromTrucks(g, sp) : 0); // only a spooked cleaner goes for far-away spills
+    const sc = (underStack(g, sp) ? 1e6 : 0) + Math.round(spillDrops(sp, dropArea) * 4) * 100 + route + spreadPenalty(g, bot, sp.x, sp.y) - (bot.spookedUntil > g.clock ? farWeight(g, bot, CLEAN_FAR_WEIGHT) * farFromTrucks(g, sp) : 0); // only a spooked cleaner goes for far-away spills
     if (sc < bs) { bs = sc; best = sp; }
   }
   return best;
@@ -258,7 +273,7 @@ function cleanBotStep(g, bot, dt, dropArea) {
       ? routeDistances(buildGrid(g, 0.45, false, bot), bot, marks) : [];
     const mark = marks.reduce((best, m, index) => {
       const found = distances[index];
-      const d = Number.isFinite(found) ? found : Math.hypot(m.x - bot.x, m.y - bot.y);
+      const d = (Number.isFinite(found) ? found : Math.hypot(m.x - bot.x, m.y - bot.y)) + spreadPenalty(g, bot, m.x, m.y);
       return !best || d < best.d ? { item: m, d } : best;
     }, null)?.item;
     const target = spill || mark;
