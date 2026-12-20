@@ -446,7 +446,9 @@ export function stepLoiter(g, bot, dt) {
         delete bot.loiterTargetRoom;
         bot.path = []; bot.passing = null; bot.loiter = null; bot.repath = 0;
       } else {
-        if (bot.repath <= 0 || !bot.path.length || blockedAhead(g, bot)) {
+        // An empty path means the last parking plan failed: wait out the
+        // retry timer instead of replanning every tick (level 111 crawl).
+        if (bot.repath <= 0 || blockedAhead(g, bot)) {
           if (!requestRouteTicket(g, bot)) { bot.waiting = true; return; }
           const target = postFleeParkingOption(g, bot, origin, bot.loiterTargetRoom);
           bot.path = target?.path || []; bot.passing = null; bot.loiter = true; bot.repath = LOITER_RETRY;

@@ -385,7 +385,7 @@ export function plan(grid, from, maxCost, score, goal = null, traffic = null, op
   let best = start, bestScore = Infinity, visited = 0, capped = false, costPruned = false;
   const nodeCap = goal?.maxNodes || options?.maxNodes;
   while (open.length) {
-    if (!goal && options?.scoreBound && options.scoreBound(open[0][2]) >= bestScore) break;
+    if (options?.scoreBound && options.scoreBound(open[0][2]) >= bestScore) break;
     const [, id, c] = pop();
     if (c > cost[id]) continue;
     if (++visited > (nodeCap || Infinity)) { capped = true; break; }
@@ -648,13 +648,17 @@ export function waitingPenalty(g, bot, p) {
 }
 
 export function parkingGoalPlan(g, bot, grid, points, allowHallway) {
+  // Loiter parking is decorative: cap the search hard. At 8000 nodes a
+  // failed parking plan on a big map cost ~50 ms, and several idle bots
+  // retrying each second made the whole game crawl (level 111 report).
   const costs = points.map((p) => allowHallway ? hallwayParkingCost(g, p, bot.navRadius ?? BOT_R) : 0);
   const ranked = Math.max(...costs) > Math.min(...costs);
   return plan(grid, bot, 80, (x, y, cost) => {
     const index = points.findIndex((p) => Math.hypot(x - p.x, y - p.y) < 0.01);
     if (ranked) return index < 0 ? Infinity : cost * 0.4 + costs[index];
     return Math.min(...points.map((p) => Math.hypot(x - p.x, y - p.y))) * 10 + cost * 0.02;
-  }, { points, radius: 0.01, maxNodes: 8000, ranked });
+  }, { points, radius: 0.01, maxNodes: 2500, ranked }, null,
+  ranked ? { scoreBound: (cost) => cost * 0.4 + Math.min(...costs) } : null);
 }
 
 export function betterHallwayWait(g, bot, previous, path) {
