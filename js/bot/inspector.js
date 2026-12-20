@@ -525,8 +525,9 @@ export const makePhoto = (st, ok, view, dist, n, t, zone) => ({
     if (zone && q?.shift > 0) {
       const dx = st.x + (st.offs?.[i]?.x || 0) - zone.x, dy = st.y + (st.offs?.[i]?.y || 0) - zone.y;
       const a = st.rots?.[i] ?? st.a ?? 0, c = Math.cos(a), s = Math.sin(a);
-      pen.shiftLengthwise = Math.abs(dx * c + dy * s) > 0.001;
-      pen.shiftSidewise = Math.abs(-dx * s + dy * c) > 0.001;
+      const along = Math.abs(dx * c + dy * s), side = Math.abs(-dx * s + dy * c), mag = Math.hypot(along, side);
+      pen.shiftLengthwise = along > 0.02 && along > mag * 0.3;
+      pen.shiftSidewise = side > 0.02 && side > mag * 0.3;
     }
     return pen;
   }) : [], view, dist,

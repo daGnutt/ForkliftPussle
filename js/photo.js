@@ -20,7 +20,7 @@ export function issues(photo) {
     const status = boxStatus(pen), pts = status.damaged ? Math.round(pen?.crash || 0) : 0, bits = [];
     if (pts > 0) bits.push(`has ${pts} pt damage`);
     if (pen?.shift === undefined) {
-      if (status.crooked) bits.push('is wonky');
+      if (pen?.sq > 0) bits.push('is rotated');
     } else if (status.crooked) {
       const directions = [pen.shiftLengthwise && 'lengthwise', pen.shiftSidewise && 'sidewise'].filter(Boolean);
       const shifted = pen.shift > 0 && (directions.length ? `shifted ${directions.join(' and ')}` :
