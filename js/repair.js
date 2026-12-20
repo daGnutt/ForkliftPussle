@@ -1,4 +1,4 @@
-import { LEVEL_H, pointRectDist, rectPoly } from './geom.js';
+import { LEVEL_H, pointRectDist, rectPoly, sat } from './geom.js';
 import { FL, toLocal, toWorld } from './forklift.js';
 
 // The repair station, a pallet turntable wrapping machine: a round turntable with a film mast (a solid post, `r.mast`) beside it. A turntable is next to the parking spot that holds one single box at a time. A box on it spins and is repaired at
@@ -104,11 +104,10 @@ export function stepRepair(g, dt, fls) {
   const dx = s.x - r.x, dy = s.y - r.y, c = Math.cos(turn), sn = Math.sin(turn);
   s.x = r.x + dx * c - dy * sn; s.y = r.y + dx * sn + dy * c;
   if (r.mast) {
-    const m = r.mast, bc = Math.cos(s.rots[0]), bs = Math.sin(s.rots[0]);
-    const hits = () => [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]].some(([u, v]) => {
-      const x = s.x + u * bc - v * bs, y = s.y + u * bs + v * bc;
-      return x > m.x && x < m.x + m.w && y > m.y && y < m.y + m.h;
-    });
+    const m = r.mast, mastPoly = rectPoly(m.x + m.w / 2, m.y + m.h / 2, m.w / 2, m.h / 2);
+    // SAT, not just box corners in the mast: a box edge can slice through
+    // the mast long before any corner lands inside it.
+    const hits = () => sat(rectPoly(s.x, s.y, 0.5, 0.5, s.rots[0]), mastPoly);
     for (let i = 0; i < 50 && hits(); i++) { s.x += (r.x - s.x) * 0.05; s.y += (r.y - s.y) * 0.05; }
   }
   r.acc += RATE * dt;
