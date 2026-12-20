@@ -226,14 +226,14 @@ body.observer-party #mpLeave { display: none; }
 }
 /* Landscape touch: steering bottom left, drive/forks bottom right, minimap (drawn in render.js) between; the field extends down between them. */
 @media (pointer: coarse) and (orientation: landscape) {
-  #touch .left { left: max(100px, env(safe-area-inset-left)); bottom: max(64px, env(safe-area-inset-bottom)); gap: 10px; }
-  #touch .right { right: max(140px, env(safe-area-inset-right)); bottom: max(64px, env(safe-area-inset-bottom)); gap: 10px; grid-template-columns: repeat(2, 64px); }
+  #touch .left { left: max(64px, env(safe-area-inset-left)); bottom: max(57px, env(safe-area-inset-bottom)); gap: 10px; }
+  #touch .right { right: max(118px, env(safe-area-inset-right)); bottom: max(36px, env(safe-area-inset-bottom)); gap: 10px; grid-template-columns: repeat(2, 64px); }
   #touch button { width: 64px; height: 64px; border-radius: 12px; }
   #touch .right button { font-size: 12px; }
   #touch .left button { width: 96px; height: 150px; }
   #touch button.sm { width: auto; height: 36px; }
   #touch .top { right: 96px; }
-  #stick { right: 140px; bottom: 64px; width: 140px; height: 140px; }
+  #stick { right: 118px; bottom: 36px; width: 140px; height: 140px; }
   #stick .knob { width: 56px; height: 56px; margin: -28px 0 0 -28px; }
   #touch[data-scheme="joystick"] .right { grid-template-columns: 64px; left: 28px; right: auto; }
   #tutorial { bottom: 8px; width: calc(100vw - 2 * 220px); max-width: none; max-height: 80px; box-sizing: border-box; overflow: hidden; padding: 6px 10px; font-size: 13px; }
