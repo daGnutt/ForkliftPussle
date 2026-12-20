@@ -174,6 +174,13 @@ export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, at
     if (primaryDoor) routeResult(g, bot, true); // a reached door is a successful route
     else if (bot === g.tapeBot && bot.task && !reached) bot.routeRetryAt = g.clock + REPLAN;
     else if (partial) { bot.routeFailures = 0; bot.routeRetryAt = g.clock + REPLAN; } // progress is not a failed route; stale failures from earlier goals must not explode a bot that is getting somewhere
+    else if (!reached && grid && directed && grid.blocked[Math.floor(target.y / CELL) * grid.nx + Math.floor(target.x / CELL)]
+      && !grid.fixed[Math.floor(target.y / CELL) * grid.nx + Math.floor(target.x / CELL)]) {
+      // The goal cell itself is only blocked by a truck or another bot
+      // standing on it (level 111 coneBot): that is traffic, not a failed
+      // route, and must not count toward exploding the bot.
+      bot.routeRetryAt = g.clock + REPLAN;
+    }
     else routeResult(g, bot, reached);
     if (bot.routeFailed) return;
     bot.waiting = false;
