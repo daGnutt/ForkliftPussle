@@ -7366,4 +7366,18 @@ for (const hard of [false, true]) {
   assert.equal(b.calmHome, false, 'getting a job cancels the trip home');
 }
 
+// The stackSig cache must notice every change the fingerprint covers,
+// including a y-only offset nudge and rots/offs growing.
+{
+  const s = { x: 5, y: 5, layers: [1, 2], rots: [0, 0], offs: [{ x: 0.1, y: 0.2 }, { x: 0, y: 0 }] };
+  const before = stackSig(s);
+  assert.equal(stackSig(s), before, 'unchanged stack keeps its signature');
+  s.offs[0].y = 0.35;
+  assert.notEqual(stackSig(s), before, 'a y-only offset nudge changes the signature');
+  const grown = { x: 5, y: 5, layers: [1, 2], rots: [0], offs: [{ x: 0, y: 0 }] };
+  const short = stackSig(grown);
+  grown.rots.push(0.5); grown.offs.push({ x: 0.1, y: 0.2 });
+  assert.notEqual(stackSig(grown), short, 'added rots/offs change the signature');
+}
+
 console.log('bot tests passed');

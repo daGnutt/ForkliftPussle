@@ -231,11 +231,12 @@ export const stackSig = (s) => {
   const hit = sigCache.get(s);
   if (hit && hit.x === s.x && hit.y === s.y
       && hit.layers.every((v, i) => v === s.layers[i]) && hit.layers.length === s.layers.length
-      && hit.rots.every((v, i) => v === s.rots?.[i])
-      && hit.offs.every((v, i) => v === s.offs?.[i]?.x)) return hit.sig;
+      && hit.rots.length === (s.rots?.length || 0) && hit.rots.every((v, i) => v === s.rots[i])
+      && hit.offs.length === (s.offs?.length || 0) * 2
+      && hit.offs.every((v, i) => v === (i % 2 ? s.offs[i >> 1].y : s.offs[i >> 1].x))) return hit.sig;
   const sig = [s.x, s.y, ...s.layers, ...(s.rots || []), ...(s.offs || []).flatMap((o) => [o.x, o.y])]
     .map((v) => (typeof v === 'number' ? Math.round(v * 1000) : v)).join(',');
-  sigCache.set(s, { x: s.x, y: s.y, layers: [...s.layers], rots: [...(s.rots || [])], offs: (s.offs || []).map((o) => o.x), sig });
+  sigCache.set(s, { x: s.x, y: s.y, layers: [...s.layers], rots: [...(s.rots || [])], offs: (s.offs || []).flatMap((o) => [o.x, o.y]), sig });
   return sig;
 };
 
