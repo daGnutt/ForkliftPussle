@@ -7323,4 +7323,20 @@ for (const hard of [false, true]) {
   assert.notEqual(b.seq?.phase, 'aim', 'the bot reaches its spawn heading instead of oscillating at the map edge');
 }
 
+
+// Calm bots: a scared idle bot actually drives home through the hatch. The
+// home plan must survive stepHead (it is cleared for stale retirements), or
+// the path is wiped every tick and the bot stands still until recovery.
+{
+  const g = newGame(4, 0, true);
+  g.calmBots = true; g.oil = []; g.skidMarks = [];
+  const b = Object.assign(g.coneBot, { x: 10, y: 6, show: 1, mode: 'out', state: 'loiter', path: [], planKey: null });
+  Object.assign(g.fl, { x: 7, y: 6, a: 0, speed: 0 });
+  for (let i = 0; i < 120 * 20 && b.show >= 1; i++) update(g, i < 240 ? { up: true } : {}, 1 / 120);
+  assert.ok(b.show < 1, 'the scared idle bot reaches the hatch instead of standing still');
+  b.calmHome = true;
+  stepHead(g, b, 1 / 120, true);
+  assert.equal(b.calmHome, false, 'getting a job cancels the trip home');
+}
+
 console.log('bot tests passed');

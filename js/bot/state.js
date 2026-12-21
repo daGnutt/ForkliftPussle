@@ -161,7 +161,10 @@ export function stepHead(g, bot, dt, hasWork) {
   const pendingWork = hasWork || !!bot.debugSpawn;
   hasWork ||= !!bot.debugSpawn;
   if (hasWork || bot.state === 'flee') { bot.companion = null; bot.companionRoute = null; }
-  if (!hasWork && bot.planKey === 'home' && bot.show === 1) {
+  // A calm bot heading home keeps its home plan; clearing it here (as for a
+  // stale cleaner retirement) would wipe the path every tick and the bot
+  // would stand still until recovery despawned it.
+  if (!hasWork && !bot.calmHome && bot.planKey === 'home' && bot.show === 1) {
     bot.planKey = null; bot.path = []; bot.passing = null; bot.routeLoiter = null; bot.waiting = false; bot.repath = 0;
   }
   if (bot.state === 'flee') { bot.task = null; bot.workKey = null; }
@@ -170,7 +173,7 @@ export function stepHead(g, bot, dt, hasWork) {
     if (!hasWork) return 'hatch';
     bot.mode = 'out';
   }
-  if (hasWork) bot.leaving = false;
+  if (hasWork) { bot.leaving = false; bot.calmHome = false; } // a job cancels the trip home
   if (bot.show < 1) {
     if (bot.state !== 'flee') setState(bot, hasWork ? 'going-to-work' : 'loiter');
     if (bot.leaving) retract(g, bot, dt);

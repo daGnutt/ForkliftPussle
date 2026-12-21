@@ -268,6 +268,7 @@ function photoYieldPath(g, bot, allowHallway) {
 }
 
 export function stepLoiter(g, bot, dt) {
+  if (!g.calmBots) bot.calmHome = false; // toggling calm off cancels the trip home
   bot.goal = null;
   const trucks = g.trucks.filter((t) => !t.gone);
   const activeTapeArea = tapeWorkArea(g);
