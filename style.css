@@ -62,7 +62,7 @@ html.autostart #splash .splash-panel > :is(form, .opt, #party, .press, #dailyStr
 #splash input { width: 160px; padding: 6px 8px; font: inherit; color: var(--title); background: var(--input); border: 1px solid var(--border); border-radius: 4px; }
 #splash input:focus { outline: 2px solid #f9a825; }
 #splash button { padding: 6px 14px; font: inherit; font-weight: bold; color: #111; background: #f9a825; border: 0; border-radius: 4px; cursor: pointer; }
-#splash form button.recommended { background: #82c8ff; box-shadow: 0 0 0 2px #c5e7ff, 0 0 12px #3a9be8; }
+#splash form button.recommended, #menu button.recommended { background: #82c8ff; box-shadow: 0 0 0 2px #c5e7ff, 0 0 12px #3a9be8; }
 #splash form button:disabled { background: #888; color: #333; box-shadow: none; cursor: not-allowed; }
 #splash button svg { display: block; }
 @keyframes blink { 50% { opacity: .25; } }
