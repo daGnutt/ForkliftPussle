@@ -1155,6 +1155,20 @@ const tutorialOpt = document.getElementById('tutorialOpt');
 tutorialOpt.checked = tutStep >= 0;
 const hardOpt = document.getElementById('hardOpt');
 const modeButtons = { normal: startBtn, endless: document.getElementById('endlessStart'), daily: document.getElementById('dailyStart') };
+// A score for this name on today's board means the daily is done, even when
+// this browser's attempt never reached 'won' (finished elsewhere, or ended
+// after the score was submitted). Remembered so the splash and menu can act
+// on it synchronously: a one-off disable in the async lookup was undone by
+// the next refreshSplashMode() (hard-mode toggle, Enter on the splash).
+let dailyBoardDone = null; // { name, date }, name lower-cased
+const boardDoneToday = () => !!dailyBoardDone && dailyBoardDone.date === dailyDate()
+  && dailyBoardDone.name === (localStorage.getItem('forklift-player') || '').trim().toLowerCase();
+function noteBoardResult(name, date, r) {
+  const key = name.trim().toLowerCase();
+  if (r?.status === 'ranked' || r?.status === 'outside') dailyBoardDone = { name: key, date };
+  else if (r && r.status !== 'offline' && r.status !== 'incomplete'
+    && dailyBoardDone?.date === date && dailyBoardDone.name === key) dailyBoardDone = null;
+}
 function refreshSplashMode() {
   let attempt;
   const date = dailyDate();
@@ -1168,7 +1182,7 @@ function refreshSplashMode() {
     streakEl.hidden = true;
   }
   if (attempt?.hard) localStorage.setItem('forklift-hard-played', '1');
-  const completed = attempt?.status === 'won';
+  const completed = attempt?.status === 'won' || boardDoneToday();
   const dailyContinue = !!attempt && !completed;
   const normalContinue = waitingForInput && !game.daily && !game.endless && game.status === 'play' && game.hard === hardOpt.checked;
   startBtn.textContent = `${normalContinue ? 'Continue' : 'Start'} level ${level}`;
@@ -1838,7 +1852,8 @@ const menuDailyYesterday = document.getElementById('menuDailyYesterday');
 function refreshMenuDaily() {
   let attempt = null;
   try { attempt = dailyAttempt(localStorage, dailyDate()); } catch { /* invalid save: hide */ }
-  const completed = attempt?.status === 'won';
+  const localWon = attempt?.status === 'won';
+  const completed = localWon || boardDoneToday();
   const dailyContinue = !!attempt && !completed;
   const { mode } = splashMode(localStorage, {
     hard: hardOpt.checked, dailyCompleted: completed, party: !!mp,
@@ -1851,6 +1866,7 @@ function refreshMenuDaily() {
   menuDailyPlay.hidden = !(show && mode !== 'daily');
   menuDailyPlay.textContent = dailyContinue ? 'Continue daily challenge' : 'Daily challenge';
   menuDailyResult.hidden = !completed || !!game.daily;
+  if (completed && !localWon) menuDailyResult.textContent = 'Daily challenge: done';
   const yesterday = dailyDate(new Date(Date.now() - 86400000));
   let yAttempt = null;
   try { yAttempt = dailyAttempt(localStorage, yesterday); } catch { /* ignore */ }
@@ -1859,24 +1875,25 @@ function refreshMenuDaily() {
   const name = (localStorage.getItem('forklift-player') || '').trim();
   const showResult = (el, label, att, r) => {
     const t = att ? att.scoreTime ?? att.time : r?.time ?? 0, pts = att ? finalScore(score(att), t) : r?.points ?? 0;
+    // 'outside' carries no points/time, and an attempt that never won here
+    // has no final score to show either.
     el.textContent = r?.status === 'ranked' ? `${label}: #${r.rank} — ${r.points} points (${formatTime(r.time ?? t)})`
+      : r?.status === 'outside' && att?.status !== 'won' ? `${label}: outside top 100`
       : r?.status === 'outside' ? `${label}: outside top 100 — ${pts} points (${formatTime(t)})`
       : `${label}: ${pts} points (${formatTime(t)})`;
   };
-  if (completed) showResult(menuDailyResult, 'Daily challenge', attempt, null);
+  if (localWon) showResult(menuDailyResult, 'Daily challenge', attempt, null);
   if (yDone) showResult(menuDailyYesterday, 'Yesterday', yAttempt, null);
   if (name && !game.daily) {
     fetchDailyPositions(name, [dailyDate(), yesterday].map((d) => `${dailySeed(d)}:${DAILY_BOARD}`))
       .then(([today, yday]) => {
-        // A score on today's board means the daily is done, even if this
-        // browser's saved attempt never reached 'won' (finished elsewhere,
-        // or ended after the score was submitted).
+        noteBoardResult(name, dailyDate(), today);
         if (today?.status === 'ranked' || today?.status === 'outside') {
           menuDailyTop.hidden = true;
           menuDailyPlay.hidden = true;
           menuDailyResult.hidden = false;
           showResult(menuDailyResult, 'Daily challenge', attempt, today);
-        } else if (completed) showResult(menuDailyResult, 'Daily challenge', attempt, today);
+        } else if (localWon) showResult(menuDailyResult, 'Daily challenge', attempt, today);
         if (yDone) showResult(menuDailyYesterday, 'Yesterday', yAttempt, yday);
         else if (yday?.status === 'ranked' || yday?.status === 'outside') {
           menuDailyYesterday.hidden = false;
@@ -1886,6 +1903,7 @@ function refreshMenuDaily() {
   }
 }
 function startDailyFromMenu() {
+  if (boardDoneToday()) { refreshMenuDaily(); return; }
   if (mp) { window.alert('Leave the party before starting the daily challenge.'); return; }
   let daily;
   try {
@@ -2126,7 +2144,7 @@ function refreshDailyPositions() {
   const now = new Date();
   const today = dailyDate(now);
   dailyShownDate = today;
-  if (!name) { dailyPositions.hidden = true; dailyPositions.textContent = ''; showSplashPanel(); return; }
+  if (!name) { dailyPositions.hidden = true; dailyPositions.textContent = ''; refreshSplashMode(); showSplashPanel(); return; }
   const yesterday = dailyDate(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 1)));
   const dates = [today, yesterday];
   dailyPositions.hidden = true;
@@ -2149,11 +2167,8 @@ function refreshDailyPositions() {
       if (r.status === 'incomplete') return `${prefix}: too many scores to search`;
       return null;
     }).filter(Boolean);
-    if (results[0]?.status === 'ranked' || results[0]?.status === 'outside') {
-      modeButtons.daily.disabled = true;
-      modeButtons.daily.textContent = 'Daily challenge';
-      modeButtons.daily.classList.remove('recommended');
-    }
+    noteBoardResult(name, today, results[0]);
+    refreshSplashMode();
     dailyPositions.textContent = lines.length ? lines.join(' · ') : 'No daily scores found for this name.';
     dailyPositions.hidden = false;
     showSplashPanel();
@@ -2169,6 +2184,7 @@ for (const el of nameInputs) el.addEventListener('input', () => {
   const name = el.value.slice(0, 24);
   localStorage.setItem('forklift-player', name);
   for (const o of nameInputs) if (o !== el) o.value = name;
+  refreshSplashMode();
   refreshDailyPositions();
 });
 for (const el of nameInputs) el.value = localStorage.getItem('forklift-player') || '';

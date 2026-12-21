@@ -148,10 +148,11 @@ assert.throws(() => startDaily({ getItem: () => null, setItem: () => { throw new
   const streakEl = { hidden: true };
   const button = () => ({ classList: { toggle() {} } });
   const modeButtons = { normal: button(), endless: button(), daily: button() };
-  let today = '2026-12-01';
+  let today = '2026-12-01', boardDone = false;
   const context = {
     document: { getElementById: () => streakEl }, localStorage: prefs,
     dailyDate: () => today, dailyAttempt, dailyStreak, splashMode, modeButtons,
+    boardDoneToday: () => boardDone,
     hardOpt: { checked: false, closest: () => button() }, startBtn: modeButtons.normal,
     waitingForInput: false, game: {}, level: 7, mp: null,
   };
@@ -172,6 +173,12 @@ assert.throws(() => startDaily({ getItem: () => null, setItem: () => { throw new
   const attempt = startDaily(prefs, today);
   context.refreshSplashMode();
   assert.equal(streakEl.hidden, true, 'an unfinished attempt does not show a streak');
+  assert.equal(modeButtons.daily.disabled, false, 'an unfinished attempt can be continued');
+  boardDone = true;
+  context.refreshSplashMode();
+  assert.equal(modeButtons.daily.disabled, true, 'a score on the board means done, even if this attempt never won');
+  assert.equal(modeButtons.daily.textContent, 'Daily challenge', 'no Continue once the board has a score');
+  boardDone = false;
   attempt.status = 'won';
   saveDaily(prefs, attempt);
   context.refreshSplashMode();
@@ -201,7 +208,10 @@ assert.throws(() => startDaily({ getItem: () => null, setItem: () => { throw new
       remove: () => { loading = false; },
     } };
     const positions = {};
+    const noted = [];
     const context = {
+      noteBoardResult: (name, date, r) => noted.push([name, r?.status]),
+      refreshSplashMode() {},
       splashPanel: panel, splashOn: true, partyName: { value: name },
       dailyPositions: positions, dailyDate, dailySeed, DAILY_BOARD,
       formatTime: (time) => `${time}s`,
@@ -217,7 +227,7 @@ assert.throws(() => startDaily({ getItem: () => null, setItem: () => { throw new
       timers.delete(entry[0]);
       return entry[1].fn();
     };
-    return { context, positions, fire, isLoading: () => loading, resolve: (value) => resolveFetch(value) };
+    return { context, positions, noted, fire, isLoading: () => loading, resolve: (value) => resolveFetch(value) };
   };
   const blank = create('');
   blank.context.refreshDailyPositions();
@@ -234,6 +244,7 @@ assert.throws(() => startDaily({ getItem: () => null, setItem: () => { throw new
   assert.equal(lookup.isLoading(), false);
   assert.equal(lookup.positions.hidden, false);
   assert.match(lookup.positions.textContent, /#2 — 42 points/);
+  assert.deepEqual(lookup.noted, [['Alice', 'ranked']], 'a board score is remembered as daily done');
   assert.doesNotMatch(lookup.positions.textContent, /Loading/);
 
   const slow = create('Alice');
