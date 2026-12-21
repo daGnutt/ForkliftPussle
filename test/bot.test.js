@@ -2575,6 +2575,21 @@ for (const attempted of [false, true]) {
   assert.equal(threatOf(g, b, true).kind, 'truck', 'a nearer slow truck does not hide a fast threat');
 }
 
+// Personal space: a bot right up against a moving truck always moves, even
+// beside it (where the approaching gate misses it) or just outside its lane
+// with re-scare protection active (where the flee plan used to score
+// staying put best, freezing it blinking red in the tail's swing).
+{
+  const g = solo('bot'), b = out(g.bot, { x: 8, y: 7, state: 'flee', fleeKind: 'truck', fleePath: true });
+  b.fleeSafeFrom = { [g.trucks[0].id]: 3 };
+  Object.assign(g.fl, { x: 8, y: 6, a: 0, speed: -2 });
+  assert.equal(threatOf(g, b, true).kind, 'truck', 'beside a reversing truck is still a threat');
+  assert.ok(fleePlan(g, b).at(-1)?.y > 7.3, 'beside the truck, the flee plan steps away');
+  Object.assign(b, { x: 6.4, y: 7.3 });
+  assert.equal(threatOf(g, b, true).kind, 'truck', 'personal space overrides re-scare protection');
+  assert.ok(fleePlan(g, b).at(-1)?.y > 7.5, 'just outside the lane, the flee plan does not freeze in place');
+}
+
 // A fast head-on truck triggers an early sidestep in the full simulation.
 {
   const g = solo('bot'), b = out(g.bot, { x: 10, y: 6, state: 'loiter' });

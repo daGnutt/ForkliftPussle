@@ -1,4 +1,4 @@
-import { BOT_SPACE, BOT_WORK_SPACE, FLEE_SPEED, FLEE_BOT_SPEED, SPEED, hatchExitPending, botLane, requestHatch, truckCircles, approachingTrucks, truckScareDistance, truckCalmDistance, inTruckLane, bots, botKey, botByKey, outranks, emerge, retract, tapeDeploying, photoGroupMember } from './common.js';
+import { BOT_R, BOT_SPACE, BOT_WORK_SPACE, FLEE_SPEED, FLEE_BOT_SPEED, SPEED, hatchExitPending, botLane, requestHatch, truckCircles, circlesOf, botHeight, approachingTrucks, truckScareDistance, truckCalmDistance, inTruckLane, bots, botKey, botByKey, outranks, emerge, retract, tapeDeploying, photoGroupMember } from './common.js';
 import { followPath, pushOut, fleePlan, emergencySidestep, pathDistance, botAhead, stepRouteLoiter, buildGrid, hatchExitPlan, blockedAhead, watchStuck, REPLAN, requestRouteTicket, cancelRouteRequest } from './nav.js';
 import { SPOOK_SECS } from './cleanbot.js';
 import { stepLoiter } from './loiter.js';
@@ -92,17 +92,23 @@ export function threatOf(g, bot, preview = false) {
   const out = { speed: 0, kind: null, keys: [] };
   const activelyFleeing = was && bot.fleePath && bot.fleeKind === 'truck';
   const progress = laneEscapeProgress.get(bot);
-  if (approachingTrucks(g, bot).some(({ truck, gap }) => {
+  // Personal space floor, independent of the approaching gate below: a bot
+  // right up against a moving truck (beside it, or in the reversing tail's
+  // swing) always moves, however safely aside it felt a moment ago.
+  // approachingTrucks alone misses beside-the-truck bots, and without this
+  // they stand blinking red against the truck while it backs into them.
+  const personalSpace = g.trucks.some((t) => !t.gone && Math.abs(t.fl.speed) > 0.15
+    && Math.cos(t.fl.a) * t.fl.speed * (bot.x - t.fl.x)
+      + Math.sin(t.fl.a) * t.fl.speed * (bot.y - t.fl.y) > -0.5
+    && circlesOf(t, botHeight(g, bot))
+      .some((c) => Math.hypot(bot.x - c.x, bot.y - c.y) - c.r - BOT_R < 0.45));
+  if (personalSpace || approachingTrucks(g, bot).some(({ truck, gap }) => {
     const inLane = inTruckLane(g, bot, truck);
     // Lane-aware persistence: once a fleeing bot is out of the truck's lane
     // with some clearance, the radial distance alone no longer keeps it
     // fleeing (or renewing its cooldown) while the truck passes. It stays
     // protected from re-scaring by that same truck while safely aside.
-    // Personal space floor: however safely aside it felt a moment ago, a
-    // bot the truck is now right up against (reversing tail included)
-    // always moves. Without this they stand blinking red against the
-    // truck while it backs into them.
-    if (gap < 0.45) return true;
+    if (gap < 0.45) return true; // projected personal space, as above
     if (!inLane && gap > 0.3) {
       if (bot.fleeSafeFrom?.[truck.id] > g.clock) return false;
       if (activelyFleeing && gap > truckScareDistance(bot, truck) * 0.6) {

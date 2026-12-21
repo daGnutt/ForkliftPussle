@@ -1233,6 +1233,11 @@ export function fleePlan(g, bot, threats = []) {
     }
     return best;
   };
+  // Right up against a truck, staying put must not score best: the nearby
+  // formula's travel cost otherwise outweighs the clearance gained by
+  // stepping away, so a bot just outside the lane froze in place blinking
+  // red while the tail swung into it.
+  const close = trucks.some((t) => Math.hypot(bot.x - t.x, bot.y - t.y) - t.r - BOT_R < 0.45);
   const score = (x, y, c, nearby = false) => {
     let clear = Infinity;
     for (const t of trucks) clear = Math.min(clear, Math.hypot(x - t.x, y - t.y) - t.r);
@@ -1247,6 +1252,10 @@ export function fleePlan(g, bot, threats = []) {
       if (Math.abs(lane.side) > 0.5 && lateral * lane.side < 0) lanePenalty += 10;
     }
     const refuge = refugeDistance(x, y);
+    if (close && nearby) { // lateral escape only; corridor flight ahead keeps the far destination below
+      return -Math.min(clear, 1.25) * 2 + (1.5 - room) + c * 1.8 + lanePenalty
+        + (Number.isFinite(refuge) && refuge === 0 ? -0.5 : 0);
+    }
     if (nearby && lanes.length) {
       return -Math.min(clear, 2) + (1.5 - room) + c * 1.8 + lanePenalty
         + (Number.isFinite(refuge) && refuge === 0 ? -0.5 : 0);
