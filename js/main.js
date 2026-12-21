@@ -402,6 +402,7 @@ function load(n) {
   level = Math.max(1, n);
   localStorage.setItem('forklift-level', String(level));
   game = newGame(level, seed, hard);
+  game.calmBots = localStorage.getItem('forklift-calm-bots') === '1';
   waitingForInput = false;
   gameplayInputSeen = false;
   if (!splashOn) rememberGame(localStorage, game);
@@ -440,6 +441,7 @@ function loadEndless(fresh = false) {
   }
   if (!game) waitingForInput = false;
   game ||= newEndless(seed, hard);
+  game.calmBots = localStorage.getItem('forklift-calm-bots') === '1';
   if (!splashOn) rememberGame(localStorage, game);
   partyGameChanged();
   refreshBest();
@@ -1254,6 +1256,7 @@ document.getElementById('seedForm').addEventListener('submit', (e) => {
     stopLocal();
     dailySaveFailed = false;
     game = daily;
+  game.calmBots = localStorage.getItem('forklift-calm-bots') === '1';
     level = game.level;
     seed = game.seed;
     hard = true;
@@ -1761,6 +1764,7 @@ setDiscoEnabled(discoPreference && !reduceEffectsOn);
 const beaconLightsOpt = document.getElementById('beaconLightsOpt');
 const calmBotsOpt = document.getElementById('calmBotsOpt');
 let calmBotsPreference = localStorage.getItem('forklift-calm-bots') === '1';
+if (game) game.calmBots = calmBotsPreference;
 let beaconLightsPreference = localStorage.getItem('forklift-beacon-lights') !== '0';
 setBeaconLightsEnabled(beaconLightsPreference);
 setParticlesEnabled(!reduceEffectsOn);
@@ -1918,6 +1922,7 @@ function startDailyFromMenu() {
   stopLocal();
   dailySaveFailed = false;
   game = daily;
+  game.calmBots = localStorage.getItem('forklift-calm-bots') === '1';
   level = game.level;
   seed = game.seed;
   hard = true;
@@ -2598,7 +2603,6 @@ function frame(now) {
   while (mp?.role !== 'guest' && !splashOn && !view.paused && acc >= STEP) {
     const inp = input.state();
     if (!mp?.observer) cameraStep(inp, STEP);
-    game.calmBots = calmBotsPreference;
     update(game, mp?.observer ? null : inp, STEP);
     stepEndless(game, STEP);
     if (game.status === 'play' && !view.menuOpen) stateHistory?.step(STEP, stateSnapshot);

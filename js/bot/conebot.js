@@ -353,7 +353,7 @@ export function coneTargets(g, doneZones, stackAt = (z) => g.stacks.find((s) => 
       addTarget(id, { id, x: spill.x + Math.cos(a) * (radius + 0.35), y: spill.y + Math.sin(a) * (radius + 0.35), sourceTruck: spill.sourceTruck ?? null });
     }
   }
-  for (const z of markedZones) {
+  for (const z of g.calmBots ? [] : markedZones) { // calm bots: no cones around drop-zone stacks
     if (onlyId && !onlyId.startsWith(`stack:${zoneMarkKey(z)}:`)) continue;
     const stack = stackAt(z);
     if (!stack) continue;
@@ -384,7 +384,7 @@ export function coneTargets(g, doneZones, stackAt = (z) => g.stacks.find((s) => 
       addTarget(`${id}:${i}`, { id: `${id}:${i}`, x: cx, y: cy, sourceTruck: pen.sourceTruck ?? null, stackCenter: { x, y }, approach: { x: x + (cx - x) / d * standR, y: y + (cy - y) / d * standR } });
     }
   };
-  for (const stack of g.stacks) {
+  for (const stack of g.calmBots ? [] : g.stacks) { // calm bots: no cones around freestanding barrels
     const pen = stack.pen?.[0];
     if (!pen || stack.roll || stack.fall) continue;
     const barrelId = `barrel:${pen.barrelId || ''}:${stack.x.toFixed(1)},${stack.y.toFixed(1)}`;
