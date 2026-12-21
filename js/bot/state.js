@@ -1,7 +1,7 @@
 import { BOT_R, BOT_SPACE, BOT_WORK_SPACE, FLEE_SPEED, FLEE_BOT_SPEED, SPEED, hatchExitPending, botLane, requestHatch, truckCircles, circlesOf, botHeight, approachingTrucks, truckScareDistance, truckCalmDistance, inTruckLane, bots, botKey, botByKey, outranks, emerge, retract, tapeDeploying, photoGroupMember } from './common.js';
 import { followPath, pushOut, fleePlan, emergencySidestep, pathDistance, botAhead, stepRouteLoiter, buildGrid, hatchExitPlan, blockedAhead, watchStuck, REPLAN, requestRouteTicket, cancelRouteRequest } from './nav.js';
 import { SPOOK_SECS } from './cleanbot.js';
-import { stepLoiter } from './loiter.js';
+import { stepLoiter, goHome } from './loiter.js';
 import { speak } from './speech.js';
 import { stepRecovery, hatchBlocked, startFloorArrival, routeReady } from './recovery.js';
 import { roomAtPoint } from '../doorways.js';
@@ -195,7 +195,16 @@ export function stepHead(g, bot, dt, hasWork) {
   if (threat.kind) {
     if (bot.state !== 'flee') {
       cancelRouteRequest(g, bot);
+      if (g.calmBots && !hasWork) bot.calmHome = true;
       enterFlee(g, bot);
+    }
+    if (g.calmBots && bot.calmHome) {
+      bot.fleeCalmAt = g.clock + FLEE_COOLDOWN;
+      bot.fleeKind = threat.kind;
+      goHome(g, bot, dt, FLEE_SPEED);
+      if (bot.show < 1) bot.calmHome = false;
+      pushOut(g, bot);
+      return 'flee';
     }
     bot.fleeCalmAt = g.clock + FLEE_COOLDOWN;
     bot.fleeKind = threat.kind;

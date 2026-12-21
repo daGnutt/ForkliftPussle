@@ -1759,6 +1759,8 @@ const discoOpt = document.getElementById('discoOpt');
 let discoPreference = localStorage.getItem('forklift-disco') === '1';
 setDiscoEnabled(discoPreference && !reduceEffectsOn);
 const beaconLightsOpt = document.getElementById('beaconLightsOpt');
+const calmBotsOpt = document.getElementById('calmBotsOpt');
+let calmBotsPreference = localStorage.getItem('forklift-calm-bots') === '1';
 let beaconLightsPreference = localStorage.getItem('forklift-beacon-lights') !== '0';
 setBeaconLightsEnabled(beaconLightsPreference);
 setParticlesEnabled(!reduceEffectsOn);
@@ -1950,6 +1952,7 @@ function toggleMenu(open) {
     decalOpt.checked = decalsPreference;
     discoOpt.checked = discoPreference;
     beaconLightsOpt.checked = beaconLightsPreference;
+    calmBotsOpt.checked = calmBotsPreference;
     bareOpt.checked = bareForksEnabled();
     chaseOpt.checked = view.mode === 'chase' || (view.mode === 'cabin' && view.cabReturnMode === 'chase');
     chaseZoomSel.value = view.chaseZoom ?? chaseZoomOf(Math.max(CHASE_TILES, (view.ovTiles || 14) * CHASE_DEFAULT));
@@ -2033,6 +2036,11 @@ shadowSel.addEventListener('change', () => {
 themeSel.addEventListener('change', () => {
   setThemeMode(themeSel.value);
   localStorage.setItem('forklift-theme', themeMode());
+});
+calmBotsOpt.addEventListener('change', () => {
+  calmBotsPreference = calmBotsOpt.checked;
+  localStorage.setItem('forklift-calm-bots', calmBotsPreference ? '1' : '0');
+  if (game) game.calmBots = calmBotsPreference;
 });
 beaconLightsOpt.addEventListener('change', () => {
   beaconLightsPreference = beaconLightsOpt.checked;
@@ -2590,6 +2598,7 @@ function frame(now) {
   while (mp?.role !== 'guest' && !splashOn && !view.paused && acc >= STEP) {
     const inp = input.state();
     if (!mp?.observer) cameraStep(inp, STEP);
+    game.calmBots = calmBotsPreference;
     update(game, mp?.observer ? null : inp, STEP);
     stepEndless(game, STEP);
     if (game.status === 'play' && !view.menuOpen) stateHistory?.step(STEP, stateSnapshot);

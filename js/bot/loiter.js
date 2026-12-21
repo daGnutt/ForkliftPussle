@@ -1,7 +1,7 @@
 import { toWorld } from '../forklift.js';
 import { zoneDone } from '../game.js';
 import { BOX_HALF_X, halfY } from '../geom.js';
-import { BOT_R, FL_SPEED, SPEED, CELL, TURN_FIRST, turnTo, turnAfterPath, truckGap, rectDist, STACK_R, BOT_SPACE, bots, botLane, retract, requestHatch, areaMarkKey, zoneMarkKey, zonesInArea, tapeDeploying } from './common.js';
+import { BOT_R, FL_SPEED, SPEED, FLEE_SPEED, CELL, TURN_FIRST, turnTo, turnAfterPath, truckGap, rectDist, STACK_R, BOT_SPACE, bots, botLane, retract, requestHatch, areaMarkKey, zoneMarkKey, zonesInArea, tapeDeploying } from './common.js';
 import { buildGrid, plan, routeMaxCost, pathLength, pathDistance, botAhead, REPLAN, KEEP_ROUTE, blockedAhead, clearBotSpot, followPath, pushOut, moveBot, watchStuck, reachableWithoutTrucks, startTruckWait, waitPlan, waitingPenalty, yieldToBots, requestRouteTicket } from './nav.js';
 import { roomAt, reserveCompanionAttempt } from './companion.js';
 import { adjacentRoomIndices, doorwayConnections } from '../doorways.js';
@@ -285,6 +285,14 @@ export function stepLoiter(g, bot, dt) {
   const posing = !!photoArea || !!(bot.tapeFollowArea && bot.tapeFollowArea !== activeTapeArea
     && (g.clock < (bot.tapePoseUntil || 0) || tapePosePending(g, bot.tapeFollowArea)));
   const followTape = !!activeTapeArea && !posing;
+  if (g.calmBots && !posing && !followTape) {
+    // Calm bots: idle bots stand still. One scared while idle heads home
+    // through the hatch at flee speed (bot.calmHome, set in state.js).
+    if (bot.calmHome) { goHome(g, bot, dt, FLEE_SPEED); if (bot.show < 1) bot.calmHome = false; }
+    else { bot.path = []; bot.passing = null; bot.companion = null; bot.companionRoute = null; }
+    pushOut(g, bot);
+    return;
+  }
   if (!photoArea && bot.planKey === 'photo-yield') {
     bot.planKey = null; bot.path = []; bot.passing = null; bot.repath = 0;
   }
@@ -514,7 +522,7 @@ export function stepLoiter(g, bot, dt) {
   }
 }
 
-export function goHome(g, bot, dt) {
+export function goHome(g, bot, dt, speed = SPEED) {
   const lane = botLane(g.hatch);
   bot.goal = { x: lane.x, y: lane.y };
   if (bot.planKey !== 'home') { bot.planKey = 'home'; bot.repath = 0; }
@@ -539,7 +547,7 @@ export function goHome(g, bot, dt) {
       bot.repath = LOITER_RETRY;
     }
     bot.waiting = true;
-    followPath(g, bot, SPEED * dt, dt);
+    followPath(g, bot, speed * dt, dt);
     pushOut(g, bot);
     bot.stuckTime = 0; bot.stuckAnchor = null;
     return;
@@ -578,7 +586,7 @@ export function goHome(g, bot, dt) {
     }
   }
   const start = { x: bot.x, y: bot.y };
-  const left = followPath(g, bot, SPEED * dt, dt);
+  const left = followPath(g, bot, speed * dt, dt);
   if (!bot.path.length && left > 0) {
     const dx = lane.x - bot.x, dy = lane.y - bot.y, d = Math.hypot(dx, dy);
     if (d > 1e-6 && d < 0.5 && Math.abs(turnAfterPath(bot, Math.atan2(dy, dx), dt)) < TURN_FIRST) moveBot(g, bot, bot.x + dx / d * Math.min(left, d), bot.y + dy / d * Math.min(left, d));
