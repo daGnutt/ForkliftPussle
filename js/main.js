@@ -2489,8 +2489,34 @@ document.getElementById('menuLaserCones').addEventListener('click', () => {
 });
 initTestingBanner();
 if (!isTesting()) document.getElementById('stateSection')?.remove();
-const STEP = 1 / 120;
+const STEP = 1 / 60;
 let acc = 0, last = performance.now();
+// Render interpolation: the sim runs at 60 Hz, but positions are drawn
+// interpolated between the last two steps so 120 Hz screens stay smooth.
+let prevPos = new Map();
+const interpEntities = () => [
+  ...game.trucks.map((t) => t.fl),
+  ...[game.bot, game.inspector, game.tapeBot, game.coneBot, game.fixBot, game.sorterBot,
+    ...(game.cleaners || [])].filter(Boolean),
+  ...game.stacks, ...(game.cones || []),
+];
+function snapshotPos() {
+  prevPos = new Map(interpEntities().map((e) => [e, { x: e.x, y: e.y, a: e.a }]));
+}
+function applyInterp(alpha) {
+  const restore = [];
+  for (const e of interpEntities()) {
+    const p = prevPos.get(e);
+    if (!p || Math.hypot(e.x - p.x, e.y - p.y) > 1) continue;
+    restore.push([e, e.x, e.y, e.a]);
+    let da = (e.a || 0) - (p.a || 0);
+    da = Math.atan2(Math.sin(da), Math.cos(da));
+    e.x = p.x + (e.x - p.x) * alpha;
+    e.y = p.y + (e.y - p.y) * alpha;
+    e.a = (p.a || 0) + da * alpha;
+  }
+  return () => { for (const [e, x, y, a] of restore) { e.x = x; e.y = y; e.a = a; } };
+}
 if (new URLSearchParams(location.search).has('endless')) loadEndless();
 // ?skip in the URL bypasses the splash (on touch it opens the main menu; keeps saved settings; no audio until a key/click starts it)
 if (new URLSearchParams(location.search).has('skip') && !new URLSearchParams(location.search).has('observer') && !new URLSearchParams(location.search).has('multiplayer')) {
@@ -2601,6 +2627,7 @@ function frame(now) {
   if (mp?.role !== 'guest' && !mp?.observer) watchForkEvents(game.fk.ev);
   if (!mp && !splashOn && !view.paused && !waitingForInput && localOpt.checked && !galleryPadBlocked) local.step(game, performance.now() / 1000);
   view.shared = !mp && localOpt.checked && local.players > 0;
+  if (mp?.role !== 'guest' && !splashOn && !view.paused && acc >= STEP && typeof snapshotPos === 'function') snapshotPos();
   while (mp?.role !== 'guest' && !splashOn && !view.paused && acc >= STEP) {
     const inp = input.state();
     if (!mp?.observer) cameraStep(inp, STEP);
@@ -2691,8 +2718,10 @@ function frame(now) {
     view.fullscreen = !!document.fullscreenElement || installedPwa();
     view.tutorialBottom = isTouch && view.height > view.width && !tutorialEl.classList.contains('hide')
       ? tutorialEl.getBoundingClientRect().bottom - canvas.getBoundingClientRect().top : 0;
+    const restoreInterp = mp?.role !== 'guest' && !splashOn ? applyInterp(Math.min(1, acc / STEP)) : null;
     draw(ctx, game, view);
     drawResults(resultsCtx, game, view);
+    restoreInterp?.();
     dodgePhoto();
     if (debug) {
       const t3 = performance.now();
