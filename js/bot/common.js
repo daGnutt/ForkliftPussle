@@ -394,7 +394,7 @@ export const BEACON_COLORS = {
 
 export function beaconState(bot, hasWork = bot?.state === 'working' || bot?.state === 'going-to-work', clock = null) {
   if (!bot) return { mode: 'off', color: BEACON_COLORS.off, flash: false, emissive: false };
-  if (bot.state === 'flee') {
+  if (bot.state === 'flee' || bot.calmHome) { // calm-home drive keeps the red flee blink
     // Sitting out the post-flee cooldown: same blink, fading intensity, so
     // the player can see the bot recovering rather than stuck.
     const recovering = clock !== null && !bot.fleePath && bot.fleeCalmAt > clock;

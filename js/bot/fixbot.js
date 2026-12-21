@@ -307,6 +307,8 @@ function fixBotStep(g, dt) {
     const remaining = Math.hypot(dx, dy) < 1e-6 ? 0 : turnTo(bot, Math.atan2(dy, dx), dt);
     if (Math.abs(remaining) > 1e-9) return;
     job.phase = 'up'; job.t = 0; bot.task = null;
+    // Wide (double) boxes ride across the gantry, between the legs.
+    job.carryOff = (bot.carry || s)?.pen?.[0]?.wide ? Math.PI / 2 : 0;
     if (job.kind === 'box') {
       g.stacks.splice(g.stacks.indexOf(s), 1);
       delete s.roll; delete s.fall;
@@ -316,7 +318,7 @@ function fixBotStep(g, dt) {
     if (bot.state !== 'flee' && bot.unfold >= 1) job.t += dt;
     const p = Math.min(1, job.t / FIX_BEAM_SECS), e = smooth(p), c = bot.carry || s;
     if (c) {
-      move(lerp(job.ox, bot.x, e), lerp(job.oy, bot.y, e), job.oa + angDiff(job.oa, bot.a) * e, FIX_HOVER * e);
+      move(lerp(job.ox, bot.x, e), lerp(job.oy, bot.y, e), job.oa + angDiff(job.oa, bot.a + (job.carryOff || 0)) * e, FIX_HOVER * e);
       if (bot.carry) for (const q of bot.carry.pen) if (q.tip) q.tipShow = TIP_ANGLE[q.tip] * (1 - e);
     }
     if (p >= 1) {
@@ -326,17 +328,17 @@ function fixBotStep(g, dt) {
       bot.task = null;
     }
   } else if (job.phase === 'carry') {
-    move(bot.x, bot.y, bot.a, FIX_HOVER);
+    move(bot.x, bot.y, bot.a + (job.carryOff || 0), FIX_HOVER);
     if (arrived && (job.kind !== 'pallet' || spotFree(g, bot.x, bot.y, s))) {
       const l = job.kind === 'box' && bot.carry?.pen[0].loose;
-      job.phase = job.kind === 'pallet' || l ? 'align' : 'down'; job.t = 0; job.dx = bot.x; job.dy = bot.y; job.da = bot.a; bot.task = null;
+      job.phase = job.kind === 'pallet' || l ? 'align' : 'down'; job.t = 0; job.dx = bot.x; job.dy = bot.y; job.da = bot.a + (job.carryOff || 0); bot.task = null;
       if (job.kind === 'box') { job.pallet = l && { x: l.x, y: l.y, a: l.a }; job.spot = { x: bot.x, y: bot.y, a: l ? l.a : bot.a }; }
     }
   } else if (job.phase === 'align') {
-    const remaining = turnAfterPath(bot, job.spot.a, dt);
-    move(bot.x, bot.y, bot.a, FIX_HOVER);
+    const remaining = turnAfterPath(bot, job.spot.a - (job.carryOff || 0), dt);
+    move(bot.x, bot.y, bot.a + (job.carryOff || 0), FIX_HOVER);
     if (remaining === 0) {
-      job.phase = 'down'; job.dx = bot.x; job.dy = bot.y; job.da = bot.a;
+      job.phase = 'down'; job.dx = bot.x; job.dy = bot.y; job.da = bot.a + (job.carryOff || 0);
       job.spot.x = bot.x; job.spot.y = bot.y; bot.task = null;
     }
   } else if (job.phase === 'down') {
