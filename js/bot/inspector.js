@@ -225,7 +225,19 @@ export function inspectorFlashlight(b, g = null) {
 }
 
 // Fingerprint of a floor stack's exact arrangement: any nudge changes it.
-export const stackSig = (s) => (s ? [s.x, s.y, ...s.layers, ...(s.rots || []), ...(s.offs || []).flatMap((o) => [o.x, o.y])].map((v) => (typeof v === 'number' ? Math.round(v * 1000) : v)).join(',') : '');
+const sigCache = new WeakMap();
+export const stackSig = (s) => {
+  if (!s) return '';
+  const hit = sigCache.get(s);
+  if (hit && hit.x === s.x && hit.y === s.y
+      && hit.layers.every((v, i) => v === s.layers[i]) && hit.layers.length === s.layers.length
+      && hit.rots.every((v, i) => v === s.rots?.[i])
+      && hit.offs.every((v, i) => v === s.offs?.[i]?.x)) return hit.sig;
+  const sig = [s.x, s.y, ...s.layers, ...(s.rots || []), ...(s.offs || []).flatMap((o) => [o.x, o.y])]
+    .map((v) => (typeof v === 'number' ? Math.round(v * 1000) : v)).join(',');
+  sigCache.set(s, { x: s.x, y: s.y, layers: [...s.layers], rots: [...(s.rots || [])], offs: (s.offs || []).map((o) => o.x), sig });
+  return sig;
+};
 
 export const zoneKey = (z) => `${z.x},${z.y},${z.color}`;
 
