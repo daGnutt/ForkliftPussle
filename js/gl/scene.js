@@ -558,6 +558,28 @@ function addDisco(om, g, eye) {
 }
 
 // Per-frame meshes: { opaque, trans, lights } for the game state `g` seen from `eye` ([x, y]).
+// Skid marks and oil only change when driven over, leaked or cleaned, so
+// cache their mesh and rebuild only when the dirt signature changes.
+let dirtCache = { key: null, mesh: null };
+function dirtMesh(g) {
+  let key = 0;
+  for (const m of g.skidMarks || []) key = (key * 31 + Math.round((m.x + m.y * 57 + m.a * 131) * 100) + Math.round((m.left ?? 1) * 50)) | 0;
+  for (const o of g.oil || []) key = (key * 31 + Math.round((o.x + o.y * 57) * 100) + Math.round(o.r * 200)) | 0;
+  key = `${(g.skidMarks || []).length}/${(g.oil || []).length}/${key}`;
+  if (dirtCache.key === key) return dirtCache.mesh;
+  const tm = new Mesh();
+  for (const m of g.skidMarks || []) {
+    const d = skidMark(m);
+    tm.poly(d.pts, 0.006, d.fill);
+  }
+  for (const oil of g.oil || []) {
+    tm.disc(oil.x, oil.y, 0.008, oil.r, 'rgba(12,22,22,0.72)', 20);
+    tm.disc(oil.x - oil.r * 0.22, oil.y - oil.r * 0.12, 0.009, oil.r * 0.38, 'rgba(180,205,190,0.22)', 12);
+  }
+  dirtCache = { key, mesh: tm };
+  return tm;
+}
+
 const reusableOpaqueMesh = new Mesh();
 const reusableTransparentMesh = new Mesh();
 export function dynamicMeshes(g, mode, eye, driverCamera = null, reusable = false) {
@@ -568,14 +590,7 @@ export function dynamicMeshes(g, mode, eye, driverCamera = null, reusable = fals
     if (look?.chase) return syncedChaseDriverCamera(t, look);
     return povCamera(t, 1, 1, look, look ? look.autoHead !== false : true);
   };
-  for (const m of g.skidMarks || []) {
-    const d = skidMark(m);
-    tm.poly(d.pts, 0.006, d.fill);
-  }
-  for (const oil of g.oil || []) {
-    tm.disc(oil.x, oil.y, 0.008, oil.r, 'rgba(12,22,22,0.72)', 20);
-    tm.disc(oil.x - oil.r * 0.22, oil.y - oil.r * 0.12, 0.009, oil.r * 0.38, 'rgba(180,205,190,0.22)', 12);
-  }
+  tm.append(dirtMesh(g), 0, 0, 0, 0);
   addBotMeshes(om, tm, g);
   for (const st0 of g.stacks) {
     const st = fallView(g, st0);
