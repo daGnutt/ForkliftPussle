@@ -204,6 +204,11 @@ export function dodgePhoto() {
 
 // Shows a picture for `ms` (tapping it hides it, touch only, see style.css); showing the same picture again just keeps it up for another `ms`. Returns the popup.
 // `old` marks a picture shown again (not just taken): drawn smaller and in sepia.
+export function hidePhoto(photo) {
+  const q = popups.find((o) => o.photo === photo);
+  if (q) hidePopup(q);
+}
+
 export function showPhoto(photo, ms = SHOW_MS, old = false, heap = false) {
   if (typeof document === 'undefined') return null;
   if (gallery && !heap) return null;
@@ -225,7 +230,9 @@ export function showPhoto(photo, ms = SHOW_MS, old = false, heap = false) {
   if (heap) return q;
   clearTimeout(q.timer); clearTimeout(q.fade);
   q.el.classList.remove('fade');
-  q.fade = setTimeout(() => q.el.classList.add('fade'), ms - 400);
-  q.timer = setTimeout(() => hidePopup(q), ms);
+  if (Number.isFinite(ms)) {
+    q.fade = setTimeout(() => q.el.classList.add('fade'), ms - 400);
+    q.timer = setTimeout(() => hidePopup(q), ms);
+  }
   return q;
 }

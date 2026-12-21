@@ -1804,12 +1804,24 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 // The stack that appears in the fork gauge (tines in front of it): if it carries the inspector's "!" (see flaggedStacks), the picture the
 // inspector took of it is shown again (`g.forkPhoto`, picked up by main.js).
 function watchForkedStack(g) {
+  // A shown fork photo stays up while the stack is nudged or lifted within
+  // its drop zone; carrying it out of the zone dismisses it.
+  if (g.forkPhoto && g.carried) {
+    const area = g.forkPhoto.area, c = toWorld(g.fl, FL.carryX, 0);
+    if (area && (c.x < area.x || c.x > area.x + area.w || c.y < area.y || c.y > area.y + area.h)) g.forkPhoto = null;
+  }
   const S = g.carried ? null : stackInZone(g);
+  // Forks out from under it and not carrying it: the adjustment is over.
+  if (g.forkPhoto && !g.carried && S !== g.forkPhoto.stack) g.forkPhoto = null;
   if (S === g.forkStack) return;
   g.forkStack = S;
   const f = S && flaggedStacks(g).find((q) => q.x === S.x && q.y === S.y);
   const ph = f && g.inspections.photos?.[f.key];
-  if (ph) g.forkPhoto = { photo: ph };
+  if (ph) {
+    const area = (g.areas || []).find((a) => f.zone.x >= a.x && f.zone.x < a.x + a.w && f.zone.y >= a.y && f.zone.y < a.y + a.h)
+      || { x: f.zone.x - 0.5, y: f.zone.y - 0.5, w: 1, h: 1 };
+    g.forkPhoto = { photo: ph, area, stack: S };
+  }
 }
 
 // Steps the game. `input` drives the local truck; the other trucks use their `input` field (set by the host from the network).
@@ -2834,7 +2846,7 @@ export function flaggedStacks(g) {
     refreshPlacement(g, s, z);
     const wonky = s.pen.some((p) => placementLoss(g, p) > 0);
     const damaged = s.pen.some((p) => p.crash > 0 && repairable(p));
-    if (wonky || damaged) out.push({ x: s.x, y: s.y, h: s.layers.length, key, wonky, damaged });
+    if (wonky || damaged) out.push({ x: s.x, y: s.y, h: s.layers.length, key, wonky, damaged, zone: z });
   }
   return out;
 }

@@ -17,7 +17,7 @@ import { parseSeed } from './level.js';
 import { DAILY_BOARD, dailyDate, dailySeed, dailyAttempt, dailyStreak, startDaily, saveDaily } from './daily.js';
 import { restoreHardPlayed, rememberLevel, rememberGame, splashMode } from './splash-mode.js';
 import { draw, drawResults } from './render.js';
-import { showPhoto, dodgePhoto, startGallery, stopGallery, clearPhotos } from './photo.js';
+import { showPhoto, hidePhoto, dodgePhoto, startGallery, stopGallery, clearPhotos } from './photo.js';
 import { debugEnabled, createDebug } from './debug.js';
 import { laserAllCones } from './bot/conebot.js';
 import { startBotExplosions, spawnAllBots, setBotCrashHook } from './bot/recovery.js';
@@ -251,6 +251,7 @@ const hearVol = (x, y) => 1 / (1 + Math.hypot(x - game.fl.x, y - game.fl.y) / 8)
 let galleryGame = null;
 let botGame = null, botPrev = new Map(), botSaid = new WeakSet();
 let sorterCalls = new Map();
+let heldForkPhoto = null;
 function watchBots() {
   const playDroid = (...a) => { if (game.status !== 'won') droid(...a); }; // silent on the end-of-level screen
   const loaded = botGame !== game; // first look at this game (new level, or restored from a save): its existing photo is not news
@@ -289,7 +290,8 @@ function watchBots() {
     }
   }
   if (game.photo && !botSaid.has(game.photo)) { botSaid.add(game.photo); if (!reduceEffectsOn && !loaded && game.status !== 'won') showPhoto(game.photo); } // after the level the gallery shows them
-  if (game.forkPhoto && !botSaid.has(game.forkPhoto)) { botSaid.add(game.forkPhoto); if (!reduceEffectsOn) showPhoto(game.forkPhoto.photo, undefined, true); } // tines in a damaged stack: show the observer's last picture of it again
+  if (game.forkPhoto && !botSaid.has(game.forkPhoto)) { botSaid.add(game.forkPhoto); if (heldForkPhoto && heldForkPhoto !== game.forkPhoto.photo) hidePhoto(heldForkPhoto); heldForkPhoto = game.forkPhoto.photo; if (!reduceEffectsOn) showPhoto(game.forkPhoto.photo, Infinity, true); } // tines in a damaged stack: keep the observer's picture up until the stack leaves its zone or the card is tapped
+  if (!game.forkPhoto && heldForkPhoto) { hidePhoto(heldForkPhoto); heldForkPhoto = null; }
   for (const h of game.hits || []) {
     if (!h.check || botSaid.has(h)) continue;
     botSaid.add(h);
