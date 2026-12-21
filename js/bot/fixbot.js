@@ -318,7 +318,11 @@ function fixBotStep(g, dt) {
     if (bot.state !== 'flee' && bot.unfold >= 1) job.t += dt;
     const p = Math.min(1, job.t / FIX_BEAM_SECS), e = smooth(p), c = bot.carry || s;
     if (c) {
-      move(lerp(job.ox, bot.x, e), lerp(job.oy, bot.y, e), job.oa + angDiff(job.oa, bot.a + (job.carryOff || 0)) * e, FIX_HOVER * e);
+      // A wide box turns across the gantry before it is pulled in between the
+      // legs: rotating while translating sweeps its corners through the legs.
+      const turn = job.carryOff ? smooth(Math.min(1, p * 1.7)) : e;
+      const pull = job.carryOff ? smooth(Math.max(0, (p - 0.45) / 0.55)) : e;
+      move(lerp(job.ox, bot.x, pull), lerp(job.oy, bot.y, pull), job.oa + angDiff(job.oa, bot.a + (job.carryOff || 0)) * turn, FIX_HOVER * e);
       if (bot.carry) for (const q of bot.carry.pen) if (q.tip) q.tipShow = TIP_ANGLE[q.tip] * (1 - e);
     }
     if (p >= 1) {

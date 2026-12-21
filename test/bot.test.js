@@ -7011,13 +7011,18 @@ for (const { start, target, offset } of [
   let maxSide = 0, phases = [];
   for (let i = 0; i < 120 * 60 && (i < 120 || b.fix || b.carry); i++) {
     update(g, {}, 1 / 120);
-    if (b.carry && b.fix && b.fix.phase !== 'up') {
+    if (b.carry && b.fix) {
       if (!phases.includes(b.fix.phase)) phases.push(b.fix.phase);
-      const rel = b.carry.a - b.a;
-      maxSide = Math.max(maxSide, 0.5 * Math.abs(Math.sin(rel)) + Math.abs(Math.cos(rel)));
+      // Sideways extent only matters once the box centre is within the legs'
+      // span; during the lift it first turns across, then is pulled in.
+      const dx = b.carry.x - b.x, dy = b.carry.y - b.y;
+      if (Math.abs(dx * Math.cos(b.a) + dy * Math.sin(b.a)) < 0.42) {
+        const rel = b.carry.a - b.a;
+        maxSide = Math.max(maxSide, 0.5 * Math.abs(Math.sin(rel)) + Math.abs(Math.cos(rel)));
+      }
     }
   }
-  assert.deepEqual(phases, ['carry', 'align', 'down'], 'the wide box aligns before lowering');
+  assert.deepEqual(phases, ['up', 'carry', 'align', 'down'], 'the wide box aligns before lowering');
   assert.ok(maxSide <= 0.51, `the wide box stays between the legs (sideways extent ${maxSide})`);
   assert.equal(g.stacks.length, 1, 'the wide box is placed back down');
   assert.ok(!g.stacks[0].pen[0].tip, 'the wide box is repaired');
