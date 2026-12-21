@@ -331,7 +331,10 @@ function fixBotStep(g, dt) {
     move(bot.x, bot.y, bot.a + (job.carryOff || 0), FIX_HOVER);
     if (arrived && (job.kind !== 'pallet' || spotFree(g, bot.x, bot.y, s))) {
       const l = job.kind === 'box' && bot.carry?.pen[0].loose;
-      job.phase = job.kind === 'pallet' || l ? 'align' : 'down'; job.t = 0; job.dx = bot.x; job.dy = bot.y; job.da = bot.a + (job.carryOff || 0); bot.task = null;
+      // A wide box carried across the gantry also aligns first: the bot turns
+      // so the box reaches its final angle while still raised, instead of
+      // rotating back through the legs during the lowering itself.
+      job.phase = job.kind === 'pallet' || l || job.carryOff ? 'align' : 'down'; job.t = 0; job.dx = bot.x; job.dy = bot.y; job.da = bot.a + (job.carryOff || 0); bot.task = null;
       if (job.kind === 'box') { job.pallet = l && { x: l.x, y: l.y, a: l.a }; job.spot = { x: bot.x, y: bot.y, a: l ? l.a : bot.a }; }
     }
   } else if (job.phase === 'align') {

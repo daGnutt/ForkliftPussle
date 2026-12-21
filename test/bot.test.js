@@ -7001,6 +7001,28 @@ for (const { start, target, offset } of [
   assert.ok(Math.hypot(g.stacks[0].x - b.x, g.stacks[0].y - b.y) < 0.05, 'the box is placed beneath the bot');
 }
 
+// A wide box without a loose pallet rides across the gantry all the way down:
+// the bot aligns while the box is raised instead of rotating it back through
+// the legs during the lowering.
+{
+  const g = solo('fixBot'), b = out(g.fixBot, { x: 8, y: 6, unfold: 0, state: 'loiter' });
+  g.stacks = [{ x: 10, y: 6, a: 0, layers: [1], rots: [0], offs: [{ x: 0, y: 0 }],
+    pen: [{ wide: true, tip: 1, crash: 0, sq: 0 }] }];
+  let maxSide = 0, phases = [];
+  for (let i = 0; i < 120 * 60 && (i < 120 || b.fix || b.carry); i++) {
+    update(g, {}, 1 / 120);
+    if (b.carry && b.fix && b.fix.phase !== 'up') {
+      if (!phases.includes(b.fix.phase)) phases.push(b.fix.phase);
+      const rel = b.carry.a - b.a;
+      maxSide = Math.max(maxSide, 0.5 * Math.abs(Math.sin(rel)) + Math.abs(Math.cos(rel)));
+    }
+  }
+  assert.deepEqual(phases, ['carry', 'align', 'down'], 'the wide box aligns before lowering');
+  assert.ok(maxSide <= 0.51, `the wide box stays between the legs (sideways extent ${maxSide})`);
+  assert.equal(g.stacks.length, 1, 'the wide box is placed back down');
+  assert.ok(!g.stacks[0].pen[0].tip, 'the wide box is repaired');
+}
+
 // Overlapping circles have one exposed outer boundary; interior holes do not create extra laps.
 {
   const radius = 1.7;
