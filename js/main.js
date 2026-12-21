@@ -1858,18 +1858,30 @@ function refreshMenuDaily() {
   menuDailyYesterday.hidden = !yDone || !!game.daily;
   const name = (localStorage.getItem('forklift-player') || '').trim();
   const showResult = (el, label, att, r) => {
-    const t = att.scoreTime ?? att.time, pts = finalScore(score(att), t);
+    const t = att ? att.scoreTime ?? att.time : r?.time ?? 0, pts = att ? finalScore(score(att), t) : r?.points ?? 0;
     el.textContent = r?.status === 'ranked' ? `${label}: #${r.rank} — ${r.points} points (${formatTime(r.time ?? t)})`
       : r?.status === 'outside' ? `${label}: outside top 100 — ${pts} points (${formatTime(t)})`
       : `${label}: ${pts} points (${formatTime(t)})`;
   };
   if (completed) showResult(menuDailyResult, 'Daily challenge', attempt, null);
   if (yDone) showResult(menuDailyYesterday, 'Yesterday', yAttempt, null);
-  if (name && (completed || yDone)) {
+  if (name && !game.daily) {
     fetchDailyPositions(name, [dailyDate(), yesterday].map((d) => `${dailySeed(d)}:${DAILY_BOARD}`))
       .then(([today, yday]) => {
-        if (completed) showResult(menuDailyResult, 'Daily challenge', attempt, today);
+        // A score on today's board means the daily is done, even if this
+        // browser's saved attempt never reached 'won' (finished elsewhere,
+        // or ended after the score was submitted).
+        if (today?.status === 'ranked' || today?.status === 'outside') {
+          menuDailyTop.hidden = true;
+          menuDailyPlay.hidden = true;
+          menuDailyResult.hidden = false;
+          showResult(menuDailyResult, 'Daily challenge', attempt, today);
+        } else if (completed) showResult(menuDailyResult, 'Daily challenge', attempt, today);
         if (yDone) showResult(menuDailyYesterday, 'Yesterday', yAttempt, yday);
+        else if (yday?.status === 'ranked' || yday?.status === 'outside') {
+          menuDailyYesterday.hidden = false;
+          showResult(menuDailyYesterday, 'Yesterday', yAttempt, yday);
+        }
       }).catch(() => {});
   }
 }
@@ -2137,6 +2149,11 @@ function refreshDailyPositions() {
       if (r.status === 'incomplete') return `${prefix}: too many scores to search`;
       return null;
     }).filter(Boolean);
+    if (results[0]?.status === 'ranked' || results[0]?.status === 'outside') {
+      modeButtons.daily.disabled = true;
+      modeButtons.daily.textContent = 'Daily challenge';
+      modeButtons.daily.classList.remove('recommended');
+    }
     dailyPositions.textContent = lines.length ? lines.join(' · ') : 'No daily scores found for this name.';
     dailyPositions.hidden = false;
     showSplashPanel();

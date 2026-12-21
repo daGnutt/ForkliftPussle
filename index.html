@@ -81,8 +81,6 @@
         <div class="row" id="crashOpt" role="radiogroup" aria-label="Send crash reports" title="Send a report when a bot explodes: ✓ always, ? ask each time, ✗ never"><span>Send crash reports</span> <span class="tri"><button type="button" data-consent="yes" role="radio" aria-label="Always">&#10003;</button><button type="button" data-consent="ask" role="radio" aria-label="Ask">?</button><button type="button" data-consent="no" role="radio" aria-label="Never">&#10007;</button></span></div>
         <hr>
         <button type="button" class="nav" data-go="play" data-observer><span>Play</span><i>&#9656;</i></button>
-        <div id="menuDailyResult" class="item" hidden></div>
-        <div id="menuDailyYesterday" class="item" hidden></div>
         <button type="button" class="nav" data-go="sound"><span>Sound</span><i>&#9656;</i></button>
         <button type="button" class="nav" data-go="graphics" data-observer><span>Graphics</span><i>&#9656;</i></button>
         <button type="button" class="nav" data-go="camera" data-observer><span>Camera</span><i>&#9656;</i></button>
@@ -274,6 +272,8 @@
         <h3>Play</h3>
         <label data-hostonly data-observer title="Applies when a level is loaded or restarted"><input type="checkbox" id="menuHardOpt"> Hard mode (on next level load)</label>
         <button type="button" id="menuDailyPlay" class="sec" data-hostonly>Daily challenge</button>
+        <div id="menuDailyResult" class="item" hidden></div>
+        <div id="menuDailyYesterday" class="item" hidden></div>
         <button type="button" id="menuEndless" class="sec" data-hostonly title="Unload incoming trucks and fill the delivery trucks before all docks are occupied">Start endless mode</button>
         <button type="button" id="menuEndRun" class="sec" data-hostonly hidden title="Finish this endless run now and record its points">End endless run</button>
         <form id="menuGoto" autocomplete="off" data-hostonly data-observer><label><u>G</u>o to level <input type="number" id="menuLevel" min="1" step="1"></label> <button type="submit" class="sec">Go</button></form>
