@@ -390,7 +390,8 @@ function closeRecord() {
 }
 
 function load(n) {
-  if (game.daily || mp?.role === 'guest') return; // only the host changes levels
+  if (mp?.role === 'guest') return; // only the host changes levels
+  if (game.daily) saveState(); // park the daily attempt before hopping back
   stateHistory?.clear();
   hard = hardOpt.checked;
   if (recordOpen) closeRecord();
@@ -413,7 +414,8 @@ function load(n) {
 }
 // Resumes the saved endless game of this seed and mode unless `fresh`.
 function loadEndless(fresh = false) {
-  if (game.daily || mp?.role === 'guest') return;
+  if (mp?.role === 'guest') return;
+  if (game.daily) saveState();
   stateHistory?.clear();
   hard = hardOpt.checked;
   if (recordOpen) closeRecord();
@@ -1920,7 +1922,7 @@ function toggleMenu(open) {
     menuLevel.value = level;
     for (const el of menuEl.querySelectorAll('[data-hostonly]')) el.hidden = mp?.role === 'guest';
     document.getElementById('menuRestart').hidden = !!game.daily || mp?.role === 'guest';
-    menuEl.querySelector('[data-go="play"]').hidden = !!game.daily;
+    // Play stays reachable during daily so you can hop back; restart is hidden above.
     refreshMenuDaily();
     partyButton.hidden = !!game.daily;
     localOpt.disabled = !!mp || !!game.daily;
