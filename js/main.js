@@ -402,7 +402,7 @@ function load(n) {
   level = Math.max(1, n);
   localStorage.setItem('forklift-level', String(level));
   game = newGame(level, seed, hard);
-  game.calmBots = localStorage.getItem('forklift-calm-bots') === '1';
+  game.botLevel = localStorage.getItem('forklift-bot-level') || (localStorage.getItem('forklift-calm-bots') === '1' ? 'low' : 'normal'); game.calmBots = game.botLevel !== 'normal';
   waitingForInput = false;
   gameplayInputSeen = false;
   if (!splashOn) rememberGame(localStorage, game);
@@ -441,7 +441,7 @@ function loadEndless(fresh = false) {
   }
   if (!game) waitingForInput = false;
   game ||= newEndless(seed, hard);
-  game.calmBots = localStorage.getItem('forklift-calm-bots') === '1';
+  game.botLevel = localStorage.getItem('forklift-bot-level') || (localStorage.getItem('forklift-calm-bots') === '1' ? 'low' : 'normal'); game.calmBots = game.botLevel !== 'normal';
   if (!splashOn) rememberGame(localStorage, game);
   partyGameChanged();
   refreshBest();
@@ -1256,7 +1256,7 @@ document.getElementById('seedForm').addEventListener('submit', (e) => {
     stopLocal();
     dailySaveFailed = false;
     game = daily;
-  game.calmBots = localStorage.getItem('forklift-calm-bots') === '1';
+  game.botLevel = localStorage.getItem('forklift-bot-level') || (localStorage.getItem('forklift-calm-bots') === '1' ? 'low' : 'normal'); game.calmBots = game.botLevel !== 'normal';
     level = game.level;
     seed = game.seed;
     hard = true;
@@ -1762,9 +1762,10 @@ const discoOpt = document.getElementById('discoOpt');
 let discoPreference = localStorage.getItem('forklift-disco') === '1';
 setDiscoEnabled(discoPreference && !reduceEffectsOn);
 const beaconLightsOpt = document.getElementById('beaconLightsOpt');
-const calmBotsOpt = document.getElementById('calmBotsOpt');
-let calmBotsPreference = localStorage.getItem('forklift-calm-bots') === '1';
-if (game) game.calmBots = calmBotsPreference;
+const botLevelOpt = document.getElementById('botLevelOpt');
+let botLevelPreference = localStorage.getItem('forklift-bot-level')
+  || (localStorage.getItem('forklift-calm-bots') === '1' ? 'low' : 'normal');
+if (game) { game.botLevel = botLevelPreference; game.calmBots = botLevelPreference !== 'normal'; }
 let beaconLightsPreference = localStorage.getItem('forklift-beacon-lights') !== '0';
 setBeaconLightsEnabled(beaconLightsPreference);
 setParticlesEnabled(!reduceEffectsOn);
@@ -1922,7 +1923,7 @@ function startDailyFromMenu() {
   stopLocal();
   dailySaveFailed = false;
   game = daily;
-  game.calmBots = localStorage.getItem('forklift-calm-bots') === '1';
+  game.botLevel = localStorage.getItem('forklift-bot-level') || (localStorage.getItem('forklift-calm-bots') === '1' ? 'low' : 'normal'); game.calmBots = game.botLevel !== 'normal';
   level = game.level;
   seed = game.seed;
   hard = true;
@@ -1957,7 +1958,7 @@ function toggleMenu(open) {
     decalOpt.checked = decalsPreference;
     discoOpt.checked = discoPreference;
     beaconLightsOpt.checked = beaconLightsPreference;
-    calmBotsOpt.checked = calmBotsPreference;
+    botLevelOpt.value = botLevelPreference;
     bareOpt.checked = bareForksEnabled();
     chaseOpt.checked = view.mode === 'chase' || (view.mode === 'cabin' && view.cabReturnMode === 'chase');
     chaseZoomSel.value = view.chaseZoom ?? chaseZoomOf(Math.max(CHASE_TILES, (view.ovTiles || 14) * CHASE_DEFAULT));
@@ -2042,10 +2043,10 @@ themeSel.addEventListener('change', () => {
   setThemeMode(themeSel.value);
   localStorage.setItem('forklift-theme', themeMode());
 });
-calmBotsOpt.addEventListener('change', () => {
-  calmBotsPreference = calmBotsOpt.checked;
-  localStorage.setItem('forklift-calm-bots', calmBotsPreference ? '1' : '0');
-  if (game) game.calmBots = calmBotsPreference;
+botLevelOpt.addEventListener('change', () => {
+  botLevelPreference = botLevelOpt.value;
+  localStorage.setItem('forklift-bot-level', botLevelPreference);
+  if (game) { game.botLevel = botLevelPreference; game.calmBots = botLevelPreference !== 'normal'; }
 });
 beaconLightsOpt.addEventListener('change', () => {
   beaconLightsPreference = beaconLightsOpt.checked;

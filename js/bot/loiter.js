@@ -283,9 +283,9 @@ export function stepLoiter(g, bot, dt) {
     bot.tapePoseUntil = g.clock + 0.25;
   }
   if (!photoArea) bot.photoPoseGoal = null;
-  const posing = !!photoArea || !!(bot.tapeFollowArea && bot.tapeFollowArea !== activeTapeArea
-    && (g.clock < (bot.tapePoseUntil || 0) || tapePosePending(g, bot.tapeFollowArea)));
-  const followTape = !!activeTapeArea && !posing;
+  const posing = !g.calmBots && (!!photoArea || !!(bot.tapeFollowArea && bot.tapeFollowArea !== activeTapeArea
+    && (g.clock < (bot.tapePoseUntil || 0) || tapePosePending(g, bot.tapeFollowArea))));
+  const followTape = !g.calmBots && !!activeTapeArea && !posing;
   if (g.calmBots && !posing && !followTape) {
     // Calm bots: idle bots stand still. One scared while idle heads home
     // through the hatch at flee speed (bot.calmHome, set in state.js).

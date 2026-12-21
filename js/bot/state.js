@@ -198,7 +198,7 @@ export function stepHead(g, bot, dt, hasWork) {
   if (threat.kind) {
     if (bot.state !== 'flee') {
       cancelRouteRequest(g, bot);
-      if (g.calmBots && !hasWork) bot.calmHome = true;
+      if (g.calmBots && g.botLevel !== 'calm' && !hasWork) bot.calmHome = true;
       enterFlee(g, bot);
     }
     if (g.calmBots && bot.calmHome) {

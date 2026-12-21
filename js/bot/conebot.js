@@ -332,6 +332,7 @@ function crashSitePoints(site) {
 
 // Targets are reconciled against stable IDs as hazards change.
 export function coneTargets(g, doneZones, stackAt = (z) => g.stacks.find((s) => Math.hypot(s.x - z.x, s.y - z.y) < 0.5), markedZones = doneZones, onlyId = null) {
+  if (g.botLevel === 'minimal') return []; // Minimal: no cones at all, existing ones get retrieved
   const targets = new Map();
   const addTarget = (id, target) => { if (!onlyId || id === onlyId) targets.set(id, target); };
   const tapedAreas = (g.tapes || []).filter((t) => !t.broken).map((t) => {
@@ -544,6 +545,7 @@ function activeTapeArea(g) {
 
 function protectedCone(g, cone, areas) {
   // Calm bots: stack/barrel cones are obsolete and get retrieved, even in a completed area.
+  if (g.botLevel === 'minimal') return false;
   if (g.calmBots && /^(stack|barrel):/.test(cone.goalId || '')) return false;
   if (cone.tipped || cone.squished || (cone.placedX != null
     && Math.hypot(cone.x - cone.placedX, cone.y - cone.placedY) >= 0.22)) return false;
@@ -578,7 +580,7 @@ export function coneDebugTargets(g, doneZones, stackAt) {
   const stacks = g.stacks.map((s) => ({ ...s }));
   const copies = new Map(g.stacks.map((s, i) => [s, stacks[i]]));
   const targetWorld = {
-    stacks, zones: g.zones, walls: g.walls, oil: g.oil, tapes: g.tapes, clock: g.clock, calmBots: g.calmBots,
+    stacks, zones: g.zones, walls: g.walls, oil: g.oil, tapes: g.tapes, clock: g.clock, calmBots: g.calmBots, botLevel: g.botLevel,
     coneBot: { ...bot, crashSites: (bot.crashSites || []).map((s) => ({ ...s })) },
     fixBot: g.fixBot && { ...g.fixBot, carry: g.fixBot.carry && { ...g.fixBot.carry } },
   };
