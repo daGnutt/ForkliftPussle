@@ -1827,6 +1827,66 @@ function padMenuNav(dir) {
     cur.dispatchEvent(new Event('change', { bubbles: true }));
   }
 }
+const menuDailyTop = document.getElementById('menuDailyTop');
+const menuDailyPlay = document.getElementById('menuDailyPlay');
+const menuDailyResult = document.getElementById('menuDailyResult');
+function refreshMenuDaily() {
+  let attempt = null;
+  try { attempt = dailyAttempt(localStorage, dailyDate()); } catch { /* invalid save: hide */ }
+  const completed = attempt?.status === 'won';
+  const dailyContinue = !!attempt && !completed;
+  const { mode } = splashMode(localStorage, {
+    hard: hardOpt.checked, dailyCompleted: completed, party: !!mp,
+    normalContinue: waitingForInput && !game.daily && !game.endless && game.status === 'play',
+    dailyContinue,
+  });
+  const show = !game.daily && !mp && !completed;
+  menuDailyTop.hidden = !(show && mode === 'daily');
+  menuDailyTop.textContent = dailyContinue ? 'Continue daily challenge' : 'Daily challenge';
+  menuDailyPlay.hidden = !(show && mode !== 'daily');
+  menuDailyPlay.textContent = dailyContinue ? 'Continue daily challenge' : 'Daily challenge';
+  menuDailyResult.hidden = !completed || !!game.daily;
+  if (completed) {
+    const t = attempt.scoreTime ?? attempt.time, pts = finalScore(score(attempt), t);
+    menuDailyResult.textContent = `Daily challenge: ${pts} points (${formatTime(t)})`;
+    const name = (localStorage.getItem('forklift-player') || '').trim();
+    if (name) fetchDailyPositions(name, [`${dailySeed(dailyDate())}:${DAILY_BOARD}`])
+      .then(([r]) => {
+        if (r?.status === 'ranked') menuDailyResult.textContent = `Daily challenge: #${r.rank} — ${r.points} points (${formatTime(r.time ?? t)})`;
+        else if (r?.status === 'outside') menuDailyResult.textContent = `Daily challenge: outside top 100 — ${pts} points (${formatTime(t)})`;
+      }).catch(() => {});
+  }
+}
+function startDailyFromMenu() {
+  if (mp) { window.alert('Leave the party before starting the daily challenge.'); return; }
+  let daily;
+  try {
+    const date = dailyDate();
+    const continuing = dailyAttempt(localStorage, date) !== null;
+    daily = startDaily(localStorage, date);
+    waitingForInput = continuing;
+    gameplayInputSeen = false;
+  } catch (err) { window.alert(`Could not start or resume the daily challenge: ${err.message}`); return; }
+  stopLocal();
+  dailySaveFailed = false;
+  game = daily;
+  level = game.level;
+  seed = game.seed;
+  hard = true;
+  recorded = false;
+  doneZones = doneSet();
+  hitCount = game.hitCount;
+  bonkCount = game.bonks;
+  otherBonks.clear();
+  otherH.clear();
+  splashOn = false;
+  splash.classList.add('hide');
+  rememberGame(localStorage, game);
+  saveState();
+  toggleMenu(false);
+}
+menuDailyTop.addEventListener('click', startDailyFromMenu);
+menuDailyPlay.addEventListener('click', startDailyFromMenu);
 function toggleMenu(open) {
   if (open && !view.menuOpen) saveState();
   view.menuOpen = open;
@@ -1861,6 +1921,7 @@ function toggleMenu(open) {
     for (const el of menuEl.querySelectorAll('[data-hostonly]')) el.hidden = mp?.role === 'guest';
     document.getElementById('menuRestart').hidden = !!game.daily || mp?.role === 'guest';
     menuEl.querySelector('[data-go="play"]').hidden = !!game.daily;
+    refreshMenuDaily();
     partyButton.hidden = !!game.daily;
     localOpt.disabled = !!mp || !!game.daily;
     const stateSection = document.getElementById('stateSection');
