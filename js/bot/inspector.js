@@ -310,6 +310,14 @@ function polygonsOverlap(a, b) {
   return true;
 }
 
+// A wall right behind the subject fills the photo background; prefer a
+// viewpoint with open space behind it when one exists.
+function wallBehind(g, from, target, beyond = 4) {
+  const d = Math.hypot(target.x - from.x, target.y - from.y) || 1;
+  const end = { x: target.x + (target.x - from.x) / d * beyond, y: target.y + (target.y - from.y) / d * beyond };
+  return g.walls.some((w) => sightHits(target, end, w.x + w.w / 2, w.y + w.h / 2, w.w / 2, w.h / 2));
+}
+
 function pickAreaPhotoJob(g, bot, jobs) {
   const grid = buildGrid(g, 0.45, false, bot);
   let best = null;
@@ -365,6 +373,7 @@ function pickAreaPhotoJob(g, bot, jobs) {
       if (distance < minimum || distanceCost >= bestScore || !clearBotSpot(g, bot, { x, y })) return Infinity;
       const blocked = obscured({ x, y });
       return (blocked ? 1000 + blocked / points.length * 10000 : 0)
+        + (wallBehind(g, { x, y }, center, 9) ? 200 : 0)
         + distanceCost;
     };
     const path = plan(grid, bot, 80, score, null, null, { scoreBound: (cost) => cost * 0.02, maxNodes: 4000 });
