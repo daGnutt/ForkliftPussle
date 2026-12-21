@@ -1855,19 +1855,19 @@ function refreshMenuDaily() {
   const yDone = yAttempt?.status === 'won';
   menuDailyYesterday.hidden = !yDone || !!game.daily;
   const name = (localStorage.getItem('forklift-player') || '').trim();
-  const show = (el, label, att, r) => {
+  const showResult = (el, label, att, r) => {
     const t = att.scoreTime ?? att.time, pts = finalScore(score(att), t);
     el.textContent = r?.status === 'ranked' ? `${label}: #${r.rank} — ${r.points} points (${formatTime(r.time ?? t)})`
       : r?.status === 'outside' ? `${label}: outside top 100 — ${pts} points (${formatTime(t)})`
       : `${label}: ${pts} points (${formatTime(t)})`;
   };
-  if (completed) show(menuDailyResult, 'Daily challenge', attempt, null);
-  if (yDone) show(menuDailyYesterday, 'Yesterday', yAttempt, null);
+  if (completed) showResult(menuDailyResult, 'Daily challenge', attempt, null);
+  if (yDone) showResult(menuDailyYesterday, 'Yesterday', yAttempt, null);
   if (name && (completed || yDone)) {
     fetchDailyPositions(name, [dailyDate(), yesterday].map((d) => `${dailySeed(d)}:${DAILY_BOARD}`))
       .then(([today, yday]) => {
-        if (completed) show(menuDailyResult, 'Daily challenge', attempt, today);
-        if (yDone) show(menuDailyYesterday, 'Yesterday', yAttempt, yday);
+        if (completed) showResult(menuDailyResult, 'Daily challenge', attempt, today);
+        if (yDone) showResult(menuDailyYesterday, 'Yesterday', yAttempt, yday);
       }).catch(() => {});
   }
 }
