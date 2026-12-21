@@ -60,10 +60,10 @@ function addBarrelDecals(m, x, y, z0, r, rot) {
 
 // Pallet with box on top: three runners, five deck slats, a taped cardboard box with a lid.
 // `dent`/`deco` decals go to the transparent mesh `tm` (drawn after, blended over the box top).
-export function addPallet(m, x, y, r, z, pen, bottom) {
+export function addPallet(m, x, y, r, z, pen, bottom, sink = 0) {
   const co = Math.cos(r), si = Math.sin(r), wood = parseColor(PALLET_COLOR), scale = BOX_SCALE, hx = BOX_HALF_X, hy = halfY(pen), z0 = z + PAL;
   for (const [off, hw] of palletRunnerDims(pen)) m.cuboid(x - si * off, y + co * off, r, hx, hw, z, z0 - 0.025, shade(wood, 0.82), { top: false, bottom });
-  SLATS.forEach((u, i) => m.cuboid(x + co * u * scale, y + si * u * scale, r, 0.075 * scale, hy, z0 - PALLET_DECK_H, z0, shade(wood, i & 1 ? 1 : 0.92), { bottom: false }));
+  SLATS.forEach((u, i) => m.cuboid(x + co * u * scale, y + si * u * scale, r, 0.075 * scale, hy, z0 - PALLET_DECK_H - sink, z0 - sink, shade(wood, i & 1 ? 1 : 0.92), { bottom: false }));
 }
 
 // A box that tumbled lies on its side or upside down (`pen.tip`, `tipShow` while it rolls over) and may have lost its pallet
@@ -108,7 +108,7 @@ function addParts(m, tm, x, y, r, z, col, pen, level, withPallet) {
   const co = Math.cos(r), si = Math.sin(r);
   const scale = BOX_SCALE, hx = BOX_HALF_X, hy = halfY(pen);
   const z0 = withPallet ? z + PAL : z, z1 = z0 + BOX_H;
-  if (withPallet) addPallet(m, x, y, r, z, pen, level === 0);
+  if (withPallet) addPallet(m, x, y, r, z, pen, level === 0, m.tilt ? 0.004 : 0); // tumbled: deck sinks a hair so it does not z-fight the box face it rests against
   const dented = !!pen?.dent;
   const base = parseColor(COLORS[col]);
   const body = dented ? shade(base, 0.82) : base;
