@@ -3,6 +3,16 @@ import { buildGrid, plan, roomWaypoint, routeMaxCost, simplifyTapePath, REPLAN, 
 import { stepHead, settle, yellIfBlocked } from './state.js';
 import { routeReady, routeResult } from './recovery.js';
 
+function trafficAroundGoal(grid, target) {
+  const ci = Math.floor(target.x / CELL), cj = Math.floor(target.y / CELL);
+  for (let j = cj - 1; j <= cj + 1; j++) for (let i = ci - 1; i <= ci + 1; i++) {
+    if (i < 0 || j < 0 || i >= grid.nx || j >= grid.ny) continue;
+    const id = j * grid.nx + i;
+    if (grid.blocked[id] && !grid.fixed[id]) return true;
+  }
+  return false;
+}
+
 export const AT_JOB = 0.35; // within this of the goal (with the route finished) the bot is at its job
 
 function tapeTruckAhead(g, bot, goal) {
@@ -183,11 +193,10 @@ export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, at
     if (primaryDoor) routeResult(g, bot, true); // a reached door is a successful route
     else if (bot === g.tapeBot && bot.task && !reached) bot.routeRetryAt = g.clock + REPLAN;
     else if (partial) { bot.routeFailures = 0; bot.routeRetryAt = g.clock + REPLAN; } // progress is not a failed route; stale failures from earlier goals must not explode a bot that is getting somewhere
-    else if (!reached && grid && directed && grid.blocked[Math.floor(target.y / CELL) * grid.nx + Math.floor(target.x / CELL)]
-      && !grid.fixed[Math.floor(target.y / CELL) * grid.nx + Math.floor(target.x / CELL)]) {
-      // The goal cell itself is only blocked by a truck or another bot
-      // standing on it (level 111 coneBot): that is traffic, not a failed
-      // route, and must not count toward exploding the bot.
+    else if (!reached && grid && directed && trafficAroundGoal(grid, target)) {
+      // The goal cell (or its immediate approach ring) is only blocked by a
+      // truck or another bot standing there (level 111/121 coneBot): that is
+      // traffic, not a failed route, and must not count toward exploding.
       bot.routeRetryAt = g.clock + REPLAN;
     }
     else routeResult(g, bot, reached);
