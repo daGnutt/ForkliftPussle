@@ -127,16 +127,19 @@ export function reachableCells(grid, bot) {
     const escape = nearestFree(grid, s);
     if (escape >= 0) start = escape;
   }
-  const seen = new Uint8Array(nx * ny), queue = [start];
-  seen[start] = 1;
-  for (let k = 0; k < queue.length; k++) {
-    const id = queue[k], i = id % nx, j = (id - i) / nx;
+  const seen = new Uint8Array(nx * ny), queue = new Int32Array(nx * ny);
+  let head = 0, tail = 0;
+  seen[start] = 1; queue[tail++] = start;
+  while (head < tail) {
+    const id = queue[head++], i = id % nx, j = (id - i) / nx;
     for (let d = 0; d < 8; d++) {
       const di = NB[d][0], dj = NB[d][1];
-      const x = i + di, y = j + dj, next = y * nx + x;
-      if (x < 0 || y < 0 || x >= nx || y >= ny || seen[next] || blocked[next]) continue;
+      const x = i + di, y = j + dj;
+      if (x < 0 || y < 0 || x >= nx || y >= ny) continue;
+      const next = y * nx + x;
+      if (seen[next] || blocked[next]) continue;
       if (di && dj && (blocked[j * nx + x] || blocked[y * nx + i])) continue;
-      seen[next] = 1; queue.push(next);
+      seen[next] = 1; queue[tail++] = next;
     }
   }
   return seen;

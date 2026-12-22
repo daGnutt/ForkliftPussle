@@ -476,6 +476,12 @@ export function conePlacement(g, bot, target, areas = [], ignoreTrucks = false) 
     return { goal: { x: bot.x, y: bot.y }, spot: { x: bot.x, y: bot.y }, misplaced: false };
   }
   for (const candidates of [points, projected]) {
+    // Cheap BFS first: an unreachable candidate otherwise makes plan()
+    // explore the whole reachable map (16k+ cells on level 119, twice
+    // per attempt with the ignoreTrucks classification call) before
+    // giving up. The grid cache signature changes as bots/trucks move,
+    // so the old after-the-fact reachable cache rarely survived.
+    if (candidates.length) nav.reachable ||= reachableCells(grid, bot);
     const reachable = nav.reachable ? candidates.filter((p) => nav.reachable[Math.floor(p.y / CELL) * grid.nx + Math.floor(p.x / CELL)]) : candidates;
     if (!reachable.length) continue;
     const path = plan(grid, bot, routeMaxCost(g), () => Infinity, { points: reachable, radius: 0.01 });
