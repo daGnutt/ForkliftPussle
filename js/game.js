@@ -1819,7 +1819,21 @@ function watchForkedStack(g) {
     const area = g.forkPhoto.area, c = toWorld(g.fl, FL.carryX, 0);
     if (area && (c.x < area.x || c.x > area.x + area.w || c.y < area.y || c.y > area.y + area.h)) g.forkPhoto = null;
   }
-  const S = g.carried ? null : stackInZone(g);
+  // Forks anywhere in the stack count, not only at the current fork height:
+  // raising/lowering through the stack keeps (and shows) the photo.
+  let S = null;
+  if (!g.carried) {
+    const f = g.fl;
+    let bd = Infinity;
+    for (const s of g.stacks) {
+      ensure(s);
+      for (let i = 0; i < s.layers.length; i++) {
+        const c = boxPos(s, i), l = toLocal(f, c.x, c.y);
+        const dx = Math.abs(l.x - FL.carryX), dy = Math.abs(l.y);
+        if (dx < 0.55 && dy < (s.pen?.[i]?.wide ? 0.6 : 0.5) && dx + dy < bd) { S = s; bd = dx + dy; }
+      }
+    }
+  }
   // Forks out from under it and not carrying it: the adjustment is over.
   if (g.forkPhoto && !g.carried && S !== g.forkPhoto.stack) g.forkPhoto = null;
   if (S === g.forkStack) return;
