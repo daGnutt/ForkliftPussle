@@ -1867,6 +1867,10 @@ function watchForkedStack(g) {
 
 // Steps the game. `input` drives the local truck; the other trucks use their `input` field (set by the host from the network).
 export function update(g, input, dt) {
+  // Per-bot timing for slowdown reports accumulates over the whole tick:
+  // hard mode splits a 60 Hz tick into two 120 Hz substeps, and resetting
+  // per substep would report only the second half.
+  g.root.botTickMs = {};
   if (g.hard && dt > 1 / 120 + 1e-9) {
     const steps = Math.ceil(dt * 120);
     for (let i = 0; i < steps; i++) updateStep(g, input, dt / steps);
@@ -1920,8 +1924,7 @@ function updateStep(g, input, dt) {
   stepBotImpacts(root);
   scaleCleaners(root, root.zones.length > 0 && isSolved(root));
   const botStarts = new Map(bots(root).map((b) => [b, { x: b.x, y: b.y, show: b.show }]));
-  const botTick = {};
-  const timedBot = (name, fn) => { const t = performance.now(); fn(); botTick[name] = Math.round((performance.now() - t) * 10) / 10; };
+  const timedBot = (name, fn) => { const t = performance.now(); fn(); root.botTickMs[name] = Math.round(((root.botTickMs[name] || 0) + performance.now() - t) * 10) / 10; };
   timedBot('cleaner', () => {
     stepBot(root, dt, OIL_DROP_AREA);
     for (const bot of root.extraCleaners || []) stepBot(root, dt, OIL_DROP_AREA, bot);
@@ -1953,7 +1956,6 @@ function updateStep(g, input, dt) {
   timedBot('tapeBot', () => stepTapeBot(root, dt, doneZones, stackAt, wonky, tapeShapes));
   timedBot('fixBot', () => stepFixBot(root, dt));
   timedBot('sorterBot', () => stepSorterBot(root, dt));
-  root.botTickMs = botTick;
   root.botPlanKeys = { cleaner: root.bot?.planKey, inspector: root.inspector?.planKey, coneBot: root.coneBot?.planKey, tapeBot: root.tapeBot?.planKey, fixBot: root.fixBot?.planKey, sorterBot: root.sorterBot?.planKey };
   for (const b of bots(root)) {
     const start = botStarts.get(b);

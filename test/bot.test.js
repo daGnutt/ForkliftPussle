@@ -7394,4 +7394,18 @@ for (const hard of [false, true]) {
   assert.notEqual(stackSig(grown), short, 'added rots/offs change the signature');
 }
 
+// Per-bot slowdown timing covers the whole 60 Hz tick: hard mode splits it
+// into two 120 Hz substeps, and the first half must not be overwritten by
+// the second. Fake clock: every bot takes 100 ms in the first substep and
+// 0 ms in the second, so each total must read 100, not 0.
+{
+  const g = newGame(1, 0, true);
+  const realNow = performance.now.bind(performance);
+  let calls = 0, t = 0;
+  performance.now = () => { calls++; if (calls <= 12) t += 100; return t; };
+  try { update(g, NONE, 1 / 60); } finally { performance.now = realNow; }
+  for (const name of ['cleaner', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot'])
+    assert.equal(g.botTickMs[name], 100, `${name} timing accumulates over both substeps`);
+}
+
 console.log('bot tests passed');
