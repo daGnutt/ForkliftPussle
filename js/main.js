@@ -352,14 +352,18 @@ setBotCrashHook((g, bot, info) => {
   const snapshot = game.endless ? serializeEndless(game) : serializeGame(game, seedText);
   const report = buildBotCrash(info, { level: game.level, seed: game.seed, mode: crashMode(), snapshot }).catch(() => null);
   if (consent === 'yes') { report.then((r) => { if (r) reportCrash(r); }); return; }
+  queueCrashPrompt(report, 'A bot exploded');
+});
+function queueCrashPrompt(report, title) {
   crashQueue.push(report);
   if (crashOpen) return;
   crashOpen = true;
+  document.getElementById('crashPromptTitle').textContent = title;
   crashPromptEl.classList.remove('hide');
   input.clear();
   applyPause();
   crashPromptEl.querySelector('[data-answer="yesOnce"]').focus();
-});
+}
 const recordEl = document.getElementById('record');
 const recordName = document.getElementById('recordName');
 const recordSave = document.getElementById('recordSave');
@@ -2635,12 +2639,14 @@ function frame(now) {
     const tickStart = performance.now();
     update(game, mp?.observer ? null : inp, STEP);
     const tickMs = performance.now() - tickStart;
-    if (tickMs > 25 && tickStart - lastSlowTickReport > 60_000 && getConsent(localStorage) === 'yes') {
+    const slowConsent = tickMs > 25 && tickStart - lastSlowTickReport > 60_000 ? getConsent(localStorage) : 'no';
+    if (slowConsent !== 'no') {
       lastSlowTickReport = tickStart;
       const snapshot = game.endless ? serializeEndless(game) : serializeGame(game, seedText);
-      buildSlowTick({ ms: tickMs, clock: game.clock, botLevel: game.botLevel },
-        { level: game.level, seed: game.seed, mode: crashMode(), snapshot })
-        .then((r) => { if (r) reportCrash(r); }).catch(() => {});
+      const report = buildSlowTick({ ms: tickMs, clock: game.clock, botLevel: game.botLevel },
+        { level: game.level, seed: game.seed, mode: crashMode(), snapshot }).catch(() => null);
+      if (slowConsent === 'yes') report.then((r) => { if (r) reportCrash(r); });
+      else queueCrashPrompt(report, 'The game stuttered');
     }
     stepEndless(game, STEP);
     if (game.status === 'play' && !view.menuOpen) stateHistory?.step(STEP, stateSnapshot);
