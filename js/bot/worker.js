@@ -62,6 +62,15 @@ export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, at
       return;
     }
   }
+  // A truck in the doorway: wait instead of replanning around it. The room
+  // graph ignores trucks, so every bot heading for the same door would
+  // otherwise burn a full search against the blocked doorway, one per tick.
+  if (routeDue && bot.viaDoor && Math.hypot(bot.x - bot.viaDoor.x, bot.y - bot.viaDoor.y) > 1.2
+      && truckCircles(g, false, bot).some((c) => Math.hypot(c.x - bot.viaDoor.x, c.y - bot.viaDoor.y) < c.r + 1)) {
+    bot.waiting = true; bot.repath = 0.25;
+    pushOut(g, bot);
+    return;
+  }
   if (routeDue && requestRouteTicket(g, bot)) {
     bot.planKey = goalKey;
     const approach = bot === g.coneBot && bot.task?.approach;
