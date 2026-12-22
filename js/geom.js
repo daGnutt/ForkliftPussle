@@ -16,10 +16,13 @@ export function palletRunnerDims(pen) {
 
 export function rectPoly(cx, cy, hx, hy, ang = 0) {
   const c = Math.cos(ang), s = Math.sin(ang);
-  return [[-hx, -hy], [hx, -hy], [hx, hy], [-hx, hy]].map(([x, y]) => ({
-    x: cx + x * c - y * s,
-    y: cy + x * s + y * c,
-  }));
+  const xc = hx * c, xs = hx * s, yc = hy * c, ys = hy * s;
+  return [
+    { x: cx - xc + ys, y: cy - xs - yc },
+    { x: cx + xc + ys, y: cy + xs - yc },
+    { x: cx + xc - ys, y: cy + xs + yc },
+    { x: cx - xc - ys, y: cy - xs + yc },
+  ];
 }
 
 function center(p) {
@@ -28,41 +31,38 @@ function center(p) {
   return { x: x / p.length, y: y / p.length };
 }
 
-function project(p, ax) {
-  let min = Infinity, max = -Infinity;
-  for (const v of p) {
-    const d = v.x * ax.x + v.y * ax.y;
-    if (d < min) min = d;
-    if (d > max) max = d;
-  }
-  return [min, max];
-}
-
-function rectAxes(p) {
-  const out = [];
-  for (let i = 0; i < 2; i++) {
-    const a = p[i], b = p[i + 1];
-    const ex = b.x - a.x, ey = b.y - a.y;
-    const l = Math.hypot(ex, ey) || 1;
-    out.push({ x: ey / l, y: -ex / l });
-  }
-  return out;
-}
-
 // Separating axis test for two rectangles. Returns the unit normal pointing
 // from b towards a and the penetration depth, or null when not overlapping.
+// Scalar throughout: this runs per contact per tick, and the array/object
+// churn of building axes and projections was measurable GC pressure.
 export function sat(a, b) {
-  let best = Infinity, bn = null;
-  for (const ax of [...rectAxes(a), ...rectAxes(b)]) {
-    const [minA, maxA] = project(a, ax);
-    const [minB, maxB] = project(b, ax);
+  let best = Infinity, bx = 0, by = 0;
+  for (let i = 0; i < 4; i++) {
+    const p = i < 2 ? a : b, u = p[i % 2], v = p[i % 2 + 1];
+    const ex = v.x - u.x, ey = v.y - u.y;
+    const l = Math.hypot(ex, ey) || 1;
+    const ax = ey / l, ay = -ex / l;
+    let minA = Infinity, maxA = -Infinity, minB = Infinity, maxB = -Infinity;
+    for (const w of a) {
+      const d = w.x * ax + w.y * ay;
+      if (d < minA) minA = d;
+      if (d > maxA) maxA = d;
+    }
+    for (const w of b) {
+      const d = w.x * ax + w.y * ay;
+      if (d < minB) minB = d;
+      if (d > maxB) maxB = d;
+    }
     const overlap = Math.min(maxA - minB, maxB - minA);
     if (overlap <= 0) return null;
-    if (overlap < best) { best = overlap; bn = ax; }
+    if (overlap < best) { best = overlap; bx = ax; by = ay; }
   }
-  const ca = center(a), cb = center(b);
-  if ((ca.x - cb.x) * bn.x + (ca.y - cb.y) * bn.y < 0) bn = { x: -bn.x, y: -bn.y };
-  return { x: bn.x, y: bn.y, depth: best };
+  let cax = 0, cay = 0, cbx = 0, cby = 0;
+  for (const w of a) { cax += w.x; cay += w.y; }
+  for (const w of b) { cbx += w.x; cby += w.y; }
+  // Centres scaled by vertex count; the sign is all that matters here.
+  if ((cax / a.length - cbx / b.length) * bx + (cay / a.length - cby / b.length) * by < 0) { bx = -bx; by = -by; }
+  return { x: bx, y: by, depth: best };
 }
 
 export function pointRectDist(px, py, r) {

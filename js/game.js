@@ -1251,13 +1251,14 @@ function clearWallOverlaps(g) {
 // so after every step any box poking outside the level rectangle is shifted back in, whatever the wall solver decided.
 // The same goes for inner walls: a box whose centre travelled through a wall rectangle since the last step is put back where it was.
 const crossesWall = (a, b, w) => {
-  const inside = (p) => p.x > w.x && p.x < w.x + w.w && p.y > w.y && p.y < w.y + w.h;
-  if (inside(a)) return false;
+  if (a.x > w.x && a.x < w.x + w.w && a.y > w.y && a.y < w.y + w.h) return false;
   let t0 = 0, t1 = 1;
-  for (const [o, d, lo, hi] of [[a.x, b.x - a.x, w.x, w.x + w.w], [a.y, b.y - a.y, w.y, w.y + w.h]]) {
+  for (let axis = 0; axis < 2; axis++) {
+    const o = axis ? a.y : a.x, d = (axis ? b.y : b.x) - o;
+    const lo = axis ? w.y : w.x, hi = lo + (axis ? w.h : w.w);
     if (Math.abs(d) < 1e-12) { if (o <= lo || o >= hi) return false; continue; }
     let u = (lo - o) / d, v = (hi - o) / d;
-    if (u > v) [u, v] = [v, u];
+    if (u > v) { const t = u; u = v; v = t; }
     t0 = Math.max(t0, u); t1 = Math.min(t1, v);
     if (t0 >= t1) return false;
   }
@@ -1292,7 +1293,15 @@ function containStacks(g) {
       touchStack(s);
       shiftBoxes(s, s.pen[i]?.barrelPart === 'top' ? i - 1 : i, dx, dy);
     }
-    s.safe = { x: s.x, y: s.y, offs: s.offs.map((o) => ({ ...o })), rots: [...s.rots] };
+    // Reuse the snapshot in place: rebuilding it for every stack every tick
+    // was pure allocation churn in the physics pass.
+    if (safe && safe.offs.length === s.offs.length && safe.rots.length === s.rots.length) {
+      safe.x = s.x; safe.y = s.y;
+      for (let i = 0; i < s.offs.length; i++) { safe.offs[i].x = s.offs[i].x; safe.offs[i].y = s.offs[i].y; }
+      for (let i = 0; i < s.rots.length; i++) safe.rots[i] = s.rots[i];
+    } else {
+      s.safe = { x: s.x, y: s.y, offs: s.offs.map((o) => ({ ...o })), rots: [...s.rots] };
+    }
   }
 }
 
