@@ -1920,8 +1920,12 @@ function updateStep(g, input, dt) {
   stepBotImpacts(root);
   scaleCleaners(root, root.zones.length > 0 && isSolved(root));
   const botStarts = new Map(bots(root).map((b) => [b, { x: b.x, y: b.y, show: b.show }]));
-  stepBot(root, dt, OIL_DROP_AREA);
-  for (const bot of root.extraCleaners || []) stepBot(root, dt, OIL_DROP_AREA, bot);
+  const botTick = {};
+  const timedBot = (name, fn) => { const t = performance.now(); fn(); botTick[name] = Math.round((performance.now() - t) * 10) / 10; };
+  timedBot('cleaner', () => {
+    stepBot(root, dt, OIL_DROP_AREA);
+    for (const bot of root.extraCleaners || []) stepBot(root, dt, OIL_DROP_AREA, bot);
+  });
   const doneZones = root.zones.filter((z) => zoneDone(root, z));
   const stackAt = (z) => stackForZone(root, z);
   const wonky = (s, z) => {
@@ -1944,11 +1948,13 @@ function updateStep(g, input, dt) {
     }
   }
   stepTapeCollisions(root, tapeShapes, tapeSources);
-  stepInspector(root, dt, doneZones, stackAt, wonky);
-  stepConeBot(root, dt, doneZones, stackAt);
-  stepTapeBot(root, dt, doneZones, stackAt, wonky, tapeShapes);
-  stepFixBot(root, dt);
-  stepSorterBot(root, dt);
+  timedBot('inspector', () => stepInspector(root, dt, doneZones, stackAt, wonky));
+  timedBot('coneBot', () => stepConeBot(root, dt, doneZones, stackAt));
+  timedBot('tapeBot', () => stepTapeBot(root, dt, doneZones, stackAt, wonky, tapeShapes));
+  timedBot('fixBot', () => stepFixBot(root, dt));
+  timedBot('sorterBot', () => stepSorterBot(root, dt));
+  root.botTickMs = botTick;
+  root.botPlanKeys = { cleaner: root.bot?.planKey, inspector: root.inspector?.planKey, coneBot: root.coneBot?.planKey, tapeBot: root.tapeBot?.planKey, fixBot: root.fixBot?.planKey, sorterBot: root.sorterBot?.planKey };
   for (const b of bots(root)) {
     const start = botStarts.get(b);
     const speed = dt > 0 && start?.show === 1 && b.show === 1 ? Math.hypot(b.x - start.x, b.y - start.y) / dt : 0;

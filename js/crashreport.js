@@ -76,7 +76,7 @@ export async function buildSlowTick(info, { level, seed, mode, snapshot }) {
     ...(Number.isInteger(seed) && { seed }),
     ...(mode && { mode: String(mode).slice(0, 32) }),
     ...(state && { state }),
-    detail: { ms: round(info.ms), clock: round(info.clock), botsOut: info.botsOut, botLevel: info.botLevel },
+    detail: { ms: round(info.ms), clock: round(info.clock), botsOut: info.botsOut, botLevel: info.botLevel, botMs: info.botMs, planKeys: info.planKeys },
   };
 }
 

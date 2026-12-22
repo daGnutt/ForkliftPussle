@@ -2654,7 +2654,7 @@ function frame(now) {
       lastSlowTickReport = tickStart;
       if (tickMs > 100) lastBigSlowTickReport = tickStart;
       const snapshot = game.endless ? serializeEndless(game) : serializeGame(game, seedText);
-      const report = buildSlowTick({ ms: tickMs, clock: game.clock, botLevel: game.botLevel },
+      const report = buildSlowTick({ ms: tickMs, clock: game.clock, botLevel: game.botLevel, botMs: game.botTickMs, planKeys: game.botPlanKeys },
         { level: game.level, seed: game.seed, mode: crashMode(), snapshot }).catch(() => null);
       if (slowConsent === 'yes') report.then((r) => { if (r && reportCrash(r)) showReportToast('Automatic feedback sent'); });
       else queueCrashPrompt(report, 'The game stuttered');
