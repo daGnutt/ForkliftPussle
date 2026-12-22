@@ -348,7 +348,7 @@ function cleanBotStep(g, bot, dt, dropArea) {
   // The grid is coarse: finish the last few centimetres in a straight line.
   if (!sweeping && !bot.path.length && move > 0) {
     const d = Math.hypot(goal.x - bot.x, goal.y - bot.y);
-    if (d > 1e-6 && d < 0.5 && truckGap(g, goal, false, bot) > 0 && !underStack(g, goal)) {
+    if (d > 1e-6 && d < (task.type === 'skid' ? goal.r + 0.5 : 0.5) && truckGap(g, goal, false, bot) > 0 && !underStack(g, goal)) {
       const step = Math.min(move, Math.max(0, d - stopRadius));
       const turnError = turnAfterPath(bot, Math.atan2(goal.y - bot.y, goal.x - bot.x), dt);
       if (task.type === 'spill' && !task.covered) bot.didTurn = true;

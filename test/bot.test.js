@@ -845,6 +845,20 @@ for (const kind of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterB
   assert.ok(!g.skidMarks.includes(near), 'marks become eligible when the truck leaves');
 }
 
+// A skid mark at a wall face: the nearest route cell is just over half a tile away,
+// outside cleaning range, so the straight-line finish must cover the plan's arrival radius.
+{
+  const g = newGame(1);
+  flatWorld(g); g.stacks = []; g.inspector = null; g.coneBot = null; g.tapeBot = null;
+  g.walls.push({ x: 4, y: 6.4, w: 4, h: 1, poly: rectPoly(6, 6.9, 2, 0.5) });
+  Object.assign(g.fl, { x: 12, y: 1, a: 0, speed: 0 });
+  g.skidMarks = [{ id: 'wall-face', x: 6, y: 6.378, a: 0, left: 1 }];
+  Object.assign(g.bot, { x: 6.125, y: 5.875, a: Math.PI / 2, show: 1, mode: 'out' });
+  run(g, NONE, 3);
+  assert.ok(!g.skidMarks.length, 'the wall-face mark is cleaned instead of trapping the cleaner');
+  assert.equal(g.bot.stuckFailures || 0, 0, 'no stuck failures at the wall face');
+}
+
 // Nearby skid marks and oil do not summon a hidden cleaner within the two-tile forklift clearance.
 {
   const g = newGame(1);
