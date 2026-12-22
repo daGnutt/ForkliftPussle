@@ -654,9 +654,13 @@ export function parkingGoalPlan(g, bot, grid, points, allowHallway) {
   const costs = points.map((p) => allowHallway ? hallwayParkingCost(g, p, bot.navRadius ?? BOT_R) : 0);
   const ranked = Math.max(...costs) > Math.min(...costs);
   return plan(grid, bot, 80, (x, y, cost) => {
-    const index = points.findIndex((p) => Math.hypot(x - p.x, y - p.y) < 0.01);
-    if (ranked) return index < 0 ? Infinity : cost * 0.4 + costs[index];
-    return Math.min(...points.map((p) => Math.hypot(x - p.x, y - p.y))) * 10 + cost * 0.02;
+    let best = Infinity;
+    for (let i = 0; i < points.length; i++) {
+      const dx = x - points[i].x, dy = y - points[i].y, d2 = dx * dx + dy * dy;
+      if (ranked) { if (d2 < 0.0001) return cost * 0.4 + costs[i]; }
+      else if (d2 < best) best = d2;
+    }
+    return ranked ? Infinity : Math.sqrt(best) * 10 + cost * 0.02;
   }, { points, radius: 0.01, maxNodes: 2500, ranked }, null,
   ranked ? { scoreBound: (cost) => cost * 0.4 + Math.min(...costs) } : null);
 }
