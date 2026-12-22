@@ -23,7 +23,7 @@ import { laserAllCones } from './bot/conebot.js';
 import { startBotExplosions, spawnAllBots, setBotCrashHook } from './bot/recovery.js';
 import { botSpeedAtLeast } from './bot/common.js';
 import { botVoiceEvent } from './bot/speech.js';
-import { getConsent, setConsent, resolveAnswer, buildBotCrash, buildUserReport, reportCrash, submitUserReport } from './crashreport.js';
+import { getConsent, setConsent, resolveAnswer, buildBotCrash, buildSlowTick, buildUserReport, reportCrash, submitUserReport } from './crashreport.js';
 import { setBareForks, bareForksEnabled } from './gl/models.js';
 import { setParticlesEnabled } from './gl/particles.js';
 import { setDecalsEnabled } from './decals.js';
@@ -2490,6 +2490,7 @@ document.getElementById('menuLaserCones').addEventListener('click', () => {
 initTestingBanner();
 if (!isTesting()) document.getElementById('stateSection')?.remove();
 const STEP = 1 / 60;
+let lastSlowTickReport = -Infinity;
 let acc = 0, last = performance.now();
 // Render interpolation: the sim runs at 60 Hz, but positions are drawn
 // interpolated between the last two steps so 120 Hz screens stay smooth.
@@ -2631,7 +2632,16 @@ function frame(now) {
   while (mp?.role !== 'guest' && !splashOn && !view.paused && acc >= STEP) {
     const inp = input.state();
     if (!mp?.observer) cameraStep(inp, STEP);
+    const tickStart = performance.now();
     update(game, mp?.observer ? null : inp, STEP);
+    const tickMs = performance.now() - tickStart;
+    if (tickMs > 25 && tickStart - lastSlowTickReport > 60_000 && getConsent(localStorage) === 'yes') {
+      lastSlowTickReport = tickStart;
+      const snapshot = game.endless ? serializeEndless(game) : serializeGame(game, seedText);
+      buildSlowTick({ ms: tickMs, clock: game.clock, botLevel: game.botLevel },
+        { level: game.level, seed: game.seed, mode: crashMode(), snapshot })
+        .then((r) => { if (r) reportCrash(r); }).catch(() => {});
+    }
     stepEndless(game, STEP);
     if (game.status === 'play' && !view.menuOpen) stateHistory?.step(STEP, stateSnapshot);
     followStep(STEP);

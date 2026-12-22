@@ -67,6 +67,19 @@ export async function buildBotCrash(info, { level, seed, mode, snapshot }) {
   };
 }
 
+export async function buildSlowTick(info, { level, seed, mode, snapshot }) {
+  const state = await fitState(snapshot);
+  return {
+    category: 'slowdown',
+    message: `Sim tick took ${Math.round(info.ms)} ms`.slice(0, 300),
+    ...(Number.isInteger(level) && { level }),
+    ...(Number.isInteger(seed) && { seed }),
+    ...(mode && { mode: String(mode).slice(0, 32) }),
+    ...(state && { state }),
+    detail: { ms: round(info.ms), clock: round(info.clock), botsOut: info.botsOut, botLevel: info.botLevel },
+  };
+}
+
 export async function buildUserReport({ category, message, level, seed, mode, snapshot }) {
   const report = {
     category: category === 'slowdown' ? 'slowdown' : 'feedback',
