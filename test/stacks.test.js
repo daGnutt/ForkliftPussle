@@ -1163,6 +1163,51 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   faceStack(g, 0);
   run(g, NONE, 0.05);
   assert.equal(g.forkPhoto, undefined, 'no "!" (touched since the picture): no popup');
+  // Splitting a flagged stack: neither half fills the zone (and undoing the
+  // zone deletes the stored photo), but the card stays up for both halves
+  // inside the area and comes back when the forks re-enter either of them.
+  g = newGame(1);
+  flatWorld(g);
+  g.zones = [{ x: 10, y: 5, w: 1, h: 1, count: 2, color: 0 }];
+  g.areas = [{ x: 9, y: 4, w: 4, h: 3, color: 0 }];
+  const pen = [{ crash: 8, sq: 0 }, { crash: 0, sq: 0 }];
+  g.stacks = [{ x: 10, y: 5, layers: [0, 0], rots: [0, 0], a: 0, pen, offs: [{ x: 0, y: 0 }, { x: 0, y: 0 }] }];
+  const photo = { n: 2, ok: false, layers: [0, 0], pens: pen.map((p) => ({ ...p })), at: { x: 10, y: 5 } };
+  Object.assign(g.inspections, { seen: ['10,5,0'], sigs: { '10,5,0': stackSig(g.stacks[0]) }, photos: { '10,5,0': photo } });
+  const face = (x, y) => { g.fl.a = 0; g.fl.x = x - FL.carryX; g.fl.y = y; g.fl.speed = 0; };
+  face(10, 5);
+  run(g, NONE, 0.05);
+  assert.equal(g.forkPhoto?.photo, photo, 'whole flagged stack shows its picture');
+  g.stacks = [
+    { x: 10, y: 5, layers: [0], rots: [0], a: 0, pen: [pen[0]], offs: [{ x: 0, y: 0 }] },
+    { x: 12.5, y: 5, layers: [0], rots: [0], a: 0, pen: [pen[1]], offs: [{ x: 0, y: 0 }] },
+  ];
+  face(12.5, 5);
+  run(g, NONE, 0.05);
+  assert.equal(g.forkPhoto?.photo, photo, 'upper half set down in the area keeps the card up');
+  g.fl.x = 5; g.fl.y = 5;
+  run(g, NONE, 0.05);
+  assert.ok(!g.forkPhoto, 'forks out: card goes away');
+  face(12.5, 5);
+  run(g, NONE, 0.05);
+  assert.equal(g.forkPhoto?.photo, photo, 'forks back into the upper half bring the card back');
+  g.fl.x = 5;
+  run(g, NONE, 0.05);
+  face(10, 5);
+  run(g, NONE, 0.05);
+  assert.equal(g.forkPhoto?.photo, photo, 'forks into the lower half bring the card back too');
+  g.stacks.push({ x: 12.5, y: 6.5, layers: [0], rots: [0], a: 0, pen: [{ crash: 0, sq: 0 }], offs: [{ x: 0, y: 0 }] });
+  g.fl.x = 5; g.fl.y = 5;
+  run(g, NONE, 0.05);
+  face(12.5, 6.5);
+  run(g, NONE, 0.05);
+  assert.ok(!g.forkPhoto, 'an unrelated stack in the same area does not trigger the card');
+  g.stacks[1].x = 15;
+  g.fl.x = 5;
+  run(g, NONE, 0.05);
+  face(15, 5);
+  run(g, NONE, 0.05);
+  assert.ok(!g.forkPhoto, 'a half outside the area does not trigger the card');
   console.log('last picture ok');
 }
 

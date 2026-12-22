@@ -1813,11 +1813,20 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 // The stack that appears in the fork gauge (tines in front of it): if it carries the inspector's "!" (see flaggedStacks), the picture the
 // inspector took of it is shown again (`g.forkPhoto`, picked up by main.js).
 function watchForkedStack(g) {
+  const inArea = (area, x, y) => !!area && x >= area.x && x <= area.x + area.w && y >= area.y && y <= area.y + area.h;
+  // Once a flagged stack's photo has been shown, remember which boxes it was
+  // of (`forkPhotoHolds`, by pen identity): splitting the stack ends its
+  // flagged state (neither half fills the zone, and it counts as touched),
+  // so without this the card could never come back for either half. A hold
+  // lasts until the inspector takes a newer photo of that zone (undoing the
+  // zone deletes the stored photo, so a missing one does not end the hold).
+  const holdFor = (s) => s && (g.forkPhotoHolds || []).find((h) => (!g.inspections.photos?.[h.key] || g.inspections.photos[h.key] === h.photo)
+    && inArea(h.area, s.x, s.y) && s.pen?.some((p) => h.pens.has(p)));
   // A shown fork photo stays up while the stack is nudged or lifted within
-  // its drop zone; carrying it out of the zone dismisses it.
+  // its drop zone area; carrying it out of the area dismisses it.
   if (g.forkPhoto && g.carried) {
-    const area = g.forkPhoto.area, c = toWorld(g.fl, FL.carryX, 0);
-    if (area && (c.x < area.x || c.x > area.x + area.w || c.y < area.y || c.y > area.y + area.h)) g.forkPhoto = null;
+    const c = toWorld(g.fl, FL.carryX, 0);
+    if (!inArea(g.forkPhoto.area, c.x, c.y)) g.forkPhoto = null;
   }
   // Forks anywhere in the stack count, not only at the current fork height:
   // raising/lowering through the stack keeps (and shows) the photo.
@@ -1834,15 +1843,24 @@ function watchForkedStack(g) {
       }
     }
   }
-  // Forks out from under it and not carrying it: the adjustment is over.
-  if (g.forkPhoto && !g.carried && S !== g.forkPhoto.stack) g.forkPhoto = null;
+  // Forks out of it (or into an unrelated stack) and not carrying it: the
+  // adjustment is over. Either half of a split stack still counts.
+  if (g.forkPhoto && !g.carried && holdFor(S)?.photo !== g.forkPhoto.photo) g.forkPhoto = null;
   if (S === g.forkStack) return;
   g.forkStack = S;
-  const f = S && flaggedStacks(g).find((q) => q.x === S.x && q.y === S.y);
+  if (!S) return;
+  const hold = holdFor(S);
+  if (hold) {
+    if (g.forkPhoto?.photo !== hold.photo) g.forkPhoto = { photo: hold.photo, area: hold.area, stack: S };
+    return;
+  }
+  const f = flaggedStacks(g).find((q) => q.x === S.x && q.y === S.y);
   const ph = f && g.inspections.photos?.[f.key];
   if (ph) {
     const area = (g.areas || []).find((a) => f.zone.x >= a.x && f.zone.x < a.x + a.w && f.zone.y >= a.y && f.zone.y < a.y + a.h)
       || { x: f.zone.x - 0.5, y: f.zone.y - 0.5, w: 1, h: 1 };
+    g.forkPhotoHolds = [...(g.forkPhotoHolds || []).filter((h) => h.key !== f.key),
+      { photo: ph, area, key: f.key, pens: new Set(S.pen) }];
     g.forkPhoto = { photo: ph, area, stack: S };
   }
 }
