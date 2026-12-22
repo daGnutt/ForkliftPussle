@@ -357,7 +357,15 @@ function pickAreaPhotoJob(g, bot, jobs) {
           stack.rots?.[i] ?? stack.a ?? 0));
       });
     }
+    const obscuredCache = new Map();
     const obscured = (p) => {
+      const key = `${Math.round(p.x * 4)},${Math.round(p.y * 4)}`;
+      if (obscuredCache.has(key)) return obscuredCache.get(key);
+      const result = obscuredUncached(p);
+      obscuredCache.set(key, result);
+      return result;
+    };
+    const obscuredUncached = (p) => {
       const angle = Math.atan2(center.y - p.y, center.x - p.x);
       const lens = { x: p.x + Math.cos(angle) * 0.3, y: p.y + Math.sin(angle) * 0.3 };
       const count = points.reduce((count, point) => count + (g.walls.some((w) =>
@@ -389,7 +397,7 @@ function pickAreaPhotoJob(g, bot, jobs) {
         + (wallBehind(g, { x, y }, center, 9) ? 200 : 0)
         + distanceCost;
     };
-    const path = plan(grid, bot, 80, score, null, null, { scoreBound: (cost) => cost * 0.02, maxNodes: 4000 });
+    const path = plan(grid, bot, 80, score, null, null, { scoreBound: (cost) => cost * 0.02, maxNodes: 12000 });
     const end = path.at(-1) || bot, length = pathLength(bot, path);
     const quality = score(end.x, end.y, length);
     if (Number.isFinite(quality) && (quality < 1000 || Math.hypot(end.x - center.x, end.y - center.y) <= radius + 2) && (!best || quality < best.quality)) {
