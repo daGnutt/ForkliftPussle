@@ -201,7 +201,7 @@ export function stepHead(g, bot, dt, hasWork) {
       if (g.calmBots && g.botLevel !== 'calm' && !hasWork) bot.calmHome = true;
       enterFlee(g, bot);
     }
-    if (g.calmBots && bot.calmHome) {
+    if (g.calmBots && g.botLevel !== 'calm' && bot.calmHome) {
       bot.fleeCalmAt = g.clock + FLEE_COOLDOWN;
       bot.fleeKind = threat.kind;
       goHome(g, bot, dt, FLEE_SPEED);

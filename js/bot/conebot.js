@@ -884,7 +884,9 @@ export function stepConeBot(g, dt, doneZones, stackAt) {
   }
 
   const photoCache = coneCache(bot), photoArea = nearbyPhotoArea(g, bot);
-  if (photoArea && bot.task?.type !== 'place') {
+  // Minimal/Low/Calm bots do not pose for area photos (see stepLoiter):
+  // the cone bot keeps retrieving instead of aborting to stand for the shot.
+  if (!g.calmBots && photoArea && bot.task?.type !== 'place') {
     if (photoCache.photoPoseKey !== photoArea || g.clock >= photoCache.photoPoseCheckAt) {
       photoCache.photoPoseKey = photoArea;
       photoCache.photoPoseCheckAt = g.clock + PHOTO_POSE_RECHECK;
