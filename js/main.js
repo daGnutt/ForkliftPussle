@@ -351,9 +351,18 @@ setBotCrashHook((g, bot, info) => {
   if (consent === 'no') return;
   const snapshot = game.endless ? serializeEndless(game) : serializeGame(game, seedText);
   const report = buildBotCrash(info, { level: game.level, seed: game.seed, mode: crashMode(), snapshot }).catch(() => null);
-  if (consent === 'yes') { report.then((r) => { if (r) reportCrash(r); }); return; }
+  if (consent === 'yes') { report.then((r) => { if (r && reportCrash(r)) showReportToast('Automatic feedback sent'); }); return; }
   queueCrashPrompt(report, 'A bot exploded');
 });
+let reportToastTimer = 0;
+function showReportToast(text) {
+  const el = document.getElementById('reportToast');
+  if (!el) return;
+  el.textContent = text;
+  el.classList.remove('hide');
+  clearTimeout(reportToastTimer);
+  reportToastTimer = setTimeout(() => el.classList.add('hide'), 2500);
+}
 function queueCrashPrompt(report, title) {
   crashQueue.push(report);
   if (crashOpen) return;
@@ -2494,7 +2503,7 @@ document.getElementById('menuLaserCones').addEventListener('click', () => {
 initTestingBanner();
 if (!isTesting()) document.getElementById('stateSection')?.remove();
 const STEP = 1 / 60;
-let lastSlowTickReport = -Infinity;
+let lastSlowTickReport = -Infinity, lastBigSlowTickReport = -Infinity;
 let acc = 0, last = performance.now();
 // Render interpolation: the sim runs at 60 Hz, but positions are drawn
 // interpolated between the last two steps so 120 Hz screens stay smooth.
@@ -2639,13 +2648,15 @@ function frame(now) {
     const tickStart = performance.now();
     update(game, mp?.observer ? null : inp, STEP);
     const tickMs = performance.now() - tickStart;
-    const slowConsent = tickMs > 25 && tickStart - lastSlowTickReport > 60_000 ? getConsent(localStorage) : 'no';
+    const bigSlow = tickMs > 100 && tickStart - lastBigSlowTickReport > 60_000;
+    const slowConsent = tickMs > 25 && (bigSlow || tickStart - lastSlowTickReport > 60_000) ? getConsent(localStorage) : 'no';
     if (slowConsent !== 'no') {
       lastSlowTickReport = tickStart;
+      if (tickMs > 100) lastBigSlowTickReport = tickStart;
       const snapshot = game.endless ? serializeEndless(game) : serializeGame(game, seedText);
       const report = buildSlowTick({ ms: tickMs, clock: game.clock, botLevel: game.botLevel },
         { level: game.level, seed: game.seed, mode: crashMode(), snapshot }).catch(() => null);
-      if (slowConsent === 'yes') report.then((r) => { if (r) reportCrash(r); });
+      if (slowConsent === 'yes') report.then((r) => { if (r && reportCrash(r)) showReportToast('Automatic feedback sent'); });
       else queueCrashPrompt(report, 'The game stuttered');
     }
     stepEndless(game, STEP);
