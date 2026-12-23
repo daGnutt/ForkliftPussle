@@ -347,7 +347,9 @@ function pickAreaPhotoJob(g, bot, jobs) {
       return [[-hx, -hy], [hx, -hy], [hx, hy], [-hx, hy]]
         .map(([dx, dy]) => ({ x: x + c * dx - s * dy, y: y + s * dx + c * dy }));
     };
-    const obstacles = g.walls.map((w) => rectangle(w.x + w.w / 2, w.y + w.h / 2, w.w / 2, w.h / 2));
+    const near = (x, y) => Math.hypot(x - center.x, y - center.y) < Math.hypot(area.w, area.h) + 12;
+    const obstacles = g.walls.filter((w) => near(w.x + w.w / 2, w.y + w.h / 2))
+      .map((w) => rectangle(w.x + w.w / 2, w.y + w.h / 2, w.w / 2, w.h / 2));
     for (const stack of g.stacks) {
       if (stack.x >= area.x && stack.x <= area.x + area.w
         && stack.y >= area.y && stack.y <= area.y + area.h) continue;
@@ -357,6 +359,8 @@ function pickAreaPhotoJob(g, bot, jobs) {
           stack.rots?.[i] ?? stack.a ?? 0));
       });
     }
+    const nearWalls = g.walls.filter((w) => near(w.x + w.w / 2, w.y + w.h / 2));
+    const nearStacks = g.stacks.filter((s) => near(s.x, s.y));
     const obscuredCache = new Map();
     const obscured = (p) => {
       const key = `${Math.round(p.x * 4)},${Math.round(p.y * 4)}`;
@@ -368,9 +372,9 @@ function pickAreaPhotoJob(g, bot, jobs) {
     const obscuredUncached = (p) => {
       const angle = Math.atan2(center.y - p.y, center.x - p.x);
       const lens = { x: p.x + Math.cos(angle) * 0.3, y: p.y + Math.sin(angle) * 0.3 };
-      const count = points.reduce((count, point) => count + (g.walls.some((w) =>
+      const count = points.reduce((count, point) => count + (nearWalls.some((w) =>
         sightHits(lens, point, w.x + w.w / 2, w.y + w.h / 2, w.w / 2, w.h / 2))
-        || g.stacks.some((s) => {
+        || nearStacks.some((s) => {
           if (s.x >= area.x && s.x <= area.x + area.w
             && s.y >= area.y && s.y <= area.y + area.h) return false;
           return s.layers.some((_, i) => {
@@ -397,7 +401,7 @@ function pickAreaPhotoJob(g, bot, jobs) {
         + (wallBehind(g, { x, y }, center, 9) ? 200 : 0)
         + distanceCost;
     };
-    const path = plan(grid, bot, 80, score, null, null, { scoreBound: (cost) => cost * 0.02, maxNodes: 12000 });
+    const path = plan(grid, bot, 80, score, null, null, { scoreBound: (cost) => cost * 0.02, maxNodes: 800 });
     const end = path.at(-1) || bot, length = pathLength(bot, path);
     const quality = score(end.x, end.y, length);
     if (Number.isFinite(quality) && (quality < 1000 || Math.hypot(end.x - center.x, end.y - center.y) <= radius + 2) && (!best || quality < best.quality)) {
@@ -409,7 +413,7 @@ function pickAreaPhotoJob(g, bot, jobs) {
       const door = roomWaypoint(g, bot, center);
       const target = door || center;
       const approach = plan(grid, bot, 80, (x, y, c) => Math.hypot(x - target.x, y - target.y) * 10 + c * 0.02,
-        { ...target, radius: door ? 0.75 : radius }, null, { maxNodes: 12000 });
+        { ...target, radius: door ? 0.75 : radius }, null, { maxNodes: 2500 });
       const aEnd = approach.at(-1);
       if (aEnd && Math.hypot(aEnd.x - target.x, aEnd.y - target.y) < (door ? 1 : radius + 1)) {
         best = { ...job, path: approach, goal: aEnd, length: pathLength(bot, approach), quality: 2000, approach: true };
