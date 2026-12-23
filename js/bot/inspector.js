@@ -356,6 +356,23 @@ function pickAreaPhotoJob(g, bot, jobs) {
       const approach = plan(grid, bot, 80, (x, y, c) => Math.hypot(x - target.x, y - target.y) * 10 + c * 0.02,
         { ...target, radius: door ? 0.75 : radius }, null, { maxNodes: 2500 });
       const aEnd = approach.at(-1);
+      // Already inside the ring with no viewpoint: approach has nowhere to
+      // go, so step back out to the ring edge and re-pick from there instead
+      // of waiting (or exploding) in place.
+      if (!door && Math.hypot(bot.x - center.x, bot.y - center.y) < radius) {
+        const a = Math.atan2(bot.y - center.y, bot.x - center.x);
+        for (let k = 0; k < 16 && !best; k++) {
+          const ang = a + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * Math.PI / 8;
+          const p = { x: center.x + Math.cos(ang) * radius, y: center.y + Math.sin(ang) * radius };
+          if (!clearBotSpot(g, bot, p)) continue;
+          const path = plan(grid, bot, 80, (x, y, c) => Math.hypot(x - p.x, y - p.y) * 10 + c * 0.02,
+            { ...p, radius: 0.35 }, null, { maxNodes: 2500 });
+          const end = path.at(-1);
+          if (end && Math.hypot(end.x - p.x, end.y - p.y) <= 1)
+            best = { ...job, path, goal: end, length: pathLength(bot, path), quality: 2000, approach: true };
+        }
+        if (best) continue;
+      }
       if (!best && aEnd && Math.hypot(aEnd.x - target.x, aEnd.y - target.y) < (door ? 1 : radius + 1)) {
         best = { ...job, path: approach, goal: aEnd, length: pathLength(bot, approach), quality: 2000, approach: true };
       }
@@ -363,7 +380,7 @@ function pickAreaPhotoJob(g, bot, jobs) {
     }
     const path = plan(grid, bot, 80, (x, y, c) => Math.hypot(x - viewpoint.x, y - viewpoint.y) * 10 + c * 0.02,
       { ...viewpoint, radius: 0.35 }, null, { maxNodes: 2500 });
-    const end = path.at(-1);
+    const end = path.at(-1) || (Math.hypot(bot.x - viewpoint.x, bot.y - viewpoint.y) <= 1 ? bot : null);
     if (!end || Math.hypot(end.x - viewpoint.x, end.y - viewpoint.y) > 1) continue;
     const length = pathLength(bot, path);
     if (!best || length < best.length) best = { ...job, path, goal: end, length, quality: length };
@@ -632,7 +649,12 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
         : { best: null, truckBlocked: false, botBlocked: null, grid: null };
     const { best, truckBlocked, botBlocked, grid } = picked;
     if (!best && botBlocked && yieldToBots(g, bot, botBlocked.score, botBlocked.reached, grid, false, null, botBlocked.scoreBound)) return;
-    if (jobs.length && (best || !truckBlocked)) routeResult(g, bot, !!best);
+    // Area-photo framing failure is not a navigation failure: no viewpoint
+    // passing the ring checks says nothing about reachability, and exploding
+    // does not create one. Only stack-inspection picks count here; travel to
+    // a chosen goal still counts below.
+    if (jobs.length && (best || !truckBlocked) && !areaJobs.length) routeResult(g, bot, !!best);
+    else if (areaJobs.length && best) { bot.routeFailures = 0; bot.botWaitSince = null; }
     if (bot.routeFailed) return;
     if (best) {
       bot.waiting = false;
