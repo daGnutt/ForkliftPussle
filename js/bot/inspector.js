@@ -353,9 +353,9 @@ function pickAreaPhotoJob(g, bot, jobs) {
     let viewpoint = null;
     for (let k = 0; k < 16 && !viewpoint; k++) {
       const angle = base + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * Math.PI / 8;
-      for (const extra of [0, 1, -1, -2.5, -4]) {
+      for (const extra of [0, 1, -1, -2.5, -4, -5.5]) {
         const p = { x: center.x + Math.cos(angle) * (radius + extra), y: center.y + Math.sin(angle) * (radius + extra) };
-        if (clearBotSpot(g, bot, p) && clearView(p) && !wallBehind(g, p, center, 9)) { viewpoint = p; break; }
+        if (clearBotSpot(g, bot, p) && clearView(p) && (extra < 0 || !wallBehind(g, p, center, 9))) { viewpoint = p; break; }
       }
     }
     if (!viewpoint) {
