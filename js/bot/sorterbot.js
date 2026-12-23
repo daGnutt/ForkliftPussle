@@ -1,8 +1,9 @@
-import { BOT_R, SPEED, SCARE, CALM, botHome, turnTo, angDiff, clearOfTrucks, truckCircles, beaconState, rectDist } from './common.js';
+import { BOT_R, SPEED, SCARE, CALM, botHome, turnTo, angDiff, clearOfTrucks, truckCircles, beaconState, rectDist, bots, botKey, outranks } from './common.js';
 import { stepWorker } from './worker.js';
 import { playerOf } from './companion.js';
 import { nearBox } from './nav.js';
-import { beaconPulse, threatOf } from './state.js';
+import { beaconPulse, threatOf, YELL_SECS } from './state.js';
+import { speak } from './speech.js';
 import { addBotShape, addLightbar } from './mesh.js';
 import { BOX_HALF_X, LEVEL_H, halfY, rectPoly, sat } from '../geom.js';
 import { clearSorterPoint, clearSorterSweep, planSorterFan, planSorterAlignment, sorterDistance, SORTER_FAN_RADIUS, SORTER_SLOT_RADIUS } from './sorter-plan.js';
@@ -280,6 +281,21 @@ function jobClear(g, job) {
   return [job.plan.center, job.plan.anchor, ...job.slots].every((p, i) =>
     clearSorterPoint(g, p, i === 0 ? BOT_R + 0.1 : i === 1 ? job.plan.cargoRadius || SORTER_SLOT_RADIUS : SORTER_SLOT_RADIUS, owned))
     && (job.alignOnly || clearSorterSweep(g, job.plan.center, job.plan.anchor, owned));
+}
+
+// Chase other bots out of the sorting station: the fan sweep needs the whole
+// disc around the centre clear, and a loitering bot in it suspends the job
+// forever. Yell at anyone inside (except higher-priority workers and the
+// tape bot mid-draw, who outrank the sorter anyway).
+function chaseStation(g, bot, job) {
+  if (!g.hard || !job?.plan) return;
+  for (const o of bots(g)) {
+    if (o === bot || o.show !== 1 || o.state === 'flee') continue;
+    if (o.state === 'working' && outranks(g, o, bot)) continue;
+    if (sorterDistance(o, job.plan.center) >= SORTER_FAN_RADIUS + SORTER_SLOT_RADIUS + BOT_R) continue;
+    o.yelledBy = botKey(g, bot); o.yelledUntil = g.clock + YELL_SECS;
+    if (!(bot.say?.until > g.clock)) speak(g, bot, 'yell');
+  }
 }
 
 function forkliftWait(g, job) {
@@ -733,6 +749,7 @@ function sorterStep(g, dt) {
     if (job) bot.active = job.id;
   }
   if (!job) {
+    for (const item of bot.jobs) chaseStation(g, bot, item);
     const waiting = bot.jobs.map((item) => forkliftWait(g, item)).find(Boolean);
     bot.debugTask = bot.jobs.length ? 'waiting for a clear sorting station' : null;
     const wasFleeing = bot.state === 'flee';
@@ -750,6 +767,7 @@ function sorterStep(g, dt) {
     if (!wasFleeing && bot.state === 'flee') event(g, bot, 'scare-flee', suspended);
     return;
   }
+  chaseStation(g, bot, job);
   bot.debugTask = `sorting: ${job.phase}`;
 
   const source = tagged(g, job.source);
