@@ -323,14 +323,6 @@ function polygonsOverlap(a, b) {
   return true;
 }
 
-// A wall right behind the subject fills the photo background; prefer a
-// viewpoint with open space behind it when one exists.
-function wallBehind(g, from, target, beyond = 4) {
-  const d = Math.hypot(target.x - from.x, target.y - from.y) || 1;
-  const end = { x: target.x + (target.x - from.x) / d * beyond, y: target.y + (target.y - from.y) / d * beyond };
-  return g.walls.some((w) => sightHits(target, end, w.x + w.w / 2, w.y + w.h / 2, w.w / 2, w.h / 2));
-}
-
 // Announced framing: the inspector picks a cheap viewpoint on a ring around
 // the area (a handful of candidates, one sight check each) and announces it
 // via task.goal; posing bots then route themselves into that frame
@@ -355,7 +347,7 @@ function pickAreaPhotoJob(g, bot, jobs) {
       const angle = base + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * Math.PI / 8;
       for (const extra of [0, 1, -1, -2.5, -4, -5.5]) {
         const p = { x: center.x + Math.cos(angle) * (radius + extra), y: center.y + Math.sin(angle) * (radius + extra) };
-        if (clearBotSpot(g, bot, p) && clearView(p) && (extra < 0 || !wallBehind(g, p, center, 9))) { viewpoint = p; break; }
+        if (clearBotSpot(g, bot, p) && clearView(p)) { viewpoint = p; break; }
       }
     }
     if (!viewpoint) {
