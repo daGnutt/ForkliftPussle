@@ -331,94 +331,50 @@ function wallBehind(g, from, target, beyond = 4) {
   return g.walls.some((w) => sightHits(target, end, w.x + w.w / 2, w.y + w.h / 2, w.w / 2, w.h / 2));
 }
 
+// Announced framing: the inspector picks a cheap viewpoint on a ring around
+// the area (a handful of candidates, one sight check each) and announces it
+// via task.goal; posing bots then route themselves into that frame
+// (tapePhotoPath in loiter.js) instead of the inspector searching thousands
+// of cells while scoring every obstacle on the map (daily 22: 1750 ms ticks).
 function pickAreaPhotoJob(g, bot, jobs) {
   const grid = buildGrid(g, 0.45, false, bot);
   let best = null;
   for (const job of jobs) {
     if (!job.stack) continue;
     const center = job.center, area = job.area;
-    const points = [];
-    const nx = Math.max(1, Math.ceil(area.w * 2)), ny = Math.max(1, Math.ceil(area.h * 2));
-    for (let x = 0; x <= nx; x++) for (let y = 0; y <= ny; y++) {
-      points.push({ x: area.x + area.w * x / nx, y: area.y + area.h * y / ny });
-    }
-    const rectangle = (x, y, hx, hy, a = 0) => {
-      const c = Math.cos(a), s = Math.sin(a);
-      return [[-hx, -hy], [hx, -hy], [hx, hy], [-hx, hy]]
-        .map(([dx, dy]) => ({ x: x + c * dx - s * dy, y: y + s * dx + c * dy }));
-    };
-    const near = (x, y) => Math.hypot(x - center.x, y - center.y) < Math.hypot(area.w, area.h) + 12;
-    const obstacles = g.walls.filter((w) => near(w.x + w.w / 2, w.y + w.h / 2))
-      .map((w) => rectangle(w.x + w.w / 2, w.y + w.h / 2, w.w / 2, w.h / 2));
-    for (const stack of g.stacks) {
-      if (stack.x >= area.x && stack.x <= area.x + area.w
-        && stack.y >= area.y && stack.y <= area.y + area.h) continue;
-      stack.layers.forEach((_, i) => {
-        const off = stack.offs?.[i] || { x: 0, y: 0 };
-        obstacles.push(rectangle(stack.x + off.x, stack.y + off.y, BOX_HALF_X, halfY(stack.pen?.[i]),
-          stack.rots?.[i] ?? stack.a ?? 0));
-      });
-    }
-    const nearWalls = g.walls.filter((w) => near(w.x + w.w / 2, w.y + w.h / 2));
-    const nearStacks = g.stacks.filter((s) => near(s.x, s.y));
-    const obscuredCache = new Map();
-    const obscured = (p) => {
-      const key = `${Math.round(p.x * 4)},${Math.round(p.y * 4)}`;
-      if (obscuredCache.has(key)) return obscuredCache.get(key);
-      const result = obscuredUncached(p);
-      obscuredCache.set(key, result);
-      return result;
-    };
-    const obscuredUncached = (p) => {
-      const angle = Math.atan2(center.y - p.y, center.x - p.x);
-      const lens = { x: p.x + Math.cos(angle) * 0.3, y: p.y + Math.sin(angle) * 0.3 };
-      const count = points.reduce((count, point) => count + (nearWalls.some((w) =>
-        sightHits(lens, point, w.x + w.w / 2, w.y + w.h / 2, w.w / 2, w.h / 2))
-        || nearStacks.some((s) => {
-          if (s.x >= area.x && s.x <= area.x + area.w
-            && s.y >= area.y && s.y <= area.y + area.h) return false;
-          return s.layers.some((_, i) => {
-            const off = s.offs?.[i] || { x: 0, y: 0 };
-            return sightHits(lens, point, s.x + off.x, s.y + off.y, BOX_HALF_X, halfY(s.pen?.[i]),
-              s.rots?.[i] ?? s.a ?? 0);
-          });
-        }) ? 1 : 0), 0);
-      if (count) return count;
-      const hull = viewHull(lens, area);
-      return obstacles.some((obstacle) => polygonsOverlap(hull, obstacle)) ? 0.5 : 0;
-    };
     const perimeter = Math.hypot(area.w / 2 + 0.3 + BOT_R, area.h / 2 + 0.3 + BOT_R);
     const radius = perimeter + 4.5; // back up so posing bots around the area fit in frame
-    const score = (x, y, cost, bestScore = Infinity) => {
-      const distance = Math.hypot(x - center.x, y - center.y);
-      if (distance < 1e-6) return Infinity;
-      const dx = (x - center.x) / distance, dy = (y - center.y) / distance;
-      const minimum = Math.abs(dx) * (area.w / 2 + 0.6) + Math.abs(dy) * (area.h / 2 + 0.6) + 1;
-      const distanceCost = Math.abs(distance - radius) * 5 + cost * 0.02;
-      if (distance < minimum || distanceCost >= bestScore || !clearBotSpot(g, bot, { x, y })) return Infinity;
-      const blocked = obscured({ x, y });
-      return (blocked ? 1000 + blocked / points.length * 10000 : 0)
-        + (wallBehind(g, { x, y }, center, 9) ? 200 : 0)
-        + distanceCost;
-    };
-    const path = plan(grid, bot, 80, score, null, null, { scoreBound: (cost) => cost * 0.02, maxNodes: 800 });
-    const end = path.at(-1) || bot, length = pathLength(bot, path);
-    const quality = score(end.x, end.y, length);
-    if (Number.isFinite(quality) && (quality < 1000 || Math.hypot(end.x - center.x, end.y - center.y) <= radius + 2) && (!best || quality < best.quality)) {
-      best = { ...job, path, goal: end, length, quality };
-    } else if (!best) {
-      // No clear viewpoint within the search budget (inspector far away):
-      // drive toward the area first and re-pick from closer, instead of
-      // photographing through walls from wherever the search gave up.
+    const nearWalls = g.walls.filter((w) => Math.hypot(w.x + w.w / 2 - center.x, w.y + w.h / 2 - center.y) < radius + 12);
+    const corners = [center, { x: area.x, y: area.y }, { x: area.x + area.w, y: area.y },
+      { x: area.x + area.w, y: area.y + area.h }, { x: area.x, y: area.y + area.h }];
+    const clearView = (p) => corners.every((c) => !nearWalls.some((w) =>
+      sightHits(p, c, w.x + w.w / 2, w.y + w.h / 2, w.w / 2, w.h / 2)));
+    const base = Math.atan2(bot.y - center.y, bot.x - center.x);
+    let viewpoint = null;
+    for (let k = 0; k < 16 && !viewpoint; k++) {
+      const angle = base + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * Math.PI / 8;
+      for (const extra of [0, 1, -1, -2.5, -4]) {
+        const p = { x: center.x + Math.cos(angle) * (radius + extra), y: center.y + Math.sin(angle) * (radius + extra) };
+        if (clearBotSpot(g, bot, p) && clearView(p) && !wallBehind(g, p, center, 9)) { viewpoint = p; break; }
+      }
+    }
+    if (!viewpoint) {
       const door = roomWaypoint(g, bot, center);
       const target = door || center;
       const approach = plan(grid, bot, 80, (x, y, c) => Math.hypot(x - target.x, y - target.y) * 10 + c * 0.02,
         { ...target, radius: door ? 0.75 : radius }, null, { maxNodes: 2500 });
       const aEnd = approach.at(-1);
-      if (aEnd && Math.hypot(aEnd.x - target.x, aEnd.y - target.y) < (door ? 1 : radius + 1)) {
+      if (!best && aEnd && Math.hypot(aEnd.x - target.x, aEnd.y - target.y) < (door ? 1 : radius + 1)) {
         best = { ...job, path: approach, goal: aEnd, length: pathLength(bot, approach), quality: 2000, approach: true };
       }
+      continue;
     }
+    const path = plan(grid, bot, 80, (x, y, c) => Math.hypot(x - viewpoint.x, y - viewpoint.y) * 10 + c * 0.02,
+      { ...viewpoint, radius: 0.35 }, null, { maxNodes: 2500 });
+    const end = path.at(-1);
+    if (!end || Math.hypot(end.x - viewpoint.x, end.y - viewpoint.y) > 1) continue;
+    const length = pathLength(bot, path);
+    if (!best || length < best.length) best = { ...job, path, goal: end, length, quality: length };
   }
   return best;
 }
