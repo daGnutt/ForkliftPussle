@@ -4,7 +4,7 @@ import { encodeState } from './savestate.js';
 const API = 'https://gameapi.gnutt.se/api/games';
 const GAME = 'forklift';
 export const CONSENT_KEY = 'forklift-crash-reports';
-export const MAX_STATE = 1024 * 1024, MAX_DETAIL = 4 * 1024;
+export const MAX_STATE = 512 * 1024, MAX_DETAIL = 4 * 1024; // stay under proxy body limits
 const PER_MINUTE = 10; // server limit per IP
 
 // 'yes' (✓), 'ask' (?, default) or 'no' (✗).
@@ -31,11 +31,11 @@ const bytes = (v) => new TextEncoder().encode(JSON.stringify(v)).length;
 // Preserve oversized snapshots with gzip before falling back to trimming; null when still too big.
 export async function fitState(snapshot) {
   if (!snapshot) return null;
-  if (bytes(snapshot) <= MAX_STATE) return snapshot;
   try {
     const compressed = { encoding: 'gzip', data: await encodeState(snapshot, 'gzip') };
     if (bytes(compressed) <= MAX_STATE) return compressed;
   } catch { /* compression unavailable: retain the existing trimming fallback */ }
+  if (bytes(snapshot) <= MAX_STATE) return snapshot;
   const s = JSON.parse(JSON.stringify(snapshot)), st = s.state || {};
   delete st.skidMarks;
   if (bytes(s) <= MAX_STATE) return s;
