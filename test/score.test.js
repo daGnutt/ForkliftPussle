@@ -582,7 +582,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
 
 console.log('score tests passed');
 
-// Crash reports: consent answers, payload shape, 1 MB state limit and the client-side rate limit.
+// Crash reports: consent answers, payload shape, 512 KB state limit and the client-side rate limit.
 {
   const { getConsent, setConsent, resolveAnswer, buildBotCrash, buildUserReport, fitState, reportCrash, submitUserReport, CONSENT_KEY, MAX_STATE } = await import('../js/crashreport.js');
   const store = new Map(), storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
@@ -602,13 +602,14 @@ console.log('score tests passed');
   assert.ok(r.message.length <= 300 && r.message.includes('inspector'));
   assert.equal(r.level, 3); assert.equal(r.seed, 7); assert.equal(r.mode, 'solo-hard');
   assert.equal(r.detail.clock, 83.212);
-  assert.ok(deserializeGame(r.state), 'the state reloads as a level save');
+  assert.equal(r.state.encoding, 'gzip', 'state is always gzipped for proxy body limits');
+  assert.ok(deserializeGame(await decodeState(JSON.stringify(r.state))), 'the state reloads as a level save');
   assert.equal((await buildBotCrash({ ...info, reason: 'stuck' }, {})).category, 'bot_stuck');
   const feedback = await buildUserReport({ category: 'feedback', message: '  Hello  ' });
   assert.deepEqual(feedback, { category: 'feedback', message: 'Hello' });
   const slowdown = await buildUserReport({ category: 'slowdown', message: 'Slow frame rate', level: 3, seed: 7, mode: 'solo-hard', snapshot: serializeGame(g) });
   assert.equal(slowdown.category, 'slowdown');
-  assert.ok(deserializeGame(slowdown.state));
+  assert.ok(deserializeGame(await decodeState(JSON.stringify(slowdown.state))));
   assert.equal(slowdown.level, 3);
   assert.equal(slowdown.seed, 7);
   assert.equal(slowdown.mode, 'solo-hard');
