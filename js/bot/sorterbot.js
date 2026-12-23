@@ -907,7 +907,7 @@ function sorterStep(g, dt) {
       beginAlignment(g, job, job.orderIndex < job.order.length ? 'restack-select' : 'complete');
       return;
     }
-    const owned = g.stacks.filter((s) => s.sorterToken === job.assembled || job.slots.some((item) => item.token === s.sorterToken));
+    const owned = g.stacks.filter((s) => s.sorterToken === job.assembled || s.sorterToken === job.source || job.slots.some((item) => item.token === s.sorterToken));
     if (!clearSorterPoint(g, job.assembledAt, SORTER_SLOT_RADIUS, owned)) return;
     bot.armReach = sorterDistance(bot, slot);
     const desired = Math.atan2(slot.y - bot.y, slot.x - bot.x);
