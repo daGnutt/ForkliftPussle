@@ -2035,6 +2035,36 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   } finally { setParticlesEnabled(true); setDecalsEnabled(true); }
 }
 
+// A repaired barrel is lighter with tape stripes around the cylinder, not a square film wrap.
+{
+  const barrelMeshes = (tape) => {
+    const om = new Mesh(), tm = new Mesh();
+    const pens = [{ barrelPart: 'base', tape, oilDropped: 25 }, { barrelPart: 'top' }];
+    addGLStack(om, tm, 0, 0, [0, 0], [BARREL_COLOR, BARREL_COLOR], 0, [], 0, 0, pens);
+    const verts = (mesh) => Array.from({ length: mesh.n / 10 }, (_, i) => Array.from(mesh.a.slice(i * 10, i * 10 + 10)));
+    return { om: verts(om), tm: verts(tm) };
+  };
+  setDecalsEnabled(false);
+  try {
+    const plain = barrelMeshes(0), taped = barrelMeshes(2);
+    const film = (v) => Math.abs(v[6] - 0.86) < 1e-6 && Math.abs(v[9] - 0.16) < 1e-6;
+    assert.ok(!taped.tm.some(film), 'taped barrel has no square film wrap');
+    const tape = parseColor(TAPE_FILL);
+    const stripes = taped.tm.filter((v) => Math.abs(v[6] - tape[0]) < 1e-6 && Math.abs(v[9] - 0.55) < 1e-6);
+    assert.ok(stripes.length > 0, 'taped barrel carries tape stripes');
+    assert.ok(stripes.every((v) => Math.hypot(v[0], v[1]) < 0.4), 'stripes follow the cylinder');
+    assert.ok(!plain.tm.some((v) => Math.abs(v[9] - 0.55) < 1e-6), 'unrepaired barrel has no stripes');
+    const dark = parseColor(COLORS[BARREL_COLOR])[0];
+    const lightFill = taped.om.filter((v) => Math.hypot(v[0], v[1]) > 0.37 && Math.hypot(v[0], v[1]) < 0.39
+      && v[6] > dark + 0.15 && v[6] < 0.6);
+    assert.ok(lightFill.length > 0, 'taped barrel fill is lighter');
+    assert.ok(!plain.om.some((v) => Math.hypot(v[0], v[1]) > 0.37 && Math.hypot(v[0], v[1]) < 0.39
+      && v[6] > dark + 0.15 && v[6] < 0.6), 'unrepaired barrel fill keeps the dark oil colour');
+    assert.ok(taped.om.every((v) => v.every(Number.isFinite)) && taped.tm.every((v) => v.every(Number.isFinite)),
+      'taped barrel mesh is finite');
+  } finally { setDecalsEnabled(true); }
+}
+
 // Falling cargo emits once at landing, including on guests, and respects reduced effects.
 {
   for (const barrel of [false, true]) {
@@ -3268,6 +3298,9 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.equal(grate.length, 6);
   assert.deepEqual(grate[0].pts.map(([x, y]) => [+x.toFixed(2), +y.toFixed(2)]), [[1.6, 2.6], [2.4, 2.6], [2.4, 3.4], [1.6, 3.4]]);
   assert.ok(grate.slice(1).every((slot) => slot.fill === 'rgba(120,126,132,0.55)'));
+  const discGrate = floorGrateDecal(0, 0, 0.88);
+  assert.ok(discGrate.every((d) => d.pts.every(([x, y]) => Math.hypot(x, y) <= 0.65)),
+    'the repair grate fits on the turntable disc');
 }
 
 { // gallery photos carry their points

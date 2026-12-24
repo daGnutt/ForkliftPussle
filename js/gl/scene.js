@@ -382,10 +382,11 @@ function addMarks(tm, g, mode) {
   bar(-0.25, -0.35, -0.13, 0.35); bar(-0.25, -0.35, 0.15, -0.23); bar(-0.25, -0.05, 0.15, 0.07); bar(0.15, -0.35, 0.27, 0.07);
   if (ready) tm.poly([at(hx - 0.15, 0), at(hx - 0.75, -0.45), at(hx - 0.75, 0.45)], 0, col);
   if (g.repair) {
-    // Drain grate under/around the turntable, like the barrel drop zones:
-    // a leaking barrel being repaired drips into it, not onto the floor.
-    if (decalsEnabled()) for (const [i, d] of floorGrateDecal(g.repair.x, g.repair.y, 1.4).entries()) tm.poly(d.pts, i ? 0.01 : 0.008, parseColor(d.fill));
     for (const q of padPolys(g.repair)) tm.poly(q.pts, 0.012, [...parseColor(q.hex).slice(0, 3), q.alpha]);
+    // Drain grate on the turntable disc itself, like the barrel drop zones:
+    // a leaking barrel being repaired drips into it, not onto the floor.
+    // Sized to fit inside the disc (radius 0.65) and raised a hair above it.
+    if (decalsEnabled()) for (const [i, d] of floorGrateDecal(g.repair.x, g.repair.y, 0.88).entries()) tm.poly(d.pts, i ? 0.016 : 0.014, parseColor(d.fill));
   }
 }
 
@@ -431,7 +432,7 @@ export function addRepairFilm(tm, g) {
       if (hi > bend) strip(Math.max(lo, bend), hi, v, v + 0.014, color);
     }
   }
-  if (!box.pen[0].tape) addFilmWrap(tm, box.x, box.y, rot, PAL);
+  if (!box.pen[0].tape && !box.pen[0].barrelPart) addFilmWrap(tm, box.x, box.y, rot, PAL);
 }
 
 function addRevLight(tm, g) {

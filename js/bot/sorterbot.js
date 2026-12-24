@@ -1099,11 +1099,9 @@ function sorterStep(g, dt) {
     const desired = Math.atan2(source.y - bot.y, source.x - bot.x);
     if (Math.abs(turnTo(bot, desired, dt)) < 0.05 && extendArm(bot, dt)) {
       // Empty to full in SORTER_REFILL_SECS; oilDropped/oilFraction together
-      // are the exact dropped amount, so refill just runs it backwards. The
-      // flow follows the pump arm: fastest mid-downstroke, still on the way
-      // up (multiplier averages 1 over a one-second pump cycle).
-      const flow = 1 - Math.cos(g.clock * Math.PI * 2);
-      const dropped = Math.max(0, barrelDropped(base) - 50 * dt * flow / SORTER_REFILL_SECS);
+      // are the exact dropped amount, so refill just runs it backwards at a
+      // steady rate while the pump arm holds still over the barrel.
+      const dropped = Math.max(0, barrelDropped(base) - 50 * dt / SORTER_REFILL_SECS);
       base.oilDropped = Math.floor(dropped);
       base.oilFraction = dropped - base.oilDropped;
       if (dropped <= 0) { base.oilDropped = 0; base.oilFraction = 0; finishJob(g, bot, job); }
@@ -1168,7 +1166,7 @@ export function stepSorterBot(g, dt) {
   pose.grip = (pose.grip || 0) + (Number(gripping) - (pose.grip || 0)) * blend;
   pose.load = (pose.load || 0) + (load - (pose.load || 0)) * blend;
   pose.wrist = (pose.wrist || 0) + ((gripping ? -0.12 : 0.18) - (pose.wrist || 0)) * blend;
-  // Refill pose: one hand supports the barrel, the other pumps from above.
+  // Refill pose: one hand supports the barrel, the other holds the pump still from above.
   const pumping = job?.kind === 'refill' && job.phase === 'refill' && bot.arm > 0.9;
   pose.pump = (pose.pump || 0) + (Number(pumping) - (pose.pump || 0)) * blend;
   target.z -= pose.load * 0.04;
@@ -1217,25 +1215,21 @@ export function sorterBotShape(bot, g) {
   const cy = Math.cos(yaw), sy = Math.sin(yaw);
   const grip = cargo ? 1 : pose.grip || 0, load = pose.load || 0;
   const wrist = pose.wrist || 0;
-  // Refill: the +side hand is swapped for a pump handle working the top of
-  // the barrel, the other hand supports its side. One pump per second; the
-  // phase is quantised to twelfths so the shape-template cache sees a small
-  // set of poses instead of a new one every frame.
+  // Refill: the +side hand is swapped for a pump handle held still over the
+  // top of the barrel, the other hand supports its side.
   const pump = cargo ? 0 : Math.max(0, Math.min(1,
     pose.pump ?? (job?.kind === 'refill' && job.phase === 'refill' ? 1 : 0)));
-  const pumpPhase = Math.floor((g.clock || 0) * 12) / 12 * Math.PI * 2;
-  const stroke = (1 + Math.sin(pumpPhase)) / 2; // 0 at the bottom, 1 lifted
   const barrelX = pose.x - 0.05, barrelTop = 2 * LEVEL_H;
   for (const side of [-1, 1]) {
     const start = -0.38, extension = Math.max(0, Math.min(1, (pose.x - ARM_REST_X) / (SORTER_FAN_RADIUS - ARM_REST_X)));
-    const wave = Math.min(0.035, Math.abs(pose.vy || 0) * 0.025);
+    const wave = Math.min(0.035, Math.abs(pose.vy || 0) * 0.025) * (1 - pump);
     const spread = 0.25 + extension * (0.37 - 0.12 * grip);
     const plainTip = cargo ? { x: center.x - 0.07 * cy - side * halfY(cargo.pen?.[0]) * sy,
       y: center.y - 0.07 * sy + side * halfY(cargo.pen?.[0]) * cy, z: Math.max(0.14, bot.carryZ || 0) }
       : { x: pose.x - 0.12 * extension, y: side * spread + pose.y, z: pose.z };
-    // Pump arm arcs over the barrel top; support hand presses its side.
+    // Pump arm holds still over the barrel top; support hand presses its side.
     const pumpTip = side > 0
-      ? { x: barrelX - 0.07 * stroke, y: 0.14 + pose.y, z: barrelTop + 0.06 + 0.24 * stroke }
+      ? { x: barrelX - 0.035, y: 0.14 + pose.y, z: barrelTop + 0.18 }
       : { x: barrelX, y: -0.42 + pose.y, z: 0.78 };
     const tip = pump > 0 ? { x: plainTip.x + (pumpTip.x - plainTip.x) * pump,
       y: plainTip.y + (pumpTip.y - plainTip.y) * pump,

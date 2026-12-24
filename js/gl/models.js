@@ -43,6 +43,22 @@ export function addFilmWrap(tm, x, y, r, z0, hx = BOX_HALF_X, hy = BOX_HALF_X, h
   }
 }
 
+// Tape stripes around a repaired barrel: short pale dashes in rows, following
+// the cylinder instead of a square film wrap. Drawn on the transparent mesh.
+function addBarrelTapeStripes(tm, x, y, r, z0, height) {
+  const color = [...parseColor(TAPE_FILL).slice(0, 3), 0.55], radius = 0.387, n = 16;
+  for (const [row, v] of [0.14, 0.34, 0.64, 0.86].entries()) {
+    const z = z0 + v * height, offset = row % 2 * 0.5;
+    for (let i = 0; i < n; i++) {
+      const a0 = r + ((i + offset) / n) * Math.PI * 2 + 0.04;
+      const a1 = a0 + (Math.PI * 2 / n) * 0.62, am = (a0 + a1) / 2;
+      const at = (a, zz) => [x + Math.cos(a) * radius, y + Math.sin(a) * radius, zz];
+      tm.quad(at(a0, z), at(a1, z), at(a1, z + 0.022), at(a0, z + 0.022),
+        [Math.cos(am), Math.sin(am), 0], color);
+    }
+  }
+}
+
 function addBarrelDecals(m, x, y, z0, r, rot) {
   const ink = '#20292b', n = 16;
   const mark = [[0, 0.12], [0.055, 0.035], [0.065, -0.015], [0, -0.12], [-0.065, -0.015], [-0.055, 0.035]];
@@ -127,12 +143,19 @@ function addParts(m, tm, x, y, r, z, col, pen, level, withPallet) {
     const dropped = Math.max(0, Math.min(50, (pen.oilDropped || 0) + (pen.oilFraction || 0)));
     const levelFrac = 1 - Math.round(dropped / 2.5) * 2.5 / 50;
     const fillZ = z0 + levelFrac * (top - z0);
-    if (levelFrac > 0) m.cylinder(x, y, z0, fillZ, 0.38, body, 16, r);
-    if (levelFrac < 1) m.cylinder(x, y, Math.max(z0, fillZ), top, 0.38, '#c9ced1', 16, r);
-    for (const h of [0.26, 0.74]) m.cylinder(x, y, z0 + h * (top - z0), z0 + h * (top - z0) + 0.035, 0.395, '#a8afb0', 16, r);
-    m.disc(x, y, top + 0.008, 0.13, '#a8afb0', 12);
-    if (m.tilt) m.poly(Array.from({ length: 16 }, (_, i) => [x + Math.cos(r + i * Math.PI / 8) * 0.38, y + Math.sin(r + i * Math.PI / 8) * 0.38]), z0, body, false);
-    if (pen.tape) addFilmWrap(tm, x, y, r, z0, 0.39, 0.39, top - z0);
+    // A repaired (taped) barrel reads lighter all over, with tape stripes
+    // around the cylinder instead of a square film wrap. The fill is only
+    // lightened partway so the dark-oil / light-shell level stays readable.
+    const taped = !!pen.tape;
+    const fill = taped ? mix(body, WHITE, 0.3) : body;
+    const shell = taped ? mix(parseColor('#c9ced1'), WHITE, 0.22) : '#c9ced1';
+    const ring = taped ? mix(parseColor('#a8afb0'), WHITE, 0.25) : '#a8afb0';
+    if (levelFrac > 0) m.cylinder(x, y, z0, fillZ, 0.38, fill, 16, r);
+    if (levelFrac < 1) m.cylinder(x, y, Math.max(z0, fillZ), top, 0.38, shell, 16, r);
+    for (const h of [0.26, 0.74]) m.cylinder(x, y, z0 + h * (top - z0), z0 + h * (top - z0) + 0.035, 0.395, ring, 16, r);
+    m.disc(x, y, top + 0.008, 0.13, ring, 12);
+    if (m.tilt) m.poly(Array.from({ length: 16 }, (_, i) => [x + Math.cos(r + i * Math.PI / 8) * 0.38, y + Math.sin(r + i * Math.PI / 8) * 0.38]), z0, fill, false);
+    if (taped) addBarrelTapeStripes(tm, x, y, r, z0, top - z0);
     if (decalsEnabled()) addBarrelDecals(m, x, y, z0, 0.38, r);
     return;
   }

@@ -1938,13 +1938,13 @@ for (const hard of [false, true]) for (const carrying of [false, true]) {
   assert.ok(advance(game, () => bot.jobs[0]?.kind === 'refill'), 'a half-empty sorted barrel queues a refill');
   const job = bot.jobs[0];
   assert.ok(advance(game, () => job.phase === 'refill', 2000), 'the sorter comes to the barrel');
-  assert.ok(advance(game, () => (bot.armPose?.pump || 0) > 0.9, 100), 'the refill pose pumps');
+  assert.ok(advance(game, () => (bot.armPose?.pump || 0) > 0.9, 100), 'the refill pose holds the pump');
   const pumpShape = sorterBotShape(bot, game);
   assert.ok(pumpShape.links.some((link) => link[3] === '#2f7fd0'), 'the pump hand is a T handle, not fingers');
   const handleZ = (clock) => Math.max(...sorterBotShape(bot, { ...game, clock }).links
     .filter((link) => link[3] === '#2f7fd0').map((link) => Math.max(link[0][2], link[1][2])));
-  assert.ok(handleZ(0.25) - handleZ(0.75) > 0.15,
-    'the pump handle rises and falls over the barrel top');
+  assert.ok(Math.abs(handleZ(0.25) - handleZ(0.75)) < 1e-9,
+    'the pump handle holds still over the barrel top');
   const droppedAtStart = barrel.pen[0].oilDropped + barrel.pen[0].oilFraction;
   const t0 = game.clock;
   assert.ok(advance(game, () => !bot.jobs.includes(job), 2000), 'the refill finishes');
