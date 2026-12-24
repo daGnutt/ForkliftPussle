@@ -56,7 +56,7 @@ export function drawPov3d(ctx, g, x, y, w, h, dpr, look = null, autoHead = true,
   }
   if (g.debugBots) drawWorldDebug(ctx, g, floorProj(proj), g.debugOverlays);
   for (const hh of g.hits || []) {
-    if (hh.hidden) continue; // Normal mode: deduction not yet reported by the inspector
+    if (hh.hidden || hh.repaired) continue; // hidden deduction; repair completion toasts
     const k = (g.clock - hh.t) / hitLife(hh);
     const p = proj(hh.x, hh.y, hh.z * (BOX_H + PAL) + 0.3 + k * 0.8);
     if (!p) continue;
@@ -110,8 +110,8 @@ const swoopCamera = createCameraSwoop();
 
 function drawCargoGps(ctx, g, proj, size, bounds = carriedGpsBounds(g, proj)) {
   if (!bounds || g.truck.gone) return;
-  const { repair, zone } = gpsTargets(g);
-  for (const [target, color, wrench] of [[repair, '#f57c00', true], [zone, COLORS[g.carried[0]], false]]) {
+  const { repair, sorter, zone } = gpsTargets(g);
+  for (const [target, color, wrench] of [[repair, '#f57c00', true], [sorter, '#42a5f5', false], [zone, COLORS[g.carried[0]], false]]) {
     const point = target && proj(target.x, target.y, 0.1);
     if (point) drawGpsStackArrow(ctx, bounds, point, size, g.clock, color, wrench, g);
   }
@@ -157,7 +157,7 @@ export function drawOverview3d(ctx, g, rx, ry, rw, rh, cx, cy, s, dpr, orbit = n
   ctx.clip();
   if (g.debugBots) drawWorldDebug(ctx, g, floorProj(proj), g.debugOverlays);
   for (const h of g.hits || []) {
-    if (h.hidden) continue; // Normal mode: deduction not yet reported by the inspector
+    if (h.hidden || h.repaired) continue; // hidden deduction; repair completion is a toast, not a station label
     const k = (g.clock - h.t) / hitLife(h);
     const p = proj(h.x, h.y, h.z * (BOX_H + PAL) + 0.4 + k * 1.2);
     if (!p) continue;

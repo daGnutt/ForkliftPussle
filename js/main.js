@@ -35,7 +35,8 @@ import { setBeaconLightsEnabled } from './beacon-lights.js';
 import { chaseDrift, chaseOrbit, lookYawDelta, toggleCabinView, enterRotatedChase, springRotatedChase, holdingRotatedChase, advanceRotatedChase, overviewRotation, CHASE_TILES, CHASE_DEFAULT, CHASE_TILT, chaseZoom as chaseZoomOf, cameraLook } from './gl/camera.js';
 import { initTestingBanner, isTesting } from './testing.js';
 import { startSplash3d } from './splash3d.js';
-import { repairArrowWanted, repairHintWanted, setRepairHint, setRepairTip, setGpsOptions, REPAIRED_KEY } from './repairhint.js';
+import { repairArrowWanted, repairHintWanted, setRepairHint, setRepairTip, setSorterHint, setGpsOptions, REPAIRED_KEY } from './repairhint.js';
+import { BARREL_LEAK_KEY, BARREL_REFILL_KEY, BARREL_REFILL_WATCH_KEY, barrelTutorialStep, nearestSorterPad } from './barreltutorial.js';
 import { standardPads } from './gamepad.js';
 import { createRumble, vibrateSupported, sendRumble, rumbleSupport, RUMBLE_FEATURES, RUMBLE_EFFECTS, RUMBLE_STRENGTH } from './rumble.js';
 import { pickScheme, KEYBOARD, TOUCH } from './schemepicker.js';
@@ -251,6 +252,7 @@ const hearVol = (x, y) => 1 / (1 + Math.hypot(x - game.fl.x, y - game.fl.y) / 8)
 let galleryGame = null;
 let botGame = null, botPrev = new Map(), botSaid = new WeakSet();
 let sorterCalls = new Map();
+const repairedToasts = new Set(); // keys of repair-completion hits already toasted
 let heldForkPhoto = null;
 function watchBots() {
   const playDroid = (...a) => { if (game.status !== 'won') droid(...a); }; // silent on the end-of-level screen
@@ -293,10 +295,16 @@ function watchBots() {
   if (game.forkPhoto && !botSaid.has(game.forkPhoto)) { botSaid.add(game.forkPhoto); if (heldForkPhoto && heldForkPhoto !== game.forkPhoto.photo) hidePhoto(heldForkPhoto); heldForkPhoto = game.forkPhoto.photo; if (!reduceEffectsOn) showPhoto(game.forkPhoto.photo, Infinity, true); } // tines in a damaged stack: keep the observer's picture up until the stack leaves its zone or the card is tapped
   if (!game.forkPhoto && heldForkPhoto) { hidePhoto(heldForkPhoto); heldForkPhoto = null; }
   for (const h of game.hits || []) {
+    if (h.repaired) { // toast, visible wherever the player is (also for guests: hits sync)
+      const key = `${h.t}:${h.x}:${h.y}`;
+      if (!repairedToasts.has(key)) { repairedToasts.add(key); if (!loaded) showReportToast('✔ Repaired'); }
+      continue;
+    }
     if (!h.check || botSaid.has(h)) continue;
     botSaid.add(h);
     playDroid(h.check === 'warn' ? 'warn' : 'perfect', hearVol(h.x, h.y), 'inspector');
   }
+  for (const key of repairedToasts) if (game.clock - parseFloat(key) > 10) repairedToasts.delete(key);
 }
 // Delivery trucks honk (see `lorryHonks`): once before an incoming truck opens its gate, twice before a full one closes its gate (heard by distance).
 const truckHonks = new Map(), truckNags = new Map();
@@ -1037,24 +1045,57 @@ let tutDone = {};
 let tutShownAt = performance.now();
 // One-off tip the first time the truck lifts or comes up to an open-top box; it takes over the banner for a few seconds.
 const OPEN_TIP_KEY = 'forklift-opentop-tip', OPEN_TIP_MS = 8000, OPEN_TIP_DIST = 1.2;
-const CEILING_TIP_KEY = 'forklift-ceiling-tip', FORKBOX_TIP_KEY = 'forklift-forkbox-tip', OIL_TIP_KEY = 'forklift-oil-tip';
+const CEILING_TIP_KEY = 'forklift-ceiling-tip', FORKBOX_TIP_KEY = 'forklift-forkbox-tip';
 let tipUntil = 0;
-// One-off tips for events: the first blocked fork action (ceiling / lowering through a box) and the first damaged oil barrel.
+// One-off tips for events: the first blocked fork action (ceiling / lowering through a box).
 const pendingTips = {};
 function showTip(key, html) {
-  if (mp?.observer) return;
+  if (mp?.observer || tutStep < 0) return; // all one-off tips live behind the tutorial toggle
   localStorage.setItem(key, '1');
   tipUntil = performance.now() + OPEN_TIP_MS;
   tutorialEl.classList.remove('hide');
   tutorialEl.innerHTML = `<small>Tip</small>${html}`;
 }
-const barrelDamaged = (pens = []) => pens.some((p, i) => p?.barrelPart === 'base' && (p.crash || 0) + (pens[i + 1]?.crash || 0) > 0);
 function checkEventTips() {
-  if (mp?.observer || tipUntil || splashOn || view.menuOpen) return;
+  if (mp?.observer || tipUntil || splashOn || view.menuOpen || tutStep < 0 || barrelTutStep) { pendingTips.ceiling = pendingTips.forkbox = false; return; }
   if (!localStorage.getItem(CEILING_TIP_KEY) && pendingTips.ceiling) showTip(CEILING_TIP_KEY, 'Carried boxes <b>hit the ceiling</b> and were damaged. Lower the forks before you drive on.');
   else if (!localStorage.getItem(FORKBOX_TIP_KEY) && pendingTips.forkbox) showTip(FORKBOX_TIP_KEY, 'You cannot lower the forks <b>through a box</b>: it gets damaged. Raise the forks or back out first, then lower them.');
-  else if (!localStorage.getItem(OIL_TIP_KEY) && (barrelDamaged(game.carriedPen) || game.stacks.some((s) => barrelDamaged(s.pen)))) showTip(OIL_TIP_KEY, 'A damaged barrel <b>drips oil</b>, and oil is slippery. Its score is the <b>oil left in it</b>: the <b>repair station</b> tapes it shut, and the <b>sorter bot</b> refills a lone sorted barrel at its workplace.');
   pendingTips.ceiling = pendingTips.forkbox = false;
+}
+// The barrel leak/refill sequence: persistent boxes (not 8 s tips) that stay
+// up while the relevant barrel is on the forks. Step 1 forces the repair
+// arrow + station highlight; step 2 points at the nearest sorter workplace.
+let barrelTutStep = 0;
+const BARREL_TUT_HTML = {
+  1: '<small>Tutorial</small>A damaged barrel <b>leaks oil</b>, and its score is the <b>oil left in it</b>. Drive it to the <b>repair station</b> to tape it shut and stop the leak.',
+  2: '<small>Tutorial</small>This barrel is repaired but <b>not full</b>. Leave it <b>alone at the sorter bot\'s workplace</b> and the sorter will refill it.',
+};
+function checkBarrelTutorial() {
+  const was = barrelTutStep;
+  barrelTutStep = 0;
+  setSorterHint(null);
+  if (mp?.observer || splashOn || view.menuOpen) return 0;
+  const leakState = localStorage.getItem(BARREL_LEAK_KEY) || '';
+  const refillState = localStorage.getItem(BARREL_REFILL_KEY) || '';
+  if (tutStep < 0 || (leakState === 'done' && refillState === 'done')) { if (was) showTutorial(); return 0; }
+  let watchIds = [];
+  try { watchIds = JSON.parse(localStorage.getItem(BARREL_REFILL_WATCH_KEY) || '[]'); } catch { watchIds = []; }
+  const allPens = [...(game.carriedPen || []), ...game.stacks.flatMap((st) => st.pen || [])];
+  const r = barrelTutorialStep({
+    tutorialOn: true, leakState, refillState,
+    watchIds, carriedPens: game.carriedPen || [], allPens,
+  });
+  if (r.leakState !== leakState) localStorage.setItem(BARREL_LEAK_KEY, r.leakState);
+  if (r.refillState !== refillState) localStorage.setItem(BARREL_REFILL_KEY, r.refillState);
+  if (JSON.stringify(r.watchIds) !== JSON.stringify(watchIds)) localStorage.setItem(BARREL_REFILL_WATCH_KEY, JSON.stringify(r.watchIds));
+  barrelTutStep = r.step;
+  if (r.step === 2) setSorterHint(nearestSorterPad(game));
+  if (r.step && r.step !== was) {
+    tipUntil = 0; // the persistent barrel box replaces any 8 s tip
+    tutorialEl.classList.remove('hide');
+    tutorialEl.innerHTML = BARREL_TUT_HTML[r.step];
+  } else if (!r.step && was) showTutorial();
+  return r.step;
 }
 // Called with the result of every fork action by the local player.
 function noteForkResult(dir, res) {
@@ -1080,7 +1121,7 @@ function checkOpenTip() {
     showTutorial();
     return;
   }
-  if (localStorage.getItem(OPEN_TIP_KEY) || splashOn || view.menuOpen) return;
+  if (localStorage.getItem(OPEN_TIP_KEY) || splashOn || view.menuOpen || tutStep < 0 || barrelTutStep) return;
   const near = topOpen(game.carriedPen) || game.stacks.some((s) => topOpen(s.pen) && Math.hypot(s.x - game.fl.x, s.y - game.fl.y) < OPEN_TIP_DIST);
   if (!near) return;
   localStorage.setItem(OPEN_TIP_KEY, '1');
@@ -1093,10 +1134,12 @@ let repairTipOn = false;
 function checkRepairTip() {
   if (mp?.observer) { repairTipOn = false; setRepairHint(false); setRepairTip(false); return; }
   if (game.repair?.on) localStorage.setItem(REPAIRED_KEY, '1');
-  const active = !splashOn && !view.menuOpen && repairArrowWanted(game);
-  setRepairHint(active);
-  const on = active && !tipUntil && repairHintWanted(game, !!localStorage.getItem(REPAIRED_KEY));
+  const force = barrelTutStep === 1 && !!game.repair; // barrel tutorial: arrow + highlight regardless of inspection
+  const active = !splashOn && !view.menuOpen && (force || repairArrowWanted(game));
+  setRepairHint(active, force);
+  const on = active && !tipUntil && (force || (tutStep >= 0 && repairHintWanted(game, !!localStorage.getItem(REPAIRED_KEY))));
   setRepairTip(on);
+  if (barrelTutStep) { repairTipOn = false; return; } // barrel box owns the banner
   if (on === repairTipOn) return;
   repairTipOn = on;
   if (on) {
@@ -1107,7 +1150,7 @@ function checkRepairTip() {
 function showTutorial() {
   tutShownAt = performance.now();
   if (mp?.observer) { tutorialEl.classList.add('hide'); return; }
-  if (tipUntil || repairTipOn) return;
+  if (tipUntil || repairTipOn || barrelTutStep) return;
   tutorialEl.classList.toggle('hide', tutStep < 0);
   if (tutStep >= 0) tutorialEl.innerHTML = `<small>Tutorial ${tutStep + 1}/${TUTORIAL.length}</small>${TUTORIAL[tutStep].html}${TUTORIAL[tutStep].extra?.() ?? ''}`;
 }
@@ -1118,11 +1161,13 @@ function nextTutorial() {
 }
 let tutStart = { x: game.fl.x, y: game.fl.y };
 function checkTutorial() {
-  if (mp?.observer) { tutorialEl.classList.add('hide'); repairTipOn = false; setRepairHint(false); setRepairTip(false); return; }
+  if (mp?.observer) { tutorialEl.classList.add('hide'); repairTipOn = false; barrelTutStep = 0; setRepairHint(false); setRepairTip(false); setSorterHint(null); return; }
+  if (tutStep < 0 && tipUntil) { tipUntil = 0; tutorialEl.classList.add('hide'); } // tutorial switched off mid-tip
+  checkBarrelTutorial();
   checkEventTips();
   checkOpenTip();
   checkRepairTip();
-  if (tipUntil || repairTipOn) return;
+  if (tipUntil || repairTipOn || barrelTutStep) return;
   if (tutStart.g !== game) tutStart = { x: game.fl.x, y: game.fl.y, g: game };
   if (tutStep < 0) return;
   const g = game;

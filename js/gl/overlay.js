@@ -76,7 +76,8 @@ export function labelRows(ctx, rows, sx, sy, size, minStroke = 2) {
 }
 
 // Rows of a popup: the red damage `−pts`, or a finished stack's score breakdown.
-export const hitRows = (h) => (h.repaired ? [[{ text: '✔ Repaired', color: '#7dff9b' }]] : h.check ? [[h.check === 'warn' ? { text: '⚠ Warning', color: WONKY_COLOR } : { text: '✔ Perfect', color: '#7dff9b' }]] : h.score ? pointsRows(h.score) : [[{ text: `−${h.pts}`, color: DAMAGE_COLOR }]]);
+// Repair completion toasts instead; it has no station label.
+export const hitRows = (h) => (h.repaired ? [] : h.check ? [[h.check === 'warn' ? { text: '⚠ Warning', color: WONKY_COLOR } : { text: '✔ Perfect', color: '#7dff9b' }]] : h.score ? pointsRows(h.score) : Number.isFinite(h.pts) ? [[{ text: `−${h.pts}`, color: DAMAGE_COLOR }]] : []);
 
 // Trucks whose horn is sounding, and their "HOOOONK" label (bobbing a little, at screen point (sx, sy)).
 // The text grows while the horn is held: HONK, an extra O every 0.5 s up to five, then *HOOOOONK* a second later.

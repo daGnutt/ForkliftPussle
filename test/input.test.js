@@ -14,7 +14,9 @@ import { drive } from '../js/forklift.js';
 import { newGame, update, forkDown } from '../js/game.js';
 import { createLocal } from '../js/local.js';
 import { CHASE_TILT, overviewRotation } from '../js/gl/camera.js';
-import { repairArrowWanted, repairHintWanted, setRepairHint, setRepairTip, repairHintOn, repairTipVisible } from '../js/repairhint.js';
+import { repairArrowWanted, repairHintWanted, setRepairHint, setRepairTip, setSorterHint, gpsTargets, repairHintOn, repairTipVisible } from '../js/repairhint.js';
+import { barrelTutorialStep, nearestSorterPad } from '../js/barreltutorial.js';
+import { hitRows } from '../js/gl/overlay.js';
 const mkPad = ({ axes = [0, 0, 0, 0], pressed = [] } = {}) => ({
   connected: true, mapping: 'standard', axes,
   buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: pressed.includes(i) })),
@@ -181,7 +183,7 @@ assert.equal(hasGameplayInput({ forkUp: true }), true, 'fork input resumes a sav
   const data = new Map(), classes = new Set(['hide']);
   const context = {
     mp: null, game: { status: 'play', repair: {}, carried: [1], carriedPen: [{ crash: 1 }] },
-    splashOn: false, view: { menuOpen: false }, tipUntil: 0,
+    splashOn: false, view: { menuOpen: false }, tipUntil: 0, tutStep: 0, barrelTutStep: 0,
     localStorage: { getItem: (key) => data.get(key), setItem: (key, value) => data.set(key, value) },
     REPAIRED_KEY: 'repaired', repairArrowWanted, repairHintWanted, setRepairHint, setRepairTip,
     tutorialEl: { classList: { remove: (c) => classes.delete(c) }, innerHTML: '' },
@@ -205,6 +207,59 @@ assert.equal(hasGameplayInput({ forkUp: true }), true, 'fork input resumes a sav
   context.checkRepairTip();
   assert.equal(repairHintOn(), false);
   assert.equal(repairTipVisible(), false);
+  // Tips are locked behind the tutorial toggle; the route arrow is not a tip.
+  context.mp = null; data.delete('repaired'); context.tutStep = -1;
+  context.checkRepairTip();
+  assert.equal(repairTipVisible(), false, 'no repair tip or highlight with the tutorial off');
+  assert.equal(repairHintOn(), true, 'repair route arrow keeps its own gating');
+  // Barrel tutorial step 1 forces arrow + highlight even for uninspected
+  // damage in Normal, and owns the banner.
+  context.game = { status: 'play', hard: true, repair: { x: 9, y: 9 }, carried: [6], carriedPen: [{ crash: 5, barrelPart: 'base' }] };
+  context.barrelTutStep = 1;
+  context.tutorialEl.innerHTML = 'barrel box';
+  context.checkRepairTip();
+  assert.equal(repairHintOn(), true, 'barrel tutorial forces the repair arrow');
+  assert.equal(repairTipVisible(), true, 'barrel tutorial highlights the station');
+  assert.equal(context.tutorialEl.innerHTML, 'barrel box', 'generic repair tip does not overwrite the barrel box');
+  context.barrelTutStep = 0;
+}
+
+// Barrel leak/refill tutorial sequence state machine.
+{
+  const barrel = (id, crash, dropped, tape = 0) => [
+    { barrelPart: 'base', barrelId: id, crash, oilDropped: Math.floor(dropped), oilFraction: dropped % 1, tape },
+    { barrelPart: 'top', barrelId: id, crash: 0 },
+  ];
+  const damaged = barrel('b1', 10, 5), repairedPart = barrel('b1', 0, 20, 2), repairedFull = barrel('b1', 0, 0, 2);
+  let r = barrelTutorialStep({ tutorialOn: false, carriedPens: damaged, allPens: damaged });
+  assert.deepEqual([r.step, r.leakState], [0, ''], 'nothing advances with the tutorial off');
+  r = barrelTutorialStep({ tutorialOn: true, carriedPens: [], allPens: damaged });
+  assert.deepEqual([r.step, r.leakState], [0, 'seen'], 'damage seen; box waits for the barrel on the forks');
+  r = barrelTutorialStep({ tutorialOn: true, leakState: r.leakState, carriedPens: damaged, allPens: damaged });
+  assert.equal(r.step, 1, 'leak box up while the damaged barrel is carried');
+  r = barrelTutorialStep({ tutorialOn: true, leakState: r.leakState, carriedPens: repairedPart, allPens: repairedPart });
+  assert.deepEqual([r.step, r.leakState, r.refillState], [2, 'done', 'seen'], 'repaired barrel carried completes step 1 and starts refill step');
+  assert.deepEqual(r.watchIds, ['b1']);
+  r = barrelTutorialStep({ tutorialOn: true, leakState: r.leakState, refillState: r.refillState, watchIds: r.watchIds, carriedPens: [], allPens: repairedPart });
+  assert.equal(r.step, 0, 'refill box down while the barrel sits at the sorter');
+  r = barrelTutorialStep({ tutorialOn: true, leakState: r.leakState, refillState: r.refillState, watchIds: r.watchIds, carriedPens: [], allPens: repairedFull });
+  assert.deepEqual([r.step, r.refillState, r.watchIds], [0, 'done', []], 'full refill completes the sequence');
+  const g = { fl: { x: 0, y: 0 }, sorterPads: [{ id: 'far', x: 20, y: 0 }, { id: 'near', x: 8, y: 0 }] };
+  assert.equal(nearestSorterPad(g).id, 'near', 'sorter arrow aims at the nearest workplace');
+  setSorterHint(nearestSorterPad(g));
+  assert.deepEqual(gpsTargets(g).sorter, { id: 'near', x: 8, y: 0 }, 'sorter GPS target is the nearest pad');
+  setSorterHint(null);
+  assert.equal(gpsTargets(g).sorter, null);
+  const main = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+  assert.ok(main.includes("showReportToast('✔ Repaired')"), 'repair completion is a toast');
+  const views = readFileSync(new URL('../js/gl/views.js', import.meta.url), 'utf8');
+  assert.ok(views.includes('h.hidden || h.repaired'), 'no repaired label at the station');
+  // Regression: repair completion showed '-undefined' over the station.
+  for (const h of [{ repaired: true }, {}, { pts: undefined }, { pts: NaN }]) {
+    assert.deepEqual(hitRows(h), [], 'hits without an amount render no label');
+    assert.ok(!JSON.stringify(hitRows(h)).includes('undefined'));
+  }
+  assert.equal(hitRows({ pts: 5 })[0][0].text, '−5', 'real damage still labels');
 }
 
 // Multiplayer starts without input and keeps simulating while the host's menu is open.

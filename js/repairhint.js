@@ -99,14 +99,17 @@ export function colorRouteTarget(g) {
   return routeTarget(g, routes[0].zone, routes[0].route);
 }
 
-const hint = { on: false, tip: false, repairGps: true, zoneGps: true };
-export const setRepairHint = (on) => { hint.on = on; };
+const hint = { on: false, force: false, sorter: null, tip: false, repairGps: true, zoneGps: true };
+// `force` is the barrel tutorial: arrow even for uninspected damage in Normal.
+export const setRepairHint = (on, force = false) => { hint.on = on; hint.force = on && force; };
+export const setSorterHint = (pad) => { hint.sorter = pad || null; };
 export const repairHintOn = () => hint.on;
 export const setRepairTip = (on) => { hint.tip = on; };
 export const repairTipVisible = () => hint.tip;
 export const setGpsOptions = (repair, zone) => { hint.repairGps = repair; hint.zoneGps = zone; };
 export const gpsTargets = (g) => ({
-  repair: hint.repairGps && hint.on && repairArrowWanted(g) ? repairRouteTarget(g) : null,
+  repair: hint.repairGps && hint.on && (hint.force || repairArrowWanted(g)) ? repairRouteTarget(g) : null,
+  sorter: hint.sorter ? routeTarget(g, hint.sorter) : null,
   zone: hint.zoneGps ? colorRouteTarget(g) : null,
 });
 
@@ -202,8 +205,8 @@ export function drawHintGlow(ctx, x, y, r, clock) {
 
 // Dashboard directions stay truck-relative; only changes in world bearing are sprung.
 export function drawGpsDashboard(ctx, g, x, y, w, h) {
-  const { repair, zone } = gpsTargets(g);
-  if (g.truck?.gone || (!repair && !zone)) return;
+  const { repair, sorter, zone } = gpsTargets(g);
+  if (g.truck?.gone || (!repair && !sorter && !zone)) return;
   const size = Math.max(14, Math.min(32, Math.min(w, h) * 0.055));
   const cx = x + w / 2, cy = y + h * 0.7;
   const direction = (target, channel) => {
@@ -214,6 +217,9 @@ export function drawGpsDashboard(ctx, g, x, y, w, h) {
     const rx = cx - size * 1.8;
     drawHintArrow(ctx, rx, cy, direction(repair, 'dashboard-repair'), size, g.clock, '#f57c00');
     drawHintWrench(ctx, rx, cy + size * 1.25, size);
+  }
+  if (sorter) {
+    drawHintArrow(ctx, cx, cy - size * 1.8, direction(sorter, 'dashboard-sorter'), size, g.clock, '#42a5f5');
   }
   if (zone) {
     drawHintArrow(ctx, cx + size * 1.8, cy, direction(zone, 'dashboard-zone'), size, g.clock, COLORS[g.carried[0]]);
