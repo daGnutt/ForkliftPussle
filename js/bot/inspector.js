@@ -331,11 +331,34 @@ function polygonsOverlap(a, b) {
 function pickAreaPhotoJob(g, bot, jobs) {
   const grid = buildGrid(g, 0.45, false, bot);
   let best = null;
+  // Travel toward a target (next door, or the area centre) as an approach
+  // task, re-picking the viewpoint on arrival. A budget-truncated plan that
+  // still ends over a tile closer counts: each leg makes progress, where
+  // discarding it retried the same full search every 0.4 s forever.
+  const approachBest = (job, target, goalRadius, acceptDist) => {
+    const approach = plan(grid, bot, 80, (x, y, c) => Math.hypot(x - target.x, y - target.y) * 10 + c * 0.02,
+      { ...target, radius: goalRadius }, null, { maxNodes: 2500 });
+    const aEnd = approach.at(-1);
+    if (!aEnd) return null;
+    const remaining = Math.hypot(aEnd.x - target.x, aEnd.y - target.y);
+    const progress = Math.hypot(bot.x - target.x, bot.y - target.y) - remaining;
+    if (remaining >= acceptDist && !(progress > 1 && pathLength(bot, approach) > 1)) return null;
+    return { ...job, path: approach, goal: aEnd, length: pathLength(bot, approach), quality: 2000, approach: true };
+  };
   for (const job of jobs) {
     if (!job.stack) continue;
     const center = job.center, area = job.area;
     const perimeter = Math.hypot(area.w / 2 + 0.3 + BOT_R, area.h / 2 + 0.3 + BOT_R);
     const radius = perimeter + 4.5; // back up so posing bots around the area fit in frame
+    // Far area in another room: travel to the zone's room before deciding
+    // the photo position. A viewpoint plan across the map only truncates
+    // (level 124: end 10.6 tiles short) and the job was discarded, starving
+    // every stack photo behind it. Near areas plan the viewpoint directly.
+    const door = roomWaypoint(g, bot, center);
+    if (door && !best && Math.hypot(bot.x - center.x, bot.y - center.y) > radius + 6) {
+      best = approachBest(job, door, 0.75, 1);
+      if (best) continue;
+    }
     const nearWalls = g.walls.filter((w) => Math.hypot(w.x + w.w / 2 - center.x, w.y + w.h / 2 - center.y) < radius + 12);
     const corners = [center, { x: area.x, y: area.y }, { x: area.x + area.w, y: area.y },
       { x: area.x + area.w, y: area.y + area.h }, { x: area.x, y: area.y + area.h }];
@@ -351,11 +374,7 @@ function pickAreaPhotoJob(g, bot, jobs) {
       }
     }
     if (!viewpoint) {
-      const door = roomWaypoint(g, bot, center);
       const target = door || center;
-      const approach = plan(grid, bot, 80, (x, y, c) => Math.hypot(x - target.x, y - target.y) * 10 + c * 0.02,
-        { ...target, radius: door ? 0.75 : radius }, null, { maxNodes: 2500 });
-      const aEnd = approach.at(-1);
       // Already inside the ring with no viewpoint: approach has nowhere to
       // go, so step back out to the ring edge and re-pick from there instead
       // of waiting (or exploding) in place.
@@ -373,15 +392,22 @@ function pickAreaPhotoJob(g, bot, jobs) {
         }
         if (best) continue;
       }
-      if (!best && aEnd && Math.hypot(aEnd.x - target.x, aEnd.y - target.y) < (door ? 1 : radius + 1)) {
-        best = { ...job, path: approach, goal: aEnd, length: pathLength(bot, approach), quality: 2000, approach: true };
-      }
+      if (!best) best = approachBest(job, target, door ? 0.75 : radius, door ? 1 : radius + 1);
       continue;
     }
     const path = plan(grid, bot, 80, (x, y, c) => Math.hypot(x - viewpoint.x, y - viewpoint.y) * 10 + c * 0.02,
       { ...viewpoint, radius: 0.35 }, null, { maxNodes: 2500 });
     const end = path.at(-1) || (Math.hypot(bot.x - viewpoint.x, bot.y - viewpoint.y) <= 1 ? bot : null);
-    if (!end || Math.hypot(end.x - viewpoint.x, end.y - viewpoint.y) > 1) continue;
+    if (!end || Math.hypot(end.x - viewpoint.x, end.y - viewpoint.y) > 1) {
+      // Truncated viewpoint plan (obstacles, same room): head for the next
+      // door, or take the partial route toward the viewpoint when it makes
+      // progress, instead of discarding the job and retrying in place.
+      if (!best) best = door ? approachBest(job, door, 0.75, 1)
+        : end && Math.hypot(bot.x - viewpoint.x, bot.y - viewpoint.y)
+            - Math.hypot(end.x - viewpoint.x, end.y - viewpoint.y) > 1 && pathLength(bot, path) > 1
+          ? { ...job, path, goal: end, length: pathLength(bot, path), quality: 2000, approach: true } : null;
+      continue;
+    }
     const length = pathLength(bot, path);
     if (!best || length < best.length) best = { ...job, path, goal: end, length, quality: length };
   }
@@ -680,17 +706,23 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
     if (!requestRouteTicket(g, bot)) {
       bot.waiting = true;
     } else {
-    const picked = areaJobs.length ? { best: pickAreaPhotoJob(g, bot, areaJobs), truckBlocked: false, botBlocked: null, grid: null }
+    let picked = areaJobs.length ? { best: pickAreaPhotoJob(g, bot, areaJobs), truckBlocked: false, botBlocked: null, grid: null }
       : stackJobs.length ? pickInspectorJob(g, bot, stackJobs)
         : { best: null, truckBlocked: false, botBlocked: null, grid: null };
+    // Starvation guard: an area job that cannot be picked right now must not
+    // suppress stack photos. Fall through to the stack pick in the same
+    // attempt (level 124: a far area viewpoint plan truncated every retry
+    // and the last two stacks were never photographed).
+    const areaPicked = !!picked.best;
+    if (areaJobs.length && !picked.best && stackJobs.length) picked = pickInspectorJob(g, bot, stackJobs);
     const { best, truckBlocked, botBlocked, grid } = picked;
     if (!best && botBlocked && yieldToBots(g, bot, botBlocked.score, botBlocked.reached, grid, false, null, botBlocked.scoreBound)) { bot.repath = REPLAN; return; }
     // Area-photo framing failure is not a navigation failure: no viewpoint
     // passing the ring checks says nothing about reachability, and exploding
     // does not create one. Only stack-inspection picks count here; travel to
     // a chosen goal still counts below.
-    if (jobs.length && (best || !truckBlocked) && !areaJobs.length) routeResult(g, bot, !!best);
-    else if (areaJobs.length && best) { bot.routeFailures = 0; bot.botWaitSince = null; }
+    if (areaPicked) { bot.routeFailures = 0; bot.botWaitSince = null; }
+    else if (stackJobs.length && (best || !truckBlocked)) routeResult(g, bot, !!best);
     // Framing failure still cools down before the next pick attempt; it is
     // not a route failure, so no failure count, just the retry gate above.
     else if (areaJobs.length && !best) bot.routeRetryAt = g.clock + REPLAN;

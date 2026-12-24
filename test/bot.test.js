@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { inHallway } from '../js/hallways.js';
 import { startTruckWait, stepRouteLoiter } from '../js/bot/nav.js';
 import { parkingGoalPlan } from '../js/bot/nav.js';
@@ -2309,6 +2310,44 @@ for (const { x, y, a, cones } of [
   assert.equal(b.task, null);
   assert.ok(Math.hypot(b.x - goal.x, b.y - goal.y) < 0.35);
   assert.equal(g.inspections.seen.length, 0, 'an absent stack is not photographed');
+}
+
+// Level 124: a far area-photo job whose viewpoint plan truncates must not
+// starve stack photos. The inspector approaches the area, photographs it,
+// and still gets to the pending stack instead of loitering forever.
+{
+  const g = solo('inspector'), b = out(g.inspector, { x: 31.8, y: 2.9, state: 'going-to-work', repath: 0 });
+  const area = { color: 3, x: 0.41, y: 26.27, w: 2.98, h: 1.38 };
+  g.w = 44; g.h = 31; g.walls = []; g.rooms = []; g.doors = []; g.areas = [area];
+  const stackAt = fillTapeAreas(g, [area]), areaZone = g.zones[0];
+  const stackZone = { x: 32.49, y: 1.1, color: 4, count: 1 };
+  g.zones.push(stackZone);
+  g.stacks.push({ x: stackZone.x, y: stackZone.y, layers: [4], rots: [0], pen: [{ crash: 0, sq: 0 }] });
+  scanTapeZone(g, areaZone, stackAt(areaZone));
+  g.tapes = [{ key: areaMarkKey(area), ...area, postRevision: 1 }];
+  g.inspections.areaPhotos = {};
+  Object.assign(g.fl, { x: 43, y: 15, a: 0, speed: 0 });
+  const stackKey = `${stackZone.x},${stackZone.y},${stackZone.color}`;
+  for (let i = 0; i < 6000 && !(g.inspections.seen.includes(stackKey)
+      && g.inspections.areaPhotos[areaMarkKey(area)]); i++) {
+    g.clock += 0.05;
+    stepInspector(g, 0.05, g.zones, stackAt, () => false);
+  }
+  assert.ok(g.inspections.areaPhotos[areaMarkKey(area)], 'the far area is approached and photographed');
+  assert.ok(g.inspections.seen.includes(stackKey), 'the pending stack is photographed, not starved');
+  assert.equal(b.routeFailures, 0, 'approach legs are not route failures');
+}
+
+// Level 124: idle bots following the tape bot from across the map ran one
+// 3000-node plan per candidate spot, twice for the hallway preference,
+// every retry second. One capped parking search toward all candidates,
+// skipped entirely while the spots are out of reach.
+{
+  const source = readFileSync(new URL('../js/bot/loiter.js', import.meta.url), 'utf8');
+  const follow = source.slice(source.indexOf('function tapeFollowPath'), source.indexOf('const photoFollowers'));
+  assert.ok(follow.includes('parkingGoalPlan'), 'tape follow uses one capped parking search');
+  assert.ok(!follow.includes('maxNodes: 3000'), 'tape follow does not plan per candidate');
+  assert.ok(follow.includes('parkingInReach'), 'far tape follow spots are not searched');
 }
 
 {

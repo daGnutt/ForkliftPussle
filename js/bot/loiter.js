@@ -129,7 +129,7 @@ function tapeFollowPath(g, bot, areaKey, allowHallway) {
   const grid = buildGrid(g, 0.45, false, bot);
   const forward = { x: Math.cos(tape.a), y: Math.sin(tape.a) };
   const side = { x: -forward.y, y: forward.x };
-  let best = null;
+  const points = [];
   const distances = door ? [2.4, 3.2, 4.2, 5.2] : [2.2, 2.8, 3.4, Math.hypot(area.w, area.h) / 2 + 1.5];
   const perimeterClearance = 0.3 + BOT_R + 0.05;
   for (const distance of distances) for (const offset of [0, -0.9, 0.9, -1.7, 1.7]) {
@@ -151,14 +151,20 @@ function tapeFollowPath(g, bot, areaKey, allowHallway) {
     if (!door && (p.x >= area.x - perimeterClearance && p.x <= area.x + area.w + perimeterClearance
       && p.y >= area.y - perimeterClearance && p.y <= area.y + area.h + perimeterClearance)) continue;
     if (!parkingSpot(g, bot, p, allowHallway) || !door && Math.hypot(p.x - tape.x, p.y - tape.y) < 1.6) continue;
-    const path = plan(grid, bot, 80, (x, y, cost) => Math.hypot(x - p.x, y - p.y) * 10 + cost * 0.02,
-      { ...p, radius: 0.2, maxNodes: 3000 });
-    const end = path.at(-1) || bot;
-    if (Math.hypot(end.x - p.x, end.y - p.y) >= 0.2) continue;
-    const length = pathLength(bot, path) + (allowHallway ? hallwayParkingCost(g, p, bot.navRadius ?? BOT_R) : 0);
-    if (!best || length < best.length) best = { path, goal: p, length };
+    if (!points.some((other) => other.x === p.x && other.y === p.y)) points.push(p);
   }
-  return best;
+  if (!points.length || !parkingInReach(bot, points)) return null;
+  // One capped search toward every candidate, not one plan per candidate:
+  // idle bots following the tape bot from across the map ran up to twenty
+  // 3000-node plans (twice, for the hallway preference) every retry second
+  // and still arrived nowhere (level 124: cone/sorter 140-307 ms ticks).
+  // Following is decorative; a truncated search just means waiting here.
+  const path = parkingGoalPlan(g, bot, grid, points, allowHallway);
+  const end = path.at(-1) || bot;
+  const goal = points.find((p) => Math.hypot(end.x - p.x, end.y - p.y) < 0.2);
+  if (!goal) return null;
+  const length = pathLength(bot, path) + (allowHallway ? hallwayParkingCost(g, goal, bot.navRadius ?? BOT_R) : 0);
+  return { path, goal, length };
 }
 
 const photoFollowers = (g, areaKey) => bots(g).filter((other) => other !== g.inspector
@@ -169,6 +175,12 @@ function photoTravelLeader(g, bot, areaKey) {
   const followers = photoFollowers(g, areaKey), index = followers.indexOf(bot);
   return index < 0 ? null : index ? followers[index - 1] : g.inspector;
 }
+
+// The capped parking search (2500 nodes) cannot reach a pose/travel spot
+// across the map; a far follower retrying it every second only burns ticks
+// and still stands still. Skip the search until the spot is plausibly in
+// reach, then plan as before.
+const parkingInReach = (bot, points) => points.some((p) => Math.hypot(p.x - bot.x, p.y - bot.y) < 12);
 
 function tapePhotoPath(g, bot, areaKey, allowHallway) {
   const task = g.inspector?.task, area = (g.areas || []).find((candidate) => areaMarkKey(candidate) === areaKey);
@@ -193,7 +205,7 @@ function tapePhotoPath(g, bot, areaKey, allowHallway) {
     if (forward <= 0.1 || !parkingSpot(g, bot, p, allowHallway) || points.some((other) => Math.hypot(p.x - other.x, p.y - other.y) < 0.1)) continue;
     points.push(p);
   }
-  if (!points.length) return null;
+  if (!points.length || !parkingInReach(bot, points)) return null;
   const grid = buildGrid(g, 0.45, false, bot);
   const path = parkingGoalPlan(g, bot, grid, points, allowHallway);
   const end = path.at(-1) || bot, goal = points.find((p) => Math.hypot(end.x - p.x, end.y - p.y) < 0.01);
@@ -237,7 +249,7 @@ function photoTravelPath(g, bot, areaKey, allowHallway) {
     const p = { x: (Math.floor(x / CELL) + 0.5) * CELL, y: (Math.floor(y / CELL) + 0.5) * CELL };
     if (parkingSpot(g, bot, p, allowHallway) && !points.some((other) => other.x === p.x && other.y === p.y)) points.push(p);
   }
-  if (!points.length) return null;
+  if (!points.length || !parkingInReach(bot, points)) return null;
   const grid = buildGrid(g, 0.45, false, bot);
   const path = parkingGoalPlan(g, bot, grid, points, allowHallway);
   const end = path.at(-1) || bot;
