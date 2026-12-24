@@ -1,6 +1,6 @@
 import { COLORS } from '../level.js';
 import { theme } from '../theme.js';
-import { FL, MAX_LAYERS, toWorld, truckColor, truckSegmentColor } from '../forklift.js';
+import { FL, MAX_LAYERS, toWorld, truckColor, truckSegmentColor, truckGhostColor } from '../forklift.js';
 import { topShapes, DENT_FILL } from '../dents.js';
 import { tapeShapes, TAPE_FILL } from '../repair.js';
 import { decalsEnabled, boxDeco, boxDecalShapes, OPEN_BOX_DECAL_EDGES } from '../decals.js';
@@ -322,7 +322,7 @@ const liftDz = (g) => { const h = liftedHf(g); return h == null ? 0 : h * (BOX_H
 let forkliftGeometry;
 function rigidForklift() {
   if (forkliftGeometry) return forkliftGeometry;
-  const parts = Object.fromEntries(['body', 'counter', 'seat', 'mast0', 'posts0', 'mast1', 'posts1', 'roof'].map(k => [k, new Mesh()]));
+  const parts = Object.fromEntries(['body', 'counter', 'seat', 'mast0', 'posts0', 'mast1', 'posts1', 'roof', 'roofDetail'].map(k => [k, new Mesh()]));
   const W = FL.halfW;
   const box = (part, x0, y0, x1, y1, z0, z1, color = WHITE) =>
     parts[part].cuboid((x0 + x1) / 2, (y0 + y1) / 2, 0, Math.abs(x1 - x0) / 2, Math.abs(y1 - y0) / 2, z0, z1, color);
@@ -346,18 +346,21 @@ function rigidForklift() {
     box(`mast${i}`, FL.front - 0.115, s * 0.38 - mw * 0.9, FL.front + 0.015, s * 0.38 + mw * 0.9, 0.5, 1.5, '#555');
     for (const px of [-1.1, -0.05]) box(`posts${i}`, px - pw, s * 0.42 - pw, px + pw, s * 0.42 + pw, 0.5, 1.15 + CAB_RAISE, '#37474f');
   }
-  // The roof top stays bare: the height display (addRoofDisplay) owns that surface, lit or dark.
   box('roof', -1.2, -0.5, 0.05, 0.5, 1.15 + CAB_RAISE, 1.25 + CAB_RAISE);
+  // Cream roof detail, restored as the height display's backdrop (addRoofDisplay): the old detail
+  // panel, widened a touch so the whole digit fits on it. No red triangle — the digit owns the area.
+  box('roofDetail', -1.14, -0.42, -0.01, 0.42, 1.25 + CAB_RAISE, 1.27 + CAB_RAISE, '#fff3c4');
   forkliftGeometry = parts;
   return parts;
 }
 
-// Roof height display: a 7-segment digit (1-5) over the whole roof top, tallest stack in the sensor zone
-// (roofDisplayHeight in game.js). Segments sit directly on the roof in the truck colour's complement, each
-// with a thin dark outline so the form reads even where segment/roof luminance contrast is weak. Off (no
-// stack in zone) draws nothing. Digit top points at the truck front; templates cached per digit, the
-// segment mesh white and tinted per truck on append.
-const SEGMENTS = { 1: 'bc', 2: 'abged', 3: 'abgcd', 4: 'fgbc', 5: 'afgcd' };
+// Roof height display: a 7-segment digit (1-5) on the cream roof detail, tallest stack in the sensor
+// zone (roofDisplayHeight in game.js). Lit segments are the truck colour's complement, each with a thin
+// dark outline so the form reads even where segment/cream luminance contrast is weak (cyan on cream).
+// Unlit segments show as a faint ghost tint of the same hue, so off (no stack in zone) is a ghost 8.
+// Digit top points at the truck front; templates cached per digit, segment/ghost meshes white and
+// tinted per truck on append.
+const SEGMENTS = { 0: '', 1: 'bc', 2: 'abged', 3: 'abgcd', 4: 'fgbc', 5: 'afgcd' };
 const digitMeshes = new Map();
 function digitMesh(digit) {
   let hit = digitMeshes.get(digit);
@@ -371,9 +374,9 @@ function digitMesh(digit) {
     f: [cx + halfH / 2, -halfW + t / 2, false], b: [cx + halfH / 2, halfW - t / 2, false],
     e: [cx - halfH / 2, -halfW + t / 2, false], c: [cx - halfH / 2, halfW - t / 2, false],
   };
-  const build = (grow, z, color, normal) => {
+  const build = (names, grow, z, color, normal) => {
     const mesh = new Mesh();
-    for (const name of SEGMENTS[digit]) {
+    for (const name of names) {
       const [sx, sy, horiz] = seg[name];
       const len = (horiz ? halfW * 2 : halfH) - t + grow * 2, th = t + grow * 2;
       // Pointed-end hexagon: length axis u, thickness axis v, mapped onto (x, y) per orientation.
@@ -385,9 +388,12 @@ function digitMesh(digit) {
     }
     return mesh;
   };
+  const lit = SEGMENTS[digit], unlit = 'abcdefg'.split('').filter((n) => !lit.includes(n)).join('');
   hit = {
-    outline: build(outline, roofZ + 0.004, parseColor('#1c2126'), [0, 0, 1]),
-    segment: build(0, roofZ + 0.008, WHITE, [0, 0, 0]), // emissive: a lit display, readable in dark mode too
+    // Cream detail top is roofZ + 0.02; ghost sits on it, outline and lit segments above the ghost.
+    ghost: build(unlit, 0, roofZ + 0.024, WHITE, [0, 0, 1]), // shaded, not emissive: unlit segments
+    outline: build(lit, outline, roofZ + 0.027, parseColor('#1c2126'), [0, 0, 1]),
+    segment: build(lit, 0, roofZ + 0.03, WHITE, [0, 0, 0]), // emissive: a lit display, readable in dark mode too
   };
   digitMeshes.set(digit, hit);
   return hit;
@@ -395,8 +401,9 @@ function digitMesh(digit) {
 
 function addRoofDisplay(m, g, dz) {
   const digit = Math.min(MAX_LAYERS, roofDisplayHeight(g));
+  const { ghost, outline, segment } = digitMesh(digit);
+  m.append(ghost, g.fl.x, g.fl.y, dz, g.fl.a, truckGhostColor(g.truck.color));
   if (!digit) return;
-  const { outline, segment } = digitMesh(digit);
   m.append(outline, g.fl.x, g.fl.y, dz, g.fl.a);
   m.append(segment, g.fl.x, g.fl.y, dz, g.fl.a, truckSegmentColor(g.truck.color));
 }
@@ -449,6 +456,7 @@ export function addForklift(m, g, driverCamera = null, hideDriverHead = false, r
     }
   }
   append('roof', pal.roof);
+  append('roofDetail');
   if (roofDisplay) addRoofDisplay(m, g, dz);
 }
 

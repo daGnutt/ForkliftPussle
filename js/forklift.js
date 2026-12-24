@@ -73,10 +73,8 @@ export const truckColor = (i) => TRUCK_COLORS[i] || TRUCK_COLORS[0];
 // Roof height-display segment colour: the complement (hue + 180°) of the truck's body colour, so every
 // multiplayer truck's digit carries its own identity. Lightness/saturation floors keep every complement
 // readable directly on the roof (the green body is the least saturated, its raw complement too dark).
-const segmentColors = [];
-export function truckSegmentColor(i) {
-  const slot = TRUCK_COLORS[i] ? i : 0;
-  if (segmentColors[slot]) return segmentColors[slot];
+const segmentColors = [], ghostColors = [];
+function complementHue(slot) {
   const [r, g, b] = [1, 3, 5].map((k) => parseInt(TRUCK_COLORS[slot].body.slice(k, k + 2), 16) / 255);
   const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min, l = (max + min) / 2;
   let h = 0;
@@ -87,11 +85,27 @@ export function truckSegmentColor(i) {
     h = (h * 60 + 360) % 360;
   }
   const s = d ? d / (1 - Math.abs(2 * l - 1)) : 0;
-  const hh = (h + 180) % 360, ss = Math.max(s, 0.65), ll = Math.max(l, 0.62);
+  return [(h + 180) % 360, s, l];
+}
+function hslColor(hh, ss, ll) {
   const c = (1 - Math.abs(2 * ll - 1)) * ss, x = c * (1 - Math.abs(((hh / 60) % 2) - 1)), m = ll - c / 2;
   const rgb = hh < 60 ? [c, x, 0] : hh < 120 ? [x, c, 0] : hh < 180 ? [0, c, x]
     : hh < 240 ? [0, x, c] : hh < 300 ? [x, 0, c] : [c, 0, x];
-  return (segmentColors[slot] = [...rgb.map((v) => v + m), 1]);
+  return [...rgb.map((v) => v + m), 1];
+}
+export function truckSegmentColor(i) {
+  const slot = TRUCK_COLORS[i] ? i : 0;
+  if (segmentColors[slot]) return segmentColors[slot];
+  const [hh, s, l] = complementHue(slot);
+  return (segmentColors[slot] = hslColor(hh, Math.max(s, 0.65), Math.max(l, 0.62)));
+}
+// Unlit (ghost) segments: a pale tint of the same complement hue, faint against the cream roof
+// detail but still tinted per truck, so the off display reads as an unlit 8, not a decal.
+export function truckGhostColor(i) {
+  const slot = TRUCK_COLORS[i] ? i : 0;
+  if (ghostColors[slot]) return ghostColors[slot];
+  const [hh] = complementHue(slot);
+  return (ghostColors[slot] = hslColor(hh, 0.5, 0.82));
 }
 
 export function makeForklift(x, y, a) {

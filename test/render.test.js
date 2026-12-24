@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { BARREL_COLOR, COLORS, ZONE_COLORS, generateLevel, parseSeed, isReachable } from '../js/level.js';
 import { pointRectDist, FORK_CLEARANCE, LEVEL_H, TINE_H, PALLET_DECK_H } from '../js/geom.js';
-import { FL, toLocal, toWorld, maxSteerFor, truckColor, truckSegmentColor } from '../js/forklift.js';
+import { FL, toLocal, toWorld, maxSteerFor, truckColor, truckSegmentColor, truckGhostColor } from '../js/forklift.js';
 import { reverseLight, REV_RADIUS } from '../js/revlight.js';
 import { serializeGame, deserializeGame, encodeState, decodeState, serializeEndless, deserializeEndless } from '../js/savestate.js';
 import { chaseOrbit, lookYawDelta, toggleCabinView, cameraLook } from '../js/gl/camera.js';
@@ -3104,7 +3104,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   }
 }
 
-// The same full forklift, including its bare roof, is present in cabin and overview.
+// The same full forklift, including its cream roof detail, is present in cabin and overview.
 {
   const g = newGame(1);
   g.fl.x = 8; g.fl.y = 8; g.fl.a = 0;
@@ -3137,14 +3137,14 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.ok(hasInnerRoof, 'the solid roof has a broad downward-facing ceiling panel');
 }
 
-// Roof height display: complement-coloured 7-segment digit on the roof in overview/chase, never in cabin,
-// nothing on the roof when the sensor zone is empty.
+// Roof height display: complement-coloured 7-segment digit on the cream roof detail in overview/chase,
+// never in cabin; unlit segments show as a faint ghost, so an empty zone is a ghost 8.
 {
   const g = newGame(1);
   g.fl.x = 8; g.fl.y = 8; g.fl.a = 0; g.fl.speed = 0; g.fl.gear = 'D'; g.carried = null;
   const stack = (layers) => ({ x: 10.2, y: 8, layers, rots: layers.map(() => 0), pen: layers.map(() => ({ crash: 0, sq: 0 })), a: 0, offs: layers.map(() => ({ x: 0, y: 0 })) });
-  const segVerts = (mesh, slot) => {
-    const c = truckSegmentColor(slot);
+  const segVerts = (mesh, slot, color = truckSegmentColor) => {
+    const c = color(slot);
     let n = 0;
     for (let i = 0; i < mesh.n; i += 10)
       if (mesh.a[i + 2] > 1.44 && c.slice(0, 3).every((v, j) => Math.abs(mesh.a[i + 6 + j] - v) < 1e-6)) n++;
@@ -3155,15 +3155,30 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     const hex = '#' + truckSegmentColor(slot).slice(0, 3).map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('');
     assert.equal(hex, expected[slot], `truck ${slot} segment colour is the body complement`);
   }
+  const ghostExpected = ['#bacce8', '#bae7e8', '#e8d0ba', '#e8bae6'];
+  for (let slot = 0; slot < 4; slot++) {
+    const hex = '#' + truckGhostColor(slot).slice(0, 3).map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('');
+    assert.equal(hex, ghostExpected[slot], `truck ${slot} ghost colour is a pale tint of the complement`);
+  }
   g.stacks = [stack([1, 2, 3, 4])];
   const ov = dynamicMeshes(g, 'ov', [8, 8]).opaque;
   const pov = dynamicMeshes(g, 'pov', [8, 8]).opaque;
-  assert.equal(segVerts(ov, 0), 4 * 12, 'overview: digit 4 = four segments on the roof, empty forks');
+  assert.equal(segVerts(ov, 0), 4 * 12, 'overview: digit 4 = four lit segments on the roof, empty forks');
+  assert.equal(segVerts(ov, 0, truckGhostColor), 3 * 12, 'digit 4: the other three segments ghost');
   assert.equal(segVerts(pov, 0), 0, 'cabin view: no roof digit');
+  assert.equal(segVerts(pov, 0, truckGhostColor), 0, 'cabin view: no ghost either');
+  const cream = parseColor('#fff3c4');
+  let creamVerts = 0;
+  for (let i = 0; i < ov.n; i += 10)
+    if (Math.abs(ov.a[i + 2] - 1.47) < 1e-6 && cream.slice(0, 3).every((v, j) => Math.abs(ov.a[i + 6 + j] - v) < 1e-6)) creamVerts++;
+  assert.ok(creamVerts > 0, 'cream roof detail backdrop is back under the digit');
   g.stacks = [stack([1])];
-  assert.equal(segVerts(dynamicMeshes(g, 'ov', [8, 8]).opaque, 0), 2 * 12, 'digit 1 = two segments');
+  assert.equal(segVerts(dynamicMeshes(g, 'ov', [8, 8]).opaque, 0), 2 * 12, 'digit 1 = two lit segments');
+  assert.equal(segVerts(dynamicMeshes(g, 'ov', [8, 8]).opaque, 0, truckGhostColor), 5 * 12, 'digit 1: five ghost segments');
   g.stacks = [];
-  assert.equal(segVerts(dynamicMeshes(g, 'ov', [8, 8]).opaque, 0), 0, 'empty zone: display dark, no ghost segments');
+  const off = dynamicMeshes(g, 'ov', [8, 8]).opaque;
+  assert.equal(segVerts(off, 0), 0, 'empty zone: no lit segments');
+  assert.equal(segVerts(off, 0, truckGhostColor), 7 * 12, 'empty zone: ghost 8 on the cream detail');
   g.stacks = [stack([1, 2, 3, 4, 5])];
   g.truck.color = 3;
   assert.equal(segVerts(dynamicMeshes(g, 'ov', [8, 8]).opaque, 3), 5 * 12, 'green truck: magenta digit 5');
