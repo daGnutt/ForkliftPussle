@@ -11,7 +11,6 @@ import { chaseDrift, povCamera, overviewCamera, chaseCamera, chaseRig, chaseTile
 import { staticMeshes, dynamicMeshes } from '../js/gl/scene.js';
 import { projectPoint } from '../js/gl/mat.js';
 import { setThemeMode } from '../js/theme.js';
-import { setDiscoEnabled } from '../js/disco.js';
 import { createDemo } from '../js/demo.js';
 import { drawSplashDebug, stepSplashChase } from '../js/splash3d.js';
 import { createHost } from '../js/net/host.js';

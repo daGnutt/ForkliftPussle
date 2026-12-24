@@ -34,7 +34,6 @@ The inspector's articulated shoulder spotlight tracks the stack during its scan.
 
 - `js/decals.js` — permanent floor/wall decals and fresh/animated skid marks.
 - `js/dents.js` — deterministic crumple shapes derived from box damage.
-- `js/disco.js` — disco light preference and generated visual sources.
 - `js/revlight.js` — reverse-light state.
 - `js/gl/particles.js` — sparks, smoke, oil, and decorative particles.
 - Laser burn-down of cones: `g.fires` events (`{ n, x, y, t }`, synced in party snapshots, not saved) drive flames and dark smoke in `gl/particles.js` and the `playLaser` sound (`audio.js`, triggered by `main.js`). The cone bot's laser gun and beam are `links` of `coneBotShape`.
@@ -48,4 +47,4 @@ The inspector's articulated shoulder spotlight tracks the stack during its scan.
 
 ## Settings
 
-Theme, decals, bare forks, disco lights, and effects reduction are presentation preferences. `main.js` persists choices and configures modules; render modules should consume state rather than own independent storage behavior.
+Theme, decals, bare forks, and effects reduction are presentation preferences. `main.js` persists choices and configures modules; render modules should consume state rather than own independent storage behavior.

@@ -21,7 +21,6 @@ import { setShadowQuality, shadowConfig } from '../js/gl/shadow.js';
 import { setVolume } from '../js/audio.js';
 import { draw, drawResults, drawForkGauge, observerLayout, placeObserverCard, observerObstacles } from '../js/render.js';
 import { drawHintArrow, drawGpsDashboard, carriedGpsBounds, drawGpsStackArrow, gpsTargets, gpsArrowAngle, setGpsOptions, setRepairHint, setRepairTip } from '../js/repairhint.js';
-import { setDiscoEnabled } from '../js/disco.js';
 import { createDemo } from '../js/demo.js';
 import { createHost } from '../js/net/host.js';
 import { createGuest } from '../js/net/guest.js';
@@ -541,7 +540,6 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   const g = newGame(1, 0), keys = BOT_KEYS;
   g.truck.gone = true; g.stacks = []; g.tapes = []; g.cones = [];
   for (const [i, key] of keys.entries()) g[key] = { x: 7 + i, y: 5, a: Math.PI / 2, show: 1, state: 'working' };
-  setDiscoEnabled(false);
   try {
     for (const theme of ['light', 'dark']) {
       setThemeMode(theme);
@@ -550,7 +548,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
       }
     }
   } finally {
-    setThemeMode('light'); setDiscoEnabled(true);
+    setThemeMode('light');
   }
 }
 
@@ -810,7 +808,6 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   g.truck.gone = true; g.stacks = []; g.zones = []; g.tapes = []; g.cones = [];
   for (const key of BOT_KEYS) g[key] = null;
   const b = g.inspector = { x: 7, y: 5, a: Math.PI / 3, show: 1, shooting: 0, aim: { x: 8.5, y: 6, h: 3 } };
-  setDiscoEnabled(false);
   try {
     for (const theme of ['light', 'dark']) {
       setThemeMode(theme);
@@ -838,7 +835,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     light.dir.forEach((v, i) => assert.ok(Math.abs(v / distance - pose.dir[i]) < 1e-9, 'the scan light follows the lagging barrel'));
     assert.ok(Math.abs(light.dir[1] / distance - (b.aim.y - light.y) / distance) > 0.1, 'the light does not snap to the target ahead of the barrel');
   } finally {
-    setThemeMode('light'); setDiscoEnabled(true);
+    setThemeMode('light');
   }
 }
 
@@ -3191,7 +3188,6 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   const eye = [g.fl.x, g.fl.y];
   assert.equal(dynamicMeshes(g, 'pov', eye).lights.length, 0, 'light mode has no point lights');
   setThemeMode('dark');
-  setDiscoEnabled(false);
   let ls = dynamicMeshes(g, 'pov', eye).lights;
   const heads = ls.filter((l) => l.cone === 0.78);
   assert.equal(heads.length, 2, 'two headlights');
@@ -3235,7 +3231,6 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   run(g, { up: true }, 0.03);
   assert.ok(g.fl.brake && dynamicMeshes(g, 'pov', eye).lights.length >= 7, 'throttle against the motion brakes');
   setThemeMode('light');
-  setDiscoEnabled(true);
   console.log('dark lights ok');
 }
 
@@ -3405,7 +3400,6 @@ console.log('render tests passed');
   g.inspector.shooting = 0;
   const restored = JSON.parse(JSON.stringify(scene)).state;
   bindTrucks(restored);
-  setDiscoEnabled(false);
   try {
     for (const theme of ['light', 'dark']) {
       setThemeMode(theme);
@@ -3416,7 +3410,7 @@ console.log('render tests passed');
       restored.photoLight = light;
     }
   } finally {
-    setThemeMode('light'); setDiscoEnabled(true);
+    setThemeMode('light');
   }
 }
 

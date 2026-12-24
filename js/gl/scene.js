@@ -4,7 +4,6 @@ import { beaconPulse } from '../bot/state.js';
 import { beaconLightsOn } from '../beacon-lights.js';
 import { inspectorFlashlight } from '../bot/inspector.js';
 import { decalsEnabled, floorDecals, floorGrateDecal, overheadDecals, skidMark } from '../decals.js';
-import { BALL_DROP, BALL_R, discoBalls, discoOn, discoSources, discoSpots, SPOT_R } from '../disco.js';
 import { animatedDoors, BOGIE, numberRects, rampDecals, TRUCK_H, truckBays, truckFloorArt, truckGeom, truckPaint, truckRoofs, yardRects } from '../endless.js';
 import { FL, toWorld } from '../forklift.js';
 import { crashBlink, dropLift, fallView, isGhost, isParked, isSolved, liftedHf, otherTrucksShown, stackZ, truckPopScale, zoneDone, zoneExt, zoneLabelPos } from '../game.js';
@@ -12,7 +11,7 @@ import { BARREL_COLOR, ZONE_COLORS } from '../level.js';
 import { padPolys, REPAIR_MAST_H } from '../repair.js';
 import { reverseLight } from '../revlight.js';
 import { theme } from '../theme.js';
-import { hsl, Mesh, parseColor, shade } from './mesh.js';
+import { Mesh, parseColor, shade } from './mesh.js';
 import { shadowsEnabled, shadowQuality } from './shadow.js';
 import { addCarried, addFilmWrap, addForklift, addForks, addStack, bareForksEnabled, BOX_H, CARRIAGE_LAMP_UP, LAMP_Y, PAL, ROOF_LAMP_X, ROOF_LAMP_Y, ROOF_LAMP_Z, TAIL_X, TAIL_Z, WALL_H } from './models.js';
 import { povCamera, syncedChaseDriverCamera } from './camera.js';
@@ -40,7 +39,6 @@ export function renderMode(mode, cam) {
   return mode === 'pov' && ceilingClip(cam) ? 'ov' : mode;
 }
 export const CHARGER_H = 0.9;
-const GREY = [0.43, 0.45, 0.48, 1], WHITE = [1, 1, 1, 1];
 const YEL = '#f4c414', RED = '#c62828', BLACK = '#1a1a1a';
 
 const circlePts = (u, v, r, n = 18) => Array.from({ length: n }, (_, i) => [u + Math.cos((i / n) * Math.PI * 2) * r, v + Math.sin((i / n) * Math.PI * 2) * r]);
@@ -472,18 +470,8 @@ function addBlobShadows(tm, g) {
   tm.poly([at(-hl, -W), at(hl, -W), at(hl, W), at(-hl, W)], 0.002, dark);
 }
 
-// Real point lights (shader-lit): the nearest LIGHT_MAX coloured spots, hovering above the floor.
-export const LIGHT_MAX = 24, LIGHT_Z = 1.3, LIGHT_R = SPOT_R * 1.7;
-function discoLights(g, eye) {
-  const t = g.clock || 0, out = [];
-  for (const b of discoSources(g)) {
-    for (const s of discoSpots(b, t)) {
-      const d = Math.hypot(s.x - eye[0], s.y - eye[1]);
-      if (d < 40) out.push({ x: s.x, y: s.y, z: LIGHT_Z, r: LIGHT_R, col: hsl(s.hue, 1, 0.55, 1), d });
-    }
-  }
-  return out.sort((p, q) => p.d - q.d).slice(0, LIGHT_MAX);
-}
+// Point-light budget shared by headlights, sparks and beacons.
+export const LIGHT_MAX = 24;
 
 // Dark mode: headlights, reverse and brake lights; the ceiling fixtures are only decals, the room's glow is ambient (`DARK_LIGHT`).
 const HEAD_I = 1.1, FORK_I = 0.5, WARM = [1, 0.95, 0.8];
@@ -543,26 +531,6 @@ function beaconLights(g, eye) {
     out.push({ x, y, z: 0.9, r: 3.2, col, d, noShadow: true, decay: 1.4 });
   }
   return out.sort((p, q) => p.d - q.d);
-}
-
-function addDisco(om, g, eye) {
-  const t = g.clock || 0;
-  for (const b of discoBalls(g)) {
-    if (Math.hypot(b.x - eye[0], b.y - eye[1]) > 35) continue;
-    const cz = WALL_H - BALL_DROP;
-    om.cuboid(b.x, b.y, 0, 0.012, 0.012, cz, WALL_H, '#c8c8d2', { top: false, bottom: false });
-    const LON = 12, LAT = 8;
-    for (let i = 0; i < LAT; i++) {
-      for (let j = 0; j < LON; j++) {
-        const la0 = Math.PI * (i / LAT - 0.5), la1 = Math.PI * ((i + 1) / LAT - 0.5);
-        const lo0 = (j / LON) * Math.PI * 2, lo1 = ((j + 1) / LON) * Math.PI * 2;
-        const pt = (la, lo) => [b.x + Math.cos(la) * Math.cos(lo) * BALL_R, b.y + Math.cos(la) * Math.sin(lo) * BALL_R, cz + Math.sin(la) * BALL_R];
-        const tw = Math.max(0, Math.sin(t * 5 + (i * LON + j) * 1.7 + b.k));
-        const col = tw > 0.85 ? WHITE : hsl(((i * LON + j) * 47 + t * 90) % 360, 0.6, 0.45 + tw * 0.25);
-        om.quad(pt(la0, lo0), pt(la0, lo1), pt(la1, lo1), pt(la1, lo0), [0, 0, 0], shade(col, 0.8));
-      }
-    }
-  }
 }
 
 // Per-frame meshes: { opaque, trans, lights } for the game state `g` seen from `eye` ([x, y]).
@@ -633,8 +601,6 @@ export function dynamicMeshes(g, mode, eye, driverCamera = null, reusable = fals
   if (!shadowsEnabled()) addBlobShadows(tm, g);
   if (!g.truck.gone) addRevLight(tm, g);
   const sparkLights = g.photoScene ? [] : addParticles(om, tm, g, eye);
-  const disco = discoOn();
-  if (disco && mode === 'pov') addDisco(om, g, eye);
   const flashlight = g.photoScene ? g.photoLight : g.hatch && inspectorFlashlight(g.inspector, g);
   const lights = flashlight ? [flashlight] : [];
   if (theme().dark) lights.push(...darkLights(g, eye).slice(0, LIGHT_MAX - lights.length));
@@ -642,6 +608,5 @@ export function dynamicMeshes(g, mode, eye, driverCamera = null, reusable = fals
   lights.length = Math.min(lights.length, LIGHT_MAX);
   lights.push(...sparkLights.slice(0, Math.max(0, LIGHT_MAX - lights.length)));
   lights.push(...beaconLights(g, eye).slice(0, Math.max(0, LIGHT_MAX - lights.length)));
-  if (disco) lights.push(...discoLights(g, eye).slice(0, LIGHT_MAX - lights.length));
   return { opaque: om, trans: tm, lights };
 }

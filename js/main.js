@@ -30,7 +30,6 @@ import { setDecalsEnabled } from './decals.js';
 import { glAvailable, attachGlCanvas, onGlLost } from './gl/renderer.js';
 import { themeMode, setThemeMode, theme } from './theme.js';
 import { shadowQuality, setShadowQuality } from './gl/shadow.js';
-import { setDiscoEnabled } from './disco.js';
 import { setBeaconLightsEnabled } from './beacon-lights.js';
 import { chaseDrift, chaseOrbit, lookYawDelta, toggleCabinView, enterRotatedChase, springRotatedChase, holdingRotatedChase, advanceRotatedChase, overviewRotation, CHASE_TILES, CHASE_DEFAULT, CHASE_TILT, chaseZoom as chaseZoomOf, cameraLook } from './gl/camera.js';
 import { initTestingBanner, isTesting } from './testing.js';
@@ -1036,7 +1035,7 @@ const TUTORIAL = [
     : 'Extras: <b>C</b> chase camera, <b>,</b>/<b>.</b> rotate the camera (<b>Z</b>/<b>X</b> with WASD), <b>V</b> reset camera (or drag it), hold <b>H</b> to honk, <b>F</b> full screen. Press <b>P</b> / <b>Esc</b> for the menu → <b>Info</b> for scoring and more tips.'; },
     extra: () => (theme().dark
       ? ' Prefer a brighter scene? Switch <b>Colour mode</b> to <b>Light</b> under Graphics.'
-      : ' Try <b>Dark</b> colour mode under Graphics for headlights, ambient lights and disco lights.') },
+      : ' Try <b>Dark</b> colour mode under Graphics for headlights and ambient lights.') },
 ];
 if (isTouch) TUTORIAL.splice(3, 1);
 const TUT_MIN_MS = 2500, TUT_INFO_MS = 20000;
@@ -1869,9 +1868,6 @@ overviewRotationSel.addEventListener('input', () => {
   syncOverviewRotation();
 });
 setBareForks(localStorage.getItem('forklift-bare-forks') === '1');
-const discoOpt = document.getElementById('discoOpt');
-let discoPreference = localStorage.getItem('forklift-disco') === '1';
-setDiscoEnabled(discoPreference && !reduceEffectsOn);
 const beaconLightsOpt = document.getElementById('beaconLightsOpt');
 const botLevelOpt = document.getElementById('botLevelOpt');
 let botLevelPreference = localStorage.getItem('forklift-bot-level')
@@ -2067,7 +2063,6 @@ function toggleMenu(open) {
     batteryFrameRateOpt.checked = limitFrameRateOn;
     batteryEffectsOpt.checked = reduceEffectsOn;
     decalOpt.checked = decalsPreference;
-    discoOpt.checked = discoPreference;
     beaconLightsOpt.checked = beaconLightsPreference;
     botLevelOpt.value = botLevelPreference;
     bareOpt.checked = bareForksEnabled();
@@ -2139,7 +2134,6 @@ batteryEffectsOpt.addEventListener('change', () => {
   reduceEffectsOn = batteryEffectsOpt.checked;
   saveBatteryOption('effects', reduceEffectsOn);
   setDecalsEnabled(decalsPreference && !reduceEffectsOn);
-  setDiscoEnabled(discoPreference && !reduceEffectsOn);
   setParticlesEnabled(!reduceEffectsOn);
   if (reduceEffectsOn && !wasOn && !(game.status === 'won' && !game.endless)) {
     clearPhotos();
@@ -2163,11 +2157,6 @@ beaconLightsOpt.addEventListener('change', () => {
   beaconLightsPreference = beaconLightsOpt.checked;
   setBeaconLightsEnabled(beaconLightsPreference);
   localStorage.setItem('forklift-beacon-lights', beaconLightsPreference ? '1' : '0');
-});
-discoOpt.addEventListener('change', () => {
-  discoPreference = discoOpt.checked;
-  setDiscoEnabled(discoPreference && !reduceEffectsOn);
-  localStorage.setItem('forklift-disco', discoPreference ? '1' : '0');
 });
 const zoomSlider = document.getElementById('zoomSlider');
 const zoomBar = document.getElementById('zoomBar');
