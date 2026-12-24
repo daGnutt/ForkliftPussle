@@ -37,6 +37,7 @@ import { initTestingBanner, isTesting } from './testing.js';
 import { startSplash3d } from './splash3d.js';
 import { repairArrowWanted, repairHintWanted, setRepairHint, setRepairTip, setSorterHint, setGpsOptions, REPAIRED_KEY } from './repairhint.js';
 import { BARREL_LEAK_KEY, BARREL_REFILL_KEY, BARREL_REFILL_WATCH_KEY, barrelTutorialStep, nearestSorterPad } from './barreltutorial.js';
+import { loadTutorialParts, partDone, tutorialCheckboxChecked, markTutorialPart, setExistingTutorialParts, hasDamagedBox, hasTumbledBox } from './tutorialparts.js';
 import { standardPads } from './gamepad.js';
 import { createRumble, vibrateSupported, sendRumble, rumbleSupport, RUMBLE_FEATURES, RUMBLE_EFFECTS, RUMBLE_STRENGTH } from './rumble.js';
 import { pickScheme, KEYBOARD, TOUCH } from './schemepicker.js';
@@ -1040,31 +1041,80 @@ const TUTORIAL = [
 if (isTouch) TUTORIAL.splice(3, 1);
 const TUT_MIN_MS = 2500, TUT_INFO_MS = 20000;
 const tutorialEl = document.getElementById('tutorial');
-// ?skip hides the tutorial for this visit without saving it as done.
-let tutStep = localStorage.getItem('forklift-tutorial-done') || new URLSearchParams(location.search).has('skip') ? -1 : 0;
-// The tutorial toggle itself: stays on after the step tutorial finishes
-// (tutStep -1) until the player switches it off, so one-off tips and the
-// barrel sequence are not locked out by completing the steps.
-let tutorialOn = tutStep >= 0;
+// The tutorial is flagged parts (js/tutorialparts.js): the step-by-step
+// basics first, then event-driven parts. tutorialOn means some part still
+// has to run; the splash checkbox mirrors that ("Show tutorial" checked =
+// parts remain). Manually toggling it marks/resets the parts that exist
+// now only — future parts arrive uncompleted regardless.
+// ?skip hides the tutorial for this visit without saving anything as done.
+const tutorialSkip = new URLSearchParams(location.search).has('skip');
+let tutorialParts = loadTutorialParts(localStorage);
+let tutStep = tutorialSkip || partDone(tutorialParts, 'steps') ? -1 : 0;
+let tutorialOn = !tutorialSkip && tutorialCheckboxChecked(tutorialParts);
+// Legacy one-off keys, kept in sync so a downgrade keeps completed parts.
+const LEGACY_PART_KEYS = {
+  steps: 'forklift-tutorial-done', ceiling: 'forklift-ceiling-tip',
+  forkbox: 'forklift-forkbox-tip', 'open-top': 'forklift-opentop-tip', repair: REPAIRED_KEY,
+};
+function syncLegacyPart(id, done) {
+  if (id === 'barrel') {
+    if (done) { localStorage.setItem(BARREL_LEAK_KEY, 'done'); localStorage.setItem(BARREL_REFILL_KEY, 'done'); }
+    else { localStorage.removeItem(BARREL_LEAK_KEY); localStorage.removeItem(BARREL_REFILL_KEY); localStorage.removeItem(BARREL_REFILL_WATCH_KEY); }
+  } else if (LEGACY_PART_KEYS[id]) {
+    if (done) localStorage.setItem(LEGACY_PART_KEYS[id], '1');
+    else localStorage.removeItem(LEGACY_PART_KEYS[id]);
+  }
+}
+function refreshTutorialOn() {
+  tutorialOn = !tutorialSkip && tutorialCheckboxChecked(tutorialParts);
+  tutorialOpt.checked = tutorialOn;
+}
+function markTutorialPartDone(id) {
+  if (tutorialSkip || partDone(tutorialParts, id)) return;
+  tutorialParts = markTutorialPart(localStorage, tutorialParts, id, true);
+  syncLegacyPart(id, true);
+  refreshTutorialOn();
+}
+// Manual toggle (splash checkbox / menu button): existing parts only.
+function setAllTutorialParts(done) {
+  tutorialParts = setExistingTutorialParts(localStorage, tutorialParts, done);
+  for (const id of ['steps', 'box-damage', 'barrel', 'ceiling', 'forkbox', 'open-top', 'repair', 'tumbled']) syncLegacyPart(id, done);
+  tutStep = done ? -1 : 0;
+  tutDone = {};
+  tipUntil = 0;
+  barrelTutStep = 0;
+  repairTipOn = false;
+  refreshTutorialOn();
+  if (done) tutorialEl.classList.add('hide'); else showTutorial();
+  updateTutorialBtn();
+}
 let tutDone = {};
 let tutShownAt = performance.now();
-// One-off tip the first time the truck lifts or comes up to an open-top box; it takes over the banner for a few seconds.
-const OPEN_TIP_KEY = 'forklift-opentop-tip', OPEN_TIP_MS = 8000, OPEN_TIP_DIST = 1.2;
-const CEILING_TIP_KEY = 'forklift-ceiling-tip', FORKBOX_TIP_KEY = 'forklift-forkbox-tip';
+const OPEN_TIP_MS = 8000, OPEN_TIP_DIST = 1.2;
 let tipUntil = 0;
-// One-off tips for events: the first blocked fork action (ceiling / lowering through a box).
+// Event-driven tutorial parts: a part runs the first time its event
+// happens and is flagged completed when its tip has been shown.
 const pendingTips = {};
-function showTip(key, html) {
-  if (mp?.observer || !tutorialOn) return; // all one-off tips live behind the tutorial toggle
-  localStorage.setItem(key, '1');
+function showTip(part, html) {
+  if (mp?.observer || !tutorialOn || partDone(tutorialParts, part)) return false;
+  markTutorialPartDone(part);
   tipUntil = performance.now() + OPEN_TIP_MS;
   tutorialEl.classList.remove('hide');
   tutorialEl.innerHTML = `<small>Tip</small>${html}`;
+  return true;
 }
 function checkEventTips() {
   if (mp?.observer || tipUntil || splashOn || view.menuOpen || !tutorialOn || barrelTutStep) { pendingTips.ceiling = pendingTips.forkbox = false; return; }
-  if (!localStorage.getItem(CEILING_TIP_KEY) && pendingTips.ceiling) showTip(CEILING_TIP_KEY, 'Carried boxes <b>hit the ceiling</b> and were damaged. Lower the forks before you drive on.');
-  else if (!localStorage.getItem(FORKBOX_TIP_KEY) && pendingTips.forkbox) showTip(FORKBOX_TIP_KEY, 'You cannot lower the forks <b>through a box</b>: it gets damaged. Raise the forks or back out first, then lower them.');
+  // Specific causes first, then the generic damage/tumble parts; a part
+  // that loses the banner stays uncompleted and runs once it is free.
+  if (pendingTips.ceiling && showTip('ceiling', 'Carried boxes <b>hit the ceiling</b> and were damaged. Lower the forks before you drive on.')) {}
+  else if (pendingTips.forkbox && showTip('forkbox', 'You cannot lower the forks <b>through a box</b>: it gets damaged. Raise the forks or back out first, then lower them.')) {}
+  else if (hasTumbledBox(game.stacks) && showTip('tumbled', 'That box has <b>tumbled over</b>: it cannot be lifted, stacked on or counted until the <b>fix bot</b> stands it upright again. Give the bot room to work.')) {}
+  else if (hasDamagedBox([...(game.carriedPen || []), ...game.stacks.flatMap((st) => st.pen || [])])) {
+    showTip('box-damage', game.hard
+      ? 'That box is <b>damaged</b> and loses points. In Normal mode the <b>inspector</b> reports the deduction when photographing it; plain boxes can be <b>repaired at the repair station</b>.'
+      : 'That box is <b>damaged</b> and loses points, shown straight away in Easy mode. Plain boxes can be <b>repaired at the repair station</b>.');
+  }
   pendingTips.ceiling = pendingTips.forkbox = false;
 }
 // The barrel leak/refill sequence: persistent boxes (not 8 s tips) that stay
@@ -1082,7 +1132,7 @@ function checkBarrelTutorial() {
   if (mp?.observer || splashOn || view.menuOpen) return 0;
   const leakState = localStorage.getItem(BARREL_LEAK_KEY) || '';
   const refillState = localStorage.getItem(BARREL_REFILL_KEY) || '';
-  if (!tutorialOn || (leakState === 'done' && refillState === 'done')) { if (was) showTutorial(); return 0; }
+  if (!tutorialOn || partDone(tutorialParts, 'barrel')) { if (was) showTutorial(); return 0; }
   let watchIds = [];
   try { watchIds = JSON.parse(localStorage.getItem(BARREL_REFILL_WATCH_KEY) || '[]'); } catch { watchIds = []; }
   const allPens = [...(game.carriedPen || []), ...game.stacks.flatMap((st) => st.pen || [])];
@@ -1093,6 +1143,7 @@ function checkBarrelTutorial() {
   if (r.leakState !== leakState) localStorage.setItem(BARREL_LEAK_KEY, r.leakState);
   if (r.refillState !== refillState) localStorage.setItem(BARREL_REFILL_KEY, r.refillState);
   if (JSON.stringify(r.watchIds) !== JSON.stringify(watchIds)) localStorage.setItem(BARREL_REFILL_WATCH_KEY, JSON.stringify(r.watchIds));
+  if (r.leakState === 'done' && r.refillState === 'done') markTutorialPartDone('barrel'); // leak+refill are one part
   barrelTutStep = r.step;
   if (r.step === 2) setSorterHint(nearestSorterPad(game));
   if (r.step && r.step !== was) {
@@ -1126,23 +1177,20 @@ function checkOpenTip() {
     showTutorial();
     return;
   }
-  if (localStorage.getItem(OPEN_TIP_KEY) || splashOn || view.menuOpen || !tutorialOn || barrelTutStep) return;
+  if (partDone(tutorialParts, 'open-top') || splashOn || view.menuOpen || !tutorialOn || barrelTutStep) return;
   const near = topOpen(game.carriedPen) || game.stacks.some((s) => topOpen(s.pen) && Math.hypot(s.x - game.fl.x, s.y - game.fl.y) < OPEN_TIP_DIST);
   if (!near) return;
-  localStorage.setItem(OPEN_TIP_KEY, '1');
-  tipUntil = performance.now() + OPEN_TIP_MS;
-  tutorialEl.classList.remove('hide');
-  tutorialEl.innerHTML = '<small>Tip</small>This is an <b>open-top box</b>: nothing can be stacked on top of it.';
+  showTip('open-top', 'This is an <b>open-top box</b>: nothing can be stacked on top of it.');
 }
 // The route arrow stays active whenever the load qualifies; only its explanatory pop-up is one-time per device.
 let repairTipOn = false;
 function checkRepairTip() {
   if (mp?.observer) { repairTipOn = false; setRepairHint(false); setRepairTip(false); return; }
-  if (game.repair?.on) localStorage.setItem(REPAIRED_KEY, '1');
+  if (game.repair?.on) markTutorialPartDone('repair');
   const force = barrelTutStep === 1 && !!game.repair; // barrel tutorial: arrow + highlight regardless of inspection
   const active = !splashOn && !view.menuOpen && (force || repairArrowWanted(game));
   setRepairHint(active, force);
-  const on = active && !tipUntil && (force || (tutorialOn && repairHintWanted(game, !!localStorage.getItem(REPAIRED_KEY))));
+  const on = active && !tipUntil && (force || (tutorialOn && repairHintWanted(game, partDone(tutorialParts, 'repair'))));
   setRepairTip(on);
   if (barrelTutStep) { repairTipOn = false; return; } // barrel box owns the banner
   if (on === repairTipOn) return;
@@ -1161,13 +1209,12 @@ function showTutorial() {
 }
 function nextTutorial() {
   tutStep = tutStep + 1 >= TUTORIAL.length ? -1 : tutStep + 1;
-  if (tutStep < 0) localStorage.setItem('forklift-tutorial-done', '1');
+  if (tutStep < 0) markTutorialPartDone('steps'); // event parts may still remain
   showTutorial();
 }
 let tutStart = { x: game.fl.x, y: game.fl.y };
 function checkTutorial() {
   if (mp?.observer) { tutorialEl.classList.add('hide'); repairTipOn = false; barrelTutStep = 0; setRepairHint(false); setRepairTip(false); setSorterHint(null); return; }
-  if (!tutorialOn && tipUntil) { tipUntil = 0; tutorialEl.classList.add('hide'); } // tutorial switched off mid-tip
   checkBarrelTutorial();
   checkEventTips();
   checkOpenTip();
@@ -1218,6 +1265,9 @@ const wasd = () => keySel.value === 'wasd';
 let tutLastH = game.H;
 const tutorialOpt = document.getElementById('tutorialOpt');
 tutorialOpt.checked = tutorialOn;
+// Manual toggle: checked resets the existing parts to run again, unchecked
+// marks them all completed. Future parts are not affected either way.
+tutorialOpt.addEventListener('change', () => setAllTutorialParts(!tutorialOpt.checked));
 const easyOpt = document.getElementById('easyOpt');
 const modeButtons = { normal: startBtn, endless: document.getElementById('endlessStart'), daily: document.getElementById('dailyStart') };
 // A score for this name on today's board means the daily is done, even when
@@ -1281,15 +1331,11 @@ function startGame(endless = false) {
     tutStep = -1;
     tutDone = {};
     tutorialEl.classList.add('hide');
-  } else if (tutorialOpt.checked) {
-    tutorialOn = true;
-    localStorage.removeItem('forklift-tutorial-done');
-    tutStep = 0;
-    tutDone = {};
   } else {
-    tutorialOn = false;
-    tutStep = -1;
-    localStorage.setItem('forklift-tutorial-done', '1');
+    // Parts persist across levels; only a manual toggle resets/marks them.
+    if (partDone(tutorialParts, 'steps') || tutorialSkip) tutStep = -1;
+    else if (tutStep < 0) tutStep = 0;
+    refreshTutorialOn();
   }
   showTutorial();
   setFullscreen(true);
@@ -2288,21 +2334,9 @@ function updateTutorialBtn() {
   menuTutorial.innerHTML = tutorialOn ? 'Stop tutorial' : 'Restart tutorial';
 }
 menuTutorial.addEventListener('click', () => {
-  if (tutorialOn) {
-    tutorialOn = false;
-    tutorialOpt.checked = false;
-    tutStep = -1;
-    localStorage.setItem('forklift-tutorial-done', '1');
-  } else {
-    tutorialOn = true;
-    tutorialOpt.checked = true;
-    tutStep = 0;
-    tutDone = {};
-    localStorage.removeItem('forklift-tutorial-done');
-    tutStart = { x: game.fl.x, y: game.fl.y, g: game };
-  }
-  showTutorial();
-  updateTutorialBtn();
+  // Stop = mark existing parts completed; Restart = reset them to run again.
+  setAllTutorialParts(tutorialOn);
+  if (tutorialOn) tutStart = { x: game.fl.x, y: game.fl.y, g: game };
 });
 document.getElementById('menuFullscreen').addEventListener('click', toggleFullscreen);
 document.getElementById('menuResume').addEventListener('click', () => toggleMenu(false));

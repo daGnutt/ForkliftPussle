@@ -17,6 +17,7 @@ import { CHASE_TILT, overviewRotation } from '../js/gl/camera.js';
 import { repairArrowWanted, repairHintWanted, setRepairHint, setRepairTip, setSorterHint, gpsTargets, repairHintOn, repairTipVisible } from '../js/repairhint.js';
 import { barrelTutorialStep, nearestSorterPad, BARREL_LEAK_KEY, BARREL_REFILL_KEY, BARREL_REFILL_WATCH_KEY } from '../js/barreltutorial.js';
 import { hitRows } from '../js/gl/overlay.js';
+import { TUTORIAL_PARTS, loadTutorialParts, partDone, allTutorialPartsDone, tutorialCheckboxChecked, markTutorialPart, setExistingTutorialParts, hasDamagedBox, hasTumbledBox } from '../js/tutorialparts.js';
 const mkPad = ({ axes = [0, 0, 0, 0], pressed = [] } = {}) => ({
   connected: true, mapping: 'standard', axes,
   buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: pressed.includes(i) })),
@@ -186,6 +187,7 @@ assert.equal(hasGameplayInput({ forkUp: true }), true, 'fork input resumes a sav
     splashOn: false, view: { menuOpen: false }, tipUntil: 0, tutStep: 0, tutorialOn: true, barrelTutStep: 0,
     localStorage: { getItem: (key) => data.get(key), setItem: (key, value) => data.set(key, value) },
     REPAIRED_KEY: 'repaired', repairArrowWanted, repairHintWanted, setRepairHint, setRepairTip,
+    tutorialParts: {}, partDone, markTutorialPartDone: (id) => { context.tutorialParts[id] = true; },
     tutorialEl: { classList: { remove: (c) => classes.delete(c) }, innerHTML: '' },
     showTutorial: () => classes.add('hide'),
   };
@@ -199,7 +201,7 @@ assert.equal(hasGameplayInput({ forkUp: true }), true, 'fork input resumes a sav
   assert.equal(repairTipVisible(), false, 'another tip hides the station highlight');
   assert.equal(repairHintOn(), true, 'the repair route remains active');
   context.tipUntil = 0;
-  data.set('repaired', '1');
+  context.tutorialParts = { repair: true };
   context.checkRepairTip();
   assert.equal(repairTipVisible(), false, 'the station is not highlighted after the first repair');
   assert.equal(repairHintOn(), true, 'guidance remains available after the first repair');
@@ -208,7 +210,7 @@ assert.equal(hasGameplayInput({ forkUp: true }), true, 'fork input resumes a sav
   assert.equal(repairHintOn(), false);
   assert.equal(repairTipVisible(), false);
   // Tips are locked behind the tutorial toggle; the route arrow is not a tip.
-  context.mp = null; data.delete('repaired'); context.tutorialOn = false;
+  context.mp = null; context.tutorialParts = {}; context.tutorialOn = false;
   context.checkRepairTip();
   assert.equal(repairTipVisible(), false, 'no repair tip or highlight with the tutorial off');
   assert.equal(repairHintOn(), true, 'repair route arrow keeps its own gating');
@@ -259,6 +261,7 @@ assert.equal(hasGameplayInput({ forkUp: true }), true, 'fork input resumes a sav
         localStorage: { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => data.set(k, v) },
         BARREL_LEAK_KEY, BARREL_REFILL_KEY, BARREL_REFILL_WATCH_KEY,
         barrelTutorialStep, nearestSorterPad, setSorterHint: () => {}, showTutorial: () => {},
+        tutorialParts: {}, partDone, markTutorialPartDone: () => {},
         tutorialEl: { classList: { remove: () => {} }, innerHTML: '' },
       };
       runInNewContext(setup, context);
@@ -290,6 +293,68 @@ assert.equal(hasGameplayInput({ forkUp: true }), true, 'fork input resumes a sav
     assert.ok(!JSON.stringify(hitRows(h)).includes('undefined'));
   }
   assert.equal(hitRows({ pts: 5 })[0][0].text, '−5', 'real damage still labels');
+}
+
+// Tutorial parts: per-part flags, checkbox derivation, manual toggle scope,
+// legacy migration, and the new box-damage / tumbled detectors.
+{
+  const store = (init = {}) => {
+    const data = new Map(Object.entries(init));
+    return { data, getItem: (k) => data.get(k) ?? null, setItem: (k, v) => data.set(k, v), removeItem: (k) => data.delete(k) };
+  };
+  // Fresh player: nothing completed, checkbox checked (parts remain).
+  let st = store();
+  let flags = loadTutorialParts(st);
+  assert.deepEqual(flags, {});
+  assert.equal(tutorialCheckboxChecked(flags), true, 'checked while parts remain');
+  assert.equal(allTutorialPartsDone(flags), false);
+  // Completing parts one by one; checkbox unchecks only when all are done.
+  for (const { id } of TUTORIAL_PARTS) {
+    assert.equal(tutorialCheckboxChecked(flags), true, `still checked before ${id}`);
+    flags = markTutorialPart(st, flags, id, true);
+  }
+  assert.equal(allTutorialPartsDone(flags), true);
+  assert.equal(tutorialCheckboxChecked(flags), false, 'unchecked once every part has run');
+  assert.deepEqual(loadTutorialParts(st), flags, 'flags persist');
+  // Manual toggle affects existing parts only: a future part's flag
+  // (unknown id) survives both marking done and resetting.
+  flags = { ...flags, 'future-part': true };
+  flags = setExistingTutorialParts(st, flags, false);
+  assert.equal(partDone(flags, 'steps'), false, 'manual check resets existing parts');
+  assert.equal(flags['future-part'], true, 'future part unaffected by manual reset');
+  assert.equal(tutorialCheckboxChecked(flags), true);
+  flags = setExistingTutorialParts(st, flags, true);
+  assert.equal(allTutorialPartsDone(flags), true, 'manual uncheck marks existing parts done');
+  assert.equal(flags['future-part'], true, 'future part unaffected by manual completion');
+  // A part added later starts uncompleted even after a manual all-done:
+  // simulate by checking a flags object missing the newest part.
+  const beforeTumbled = { ...flags }; delete beforeTumbled.tumbled;
+  assert.equal(tutorialCheckboxChecked(beforeTumbled), true, 'new part makes the checkbox checked again');
+  // Migration from pre-parts keys keeps completed parts.
+  st = store({
+    'forklift-tutorial-done': '1', 'forklift-ceiling-tip': '1', 'forklift-repaired': '1',
+    'forklift-barrel-leak-tutorial': 'done', 'forklift-barrel-refill-tutorial': 'seen',
+  });
+  flags = loadTutorialParts(st);
+  assert.deepEqual(Object.keys(flags).sort(), ['ceiling', 'repair', 'steps'],
+    'legacy keys migrate; barrel needs both halves done');
+  st = store({ 'forklift-barrel-leak-tutorial': 'done', 'forklift-barrel-refill-tutorial': 'done' });
+  assert.equal(loadTutorialParts(st).barrel, true, 'barrel part migrates when leak+refill done');
+  // Once the parts key exists, legacy keys no longer re-migrate (a manual
+  // reset is not undone by stale legacy keys).
+  st = store({ 'forklift-tutorial-parts': '{}', 'forklift-tutorial-done': '1' });
+  assert.deepEqual(loadTutorialParts(st), {}, 'parts key wins over legacy keys');
+  // Detectors: barrels excluded from both new parts.
+  assert.equal(hasDamagedBox([{ crash: 3 }]), true);
+  assert.equal(hasDamagedBox([{ crash: 3, barrelPart: 'base' }, { crash: 0 }]), false, 'barrel damage is the barrel part');
+  assert.equal(hasTumbledBox([{ pen: [{ tip: 1 }] }]), true);
+  assert.equal(hasTumbledBox([{ pen: [{ loose: {} }] }]), true, 'lost pallet counts as tumbled');
+  assert.equal(hasTumbledBox([{ pen: [{ tip: 1, barrelPart: 'base' }] }]), false, 'tumbled barrel is not the tumbled-box part');
+  assert.equal(hasTumbledBox([{ pen: [{}] }, { pen: [] }]), false);
+  const main = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+  assert.ok(main.includes("showTip('tumbled'"), 'tumbled part is wired in main');
+  assert.ok(main.includes("showTip('box-damage'"), 'box-damage part is wired in main');
+  assert.ok(main.includes('setAllTutorialParts(!tutorialOpt.checked)'), 'splash toggle applies to existing parts');
 }
 
 // Multiplayer starts without input and keeps simulating while the host's menu is open.
