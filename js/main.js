@@ -297,7 +297,8 @@ function watchBots() {
   for (const h of game.hits || []) {
     if (h.repaired) { // toast, visible wherever the player is (also for guests: hits sync)
       const key = `${h.t}:${h.x}:${h.y}`;
-      if (!repairedToasts.has(key)) { repairedToasts.add(key); if (!loaded) showReportToast('✔ Repaired'); }
+      // Within a few tiles of the station you see it finish yourself; toast only when farther away.
+      if (!repairedToasts.has(key)) { repairedToasts.add(key); if (!loaded && Math.hypot(game.fl.x - h.x, game.fl.y - h.y) > 4) showReportToast('✔ Repaired'); }
       continue;
     }
     if (!h.check || botSaid.has(h)) continue;

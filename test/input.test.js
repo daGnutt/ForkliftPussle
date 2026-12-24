@@ -252,6 +252,11 @@ assert.equal(hasGameplayInput({ forkUp: true }), true, 'fork input resumes a sav
   assert.equal(gpsTargets(g).sorter, null);
   const main = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
   assert.ok(main.includes("showReportToast('✔ Repaired')"), 'repair completion is a toast');
+  assert.ok(main.includes('Math.hypot(game.fl.x - h.x, game.fl.y - h.y) > 4'), 'no repair toast within a few tiles of the station');
+  const css = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  const toast = css.match(/#reportToast \{[^}]*\}/)[0];
+  assert.ok(toast.includes('var(--splash1)') && toast.includes('var(--border)') && toast.includes('border-radius: 10px'), 'toast uses the end-of-level panel language');
+  assert.ok(!toast.includes('999px'), 'toast is no longer a pill');
   const views = readFileSync(new URL('../js/gl/views.js', import.meta.url), 'utf8');
   assert.ok(views.includes('h.hidden || h.repaired'), 'no repaired label at the station');
   // Regression: repair completion showed '-undefined' over the station.
