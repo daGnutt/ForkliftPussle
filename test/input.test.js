@@ -15,7 +15,7 @@ import { newGame, update, forkDown } from '../js/game.js';
 import { createLocal } from '../js/local.js';
 import { CHASE_TILT, overviewRotation } from '../js/gl/camera.js';
 import { repairArrowWanted, repairHintWanted, setRepairHint, setRepairTip, setSorterHint, gpsTargets, repairHintOn, repairTipVisible } from '../js/repairhint.js';
-import { barrelTutorialStep, nearestSorterPad } from '../js/barreltutorial.js';
+import { barrelTutorialStep, nearestSorterPad, BARREL_LEAK_KEY, BARREL_REFILL_KEY, BARREL_REFILL_WATCH_KEY } from '../js/barreltutorial.js';
 import { hitRows } from '../js/gl/overlay.js';
 const mkPad = ({ axes = [0, 0, 0, 0], pressed = [] } = {}) => ({
   connected: true, mapping: 'standard', axes,
@@ -183,7 +183,7 @@ assert.equal(hasGameplayInput({ forkUp: true }), true, 'fork input resumes a sav
   const data = new Map(), classes = new Set(['hide']);
   const context = {
     mp: null, game: { status: 'play', repair: {}, carried: [1], carriedPen: [{ crash: 1 }] },
-    splashOn: false, view: { menuOpen: false }, tipUntil: 0, tutStep: 0, barrelTutStep: 0,
+    splashOn: false, view: { menuOpen: false }, tipUntil: 0, tutStep: 0, tutorialOn: true, barrelTutStep: 0,
     localStorage: { getItem: (key) => data.get(key), setItem: (key, value) => data.set(key, value) },
     REPAIRED_KEY: 'repaired', repairArrowWanted, repairHintWanted, setRepairHint, setRepairTip,
     tutorialEl: { classList: { remove: (c) => classes.delete(c) }, innerHTML: '' },
@@ -208,7 +208,7 @@ assert.equal(hasGameplayInput({ forkUp: true }), true, 'fork input resumes a sav
   assert.equal(repairHintOn(), false);
   assert.equal(repairTipVisible(), false);
   // Tips are locked behind the tutorial toggle; the route arrow is not a tip.
-  context.mp = null; data.delete('repaired'); context.tutStep = -1;
+  context.mp = null; data.delete('repaired'); context.tutorialOn = false;
   context.checkRepairTip();
   assert.equal(repairTipVisible(), false, 'no repair tip or highlight with the tutorial off');
   assert.equal(repairHintOn(), true, 'repair route arrow keeps its own gating');
@@ -244,6 +244,31 @@ assert.equal(hasGameplayInput({ forkUp: true }), true, 'fork input resumes a sav
   assert.equal(r.step, 0, 'refill box down while the barrel sits at the sorter');
   r = barrelTutorialStep({ tutorialOn: true, leakState: r.leakState, refillState: r.refillState, watchIds: r.watchIds, carriedPens: [], allPens: repairedFull });
   assert.deepEqual([r.step, r.refillState, r.watchIds], [0, 'done', []], 'full refill completes the sequence');
+  // Regression: holding a damaged, uninspected barrel starts step 1 even
+  // after the step tutorial has finished (tutStep -1) as long as the
+  // tutorial toggle is still on; with the toggle off nothing starts.
+  {
+    const mainSrc = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+    const setup = mainSrc.slice(mainSrc.indexOf('let barrelTutStep = 0;'),
+      mainSrc.indexOf('// Called with the result of every fork action'));
+    const run = (tutorialOn) => {
+      const data = new Map();
+      const context = {
+        mp: null, splashOn: false, view: { menuOpen: false }, tutStep: -1, tutorialOn, tipUntil: 0,
+        game: { carriedPen: damaged, stacks: [], fl: { x: 0, y: 0 }, sorterPads: [] },
+        localStorage: { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => data.set(k, v) },
+        BARREL_LEAK_KEY, BARREL_REFILL_KEY, BARREL_REFILL_WATCH_KEY,
+        barrelTutorialStep, nearestSorterPad, setSorterHint: () => {}, showTutorial: () => {},
+        tutorialEl: { classList: { remove: () => {} }, innerHTML: '' },
+      };
+      runInNewContext(setup, context);
+      return [context.checkBarrelTutorial(), context.tutorialEl.innerHTML];
+    };
+    const [step, banner] = run(true);
+    assert.equal(step, 1, 'damaged barrel on the forks starts the repair tutorial, inspected or not');
+    assert.ok(banner.includes('leaks oil'), 'leak box is shown');
+    assert.deepEqual(run(false), [0, ''], 'tutorial toggle off: no barrel tutorial');
+  }
   const g = { fl: { x: 0, y: 0 }, sorterPads: [{ id: 'far', x: 20, y: 0 }, { id: 'near', x: 8, y: 0 }] };
   assert.equal(nearestSorterPad(g).id, 'near', 'sorter arrow aims at the nearest workplace');
   setSorterHint(nearestSorterPad(g));

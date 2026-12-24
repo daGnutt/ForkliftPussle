@@ -1042,6 +1042,10 @@ const TUT_MIN_MS = 2500, TUT_INFO_MS = 20000;
 const tutorialEl = document.getElementById('tutorial');
 // ?skip hides the tutorial for this visit without saving it as done.
 let tutStep = localStorage.getItem('forklift-tutorial-done') || new URLSearchParams(location.search).has('skip') ? -1 : 0;
+// The tutorial toggle itself: stays on after the step tutorial finishes
+// (tutStep -1) until the player switches it off, so one-off tips and the
+// barrel sequence are not locked out by completing the steps.
+let tutorialOn = tutStep >= 0;
 let tutDone = {};
 let tutShownAt = performance.now();
 // One-off tip the first time the truck lifts or comes up to an open-top box; it takes over the banner for a few seconds.
@@ -1051,14 +1055,14 @@ let tipUntil = 0;
 // One-off tips for events: the first blocked fork action (ceiling / lowering through a box).
 const pendingTips = {};
 function showTip(key, html) {
-  if (mp?.observer || tutStep < 0) return; // all one-off tips live behind the tutorial toggle
+  if (mp?.observer || !tutorialOn) return; // all one-off tips live behind the tutorial toggle
   localStorage.setItem(key, '1');
   tipUntil = performance.now() + OPEN_TIP_MS;
   tutorialEl.classList.remove('hide');
   tutorialEl.innerHTML = `<small>Tip</small>${html}`;
 }
 function checkEventTips() {
-  if (mp?.observer || tipUntil || splashOn || view.menuOpen || tutStep < 0 || barrelTutStep) { pendingTips.ceiling = pendingTips.forkbox = false; return; }
+  if (mp?.observer || tipUntil || splashOn || view.menuOpen || !tutorialOn || barrelTutStep) { pendingTips.ceiling = pendingTips.forkbox = false; return; }
   if (!localStorage.getItem(CEILING_TIP_KEY) && pendingTips.ceiling) showTip(CEILING_TIP_KEY, 'Carried boxes <b>hit the ceiling</b> and were damaged. Lower the forks before you drive on.');
   else if (!localStorage.getItem(FORKBOX_TIP_KEY) && pendingTips.forkbox) showTip(FORKBOX_TIP_KEY, 'You cannot lower the forks <b>through a box</b>: it gets damaged. Raise the forks or back out first, then lower them.');
   pendingTips.ceiling = pendingTips.forkbox = false;
@@ -1078,7 +1082,7 @@ function checkBarrelTutorial() {
   if (mp?.observer || splashOn || view.menuOpen) return 0;
   const leakState = localStorage.getItem(BARREL_LEAK_KEY) || '';
   const refillState = localStorage.getItem(BARREL_REFILL_KEY) || '';
-  if (tutStep < 0 || (leakState === 'done' && refillState === 'done')) { if (was) showTutorial(); return 0; }
+  if (!tutorialOn || (leakState === 'done' && refillState === 'done')) { if (was) showTutorial(); return 0; }
   let watchIds = [];
   try { watchIds = JSON.parse(localStorage.getItem(BARREL_REFILL_WATCH_KEY) || '[]'); } catch { watchIds = []; }
   const allPens = [...(game.carriedPen || []), ...game.stacks.flatMap((st) => st.pen || [])];
@@ -1122,7 +1126,7 @@ function checkOpenTip() {
     showTutorial();
     return;
   }
-  if (localStorage.getItem(OPEN_TIP_KEY) || splashOn || view.menuOpen || tutStep < 0 || barrelTutStep) return;
+  if (localStorage.getItem(OPEN_TIP_KEY) || splashOn || view.menuOpen || !tutorialOn || barrelTutStep) return;
   const near = topOpen(game.carriedPen) || game.stacks.some((s) => topOpen(s.pen) && Math.hypot(s.x - game.fl.x, s.y - game.fl.y) < OPEN_TIP_DIST);
   if (!near) return;
   localStorage.setItem(OPEN_TIP_KEY, '1');
@@ -1138,7 +1142,7 @@ function checkRepairTip() {
   const force = barrelTutStep === 1 && !!game.repair; // barrel tutorial: arrow + highlight regardless of inspection
   const active = !splashOn && !view.menuOpen && (force || repairArrowWanted(game));
   setRepairHint(active, force);
-  const on = active && !tipUntil && (force || (tutStep >= 0 && repairHintWanted(game, !!localStorage.getItem(REPAIRED_KEY))));
+  const on = active && !tipUntil && (force || (tutorialOn && repairHintWanted(game, !!localStorage.getItem(REPAIRED_KEY))));
   setRepairTip(on);
   if (barrelTutStep) { repairTipOn = false; return; } // barrel box owns the banner
   if (on === repairTipOn) return;
@@ -1163,7 +1167,7 @@ function nextTutorial() {
 let tutStart = { x: game.fl.x, y: game.fl.y };
 function checkTutorial() {
   if (mp?.observer) { tutorialEl.classList.add('hide'); repairTipOn = false; barrelTutStep = 0; setRepairHint(false); setRepairTip(false); setSorterHint(null); return; }
-  if (tutStep < 0 && tipUntil) { tipUntil = 0; tutorialEl.classList.add('hide'); } // tutorial switched off mid-tip
+  if (!tutorialOn && tipUntil) { tipUntil = 0; tutorialEl.classList.add('hide'); } // tutorial switched off mid-tip
   checkBarrelTutorial();
   checkEventTips();
   checkOpenTip();
@@ -1213,7 +1217,7 @@ keyMap.addEventListener('click', pickKeys);
 const wasd = () => keySel.value === 'wasd';
 let tutLastH = game.H;
 const tutorialOpt = document.getElementById('tutorialOpt');
-tutorialOpt.checked = tutStep >= 0;
+tutorialOpt.checked = tutorialOn;
 const easyOpt = document.getElementById('easyOpt');
 const modeButtons = { normal: startBtn, endless: document.getElementById('endlessStart'), daily: document.getElementById('dailyStart') };
 // A score for this name on today's board means the daily is done, even when
@@ -1278,10 +1282,12 @@ function startGame(endless = false) {
     tutDone = {};
     tutorialEl.classList.add('hide');
   } else if (tutorialOpt.checked) {
+    tutorialOn = true;
     localStorage.removeItem('forklift-tutorial-done');
     tutStep = 0;
     tutDone = {};
   } else {
+    tutorialOn = false;
     tutStep = -1;
     localStorage.setItem('forklift-tutorial-done', '1');
   }
@@ -2279,13 +2285,17 @@ document.getElementById('menuPull').addEventListener('click', async () => {
 });
 const menuTutorial = document.getElementById('menuTutorial');
 function updateTutorialBtn() {
-  menuTutorial.innerHTML = tutStep >= 0 ? 'Stop tutorial' : 'Restart tutorial';
+  menuTutorial.innerHTML = tutorialOn ? 'Stop tutorial' : 'Restart tutorial';
 }
 menuTutorial.addEventListener('click', () => {
-  if (tutStep >= 0) {
+  if (tutorialOn) {
+    tutorialOn = false;
+    tutorialOpt.checked = false;
     tutStep = -1;
     localStorage.setItem('forklift-tutorial-done', '1');
   } else {
+    tutorialOn = true;
+    tutorialOpt.checked = true;
     tutStep = 0;
     tutDone = {};
     localStorage.removeItem('forklift-tutorial-done');
