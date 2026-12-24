@@ -2338,6 +2338,44 @@ for (const { x, y, a, cones } of [
   assert.equal(b.routeFailures, 0, 'approach legs are not route failures');
 }
 
+// Level 125: an area in a pocket at the south map edge (wall north, wall
+// east) where only a far angle at full ring radius has a clear viewpoint.
+// Ring size is tried before angle, so the full-radius viewpoint wins over
+// the shrunk ring at the inspector's base angle inside the pocket, which
+// used to shoot at dist/frameRadius 0.41.
+{
+  const g = solo('inspector'), b = out(g.inspector, { x: 14.375, y: 2.375, state: 'going-to-work', repath: 0 });
+  const area = { color: 1, x: 13.89, y: 0.41, w: 2.98, h: 1.38 };
+  g.w = 24; g.h = 18; g.rooms = []; g.doors = []; g.areas = [area];
+  g.walls = [
+    { x: -3, y: -3, w: 30, h: 3 }, { x: -3, y: 0, w: 3, h: 18 },
+    { x: 24, y: 0, w: 3, h: 18 }, { x: -3, y: 18, w: 30, h: 3 },
+    { x: 12.6, y: 3.4, w: 8, h: 1 }, { x: 20.6, y: 0, w: 1, h: 15.5 },
+  ];
+  const stackAt = fillTapeAreas(g, [area]);
+  scanTapeZone(g, g.zones[0], stackAt(g.zones[0]));
+  g.tapes = [{ key: areaMarkKey(area), ...area, postRevision: 1 }];
+  g.inspections.areaPhotos = {};
+  Object.assign(g.fl, { x: 22.5, y: 16.5, a: 0, speed: 0 });
+  const center = { x: area.x + area.w / 2, y: area.y + area.h / 2 };
+  const radius = Math.hypot(area.w / 2 + 0.3 + BOT_R, area.h / 2 + 0.3 + BOT_R) + 4.5;
+  for (let i = 0; i < 40 && !b.task; i++) {
+    g.clock += 0.05;
+    stepInspector(g, 0.05, g.zones, stackAt, () => false);
+  }
+  assert.equal(b.task?.type, 'zone-photo', 'the pocket area gets a photo task');
+  assert.ok(Math.hypot(b.task.goal.x - center.x, b.task.goal.y - center.y) > radius - 1,
+    'the viewpoint is on the full ring, not the shrunk ring at the base angle');
+  assert.ok(b.task.goal.x < center.x - 4, 'the full-radius viewpoint is the clear one to the west');
+  for (let i = 0; i < 6000 && !g.inspections.areaPhotos[areaMarkKey(area)]; i++) {
+    g.clock += 0.05;
+    stepInspector(g, 0.05, g.zones, stackAt, () => false);
+  }
+  const photo = g.inspections.areaPhotos[areaMarkKey(area)];
+  assert.ok(photo && photo.dist >= photo.frameRadius, 'the pocket area photo frames the whole area');
+  assert.equal(b.routeFailures, 0, 'the full-radius viewpoint is not a route failure');
+}
+
 // Level 124: idle bots following the tape bot from across the map ran one
 // 3000-node plan per candidate spot, twice for the hallway preference,
 // every retry second. One capped parking search toward all candidates,

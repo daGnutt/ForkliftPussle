@@ -366,12 +366,19 @@ function pickAreaPhotoJob(g, bot, jobs) {
       sightHits(p, c, w.x + w.w / 2, w.y + w.h / 2, w.w / 2, w.h / 2)));
     const base = Math.atan2(bot.y - center.y, bot.x - center.x);
     let viewpoint = null;
-    for (let k = 0; k < 16 && !viewpoint; k++) {
-      const angle = base + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * Math.PI / 8;
-      for (const extra of [0, 1, -1, -2.5, -4, -5.5]) {
+    // Ring size outer, angle inner: every angle at full radius is tried
+    // before the ring shrinks. Angle-outer let a pocket at the base angle
+    // shrink straight to the smallest ring (level 125: viewpoint 1.46 tiles
+    // out, photo dist/frameRadius 0.41) while a full-radius viewpoint at
+    // another angle was never tried. Base-angle preference holds within
+    // each ring size; the smallest ring stays the small-map last resort.
+    for (const extra of [0, 1, -1, -2.5, -4, -5.5]) {
+      for (let k = 0; k < 16 && !viewpoint; k++) {
+        const angle = base + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * Math.PI / 8;
         const p = { x: center.x + Math.cos(angle) * (radius + extra), y: center.y + Math.sin(angle) * (radius + extra) };
-        if (clearBotSpot(g, bot, p) && clearView(p)) { viewpoint = p; break; }
+        if (clearBotSpot(g, bot, p) && clearView(p)) viewpoint = p;
       }
+      if (viewpoint) break;
     }
     if (!viewpoint) {
       const target = door || center;
