@@ -1,5 +1,5 @@
-import { FL_SPEED, SPEED, WORK_SPEED, TURN_FIRST, turnAfterPath, motionDistance, botHome, truckCircles, truckGap, clearOfTrucks, REACH, underStack, beaconState, updateTracks } from './common.js';
-import { REPLAN, KEEP_ROUTE, preferLive, blockedAhead, goalPlan, hasPendingGoalPlan, moveBot, followPath, pushOut, buildGrid, routeDistances, watchStuck, outsideSorterZones, clearBotSpot, requestRouteTicket, cancelRouteRequest } from './nav.js';
+import { CELL, FL_SPEED, SPEED, WORK_SPEED, TURN_FIRST, turnAfterPath, motionDistance, botHome, truckCircles, truckGap, clearOfTrucks, REACH, underStack, beaconState, updateTracks } from './common.js';
+import { REPLAN, KEEP_ROUTE, preferLive, blockedAhead, goalPlan, hasPendingGoalPlan, moveBot, followPath, pushOut, buildGrid, routeDistances, reachableCells, watchStuck, outsideSorterZones, clearBotSpot, requestRouteTicket, cancelRouteRequest } from './nav.js';
 import { stepHead, settle, beaconPulse } from './state.js';
 import { addBotShape, addLightbar, addTrackTreads } from './mesh.js';
 import { routeReady } from './recovery.js';
@@ -269,11 +269,41 @@ function cleanBotStep(g, bot, dt, dropArea) {
     const claimed = new Set([g.bot, ...(g.extraCleaners || [])].filter((b) => b && b !== bot)
       .flatMap((b) => [b.task, b.photoSkidTask]).filter((task) => task?.type === 'skid').map((task) => task.id));
     const marks = spill || photoActive ? [] : preferLive(g, bot, (g.skidMarks || []).filter((m) => !claimed.has(m.id) && safeMark(m)), (m) => m.id);
-    const distances = marks.length && requestRouteTicket(g, bot)
-      ? routeDistances(buildGrid(g, 0.45, false, bot), bot, marks) : [];
+    // Exact branch-and-bound for the argmin below: with 100+ skid marks the
+    // unbounded routeDistances walk runs until the farthest mark is found
+    // (most of the map), but only the nearest by route+spread matters.
+    // Unreachable marks keep their Euclidean fallback (seeded into bestD via
+    // a cheap reachableCells prefilter); reachable marks pruned by the cap
+    // have route+spread above the best found, so they cannot win or tie.
+    let distances = [], markReachable = null, markSpreads = null;
+    if (marks.length && requestRouteTicket(g, bot)) {
+      const grid = buildGrid(g, 0.45, false, bot);
+      const reachable = reachableCells(grid, bot);
+      markReachable = marks.map((m) => {
+        for (let j = Math.max(0, Math.ceil((m.y - 1.5) / CELL - 0.5)); j <= Math.min(grid.ny - 1, Math.floor((m.y + 1.5) / CELL - 0.5)); j++)
+          for (let i = Math.max(0, Math.ceil((m.x - 1.5) / CELL - 0.5)); i <= Math.min(grid.nx - 1, Math.floor((m.x + 1.5) / CELL - 0.5)); i++) {
+            const id = j * grid.nx + i;
+            if (!grid.blocked[id] && reachable[id]
+              && Math.hypot((i + 0.5) * CELL - m.x, (j + 0.5) * CELL - m.y) <= 1.5) return true;
+          }
+        return false;
+      });
+      const spreads = marks.map((m) => spreadPenalty(g, bot, m.x, m.y));
+      let bestD = Infinity;
+      marks.forEach((m, index) => {
+        if (!markReachable[index]) bestD = Math.min(bestD, Math.hypot(m.x - bot.x, m.y - bot.y) + spreads[index]);
+      });
+      distances = routeDistances(grid, bot, marks, 1.5, 80, null, (index, cost) => {
+        bestD = Math.min(bestD, cost + spreads[index]);
+        return bestD;
+      });
+      markSpreads = spreads;
+    }
     const mark = marks.reduce((best, m, index) => {
       const found = distances[index];
-      const d = (Number.isFinite(found) ? found : Math.hypot(m.x - bot.x, m.y - bot.y)) + spreadPenalty(g, bot, m.x, m.y);
+      const d = Number.isFinite(found) ? found + (markSpreads?.[index] ?? spreadPenalty(g, bot, m.x, m.y))
+        : markReachable?.[index] ? Infinity
+          : Math.hypot(m.x - bot.x, m.y - bot.y) + spreadPenalty(g, bot, m.x, m.y);
       return !best || d < best.d ? { item: m, d } : best;
     }, null)?.item;
     const target = spill || mark;
@@ -323,7 +353,7 @@ function cleanBotStep(g, bot, dt, dropArea) {
     if (requestRouteTicket(g, bot)) {
       bot.path = goalPlan(g, bot, key, (x, y) => Math.max(0, Math.hypot(x - goal.x, y - goal.y) - goal.r) * 10,
         (e) => { const d = Math.hypot(e.x - goal.x, e.y - goal.y); return task.covered ? d <= REACH - 0.05 : task.type === 'spill' ? d <= goal.r + 0.12 : d < goal.r + 0.5; },
-        () => 0);
+        () => 0, { x: goal.x, y: goal.y, radius: goal.r, ranked: true });
       if (!bot.task || bot.routeFailed || bot.routeLoiter) return;
       bot.repath = hasPendingGoalPlan(bot, key) ? 0 : (bot.waiting || !bot.path.length ? REPLAN : KEEP_ROUTE); // a route is kept until something disturbs it
     } else if (blocked || !bot.path.length) {

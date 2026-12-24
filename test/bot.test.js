@@ -8,7 +8,7 @@ import { hallwayOverlap } from '../js/hallways.js';
 import { drive } from '../js/forklift.js';
 import { newGame, update, addTruck, removeTruck, truckView, forkUp, forkDown, zoneDone, zoneWonky, flaggedStacks, flagSymbol, endPhotos, score, OIL_DROP_AREA } from '../js/game.js';
 import { issues } from '../js/photo.js';
-import { buildGrid, plan, simplifyTapePath, fleePlan, pathLength, blockedAhead, routeDistance, routeDistances, moveBot, followPath, pushOut, watchStuck, STUCK_SECS, waitPlan, hatchExitPlan, pathDistance, BOT_TRAFFIC_SECS, beginRouteTick, endRouteTick, requestRouteTicket, goalPlan, hasPendingGoalPlan } from '../js/bot/nav.js';
+import { buildGrid, plan, simplifyTapePath, fleePlan, pathLength, blockedAhead, routeDistance, routeDistances, reachableCells, moveBot, followPath, pushOut, watchStuck, STUCK_SECS, waitPlan, hatchExitPlan, pathDistance, BOT_TRAFFIC_SECS, beginRouteTick, endRouteTick, requestRouteTicket, goalPlan, hasPendingGoalPlan } from '../js/bot/nav.js';
 import { BOT_R, CLEAN_SECS, JOB_TRUCK_CLEARANCE, clearOfTrucks, truckGap, botDrawPos, TURN_RATE, scaleCleaners, stepBot, stepInspector, stepConeBot, stepFixBot, coneTargets, areaComplete, areaMarkKey, stackSig, stepConeCollisions, stepTapeBot, stepTapeCollisions, tapeCorners, tapeLines, tapeSegment, trailingTape, stepSeq, startSpawn, addTapeBotMeshes } from '../js/bot.js';
 import { serializeGame, deserializeGame } from '../js/savestate.js';
 import { BOX_HALF_X, halfY, zoneExt, rectPoly, sat } from '../js/geom.js';
@@ -735,6 +735,41 @@ for (const kind of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterB
   }
   assert.deepEqual(routeDistances(grid, { x: 0, y: 0 }, []), []);
   assert.equal(routeDistances(grid, { x: 0.375, y: 1.125 }, points, 0)[2], Infinity);
+}
+
+// Branch-and-bound cap: onFound stops the walk once costs pass the best
+// found, leaving farther points Infinity, but the argmin is unchanged.
+{
+  const nx = 40, ny = 12, blocked = new Uint8Array(nx * ny);
+  const grid = { nx, ny, blocked, fixed: blocked.slice() };
+  const bot = { x: 0.375, y: 1.125 };
+  const points = [{ x: 2.625, y: 1.125 }, { x: 9.625, y: 1.125 }, { x: 5.625, y: 1.125 }];
+  const full = routeDistances(grid, bot, points, 0, 80);
+  let best = Infinity;
+  const capped = routeDistances(grid, bot, points, 0, 80, null, (index, cost) => {
+    best = Math.min(best, cost);
+    return best;
+  });
+  assert.equal(capped[0], full[0], 'nearest point found exactly');
+  assert.equal(capped[1], Infinity, 'farther point pruned by the cap');
+  assert.equal(Math.min(...capped), Math.min(...full), 'argmin distance unchanged');
+}
+
+// reachableCells with stopIds stops once every listed cell is seen, and
+// still reports unreachable listed cells as unseen after a full walk.
+{
+  const nx = 12, ny = 12, blocked = new Uint8Array(nx * ny);
+  for (let j = 0; j < ny; j++) blocked[j * nx + 6] = 1;
+  const grid = { nx, ny, blocked, fixed: blocked.slice() };
+  const bot = { x: 0.375, y: 1.125 };
+  const near = 4 * nx + 2, far = 4 * nx + 10;
+  const partial = reachableCells(grid, bot, [near]);
+  assert.equal(partial[near], 1, 'listed reachable cell seen');
+  assert.equal(partial[far], 0, 'walk stopped before the far side');
+  assert.equal(partial[4 * nx + 5], 0, 'walk stopped early on the near side too');
+  const full = reachableCells(grid, bot, [near, far]);
+  assert.equal(full[near], 1);
+  assert.equal(full[far], 0, 'unreachable listed cell stays unseen');
 }
 
 // Goal-directed home routes stop early, take shortest detours, and retain unreachable fallbacks.

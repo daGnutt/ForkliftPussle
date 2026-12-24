@@ -120,7 +120,9 @@ export const cellOf = (grid, p) => ({ i: Math.max(0, Math.min(grid.nx - 1, Math.
 export const NB = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, Math.SQRT2], [1, -1, Math.SQRT2], [-1, 1, Math.SQRT2], [-1, -1, Math.SQRT2]];
 
 // Cells connected to the bot, ignoring the route's maximum distance.
-export function reachableCells(grid, bot) {
+// With stopIds, the BFS stops once every listed cell has been seen; cells
+// beyond that stay 0, so a partial result must not be cached as complete.
+export function reachableCells(grid, bot, stopIds = null) {
   const { nx, ny, blocked } = grid, s = cellOf(grid, bot);
   let start = s.j * nx + s.i;
   if (grid.fixed?.[start]) {
@@ -130,6 +132,8 @@ export function reachableCells(grid, bot) {
   const seen = new Uint8Array(nx * ny), queue = new Int32Array(nx * ny);
   let head = 0, tail = 0;
   seen[start] = 1; queue[tail++] = start;
+  let unseen = stopIds ? new Set(stopIds) : null;
+  if (unseen) { unseen.delete(start); if (!unseen.size) return seen; }
   while (head < tail) {
     const id = queue[head++], i = id % nx, j = (id - i) / nx;
     for (let d = 0; d < 8; d++) {
@@ -140,6 +144,7 @@ export function reachableCells(grid, bot) {
       if (seen[next] || blocked[next]) continue;
       if (di && dj && (blocked[j * nx + x] || blocked[y * nx + i])) continue;
       seen[next] = 1; queue[tail++] = next;
+      if (unseen && unseen.delete(next) && !unseen.size) return seen;
     }
   }
   return seen;
@@ -166,7 +171,7 @@ export function nearestFree(grid, s) {
 // Returns the waypoint list (world coordinates) to that cell, or []; score also receives the best score so far for pruning expensive checks.
 export const pathLength = (from, path) => path.reduce((n, w, i) => n + Math.hypot(w.x - (i ? path[i - 1].x : from.x), w.y - (i ? path[i - 1].y : from.y)), 0);
 
-function walkRoutes(grid, bot, maxCost, visit) {
+function walkRoutes(grid, bot, maxCost, visit, cap = null) {
   const { nx, ny, blocked } = grid, n = nx * ny;
   const s = cellOf(grid, bot);
   let start = s.j * nx + s.i;
@@ -200,6 +205,7 @@ function walkRoutes(grid, bot, maxCost, visit) {
   while (open.length) {
     const [c, id] = pop();
     if (c > cost[id]) continue;
+    if (cap && c > cap()) return;
     const i = id % nx, j = (id - i) / nx;
     if (!blocked[id] && visit(id, i, j, c)) return;
     for (const [di, dj, w] of NB) {
@@ -226,7 +232,10 @@ export function routeDistance(grid, bot, point, radius = 1.5, maxCost = 80) {
 }
 
 // Search once for many targets instead of repeating Dijkstra for each one.
-export function routeDistances(grid, bot, points, radius = 1.5, maxCost = 80, accept = null) {
+// onFound(index, cost) may return a cost cap: the walk stops once popped
+// costs pass it, leaving farther points at Infinity. Callers that only need
+// the argmin (cleaner skid pick) use it as exact branch-and-bound.
+export function routeDistances(grid, bot, points, radius = 1.5, maxCost = 80, accept = null, onFound = null) {
   if (!points.length) return [];
   if (points.length === 1 && !accept) return [routeDistance(grid, bot, points[0], radius, maxCost)];
   const { nx, ny, blocked } = grid, targets = new Map(), distances = points.map(() => Infinity);
@@ -248,6 +257,7 @@ export function routeDistances(grid, bot, points, radius = 1.5, maxCost = 80, ac
     if (hasCell) remaining++;
   }
   if (!remaining) return distances;
+  let cap = Infinity;
   walkRoutes(grid, bot, maxCost, (id, _i, _j, cost) => {
     const candidates = targets.get(id);
     if (!candidates) return false;
@@ -255,9 +265,10 @@ export function routeDistances(grid, bot, points, radius = 1.5, maxCost = 80, ac
       if (distances[index] !== Infinity) continue;
       distances[index] = cost;
       remaining--;
+      if (onFound) cap = Math.min(cap, onFound(index, cost) ?? Infinity);
     }
     return remaining === 0;
-  });
+  }, onFound ? () => cap : null);
   return distances;
 }
 
@@ -888,7 +899,7 @@ function failGoalPlan(g, bot, key, grid) {
   return waitPlan(g, bot, grid);
 }
 
-export function goalPlan(g, bot, key, score, reached, scoreBound = null) {
+export function goalPlan(g, bot, key, score, reached, scoreBound = null, goal = null) {
   let pending = goalPlanPending.get(bot);
   if (pending && (pending.key !== key || bot.routeFailed)) {
     goalPlanPending.delete(bot);
@@ -918,7 +929,11 @@ export function goalPlan(g, bot, key, score, reached, scoreBound = null) {
   }
 
   const grid = buildGrid(g, 0.45, slim, bot);
-  const path = plan(grid, bot, 80, score, null, null, { scoreBound });
+  // A ranked goal only guides the search (A* heuristic toward the goal disc);
+  // score still ranks cells and the first score-0 cell popped is the same
+  // minimum-cost goal cell Dijkstra would have found, without exploring
+  // every cheaper cell on the map first.
+  const path = plan(grid, bot, 80, score, goal, null, { scoreBound });
   const end = path.length ? path[path.length - 1] : bot;
   const reachable = reached(end);
   if (reachable) {

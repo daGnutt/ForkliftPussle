@@ -397,12 +397,15 @@ function findInspectorJobs(g, bot, done, stackAt) {
 }
 
 function cameraClearance(stack, p) {
-  return Math.min(...stack.layers.map((_, i) => {
+  let best = Infinity;
+  for (let i = 0; i < stack.layers.length; i++) {
     const off = stack.offs?.[i] || { x: 0, y: 0 }, a = stack.rots?.[i] ?? stack.a ?? 0;
     const dx = p.x - stack.x - off.x, dy = p.y - stack.y - off.y, c = Math.cos(a), s = Math.sin(a);
-    return pointRectDist(dx * c + dy * s, -dx * s + dy * c,
+    const d = pointRectDist(dx * c + dy * s, -dx * s + dy * c,
       { x: -BOX_HALF_X, y: -halfY(stack.pen?.[i]), w: 2 * BOX_HALF_X, h: 2 * halfY(stack.pen?.[i]) });
-  }));
+    if (d < best) best = d;
+  }
+  return best;
 }
 
 function pickInspectorJob(g, bot, jobs) {
@@ -412,21 +415,40 @@ function pickInspectorJob(g, bot, jobs) {
   for (const { zone, stack } of jobs) {
     if (!stack) continue;
     const turn = (stack?.rots?.[0] ?? stack?.a ?? 0) + Math.PI / 4;
-    const corner = (x, y) => (stack
-      ? Math.abs(Math.atan2(Math.sin(2 * (Math.atan2(y - zone.y, x - zone.x) - turn)),
-        Math.cos(2 * (Math.atan2(y - zone.y, x - zone.x) - turn)))) / 2 * CORNER_WEIGHT
-      : 0);
+    const corner = (x, y) => {
+      const d = Math.atan2(y - zone.y, x - zone.x) - turn;
+      return Math.abs(Math.atan2(Math.sin(2 * d), Math.cos(2 * d))) / 2 * CORNER_WEIGHT;
+    };
     const reached = (p) => Math.hypot(p.x - zone.x, p.y - zone.y) < PHOTO_MAX_DIST;
+    // Exact prefilter for the per-node sight check: the lens-to-stack segment
+    // stays within PHOTO_MAX_DIST of the zone (stack centre within 0.5), so an
+    // obstacle can only intersect it if its centre is within its own
+    // half-diagonal of that disc. Everything farther away is sightHits-false
+    // for every node; skipping it changes no score.
+    const sightRange = PHOTO_MAX_DIST + 0.5;
+    const nearWalls = [];
+    for (const w of g.walls) {
+      const cx = w.x + w.w / 2, cy = w.y + w.h / 2;
+      if (Math.hypot(cx - zone.x, cy - zone.y) <= sightRange + Math.hypot(w.w / 2, w.h / 2))
+        nearWalls.push({ cx, cy, hw: w.w / 2, hh: w.h / 2 });
+    }
+    const nearLayers = [];
+    for (const s of g.stacks) {
+      if (s === stack) continue;
+      for (let i = 0; i < s.layers.length; i++) {
+        const off = s.offs?.[i] || { x: 0, y: 0 }, hy = halfY(s.pen?.[i]);
+        const cx = s.x + off.x, cy = s.y + off.y;
+        if (Math.hypot(cx - zone.x, cy - zone.y) <= sightRange + Math.hypot(BOX_HALF_X, hy))
+          nearLayers.push({ cx, cy, hy, rot: s.rots?.[i] ?? s.a ?? 0 });
+      }
+    }
     const score = (x, y, cost) => {
       if (!reached({ x, y })) return 100000 + Math.hypot(x - zone.x, y - zone.y);
       const a = Math.atan2(zone.y - y, zone.x - x);
       const lens = { x: x + Math.cos(a) * 0.3, y: y + Math.sin(a) * 0.3 };
       const clearance = cameraClearance(stack, lens), preferred = PHOTO_CLEARANCE + 0.05;
-      const blocked = g.walls.some((w) => sightHits(lens, stack, w.x + w.w / 2, w.y + w.h / 2, w.w / 2, w.h / 2))
-        || g.stacks.some((s) => s !== stack && s.layers.some((_, i) => {
-          const off = s.offs?.[i] || { x: 0, y: 0 };
-          return sightHits(lens, stack, s.x + off.x, s.y + off.y, BOX_HALF_X, halfY(s.pen?.[i]), s.rots?.[i] ?? s.a ?? 0);
-        }));
+      const blocked = nearWalls.some((w) => sightHits(lens, stack, w.cx, w.cy, w.hw, w.hh))
+        || nearLayers.some((l) => sightHits(lens, stack, l.cx, l.cy, BOX_HALF_X, l.hy, l.rot));
       return (blocked ? 10000 : 0) + (clearance < preferred ? 1000 + (preferred - clearance) * 100 : (clearance - preferred) * 10)
         + corner(x, y) + cost * 0.02;
     };
@@ -650,7 +672,11 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
     if (bot.state === 'flee') abortInspectorJob(g, bot);
     return;
   }
-  if (!bot.task && bot.repath <= 0 && jobs.length) {
+  // routeReady gates the pick as well as travel replans: a failed pick sets
+  // routeRetryAt, but settle()->setState('loiter') resets repath to 0, so
+  // repath alone would rerun the full pick plan every substep while the
+  // inspector waits (daily 22 endgame: ~25 ms/tick sustained).
+  if (!bot.task && bot.repath <= 0 && routeReady(g, bot) && jobs.length) {
     if (!requestRouteTicket(g, bot)) {
       bot.waiting = true;
     } else {
@@ -658,13 +684,16 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
       : stackJobs.length ? pickInspectorJob(g, bot, stackJobs)
         : { best: null, truckBlocked: false, botBlocked: null, grid: null };
     const { best, truckBlocked, botBlocked, grid } = picked;
-    if (!best && botBlocked && yieldToBots(g, bot, botBlocked.score, botBlocked.reached, grid, false, null, botBlocked.scoreBound)) return;
+    if (!best && botBlocked && yieldToBots(g, bot, botBlocked.score, botBlocked.reached, grid, false, null, botBlocked.scoreBound)) { bot.repath = REPLAN; return; }
     // Area-photo framing failure is not a navigation failure: no viewpoint
     // passing the ring checks says nothing about reachability, and exploding
     // does not create one. Only stack-inspection picks count here; travel to
     // a chosen goal still counts below.
     if (jobs.length && (best || !truckBlocked) && !areaJobs.length) routeResult(g, bot, !!best);
     else if (areaJobs.length && best) { bot.routeFailures = 0; bot.botWaitSince = null; }
+    // Framing failure still cools down before the next pick attempt; it is
+    // not a route failure, so no failure count, just the retry gate above.
+    else if (areaJobs.length && !best) bot.routeRetryAt = g.clock + REPLAN;
     if (bot.routeFailed) return;
     if (best) {
       bot.waiting = false;
@@ -683,6 +712,7 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
       bot.target = bot.task.key; bot.planKey = bot.task.key; bot.path = best.path; bot.shooting = 0;
     } else if (truckBlocked) {
       startTruckWait(g, bot, grid, truckBlocked.score);
+      bot.repath = REPLAN;
       return;
     }
     bot.repath = best ? KEEP_ROUTE : REPLAN;

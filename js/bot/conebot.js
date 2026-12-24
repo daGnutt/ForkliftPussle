@@ -475,14 +475,19 @@ export function conePlacement(g, bot, target, areas = [], ignoreTrucks = false) 
   if (validConeTargetSpot(g, bot, target, bot, trucks)) {
     return { goal: { x: bot.x, y: bot.y }, spot: { x: bot.x, y: bot.y }, misplaced: false };
   }
+  // Cheap BFS first: an unreachable candidate otherwise makes plan()
+  // explore the whole reachable map (16k+ cells on level 119, twice
+  // per attempt with the ignoreTrucks classification call) before
+  // giving up. The grid cache signature changes as bots/trucks move,
+  // so the old after-the-fact reachable cache rarely survived. The BFS
+  // stops once every candidate cell is seen; that partial result is
+  // used locally only, never cached as the complete reachable set
+  // (firingSpot needs the full one).
+  const candidateIds = [...points, ...projected]
+    .map((p) => Math.floor(p.y / CELL) * grid.nx + Math.floor(p.x / CELL));
+  const seenCells = nav.reachable || (candidateIds.length ? reachableCells(grid, bot, candidateIds) : null);
   for (const candidates of [points, projected]) {
-    // Cheap BFS first: an unreachable candidate otherwise makes plan()
-    // explore the whole reachable map (16k+ cells on level 119, twice
-    // per attempt with the ignoreTrucks classification call) before
-    // giving up. The grid cache signature changes as bots/trucks move,
-    // so the old after-the-fact reachable cache rarely survived.
-    if (candidates.length) nav.reachable ||= reachableCells(grid, bot);
-    const reachable = nav.reachable ? candidates.filter((p) => nav.reachable[Math.floor(p.y / CELL) * grid.nx + Math.floor(p.x / CELL)]) : candidates;
+    const reachable = seenCells ? candidates.filter((p) => seenCells[Math.floor(p.y / CELL) * grid.nx + Math.floor(p.x / CELL)]) : candidates;
     if (!reachable.length) continue;
     const path = plan(grid, bot, routeMaxCost(g), () => Infinity, { points: reachable, radius: 0.01 });
     let end = path.at(-1);
@@ -490,10 +495,7 @@ export function conePlacement(g, bot, target, areas = [], ignoreTrucks = false) 
       const i = Math.floor(bot.x / CELL), j = Math.floor(bot.y / CELL);
       if (!grid.fixed[j * grid.nx + i]) end = candidates.find((p) => Math.floor(p.x / CELL) === i && Math.floor(p.y / CELL) === j);
     }
-    if (!end || !reachable.some((p) => Math.hypot(end.x - p.x, end.y - p.y) < 0.01)) {
-      nav.reachable ||= reachableCells(grid, bot);
-      continue;
-    }
+    if (!end || !reachable.some((p) => Math.hypot(end.x - p.x, end.y - p.y) < 0.01)) continue;
     const spot = placements.get(`${end.x},${end.y}`);
     return { goal: spot, spot, approach: Math.hypot(spot.x - end.x, spot.y - end.y) > 1e-6 ? end : null, misplaced: false, path };
   }
