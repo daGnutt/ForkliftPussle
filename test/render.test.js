@@ -3298,9 +3298,15 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.equal(grate.length, 6);
   assert.deepEqual(grate[0].pts.map(([x, y]) => [+x.toFixed(2), +y.toFixed(2)]), [[1.6, 2.6], [2.4, 2.6], [2.4, 3.4], [1.6, 3.4]]);
   assert.ok(grate.slice(1).every((slot) => slot.fill === 'rgba(120,126,132,0.55)'));
-  const discGrate = floorGrateDecal(0, 0, 0.88);
-  assert.ok(discGrate.every((d) => d.pts.every(([x, y]) => Math.hypot(x, y) <= 0.65)),
-    'the repair grate fits on the turntable disc');
+  const discGrate = floorGrateDecal(0, 0, 0.55);
+  assert.ok(discGrate.every((d) => d.pts.every(([x, y]) => Math.hypot(x, y) <= 0.4)),
+    'the repair grate is small on the turntable disc');
+  const spun = floorGrateDecal(0, 0, 0.55, Math.PI / 2);
+  const rot = ([x, y]) => [-y, x];
+  assert.ok(spun.every((d, i) => d.pts.every((pt, j) => {
+    const [rx, ry] = rot(discGrate[i].pts[j]);
+    return Math.abs(pt[0] - rx) < 1e-9 && Math.abs(pt[1] - ry) < 1e-9;
+  })), 'the repair grate rotates with the turntable angle');
 }
 
 { // gallery photos carry their points

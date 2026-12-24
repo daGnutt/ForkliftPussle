@@ -33,11 +33,18 @@ function rect(x, y, w, h, fill) {
   return { pts: [[x, y], [x + w, y], [x + w, y + h], [x, y + h]], fill };
 }
 
-export function floorGrateDecal(x, y, size = OIL_DRAIN_SIZE) {
+export function floorGrateDecal(x, y, size = OIL_DRAIN_SIZE, angle = 0) {
   const left = x - size / 2, top = y - size / 2, slotW = size * 0.8, slotH = size * 0.0875;
   const out = [rect(left, top, size, size, 'rgba(35,38,42,0.75)')];
   for (let i = 0; i < 5; i++) {
     out.push(rect(left + size * 0.1, top + size * 0.1 + i * size * 0.18125, slotW, slotH, 'rgba(120,126,132,0.55)'));
+  }
+  if (angle) { // e.g. the repair turntable grate spins with the disc
+    const c = Math.cos(angle), s = Math.sin(angle);
+    for (const d of out) d.pts = d.pts.map(([px, py]) => {
+      const u = px - x, v = py - y;
+      return [x + u * c - v * s, y + u * s + v * c];
+    });
   }
   return out;
 }

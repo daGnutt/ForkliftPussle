@@ -385,8 +385,9 @@ function addMarks(tm, g, mode) {
     for (const q of padPolys(g.repair)) tm.poly(q.pts, 0.012, [...parseColor(q.hex).slice(0, 3), q.alpha]);
     // Drain grate on the turntable disc itself, like the barrel drop zones:
     // a leaking barrel being repaired drips into it, not onto the floor.
-    // Sized to fit inside the disc (radius 0.65) and raised a hair above it.
-    if (decalsEnabled()) for (const [i, d] of floorGrateDecal(g.repair.x, g.repair.y, 0.88).entries()) tm.poly(d.pts, i ? 0.016 : 0.014, parseColor(d.fill));
+    // Small, raised a hair above the disc, and spinning with it (r.ang
+    // drives the disc spokes in padPolys).
+    if (decalsEnabled()) for (const [i, d] of floorGrateDecal(g.repair.x, g.repair.y, 0.55, g.repair.ang || 0).entries()) tm.poly(d.pts, i ? 0.016 : 0.014, parseColor(d.fill));
   }
 }
 
