@@ -20,6 +20,7 @@ export const SORTER_WORK_SECS = 0.5;
 export const SORTER_HOVER = 4 * LEVEL_H;
 export const SORTER_RELOCATE_RADIUS = 8;
 export const SORTER_TRANSPORT_REACH = 0.9;
+export const SORTER_REFILL_SECS = 60; // empty barrel to full at the workplace
 const SORTER_TRANSPORT_Z = 0.16;
 const ARM_REST_X = 0.34, ARM_REST_Z = 0.76;
 const ALIGN_EPS = 1e-8;
@@ -49,7 +50,8 @@ function clearPickup(g, target, from, reach) {
   return true;
 }
 const mixed = (s) => s.layers.length > 1 && new Set(s.layers).size > 1;
-const repairablyDamaged = (pen) => (pen?.crash || 0) > 0 && repairable(pen);
+// Barrel damage is the repair station's job, never a reason to split a stack.
+const repairablyDamaged = (pen) => (pen?.crash || 0) > 0 && repairable(pen) && !pen?.barrelPart;
 const baseAngle = (angle) => (Math.round(angle / (Math.PI / 2)) || 0) * (Math.PI / 2);
 const alignedAngle = (angle, base, index) => index === 0 ? base
   : base + (Math.round((angle - base) / Math.PI) || 0) * Math.PI;
@@ -151,6 +153,40 @@ function createJob(g, bot, stack, pad = null) {
 export function onDropOffLoaded(g, bot, pad, stack) {
   const job = createJob(g, bot, stack, pad);
   event(g, bot, 'onDropOffLoaded', job);
+  return job;
+}
+
+// A lone, already-sorted barrel at a workplace that is not full and not
+// leaking (no crash damage) gets refilled: sort first, then fill. A broken
+// barrel is never refilled; it belongs at the repair station first.
+const barrelDropped = (base) => (base?.oilDropped || 0) + (base?.oilFraction || 0);
+function refillable(g, s, pad, ownToken = null) {
+  if (!s || (s.sorterToken && s.sorterToken !== ownToken) || s.roll || s.fall || s.leaving || s.ghost?.length) return false;
+  if (s.layers.length !== 2 || s.layers[0] !== BARREL_COLOR || s.layers[1] !== BARREL_COLOR) return false;
+  const [base, top] = s.pen || [];
+  if (base?.barrelPart !== 'base' || top?.barrelPart !== 'top' || base.barrelId !== top.barrelId) return false;
+  if (base.tip || base.loose || top.tip || top.loose) return false;
+  if ((base.crash || 0) + (top.crash || 0) > 0) return false; // leaking/broken
+  if (barrelDropped(base) <= 0) return false; // already full
+  if (sorterDistance(s, pad) >= 0.45) return false;
+  if (needsAlignment(s)) return false; // alignment is sorting; it goes first
+  // Lone stack at the workplace: nothing else standing on the pad.
+  return !g.stacks.some((o) => o !== s && sorterDistance(o, pad) < 1);
+}
+function createRefillJob(g, bot, stack, pad) {
+  const id = `sorter:${++bot.serial}`;
+  stack.sorterToken = `${id}:source`;
+  const job = {
+    id, kind: 'refill', pad: pad.id, source: stack.sorterToken,
+    sourceAt: { x: stack.x, y: stack.y }, sourceTruck: playerOf(stack.pen)?.id ?? null,
+    origin: { x: stack.x, y: stack.y }, expected: signature(stack), plan: null,
+    phase: 'plan', slots: [], sourceGone: false,
+    order: [BARREL_COLOR], orderIndex: 0, keepBottom: 0, separateDamage: false,
+    alignOnly: true, baseAngle: baseAngle(stack.rots?.[0] ?? stack.a ?? 0),
+    assembled: null, assembledAt: null, assembledExpected: null,
+  };
+  bot.jobs.push(job);
+  event(g, bot, 'refill-queued', job);
   return job;
 }
 
@@ -340,6 +376,13 @@ function relocationPlan(g, source, job) {
 function scanJobs(g, bot) {
   const padOnly = g.hard || !!g.endless;
   const pads = g.sorterPads || [];
+  // Refills queue before sorting jobs, and job selection prefers them: an
+  // unfilled barrel outranks an unsorted stack at another workplace.
+  for (const pad of pads) {
+    if (bot.jobs.some((job) => job.pad === pad.id)) continue;
+    const stack = g.stacks.find((s) => refillable(g, s, pad));
+    if (stack) createRefillJob(g, bot, stack, pad);
+  }
   for (const pad of pads) {
     if (bot.jobs.some((job) => job.pad === pad.id)) continue;
     const stack = g.stacks.find((s) => eligible(g, s, true) && !s.sorterToken && sorterDistance(s, pad) < 0.45);
@@ -361,6 +404,22 @@ function scanJobs(g, bot) {
     const source = tagged(g, job.source);
     if (!source) continue;
     const padOnlyJob = padOnly || !!job.pad;
+    if (job.kind === 'refill') {
+      if (!refillable(g, source, (g.sorterPads || []).find((p) => p.id === job.pad) || source, job.source)) {
+        abortSorterJob(g, bot, job, 'no-work');
+        continue;
+      }
+      job.plan = planSorterAlignment(g, source);
+      const pad = (g.sorterPads || []).find((p) => p.id === job.pad);
+      if (!job.plan) {
+        if (pad) pad.blocked = !planSorterAlignment({ ...g, trucks: [] }, source);
+        continue;
+      }
+      if (pad) { pad.blocked = false; pad.call = { id: job.id, time: g.clock }; }
+      job.slots = [];
+      job.phase = 'go';
+      continue;
+    }
     if (job.pad) {
       const sortable = job.separateDamage ? soundStack(source) : source;
       job.alignOnly = !job.separateDamage && !needsSorting(g, sortable, true);
@@ -522,7 +581,7 @@ function finishJob(g, bot, job) {
   releaseTokens(g, job);
   bot.jobs = bot.jobs.filter((item) => item !== job);
   bot.active = null; bot.arm = 0; bot.navRadius = BOT_R; bot.path = []; bot.repath = 0;
-  event(g, bot, 'sort-complete', job);
+  event(g, bot, job.kind === 'refill' ? 'refill-complete' : 'sort-complete', job);
   if (damaged && (needsSorting(g, damaged, g.hard || !!g.endless || !!job.pad) || needsAlignment(damaged))) {
     const pad = (g.sorterPads || []).find((p) => p.id === job.pad);
     createJob(g, bot, damaged, pad);
@@ -745,7 +804,8 @@ function sorterStep(g, dt) {
     bot.path = []; bot.repath = 0;
   }
   if (!job && bot.state !== 'flee') {
-    job = bot.jobs.find((item) => item.phase !== 'plan' && (traveling(item) || jobClear(g, item)));
+    const ready = bot.jobs.filter((item) => item.phase !== 'plan' && (traveling(item) || jobClear(g, item)));
+    job = ready.find((item) => item.kind === 'refill') || ready[0];
     if (job) bot.active = job.id;
   }
   if (!job) {
@@ -768,7 +828,7 @@ function sorterStep(g, dt) {
     return;
   }
   chaseStation(g, bot, job);
-  bot.debugTask = `sorting: ${job.phase}`;
+  bot.debugTask = job.kind === 'refill' ? `refilling barrel: ${job.phase}` : `sorting: ${job.phase}`;
 
   const source = tagged(g, job.source);
   let goal = null, goalRegion = null;
@@ -811,7 +871,8 @@ function sorterStep(g, dt) {
 
   if (job.phase === 'go') {
     if (sorterDistance(bot, job.plan.center) < 0.35) {
-      if (job.alignOnly) {
+      if (job.kind === 'refill') job.phase = 'refill';
+      else if (job.alignOnly) {
         job.sourceGone = true; job.assembled = job.source; job.assembledAt = { ...job.sourceAt };
         job.assembledExpected = signature(source); beginAlignment(g, job);
       } else job.phase = 'face';
@@ -1029,6 +1090,20 @@ function sorterStep(g, dt) {
       if (done) {
         job.alignIndex++; job.alignGrip = null;
       }
+    }
+  } else if (job.phase === 'refill' && source) {
+    const [base, top] = source.pen || [];
+    if (!base || (base.crash || 0) + (top?.crash || 0) > 0) { abortSorterJob(g, bot, job, 'damaged'); return; }
+    bot.armReach = sorterDistance(bot, source);
+    bot.armZ = LEVEL_H;
+    const desired = Math.atan2(source.y - bot.y, source.x - bot.x);
+    if (Math.abs(turnTo(bot, desired, dt)) < 0.05 && extendArm(bot, dt)) {
+      // Empty to full in SORTER_REFILL_SECS; oilDropped/oilFraction together
+      // are the exact dropped amount, so refill just runs it backwards.
+      const dropped = Math.max(0, barrelDropped(base) - 50 * dt / SORTER_REFILL_SECS);
+      base.oilDropped = Math.floor(dropped);
+      base.oilFraction = dropped - base.oilDropped;
+      if (dropped <= 0) { base.oilDropped = 0; base.oilFraction = 0; finishJob(g, bot, job); }
     }
   } else if (job.phase === 'pickup-return') {
     const target = tagged(g, job.assembled);

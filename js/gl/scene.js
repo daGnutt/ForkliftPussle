@@ -381,13 +381,19 @@ function addMarks(tm, g, mode) {
   bar(-hx, -hy, hx, -hy + t); bar(-hx, hy - t, hx, hy); bar(-hx, -hy + t, -hx + t, hy - t); bar(hx - t, -hy + t, hx, hy - t);
   bar(-0.25, -0.35, -0.13, 0.35); bar(-0.25, -0.35, 0.15, -0.23); bar(-0.25, -0.05, 0.15, 0.07); bar(0.15, -0.35, 0.27, 0.07);
   if (ready) tm.poly([at(hx - 0.15, 0), at(hx - 0.75, -0.45), at(hx - 0.75, 0.45)], 0, col);
-  if (g.repair) for (const q of padPolys(g.repair)) tm.poly(q.pts, 0, [...parseColor(q.hex).slice(0, 3), q.alpha]);
+  if (g.repair) {
+    // Drain grate under/around the turntable, like the barrel drop zones:
+    // a leaking barrel being repaired drips into it, not onto the floor.
+    if (decalsEnabled()) for (const [i, d] of floorGrateDecal(g.repair.x, g.repair.y, 1.4).entries()) tm.poly(d.pts, i ? 0.01 : 0.008, parseColor(d.fill));
+    for (const q of padPolys(g.repair)) tm.poly(q.pts, 0.012, [...parseColor(q.hex).slice(0, 3), q.alpha]);
+  }
 }
 
 export function addRepairFilm(tm, g) {
   const r = g.repair;
   if (!r?.on || !r.mast || !effectsEnabled() || g.photoScene) return;
-  const box = g.stacks.find((s) => s.layers.length === 1 && s.pen?.[0] && !s.pen[0].wide && Math.hypot(s.x - r.x, s.y - r.y) < 0.5);
+  const box = g.stacks.find((s) => s.pen?.[0] && !s.pen[0].wide && Math.hypot(s.x - r.x, s.y - r.y) < 0.5
+    && (s.layers.length === 1 || (s.layers.length === 2 && s.pen[0].barrelPart === 'base' && s.pen[1]?.barrelPart === 'top')));
   if (!box) return;
   const source = repairFilmSource(r, r.mast);
   if (!source) return;

@@ -1053,7 +1053,7 @@ function checkEventTips() {
   if (mp?.observer || tipUntil || splashOn || view.menuOpen) return;
   if (!localStorage.getItem(CEILING_TIP_KEY) && pendingTips.ceiling) showTip(CEILING_TIP_KEY, 'Carried boxes <b>hit the ceiling</b> and were damaged. Lower the forks before you drive on.');
   else if (!localStorage.getItem(FORKBOX_TIP_KEY) && pendingTips.forkbox) showTip(FORKBOX_TIP_KEY, 'You cannot lower the forks <b>through a box</b>: it gets damaged. Raise the forks or back out first, then lower them.');
-  else if (!localStorage.getItem(OIL_TIP_KEY) && (barrelDamaged(game.carriedPen) || game.stacks.some((s) => barrelDamaged(s.pen)))) showTip(OIL_TIP_KEY, 'A damaged barrel <b>drips oil</b>, and oil is slippery. Don\'t worry, a <b>cleaning bot</b> has been dispatched to help you.');
+  else if (!localStorage.getItem(OIL_TIP_KEY) && (barrelDamaged(game.carriedPen) || game.stacks.some((s) => barrelDamaged(s.pen)))) showTip(OIL_TIP_KEY, 'A damaged barrel <b>drips oil</b>, and oil is slippery. Its score is the <b>oil left in it</b>: the <b>repair station</b> tapes it shut, and the <b>sorter bot</b> refills a lone sorted barrel at its workplace.');
   pendingTips.ceiling = pendingTips.forkbox = false;
 }
 // Called with the result of every fork action by the local player.
@@ -1101,7 +1101,7 @@ function checkRepairTip() {
   repairTipOn = on;
   if (on) {
     tutorialEl.classList.remove('hide');
-    tutorialEl.innerHTML = '<small>Tip</small>Some of this cargo is damaged and can be <b>repaired at the repair station</b>. Big boxes and oil barrels cannot be repaired.';
+    tutorialEl.innerHTML = '<small>Tip</small>Some of this cargo is damaged and can be <b>repaired at the repair station</b>. Big boxes cannot be repaired; oil barrels are taped shut there and refilled by the sorter bot.';
   } else showTutorial();
 }
 function showTutorial() {

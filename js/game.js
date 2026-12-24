@@ -23,6 +23,27 @@ const CRASH_POINTS = 50;
 const HARD_PALLET_DAMAGE_FACTOR = 0.75;
 const HARD_PALLET_CRASH_MIN_SPEED = 1.5;
 const SQUARE_POINTS = 50;
+// An oil barrel is one scoring unit (its two layers are one barrel): 100 points
+// full and straight, 50 empty and straight, up to 50 more lost to placement.
+// The level is what is left of the 50 drops a barrel can leak (stepOil).
+export const OIL_DROPS = 50;
+const OIL_POINTS = 50;
+export const barrelOilLevel = (base) => Math.max(0, Math.min(1,
+  1 - ((base?.oilDropped || 0) + (base?.oilFraction || 0)) / OIL_DROPS));
+const isBarrelBase = (pens, i) => pens?.[i]?.barrelPart === 'base' && pens?.[i + 1]?.barrelPart === 'top';
+// The level that counts for the score: locked with scoreTime once solved (the
+// barrel keeps leaking physically; a poke that moves scoreTime re-locks it).
+const scoringOilLevel = (g, base) => {
+  const locked = !g.endless && base?.barrelId ? g.root?.scoreOil?.[base.barrelId] : undefined;
+  return locked === undefined ? barrelOilLevel(base) : locked;
+};
+function snapshotScoreOil(root) {
+  const out = {};
+  const add = (pens) => { for (let i = 0; i + 1 < (pens?.length || 0); i++) if (isBarrelBase(pens, i) && pens[i].barrelId) out[pens[i].barrelId] = barrelOilLevel(pens[i]); };
+  for (const st of root.stacks) { ensure(st); add(st.pen); }
+  for (const t of root.trucks) add(t.carriedPen);
+  root.scoreOil = out;
+}
 const SQUARE_ALLOWANCE = (5 * Math.PI) / 180;
 const SHIFT_MAX = 0.35;
 const CRASH_MIN_SPEED = 0.8;
@@ -760,32 +781,69 @@ export function isInspectedStack(g, s) {
 }
 const showPlacement = (g, s, z, reportedOnly) => !g.hard || !reportedOnly || g.status === 'won' || hasReport(g, s, z);
 
+// Points of one stack's pens: `base` (max), minus crash damage (plain boxes
+// and wide boxes), minus leaked oil (barrels, one unit per pair), minus
+// crooked placement `square` when revealed. A barrel's placement loss is the
+// pair's combined loss capped at SQUARE_POINTS, like a single box.
+function penPoints(g, pens, reveal) {
+  let base = 0, crash = 0, oil = 0, square = 0;
+  for (let i = 0; i < pens.length; i++) {
+    const p = pens[i];
+    if (isBarrelBase(pens, i)) {
+      base += BOX_POINTS;
+      oil += OIL_POINTS * (1 - scoringOilLevel(g, p));
+      if (reveal) square += Math.min(SQUARE_POINTS, placementLoss(g, p) + placementLoss(g, pens[i + 1]));
+      i++;
+    } else if (p?.barrelPart === 'top') {
+      // A barrel top without its base (should not happen) scores nothing.
+    } else {
+      base += boxPoints(p);
+      crash += p?.crash || 0;
+      if (reveal) square += placementLoss(g, p);
+    }
+  }
+  return { base, crash, oil, square, total: base - crash - oil - square };
+}
+
 export function maxScore(g) {
-  const sum = (layers, pens) => layers.reduce((n, _, i) => n + boxPoints(pens?.[i]), 0);
+  const sum = (layers, pens) => penPoints(g, layers.map((_, i) => pens?.[i] || {}), false).base;
   return g.stacks.reduce((n, s) => n + sum(s.layers, s.pen), 0)
     + g.root.trucks.reduce((n, t) => n + (t.carried ? sum(t.carried, t.carriedPen) : 0), 0);
 }
 
-// Points lost to crashes and to crooked placement.
+// Points lost to crashes, leaked oil and crooked placement. Barrel crash
+// damage is not a score loss any more (the leaked oil is), so it is excluded
+// from the crash figures.
 export function lostBreakdown(g, reportedOnly = false) {
-  let crashLost = 0, repairableLost = 0, squareLost = 0;
-  const addCrash = (p) => { crashLost += p.crash; if (repairable(p)) repairableLost += p.crash; };
+  let crashLost = 0, repairableLost = 0, squareLost = 0, oilLost = 0;
+  const addPens = (pens) => {
+    for (let i = 0; i < pens.length; i++) {
+      const p = pens[i];
+      if (isBarrelBase(pens, i)) { oilLost += OIL_POINTS * (1 - scoringOilLevel(g, p)); i++; }
+      else if (p?.barrelPart !== 'top') {
+        crashLost += p.crash || 0;
+        if (repairable(p)) repairableLost += p.crash || 0;
+      }
+    }
+  };
   for (const S of g.stacks) {
     ensure(S);
-    for (const p of S.pen) addCrash(p);
+    addPens(S.pen);
     const z = g.zones.find((z) => stackFillsZone(S, z));
     if (z && showPlacement(g, S, z, reportedOnly)) {
       refreshPlacement(g, S, z);
-      for (const p of S.pen) squareLost += placementLoss(g, p);
+      squareLost += penPoints(g, S.pen, true).square;
     }
   }
-  for (const t of g.root.trucks) for (const p of t.carriedPen) addCrash(p);
+  for (const t of g.root.trucks) addPens(t.carriedPen || []);
   const crash = Math.round(crashLost), repairableCrash = Math.round(repairableLost);
-  return { crash, repairableCrash, permanentCrash: crash - repairableCrash, square: Math.round(squareLost) };
+  return { crash, repairableCrash, permanentCrash: crash - repairableCrash, square: Math.round(squareLost), oil: Math.round(oilLost) };
 }
 
-// Points earned: only boxes in a stack that completes a zone count, but crash damage anywhere (loose stacks, carried boxes) is already deducted,
-// so it is not deducted again when that stack is dropped on a drop point.
+// Points earned: only boxes in a stack that completes a zone count, but crash
+// damage and leaked oil anywhere (loose stacks, carried boxes) are already
+// deducted, so they are not deducted again when that stack is dropped on a
+// drop point.
 export function score(g, reportedOnly = false) {
   let pts = 0;
   const counted = new Set();
@@ -795,10 +853,11 @@ export function score(g, reportedOnly = false) {
     counted.add(S);
     const reveal = showPlacement(g, S, z, reportedOnly);
     refreshPlacement(g, S, z);
-    for (const p of S.pen) pts += boxPoints(p) - p.crash - (reveal ? placementLoss(g, p) : 0);
+    pts += penPoints(g, S.pen, reveal).total;
   }
-  for (const S of g.stacks) if (!counted.has(S)) { ensure(S); for (const p of S.pen) pts -= p.crash; }
-  for (const t of g.root.trucks) for (const p of t.carriedPen) pts -= p.crash;
+  const deduct = (pens) => { const p = penPoints(g, pens || [], false); pts -= p.crash + p.oil; };
+  for (const S of g.stacks) if (!counted.has(S)) { ensure(S); deduct(S.pen); }
+  for (const t of g.root.trucks) deduct(t.carriedPen);
   return Math.round(pts);
 }
 
@@ -868,6 +927,7 @@ export function gameFromLayout(lvl, levelNumber, seed = 0, hard = false) {
     time: 0,
     scoreTime: 0, // time counted for the score: stops once solved, moves to any later poke that forces reinspection
     scoreSigs: null,
+    scoreOil: null, // barrel oil levels locked with scoreTime
     started: false,
     clock: 0,
   };
@@ -1973,7 +2033,8 @@ function updateStep(g, input, dt) {
     // A poke is a filled-zone stack becoming touched or changing while touched;
     // the inspector clearing `touched` after a photo is not a poke.
     const poked = root.scoreSigs && sigs.some(([sig, touched], i) => touched && (!root.scoreSigs[i][1] || sig !== root.scoreSigs[i][0]));
-    if (!isSolved(root) || poked || !root.scoreSigs) root.scoreTime = root.time;
+    if (!isSolved(root) || poked || !root.scoreSigs) { root.scoreTime = root.time; snapshotScoreOil(root); }
+    else if (!root.scoreOil) snapshotScoreOil(root); // a save from before oil locking: lock at load
     root.scoreSigs = sigs;
   }
   scorePopups(root);
@@ -2076,14 +2137,19 @@ function oilDrift(f, rear, dt) {
   f.sy = clamp((f.sy || 0) + Math.cos(f.a) * side, -MAX_SKID, MAX_SKID);
 }
 
-const OIL_DROPS = 50, OIL_FULL_R = 1.15;
+const OIL_FULL_R = 1.15;
 export const OIL_DROP_AREA = OIL_FULL_R ** 2 / OIL_DROPS;
 
 function oilTouchesDrain(root, oil) {
   const half = OIL_DRAIN_SIZE / 2;
-  return (root.zones || []).some((z) => z.color === BARREL_COLOR &&
-    Math.hypot(Math.max(Math.abs(oil.x - z.x) - half, 0), Math.max(Math.abs(oil.y - z.y) - half, 0)) <= oil.r);
+  const touches = (x, y, h) => Math.hypot(Math.max(Math.abs(oil.x - x) - h, 0), Math.max(Math.abs(oil.y - y) - h, 0)) <= oil.r;
+  // Barrel drop zones and the repair station both have a drain grate: a
+  // leaking barrel standing there drips into the grate, not onto the floor.
+  // The sorter workplace deliberately has none.
+  return (root.zones || []).some((z) => z.color === BARREL_COLOR && touches(z.x, z.y, half))
+    || (!!root.repair && touches(root.repair.x, root.repair.y, REPAIR_GRATE_HALF));
 }
+export const REPAIR_GRATE_HALF = 0.7;
 
 function dropOil(root, barrel) {
   const spill = { id: `${barrel.id}:${barrel.base.oilDropped}`, x: barrel.x, y: barrel.y, r: Math.sqrt(OIL_DROP_AREA), drops: 1, sourceTruck: barrel.base.sourceTruck ?? null };
@@ -2784,7 +2850,7 @@ function putDown(g, S, n) {
   } else {
     const base = world[0], offs = world.map((o) => ({ x: o.x - base.x, y: o.y - base.y }));
     g.stacks.push({ x: cp.x, y: cp.y, layers: g.carried, rots: worldRots, pen: g.carriedPen, offs, a: g.fl.a + g.carriedRel, dropFrom: 0, dropTruck: g.truck.id });
-    if (g.carried.length === 1 && repairable(g.carriedPen[0])) recordDropAngle(g, cp.x, cp.y, worldRots[0]);
+    if ((g.carried.length === 1 && repairable(g.carriedPen[0])) || isBarrelBase(g.carriedPen, 0) && g.carried.length === 2) recordDropAngle(g, cp.x, cp.y, worldRots[0]);
   }
   g.carried = null;
   if (g.hard) g.dropH = n + FORK_CLEARANCE;
@@ -2836,19 +2902,18 @@ export function zoneWonky(g, z) {
   return (zonePoints(g, z)?.square || 0) > 0;
 }
 
-// Points of the stack completing zone z: `base` (max for the stack: what the popup shows, since crash damage is already in the live score), `total` (base minus crash and crooked placement `square`); null while the zone is open.
+// Points of the stack completing zone z: `base` (max for the stack: what the popup shows, since crash damage and leaked oil are already in the live score), `total` (base minus crash, leaked oil and crooked placement `square`); null while the zone is open.
 export function zonePoints(g, z, reportedOnly = false) {
   const S = stackForZone(g, z);
   if (!S) return null;
   const reveal = showPlacement(g, S, z, reportedOnly);
   refreshPlacement(g, S, z);
-  const crash = S.pen.reduce((n, p) => n + p.crash, 0), square = reveal ? S.pen.reduce((n, p) => n + placementLoss(g, p), 0) : 0;
-  const base = S.pen.reduce((n, p) => n + boxPoints(p), 0);
-  return { n: S.layers.length, base, total: base - Math.round(crash) - Math.round(square), crash: Math.round(crash), square: Math.round(square) };
+  const pts = penPoints(g, S.pen, reveal);
+  return { n: S.layers.length, base: pts.base, total: Math.round(pts.total), crash: Math.round(pts.crash), oil: Math.round(pts.oil), square: Math.round(pts.square) };
 }
 
 // The pictures for the end-of-level gallery: one for every drop point's stack, each with the `score` that stack contributed
-// (`zonePoints`: base minus damage and wonkiness), the stack that has been dormant longest (oldest picture) first. The inspector's own
+// (`zonePoints`: base minus damage, leaked oil and wonkiness), the stack that has been dormant longest (oldest picture) first. The inspector's own
 // photo is used when it took one, otherwise a picture is faked from the stack (seen from a corner, like the inspector would).
 const endCache = new WeakMap();
 export function endPhotos(g) {
@@ -2862,7 +2927,7 @@ export function endPhotos(g) {
       && z.y >= area.y - 0.1 && z.y <= area.y + area.h + 0.1);
     const scores = zones.map((z) => zonePoints(g, z)).filter(Boolean);
     if (!scores.length) continue;
-    const score = ['base', 'crash', 'square', 'total'].reduce((sum, key) =>
+    const score = ['base', 'crash', 'oil', 'square', 'total'].reduce((sum, key) =>
       ({ ...sum, [key]: scores.reduce((n, item) => n + item[key], 0) }), {});
     if (!endCache.has(photo)) endCache.set(photo, { ...photo, score });
     out.push(endCache.get(photo));
@@ -2874,9 +2939,9 @@ export function endPhotos(g) {
     if (!S || !pts) continue;
     const photo = (!g.hard || hasReport(g, S, z)) && g.inspections?.photos?.[inspectionKey(z)], src = photo || S;
     if (!endCache.has(src)) {
-      const base = photo || makePhoto(S, !pts.crash && !pts.square, Math.PI / 4 + (S.rots?.[0] ?? 0), 1.4, 0, g.clock, z);
+      const base = photo || makePhoto(S, !pts.crash && !pts.oil && !pts.square, Math.PI / 4 + (S.rots?.[0] ?? 0), 1.4, 0, g.clock, z);
       if (!photo) base.scene = capturePhotoScene(g, S, base.view, base.dist);
-      endCache.set(src, { ...base, score: { base: pts.base, crash: pts.crash, square: pts.square, total: pts.total } }); // one object per picture, so the gallery can tell which are up
+      endCache.set(src, { ...base, score: { base: pts.base, crash: pts.crash, oil: pts.oil, square: pts.square, total: pts.total } }); // one object per picture, so the gallery can tell which are up
     }
     out.push(endCache.get(src));
   }
@@ -2894,7 +2959,7 @@ export function flaggedStacks(g) {
     if (!g.hard && g.inspections.sigs?.[key] !== undefined && g.inspections.sigs[key] !== stackSig(s)) continue; // touched since the photo
     refreshPlacement(g, s, z);
     const wonky = s.pen.some((p) => placementLoss(g, p) > 0);
-    const damaged = s.pen.some((p) => p.crash > 0 && repairable(p));
+    const damaged = s.pen.some((p, i) => (p.crash > 0 && repairable(p)) || (isBarrelBase(s.pen, i) && barrelOilLevel(p) < 1));
     if (wonky || damaged) out.push({ x: s.x, y: s.y, h: s.layers.length, key, wonky, damaged, zone: z });
   }
   return out;

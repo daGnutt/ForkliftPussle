@@ -12,13 +12,16 @@ export function boxStatus(pen) {
 }
 
 // What is wrong with the stack, one line per box (the lowest box is box 1): its damage points and whether it sits crooked.
-// A barrel pair counts as one box (damage of both halves).
+// A barrel pair counts as one box and reports its oil fill and leak rate instead of damage points.
 export function issues(photo) {
   const out = [];
   (photo.pens || []).forEach((pen, i) => {
     if (pen?.barrelPart === 'top') return;
     const status = boxStatus(pen), pts = status.damaged ? Math.round(pen?.crash || 0) : 0, bits = [];
-    if (pts > 0) bits.push(`has ${pts} pt damage`);
+    if (pen?.barrelPart === 'base' && pen.oilPct !== undefined) {
+      // The barrel line replaces the damage line: oil is the score now.
+      out.push(`Barrel is ${pen.oilPct} % full${pen.leakPctPerMin > 0 ? ` and leaking ${pen.leakPctPerMin} % per minute` : ''}`);
+    } else if (pts > 0) bits.push(`has ${pts} pt damage`);
     if (pen?.shift === undefined) {
       if (pen?.sq > 0) bits.push('is rotated');
     } else if (status.crooked) {
@@ -36,7 +39,7 @@ export function issues(photo) {
 export const stripHeight = (photo) => STRIP + (issues(photo).length + (photo.score ? 1 : 0)) * LINE;
 
 // The points the stack contributed (end-of-level gallery): "100 − 23 damage − 15 wonky = 62 pts".
-export const scoreText = (sc) => `${sc.base}${sc.crash ? ` − ${sc.crash} damage` : ''}${sc.square ? ` − ${sc.square} wonky` : ''}${sc.crash || sc.square ? ` = ${sc.total}` : ''} pts`;
+export const scoreText = (sc) => `${sc.base}${sc.crash ? ` − ${sc.crash} damage` : ''}${sc.oil ? ` − ${sc.oil} oil` : ''}${sc.square ? ` − ${sc.square} wonky` : ''}${sc.crash || sc.oil || sc.square ? ` = ${sc.total}` : ''} pts`;
 
 // Warning triangle with an exclamation mark, centred on screen point `c`, `r` px across.
 function drawDamage(ctx, c, r) {

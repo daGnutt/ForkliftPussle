@@ -522,7 +522,8 @@ export function areaComplete(g, area, stackAt, doneZones, wonky) {
   return zones.length > 0 && zones.every((z) => {
     const s = stackAt(z);
     return done.has(zoneMarkKey(z)) && !!s && !wonky(s, z)
-      && !s.pen?.some((p) => p?.crash > 0 && repairable(p));
+      && !s.pen?.some((p) => (p?.crash > 0 && repairable(p))
+        || (p?.barrelPart === 'base' && (p.oilDropped || 0) + (p.oilFraction || 0) > 0));
   });
 }
 

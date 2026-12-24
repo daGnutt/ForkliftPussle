@@ -521,6 +521,14 @@ export const makePhoto = (st, ok, view, dist, n, t, zone) => ({
   n, t, ok, layers: st ? [...st.layers] : [], rots: st?.rots ? [...st.rots] : [], offs: st?.offs ? st.offs.map((o) => ({ ...o })) : [],
   pens: st?.pen ? st.pen.map((q, i) => {
     const pen = { barrelPart: q?.barrelPart, wide: !!q?.wide, crash: q?.crash || 0, sq: q?.sq || 0, shift: q?.shift, tape: q?.tape || 0 };
+    if (q?.barrelPart === 'base' && st.pen[i + 1]?.barrelPart === 'top') {
+      // Exact oil state is inspector knowledge, as of the photo moment.
+      const dropped = Math.max(0, Math.min(50, (q.oilDropped || 0) + (q.oilFraction || 0)));
+      pen.oilPct = Math.round((1 - dropped / 50) * 100);
+      const damage = Math.min(100, (q.crash || 0) + (st.pen[i + 1].crash || 0));
+      // Leak model: damage/10 drops per second of 50, as percent per minute.
+      pen.leakPctPerMin = dropped >= 50 ? 0 : Math.round(damage * 12);
+    }
     if (zone && q?.shift > 0) {
       const dx = st.x + (st.offs?.[i]?.x || 0) - zone.x, dy = st.y + (st.offs?.[i]?.y || 0) - zone.y;
       const a = st.rots?.[i] ?? st.a ?? 0, c = Math.cos(a), s = Math.sin(a);
@@ -568,7 +576,8 @@ function stepInspectorWork(g, bot, dt, task, done, stackAt, wonky) {
   const lens = { x: bot.x + Math.cos(bot.a) * 0.3, y: bot.y + Math.sin(bot.a) * 0.3 };
   const photo = stack && complete && makePhoto(
     stack,
-    !wonky(stack, zone) && !stack.pen.some((q) => q?.crash > 0 && repairable(q)),
+    !wonky(stack, zone) && !stack.pen.some((q) => q?.crash > 0 && repairable(q))
+      && !stack.pen.some((q) => q?.barrelPart === 'base' && (q.oilDropped || 0) + (q.oilFraction || 0) > 0),
     Math.atan2(stack.y - lens.y, stack.x - lens.x),
     Math.hypot(stack.x - lens.x, stack.y - lens.y),
     (g.photo?.n || 0) + 1,

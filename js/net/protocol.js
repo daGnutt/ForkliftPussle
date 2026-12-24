@@ -66,7 +66,7 @@ export function snapshot(g, withStacks = true, withPhotoScenes = true) {
     sorterPads: r.sorterPads,
     botArrivalTile: r.botArrivalTile,
     hitCount: r.hitCount,
-    status: r.status, time: r.time, started: r.started, clock: r.clock,
+    status: r.status, time: r.time, scoreTime: r.scoreTime, scoreOil: r.scoreOil, started: r.started, clock: r.clock,
   };
   if (withStacks) s.stacks = r.stacks;
   if (r.endless) s.endless = endlessSnapshot(r); // the trucks' positions and gates; the cargo is indices into `stacks`
@@ -119,7 +119,7 @@ export function applySnapshot(g, s) {
   if (s.sorterPads !== undefined) g.sorterPads = s.sorterPads;
   if (s.botArrivalTile !== undefined) g.botArrivalTile = s.botArrivalTile;
   if (s.endless && g.endless && g.endlessSrc !== s.endless) { restoreEndless(g, s.endless); g.endlessSrc = s.endless; }
-  Object.assign(g, { ghostPairs: s.ghostPairs, hits: s.hits, hitCount: s.hitCount, status: s.status, time: s.time, started: s.started, clock: s.clock });
+  Object.assign(g, { ghostPairs: s.ghostPairs, hits: s.hits, hitCount: s.hitCount, status: s.status, time: s.time, scoreTime: s.scoreTime, scoreOil: s.scoreOil, started: s.started, clock: s.clock });
 }
 
 const lerp = (a, b, k) => a + (b - a) * k;

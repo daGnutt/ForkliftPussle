@@ -4890,7 +4890,7 @@ for (const kind of ['wall', 'stack']) {
   assert.ok(g.cones.includes(cone), 'a pending pickup is cancelled');
 }
 
-// Area tape requires all points, square placement, and no repairable damage; permanent barrel damage is allowed.
+// Area tape requires all points, square placement, no repairable damage and full barrels.
 {
   const g = newGame(1, 0);
   const z = { x: 5, y: 5, color: 0, count: 1 }, area = { color: 0, x: 4, y: 4, w: 2, h: 2 };
@@ -4910,7 +4910,12 @@ for (const kind of ['wall', 'stack']) {
   const barrel = { x: 5, y: 5, layers: [6, 6], rots: [0, 0], offs: [{ x: 0, y: 0 }, { x: 0, y: 0 }],
     pen: [{ crash: 2, barrelPart: 'base' }, { crash: 2, barrelPart: 'top' }] };
   g.stacks = [barrel]; g.areas = [{ color: 6, x: 4, y: 4, w: 2, h: 2 }];
-  assert.equal(areaComplete(g, g.areas[0], () => barrel, [z], clean), true, 'permanent barrel damage does not block tape');
+  assert.equal(areaComplete(g, g.areas[0], () => barrel, [z], clean), false, 'barrel damage blocks tape now that barrels can be repaired');
+  barrel.pen.forEach((pen) => { pen.crash = 0; });
+  barrel.pen[0].oilDropped = 10;
+  assert.equal(areaComplete(g, g.areas[0], () => barrel, [z], clean), false, 'a part-empty barrel blocks tape');
+  barrel.pen[0].oilDropped = 0;
+  assert.equal(areaComplete(g, g.areas[0], () => barrel, [z], clean), true, 'a full undamaged barrel completes the area');
 }
 
 // Spill cones hold their outer positions while a cleaner is working, then adapt once it leaves.

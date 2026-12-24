@@ -487,3 +487,23 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
 }
 
 console.log('save tests passed');
+
+// Saves from before oil scoring load with full barrels and no locked level.
+{
+  const g = newGame(3);
+  const saved = serializeGame(g);
+  for (const st of saved.state.stacks) for (const pen of st.pen || []) { delete pen.oilDropped; delete pen.oilFraction; }
+  delete saved.state.scoreOil;
+  const restored = deserializeGame(JSON.parse(JSON.stringify(saved)));
+  const barrel = restored.stacks.find((st) => st.pen?.some((pen) => pen.barrelPart === 'base'));
+  assert.ok(barrel, 'the level has a barrel');
+  assert.equal(lostBreakdown(restored).oil, 0, 'an old save loads with full barrels');
+  // The locked scoring level survives a save and reaches multiplayer guests.
+  const locked = newGame(3);
+  locked.scoreOil = { 'barrel:locked': 0.6 };
+  const resumed = deserializeGame(JSON.parse(JSON.stringify(serializeGame(locked))));
+  assert.deepEqual(resumed.scoreOil, { 'barrel:locked': 0.6 }, 'locked oil levels survive saves');
+  const guest = newGame(3);
+  applySnapshot(guest, JSON.parse(JSON.stringify(snapshot(locked))));
+  assert.deepEqual(guest.scoreOil, { 'barrel:locked': 0.6 }, 'locked oil levels sync to guests');
+}

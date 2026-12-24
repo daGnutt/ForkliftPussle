@@ -1924,3 +1924,60 @@ for (const hard of [false, true]) for (const carrying of [false, true]) {
   assert.ok(advance(restored, () => restored.sorterBot.event?.type === 'sort-complete'),
     'older arm poses initialize the visual animation on resume');
 }
+
+// The sorter refills a lone, already-sorted, non-leaking barrel at its
+// workplace: empty to full in about a minute, busy the whole time.
+{
+  const game = world(true), bot = game.sorterBot, pad = { id: 'pad:0', x: 12, y: 12 };
+  const barrel = {
+    x: 12, y: 12, layers: [6, 6], rots: [0, 0], offs: [{ x: 0, y: 0 }, { x: 0, y: 0 }], a: 0,
+    pen: [{ crash: 0, sq: 0, barrelPart: 'base', barrelId: 'barrel:fill', oilDropped: 25, oilFraction: 0 },
+      { crash: 0, sq: 0, barrelPart: 'top', barrelId: 'barrel:fill' }],
+  };
+  game.sorterPads = [pad]; game.stacks = [barrel];
+  assert.ok(advance(game, () => bot.jobs[0]?.kind === 'refill'), 'a half-empty sorted barrel queues a refill');
+  const job = bot.jobs[0];
+  assert.ok(advance(game, () => job.phase === 'refill', 2000), 'the sorter comes to the barrel');
+  const droppedAtStart = barrel.pen[0].oilDropped + barrel.pen[0].oilFraction;
+  const t0 = game.clock;
+  assert.ok(advance(game, () => !bot.jobs.includes(job), 2000), 'the refill finishes');
+  const secs = game.clock - t0;
+  assert.equal(barrel.pen[0].oilDropped + barrel.pen[0].oilFraction, 0, 'the barrel is full again');
+  assert.ok(Math.abs(secs - droppedAtStart * 60 / 50) < 3, `half a barrel takes about 30 s (took ${secs.toFixed(1)})`);
+  assert.equal(bot.event?.type, 'refill-complete');
+  assert.ok(!barrel.sorterToken, 'the token is released');
+}
+
+// A leaking (damaged) barrel is never refilled, and a full one needs no job.
+{
+  for (const [dropped, crash] of [[25, 5], [0, 0]]) {
+    const game = world(true), bot = game.sorterBot, pad = { id: 'pad:0', x: 12, y: 12 };
+    const barrel = {
+      x: 12, y: 12, layers: [6, 6], rots: [0, 0], offs: [{ x: 0, y: 0 }, { x: 0, y: 0 }], a: 0,
+      pen: [{ crash, sq: 0, barrelPart: 'base', barrelId: 'barrel:no', oilDropped: dropped, oilFraction: 0 },
+        { crash, sq: 0, barrelPart: 'top', barrelId: 'barrel:no' }],
+    };
+    game.sorterPads = [pad]; game.stacks = [barrel];
+    for (let i = 0; i < 50; i++) { game.clock += 0.1; stepSorterBot(game, 0.1); }
+    assert.equal(bot.jobs.length, 0, crash ? 'a leaking barrel is not refilled' : 'a full barrel needs no refill');
+  }
+}
+
+// An unfilled barrel outranks an unsorted stack at another workplace.
+{
+  const game = world(true), bot = game.sorterBot;
+  const padA = { id: 'pad:0', x: 12, y: 12 }, padB = { id: 'pad:1', x: 24, y: 12 };
+  const barrel = {
+    x: 12, y: 12, layers: [6, 6], rots: [0, 0], offs: [{ x: 0, y: 0 }, { x: 0, y: 0 }], a: 0,
+    pen: [{ crash: 0, sq: 0, barrelPart: 'base', barrelId: 'barrel:prio', oilDropped: 40, oilFraction: 0 },
+      { crash: 0, sq: 0, barrelPart: 'top', barrelId: 'barrel:prio' }],
+  };
+  const mixedStack = box(24, 12, [0, 1, 0]);
+  mixedStack.rots.fill(0); mixedStack.offs = mixedStack.layers.map(() => ({ x: 0, y: 0 }));
+  game.sorterPads = [padB, padA]; // sorting pad listed first on purpose
+  game.stacks = [mixedStack, barrel];
+  assert.ok(advance(game, () => bot.jobs.length >= 2, 200));
+  assert.equal(bot.jobs[0].kind, 'refill', 'the refill queues first');
+  assert.ok(advance(game, () => bot.active === bot.jobs.find((j) => j.kind === 'refill')?.id, 200),
+    'and the sorter takes the refill before sorting');
+}

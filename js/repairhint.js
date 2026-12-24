@@ -8,7 +8,7 @@ import { pairedDoorDirections } from './doorways.js';
 // GPS guidance for repairable cargo and matching-colour drop zones. Pure view state, never part of `g`.
 export const REPAIRED_KEY = 'forklift-repaired';
 
-// Any carried box the station can repair (plain 1×1: no big boxes or oil barrels).
+// Any carried cargo the station can repair (plain 1×1 boxes and oil barrels; no big boxes).
 export const repairArrowWanted = (g) => !!g.repair && g.status === 'play' && !!g.carried?.length
   && g.carriedPen?.some((pen) => pen?.crash > 0 && repairable(pen) && (!g.hard || pen.reportedDamage));
 export const repairHintWanted = (g, repaired) => !repaired && repairArrowWanted(g);

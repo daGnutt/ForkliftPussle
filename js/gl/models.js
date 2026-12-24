@@ -23,13 +23,13 @@ export const ROOF_LAMP_X = 0.05, ROOF_LAMP_Y = 0.5, ROOF_LAMP_Z = 1.4 + CAB_RAIS
 
 const SLATS = [-0.42, -0.21, 0, 0.21, 0.42];
 
-export function addFilmWrap(tm, x, y, r, z0, hx = BOX_HALF_X, hy = BOX_HALF_X) {
+export function addFilmWrap(tm, x, y, r, z0, hx = BOX_HALF_X, hy = BOX_HALF_X, height = BOX_H) {
   const c = Math.cos(r), s = Math.sin(r);
   const corners = [[-hx, -hy], [hx, -hy], [hx, hy], [-hx, hy]]
     .map(([u, v]) => [x + u * c - v * s, y + u * s + v * c]);
   for (let i = 0; i < 4; i++) {
     const a = corners[i], b = corners[(i + 1) % 4], dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
-    const at = (u, v, offset) => [a[0] + dx * u + dy / len * offset, a[1] + dy * u - dx / len * offset, z0 + BOX_H * v];
+    const at = (u, v, offset) => [a[0] + dx * u + dy / len * offset, a[1] + dy * u - dx / len * offset, z0 + height * v];
     const strip = (u0, u1, v0, v1, offset, color) =>
       tm.quad(at(u0, v0, offset), at(u1, v0, offset), at(u1, v1, offset), at(u0, v1, offset), [0, 0, 0], color);
     strip(0, 1, 0.12, 1, 0.002, [0.8, 0.92, 1, 0.08]);
@@ -74,7 +74,14 @@ const boxCache = new Map();
 function addBox(m, tm, x, y, r, z, col, pen, level) {
   const loose = pen?.loose, tilt = pen?.tipShow ?? [0, Math.PI / 2, Math.PI][pen?.tip || 0];
   if (!loose && !tilt && !m.tilt && m.append && tm.append) {
-    const key = `${col}|${level}|${decalsEnabled() ? 1 : 0}|${JSON.stringify(pen ?? null)}`;
+    // A leaking/refilling barrel changes oilFraction every frame; quantise
+    // its level to 1/20 steps in the key so the template cache survives.
+    let keyPen = pen;
+    if (pen?.barrelPart === 'base') {
+      const dropped = Math.max(0, Math.min(50, (pen.oilDropped || 0) + (pen.oilFraction || 0)));
+      keyPen = { ...pen, barrelId: undefined, oilDropped: Math.round(dropped / 2.5) * 2.5, oilFraction: undefined };
+    }
+    const key = `${col}|${level}|${decalsEnabled() ? 1 : 0}|${JSON.stringify(keyPen ?? null)}`;
     let template = boxCache.get(key);
     if (!template) {
       if (boxCache.size > 512) boxCache.clear();
@@ -114,10 +121,18 @@ function addParts(m, tm, x, y, r, z, col, pen, level, withPallet) {
   const body = dented ? shade(base, 0.82) : base;
   if (pen?.barrelPart === 'base') {
     const top = z0 + 2 * BOX_H + PAL;
-    m.cylinder(x, y, z0, top, 0.38, body, 16, r);
+    // The barrel is really transparent: the dark part is the oil itself, and
+    // the empty upper part shows as a light grey shell. Sharp boundary at
+    // the quantised level (matching the template cache key).
+    const dropped = Math.max(0, Math.min(50, (pen.oilDropped || 0) + (pen.oilFraction || 0)));
+    const levelFrac = 1 - Math.round(dropped / 2.5) * 2.5 / 50;
+    const fillZ = z0 + levelFrac * (top - z0);
+    if (levelFrac > 0) m.cylinder(x, y, z0, fillZ, 0.38, body, 16, r);
+    if (levelFrac < 1) m.cylinder(x, y, Math.max(z0, fillZ), top, 0.38, '#c9ced1', 16, r);
     for (const h of [0.26, 0.74]) m.cylinder(x, y, z0 + h * (top - z0), z0 + h * (top - z0) + 0.035, 0.395, '#a8afb0', 16, r);
     m.disc(x, y, top + 0.008, 0.13, '#a8afb0', 12);
     if (m.tilt) m.poly(Array.from({ length: 16 }, (_, i) => [x + Math.cos(r + i * Math.PI / 8) * 0.38, y + Math.sin(r + i * Math.PI / 8) * 0.38]), z0, body, false);
+    if (pen.tape) addFilmWrap(tm, x, y, r, z0, 0.39, 0.39, top - z0);
     if (decalsEnabled()) addBarrelDecals(m, x, y, z0, 0.38, r);
     return;
   }

@@ -58,7 +58,7 @@ function migrateHatch(g, data) {
   }
 }
 
-const DYNAMIC = ['stacks', 'fl', 'carried', 'carriedRel', 'carriedRots', 'carriedPen', 'carriedOffs', 'carriedRest', 'oil', 'skidMarks', 'cones', 'tapes', 'repair', 'bot', 'extraCleaners', 'inspector', 'inspections', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot', 'sorterPads', 'botArrivalTile', 'photo', 'bonks', 'H', 'hy', 'hf', 'dropH', 'status', 'time', 'scoreTime', 'scoreSigs', 'started', 'clock'];
+const DYNAMIC = ['stacks', 'fl', 'carried', 'carriedRel', 'carriedRots', 'carriedPen', 'carriedOffs', 'carriedRest', 'oil', 'skidMarks', 'cones', 'tapes', 'repair', 'bot', 'extraCleaners', 'inspector', 'inspections', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot', 'sorterPads', 'botArrivalTile', 'photo', 'bonks', 'H', 'hy', 'hf', 'dropH', 'status', 'time', 'scoreTime', 'scoreSigs', 'scoreOil', 'started', 'clock'];
 
 // Plain-JSON snapshot of a level in progress; the static layout is regenerated from (level, seed, hard).
 export function serializeGame(g, seedText = '') {
@@ -136,12 +136,13 @@ function checkState(s) {
     && (slot.damageBuffer === undefined || typeof slot.damageBuffer === 'boolean')
     && (slot.token === null || typeof slot.token === 'string');
   const phases = ['plan', 'pickup', 'transport-pickup', 'relocate', 'relocate-drop', 'go', 'face', 'lift', 'pivot', 'pivot-anchor', 'lower', 'open-face', 'restack-select', 'align',
-    'restack-lift', 'restack-pivot', 'restack-lower', 'pickup-return', 'return-carry', 'return-drop', 'recover-return'];
+    'restack-lift', 'restack-pivot', 'restack-lower', 'pickup-return', 'return-carry', 'return-drop', 'recover-return', 'refill'];
   const okSorterJob = (job) => !!job && typeof job.id === 'string' && typeof job.source === 'string'
     && okOff(job.sourceAt) && okOff(job.origin) && typeof job.expected === 'string' && phases.includes(job.phase)
     && Array.isArray(job.order) && job.order.length > 0 && job.order.length <= 5 && job.order.every(Number.isInteger)
     && Number.isInteger(job.orderIndex) && job.orderIndex >= 0 && job.orderIndex <= job.order.length
     && (job.keepBottom === undefined || Number.isInteger(job.keepBottom) && job.keepBottom >= 0 && job.keepBottom <= 5)
+    && (job.kind === undefined || job.kind === 'refill')
     && (job.alignOnly === undefined || typeof job.alignOnly === 'boolean')
     && (job.separateDamage === undefined || typeof job.separateDamage === 'boolean')
     && (job.fleeCarry === undefined || typeof job.fleeCarry === 'boolean')
@@ -168,6 +169,9 @@ function checkState(s) {
     && s.sorterPads.length <= 3 && s.sorterPads.every((p) => okOff(p) && typeof p.id === 'string');
   if (!okFl || !okStacks || !okCarried || !okOil || !okSkids || !okCones || !okTapes || !okBotArrivalTile || !okExtraCleaners || !okSorter || !okSorterPads || !Number.isInteger(s.H) || s.H < 0 || s.H > MAX_H ||
       !(s.dropH == null || num(s.dropH) && s.dropH >= 0 && s.dropH <= MAX_H + FORK_CLEARANCE)) throw new Error('Corrupt state');
+  if (s.scoreOil !== undefined && s.scoreOil !== null
+    && (typeof s.scoreOil !== 'object' || Array.isArray(s.scoreOil)
+      || !Object.values(s.scoreOil).every((v) => num(v) && v >= 0 && v <= 1))) throw new Error('Corrupt state');
   if (s.status !== 'play' && s.status !== 'won') throw new Error('Corrupt state');
 }
 

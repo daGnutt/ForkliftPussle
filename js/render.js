@@ -359,7 +359,7 @@ function drawStatusStrip(ctx, g, mm, scoreLine, lost, bestText, globalText, hint
   line(formatTime(g.time), lx, 0, '#eee', 'right', lw);
   line(globalText, rx, 3, '#c5e1a5', 'left', rw);
   line(bestText, rx, 2, '#b3e5fc', 'left', rw);
-  line(`Damage −${lost.repairableCrash} repairable, −${lost.permanentCrash} permanent`, rx, 1, '#ef9a9a', 'left', rw);
+  line(`Damage −${lost.repairableCrash} repairable, −${lost.permanentCrash} permanent${lost.oil ? `, −${lost.oil} oil` : ''}`, rx, 1, '#ef9a9a', 'left', rw);
   line(`Placement −${lost.square} (${g.hard ? 'reported' : 'fixable'})`, rx, 0, '#ffe082', 'left', rw);
   if (hint) {
     ctx.font = 'bold 14px sans-serif';
@@ -388,7 +388,7 @@ function drawPortraitStatus(ctx, g, scoreLine, lost, hint, width) {
   const label = g.daily ? `Daily ${g.daily}` : g.endless ? 'Endless' : `Level ${g.level}`;
   line(`${label}   ${formatTime(g.time)}`, 0, '#eee');
   line(scoreLine, 1, '#eee', true);
-  line(`Repairable −${lost.repairableCrash}   Permanent −${lost.permanentCrash}`, 2, '#ef9a9a');
+  line(`Repairable −${lost.repairableCrash}   Permanent −${lost.permanentCrash}${lost.oil ? `   Oil −${lost.oil}` : ''}`, 2, '#ef9a9a');
   line(`Placement −${lost.square} (${g.hard ? 'reported' : 'fixable'})`, 3, '#ffe082');
   if (hint) line('All zones filled – return to parking (P)', 4, '#ffe082', true);
 }
@@ -893,7 +893,7 @@ export function draw(ctx, g, view) {
     ctx.font = 'bold 20px sans-serif';
     let boxW = ctx.measureText(title).width;
     ctx.font = '14px sans-serif';
-    const damageText = `Damage: −${lostNow.repairableCrash} repairable, −${lostNow.permanentCrash} permanent`;
+    const damageText = `Damage: −${lostNow.repairableCrash} repairable, −${lostNow.permanentCrash} permanent${lostNow.oil ? `, −${lostNow.oil} oil` : ''}`;
     const bestX = Math.max(380, ctx.measureText(damageText).width + 20);
     boxW = Math.max(boxW, bestX + Math.max(E ? 0 : ctx.measureText(bestText).width, ctx.measureText(globalText).width));
     ctx.font = 'bold 16px sans-serif';
@@ -1024,7 +1024,7 @@ export function drawResults(ctx, g, view) {
     for (const t of wrapText(ctx, text, maxW)) lines.push({ t, f: ctx.font, gap });
   };
   add(g.daily ? 'Daily challenge complete!' : 'Level complete!', 36, true, 46);
-  add(`Boxes in zones: ${pts + lost.crash + lost.square} − crashes ${lost.crash} − ${g.hard ? 'wonkiness' : 'squareness'} ${lost.square} = ${pts}`, 18, false, 26);
+  add(`Boxes in zones: ${pts + lost.crash + lost.oil + lost.square} − crashes ${lost.crash}${lost.oil ? ` − oil ${lost.oil}` : ''} − ${g.hard ? 'wonkiness' : 'squareness'} ${lost.square} = ${pts}`, 18, false, 26);
   add(`Time ${formatTime(g.scoreTime ?? g.time)}: −${timePenalty(g.scoreTime ?? g.time)} (1 point per 10 s)`, 18, false, 32);
   add(`Final score: ${finalScore(pts, g.scoreTime ?? g.time)}`, 22, true, 34);
   add(g.daily ? (view.touch ? 'Tap to return to the start screen' : 'Press Enter to return to the start screen') : view.round ? 'Waiting for the next round' : view.touch ? 'Tap to continue to the next level' : 'Press Enter for the next level', 20, false, 36);

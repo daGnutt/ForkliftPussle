@@ -63,8 +63,12 @@ export function setStation(g, station) {
   return changed;
 }
 
-// The single box on the pad: a lone 1×1 box resting on its middle.
-const boxOnPad = (g) => g.stacks.find((s) => s.layers.length === 1 && s.pen?.[0] && !s.pen[0].wide && Math.hypot(s.x - g.repair.x, s.y - g.repair.y) < 0.5);
+// The cargo on the pad: a lone 1×1 box, or a lone oil barrel (base+top),
+// resting on its middle.
+const isBarrel = (s) => s.layers.length === 2 && s.pen?.[0]?.barrelPart === 'base' && s.pen?.[1]?.barrelPart === 'top'
+  && !s.pen.some((q) => q.tip || q.loose);
+const boxOnPad = (g) => g.stacks.find((s) => s.pen?.[0] && !s.pen[0].wide
+  && (s.layers.length === 1 || isBarrel(s)) && Math.hypot(s.x - g.repair.x, s.y - g.repair.y) < 0.5);
 
 export function recordDropAngle(g, x, y, a) {
   if (g.repair && Math.hypot(x - g.repair.x, y - g.repair.y) < 0.5) g.repair.dropA = a;
@@ -77,8 +81,10 @@ const truckNearPad = (r, fls) => fls.some((f) => {
     || [-1.9, -1.4, -0.9, -0.4, 0, 0.35].some((u) => { const q = toWorld(f, u, 0); return Math.hypot(q.x - r.x, q.y - r.y) < PAUSE_DIST; });
 });
 
-// Only plain 1×1 boxes can be repaired at the station; barrels and wide boxes keep their damage, so the inspector ignores it.
-export const repairable = (pen) => !pen?.wide && !pen?.barrelPart;
+// Plain 1×1 boxes and oil barrels can be repaired at the station (a barrel
+// is plastic-and-taped shut, which stops its leak); wide boxes keep their
+// damage, so the inspector ignores it.
+export const repairable = (pen) => !pen?.wide;
 
 const tapeCount = (pen) => (pen.fix > 0 ? Math.min(MAX_TAPE, 1 + Math.floor(pen.fix / TAPE_EVERY)) : 0);
 const remainingRotation = (a, dropA) => ((dropA - a) % Math.PI + Math.PI) % Math.PI;
@@ -90,14 +96,18 @@ export function stepRepair(g, dt, fls) {
   if (!s) r.dropA = null;
   else if (!Number.isFinite(r.dropA)) r.dropA = s.rots?.[0] ?? s.a ?? 0;
   if (!pen || truckNearPad(r, fls)) { r.on = false; r.acc = 0; return; }
-  s.rots ||= [s.a || 0];
+  s.rots ||= s.layers.map(() => s.a || 0);
+  // A barrel's damage is the pair's total; repairing it tapes the leak shut.
+  const pens = isBarrel(s) ? s.pen : [pen];
+  const damage = pens.reduce((n, q) => n + (q.crash || 0), 0);
   const remaining = remainingRotation(s.rots[0], r.dropA);
-  const settling = pen.crash <= 0 && remaining > 1e-9;
-  r.on = pen.crash > 0 || settling;
+  const settling = damage <= 0 && remaining > 1e-9;
+  r.on = damage > 0 || settling;
   if (!r.on) { r.acc = 0; return; }
-  const turn = pen.crash > 0 ? SPIN * dt : Math.min(SPIN * dt, remaining);
+  const turn = damage > 0 ? SPIN * dt : Math.min(SPIN * dt, remaining);
   r.ang = ((r.ang || 0) + turn) % (2 * Math.PI);
-  s.a = (s.a || 0) + turn; s.rots[0] += turn;
+  s.a = (s.a || 0) + turn;
+  for (let i = 0; i < pens.length; i++) s.rots[i] = (s.rots[i] ?? s.rots[0]) + turn;
   // The box rides the turntable: an off-centre box orbits the pad centre
   // instead of spinning in place. If the orbit swings it into the mast,
   // the mast shoves it toward the centre until it clears.
@@ -111,10 +121,17 @@ export function stepRepair(g, dt, fls) {
     for (let i = 0; i < 50 && hits(); i++) { s.x += (r.x - s.x) * 0.05; s.y += (r.y - s.y) * 0.05; }
   }
   r.acc += RATE * dt;
-  while (r.acc >= 1 && pen.crash > 0) { r.acc -= 1; pen.crash -= 1; pen.fix = (pen.fix || 0) + 1; }
+  // One crash point per second per pen: a barrel's halves are taped in
+  // parallel, so a fully damaged barrel (50 + 50) also takes 50 seconds.
+  while (r.acc >= 1 && pens.some((q) => q.crash > 0)) {
+    r.acc -= 1;
+    for (const q of pens) if (q.crash > 0) q.crash -= 1;
+    pen.fix = (pen.fix || 0) + 1;
+  }
   pen.tape = tapeCount(pen);
-  if (pen.crash <= 0) { // Keep the repaired box turning until its saved orientation is reached.
-    pen.crash = 0; delete pen.dent; delete pen.reportedDamage; r.acc = 0;
+  if (pens.every((q) => q.crash <= 0)) { // Keep the repaired cargo turning until its saved orientation is reached.
+    for (const q of pens) { q.crash = 0; delete q.dent; delete q.reportedDamage; }
+    r.acc = 0;
     const left = remainingRotation(s.rots[0], r.dropA);
     if (left <= 1e-9) r.on = false;
   }

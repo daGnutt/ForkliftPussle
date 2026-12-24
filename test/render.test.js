@@ -3272,6 +3272,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
 
 { // gallery photos carry their points
   assert.equal(scoreText({ base: 200, crash: 23, square: 15, total: 162 }), '200 − 23 damage − 15 wonky = 162 pts');
+  assert.equal(scoreText({ base: 100, crash: 0, oil: 20, square: 15, total: 65 }), '100 − 20 oil − 15 wonky = 65 pts');
   assert.equal(scoreText({ base: 100, crash: 0, square: 0, total: 100 }), '100 pts');
   const p = { layers: [0], pens: [{ crash: 0 }] };
   assert.equal(stripHeight({ ...p, score: { base: 100, crash: 0, square: 0, total: 100 } }), stripHeight(p) + 26, 'the points take one more caption line');
@@ -3335,7 +3336,7 @@ console.log('render tests passed');
 { // damaged boxes carry a warning symbol in the inspector photo
   assert.deepEqual(boxStatus({ crash: 10, sq: 5 }), { damaged: true, crooked: true });
   assert.deepEqual(boxStatus({ crash: 10, wide: true, sq: 5 }), { damaged: false, crooked: true });
-  assert.deepEqual(boxStatus({ crash: 10, barrelPart: 'base' }), { damaged: false, crooked: false });
+  assert.deepEqual(boxStatus({ crash: 10, barrelPart: 'base' }), { damaged: true, crooked: false }, 'a damaged barrel is repairable now');
   const photo = { n: 1, ok: false, layers: [0, 1], rots: [0, 0], offs: [{ x: 0, y: 0 }, { x: 0, y: 0 }], pens: [{ crash: 0 }, { crash: 10 }], view: 0, dist: 2 };
   const proj = (p) => { const cam = photoCamera(p, 400, 300); return (x, y, z) => projectPoint(cam.vp, x, y, z, 400, 300); };
   const symbols = (p) => damageSpots(p, proj(p)).length;
@@ -3355,7 +3356,7 @@ console.log('render tests passed');
   assert.equal(symbols(photo), 1, 'one symbol, on the damaged box only');
   assert.equal(symbols({ ...photo, pens: photo.pens.map((q) => ({ ...q, crash: 0 })) }), 0, 'no symbol without damage');
   assert.equal(symbols({ ...photo, pens: [{ crash: 0 }, { crash: 10, wide: true }] }), 0, 'no symbol on a damaged wide box');
-  assert.equal(symbols({ ...photo, pens: [{ crash: 10, barrelPart: 'base' }, { crash: 10, barrelPart: 'top' }] }), 0, 'no symbol on a damaged barrel');
+  assert.equal(symbols({ ...photo, pens: [{ crash: 10, barrelPart: 'base' }, { crash: 10, barrelPart: 'top' }] }), 1, 'a damaged barrel carries the warning symbol now that it can be repaired');
   const [spot] = damageSpots(photo, proj(photo));
   assert.ok(spot.c[0] > 0 && spot.c[0] < 400 && spot.c[1] > 0 && spot.c[1] < 300 && spot.r > 5, 'the symbol lands on the box inside the picture');
   const noGl = new Proxy({}, { get: (t, k) => (k === 'measureText' ? () => ({ width: 10 }) : k === 'createLinearGradient' || k === 'createRadialGradient' ? () => ({ addColorStop() {} }) : () => {}), set: () => true });
@@ -3370,7 +3371,11 @@ console.log('render tests passed');
   const bad = { ...photo, pens: [{ crash: 22.6, sq: 0 }, { crash: 0, sq: 0 }, { crash: 5, sq: 10 }, { crash: 0, sq: 15 }] };
   assert.deepEqual(issues(bad), ['Box 1 has 23 pt damage', 'Box 3 has 5 pt damage and is rotated', 'Box 4 is rotated'], 'issues are listed per box, lowest box is 1');
   assert.deepEqual(issues({ ...photo, pens: [{ crash: 0 }, { crash: 0 }] }), []);
-  assert.deepEqual(issues({ ...photo, pens: [{ crash: 30, wide: true, sq: 5 }, { crash: 20, barrelPart: 'base' }, { crash: 20, barrelPart: 'top' }] }), ['Box 1 is rotated'], 'damage on wide boxes and barrels is not listed (cannot be repaired), wonkiness is');
+  assert.deepEqual(issues({ ...photo, pens: [{ crash: 30, wide: true, sq: 5 }, { crash: 20, barrelPart: 'base' }, { crash: 20, barrelPart: 'top' }] }), ['Box 1 is rotated', 'Box 2 has 20 pt damage'], 'wide-box damage is not listed (cannot be repaired); barrel damage is, wonkiness is');
+  assert.deepEqual(issues({ ...photo, pens: [{ crash: 2, barrelPart: 'base', oilPct: 60, leakPctPerMin: 48 }, { crash: 2, barrelPart: 'top' }] }),
+    ['Barrel is 60 % full and leaking 48 % per minute'], 'the barrel line states fill and leak rate instead of damage');
+  assert.deepEqual(issues({ ...photo, pens: [{ crash: 0, barrelPart: 'base', oilPct: 40, leakPctPerMin: 0 }, { crash: 0, barrelPart: 'top' }] }),
+    ['Barrel is 40 % full'], 'a repaired barrel states its fill without a leak rate');
   assert.ok(stripHeight(bad) > stripHeight(photo), 'the caption strip grows with the list');
   console.log('damage symbol ok');
 }

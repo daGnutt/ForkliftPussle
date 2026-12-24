@@ -204,12 +204,14 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   Object.assign(other.fl, { x: 18, y: 10 });
 
   const before = lostBreakdown(g), beforeScore = score(g);
-  assert.deepEqual([before.repairableCrash, before.permanentCrash, before.crash], [19, 24, 43]);
+  // Barrel crash damage is not a score loss any more (leaked oil is), so the
+  // barrel pair's 4 + 5 crash points are in none of the crash figures.
+  assert.deepEqual([before.repairableCrash, before.permanentCrash, before.crash, before.oil], [19, 15, 34, 0]);
   assert.ok(before.square > 0, 'placement is a separate deduction');
   assert.equal(beforeScore, 100 - before.crash - before.square);
   stepRepair(g, 3, [g.fl, other.fl]);
   const after = lostBreakdown(g);
-  assert.deepEqual([after.repairableCrash, after.permanentCrash, after.crash], [16, 24, 40]);
+  assert.deepEqual([after.repairableCrash, after.permanentCrash, after.crash], [16, 15, 31]);
   assert.equal(after.square, before.square);
   assert.equal(score(g), beforeScore + 3);
 }
@@ -688,4 +690,93 @@ console.log('score tests passed');
   assert.equal(userPost.url, 'https://gameapi.gnutt.se/api/games/forklift/crashes');
   assert.deepEqual(JSON.parse(userPost.opts.body), feedback);
   assert.equal(await submitUserReport(feedback, { fetchFn: async () => ({ ok: false }), now: 300_001 }), false);
+}
+
+// Oil barrels score by remaining oil: one unit, 100 full/straight, 50
+// empty/straight, linear in between, placement capped at another 50.
+{
+  const barrel = (x, y, dropped, crash = 0) => ({
+    x, y, layers: [6, 6], rots: [0, 0], offs: [{ x: 0, y: 0 }, { x: 0, y: 0 }], a: 0,
+    pen: [{ crash, sq: 0, barrelPart: 'base', barrelId: 'barrel:test', oilDropped: dropped, oilFraction: 0 },
+      { crash, sq: 0, barrelPart: 'top', barrelId: 'barrel:test' }],
+  });
+  const g = newGame(3, 0, true);
+  flatWorld(g);
+  g.zones = [{ x: 10, y: 5, color: 6, count: 1 }];
+  g.stacks = [barrel(10, 5, 0)];
+  assert.equal(maxScore(g), 100, 'a barrel pair is one 100-point unit');
+  assert.equal(score(g), 100, 'full barrel standing straight');
+  assert.deepEqual(zonePoints(g, g.zones[0]), { n: 2, base: 100, total: 100, crash: 0, oil: 0, square: 0 });
+  g.stacks = [barrel(10, 5, 50)];
+  assert.equal(score(g), 50, 'empty barrel standing straight');
+  assert.equal(zonePoints(g, g.zones[0]).oil, 50);
+  g.stacks = [barrel(10, 5, 25)];
+  assert.equal(score(g), 75, 'half-full barrel');
+  const crooked = barrel(10, 5, 0);
+  crooked.rots = [Math.PI / 4, Math.PI / 4]; crooked.a = Math.PI / 4;
+  g.stacks = [crooked];
+  assert.equal(score(g), 50, 'full but maximally crooked loses the placement 50');
+  assert.equal(zonePoints(g, g.zones[0]).square, 50, 'placement loss is capped per barrel, not per layer');
+  const crookedEmpty = barrel(10, 5, 50);
+  crookedEmpty.rots = [Math.PI / 4, Math.PI / 4]; crookedEmpty.a = Math.PI / 4;
+  g.stacks = [crookedEmpty];
+  assert.equal(score(g), 0, 'empty and crooked scores nothing');
+  // Crash damage alone costs nothing; only the oil that leaks out does.
+  g.stacks = [barrel(10, 5, 0, 20)];
+  assert.equal(score(g), 100, 'damaged but still full barrel keeps its points');
+  assert.equal(lostBreakdown(g).crash, 0, 'barrel crash is not in the crash figures');
+  // Leaked oil outside a zone is already deducted, like crash damage.
+  g.stacks = [barrel(4, 4, 25)];
+  assert.equal(score(g), -25, 'oil lost from a loose barrel is deducted live');
+  assert.equal(lostBreakdown(g).oil, 25);
+}
+
+// The scoring oil level locks with scoreTime: the barrel keeps leaking
+// physically, but the score holds until a poke moves scoreTime.
+{
+  const g = newGame(3, 0, true);
+  flatWorld(g);
+  g.zones = [{ x: 10, y: 5, color: 6, count: 1 }];
+  const st = {
+    x: 10, y: 5, layers: [6, 6], rots: [0, 0], offs: [{ x: 0, y: 0 }, { x: 0, y: 0 }], a: 0,
+    pen: [{ crash: 2, sq: 0, barrelPart: 'base', barrelId: 'barrel:lock', oilDropped: 0, oilFraction: 0 },
+      { crash: 2, sq: 0, barrelPart: 'top', barrelId: 'barrel:lock' }],
+  };
+  g.stacks = [st];
+  Object.assign(g.fl, { x: 1, y: 1, speed: 0 });
+  g.started = true;
+  update(g, null, 1 / 60); // solved: scoreTime and oil lock here
+  const lockedScore = score(g);
+  assert.equal(lockedScore, 100);
+  for (let i = 0; i < 60 * 20; i++) update(g, null, 1 / 60);
+  assert.ok(st.pen[0].oilDropped > 5, 'the barrel kept leaking physically');
+  assert.equal(score(g), lockedScore, 'but the locked score did not move');
+  st.touched = true; st.x += 0.05; // a poke that forces reinspection
+  update(g, null, 1 / 60);
+  const pokedScore = score(g);
+  assert.ok(pokedScore < lockedScore, 'the poke re-locks at the lower level');
+  for (let i = 0; i < 60 * 20; i++) update(g, null, 1 / 60);
+  assert.equal(score(g), pokedScore, 'and it locks again after the poke');
+}
+
+// Repairing a barrel at the station tapes it shut over time and the drain
+// grate there swallows the spill while it leaks.
+{
+  const g = newGame(3, 0, true);
+  flatWorld(g);
+  g.zones = [];
+  const st = {
+    x: g.repair.x, y: g.repair.y, layers: [6, 6], rots: [0, 0], offs: [{ x: 0, y: 0 }, { x: 0, y: 0 }], a: 0,
+    pen: [{ crash: 10, sq: 0, barrelPart: 'base', barrelId: 'barrel:repair', oilDropped: 10, oilFraction: 0 },
+      { crash: 10, sq: 0, barrelPart: 'top', barrelId: 'barrel:repair' }],
+  };
+  g.stacks = [st];
+  Object.assign(g.fl, { x: 1, y: 1, speed: 0 });
+  for (let i = 0; i < 60 * 15; i++) update(g, null, 1 / 60);
+  assert.deepEqual(st.pen.map((p) => p.crash), [0, 0], 'barrel repaired like a box, halves in parallel');
+  assert.equal(g.oil.length, 0, 'the repair-station grate swallowed the spill');
+  const dropped = st.pen[0].oilDropped + st.pen[0].oilFraction;
+  assert.ok(dropped > 10, 'it leaked while being repaired');
+  for (let i = 0; i < 60 * 10; i++) update(g, null, 1 / 60);
+  assert.equal(st.pen[0].oilDropped + st.pen[0].oilFraction, dropped, 'the leak stopped after repair');
 }
