@@ -3415,6 +3415,14 @@ console.log('render tests passed');
     ['Barrel is 60 % full and leaking 0.8 % per second'], 'the barrel line states fill and leak rate instead of damage');
   assert.deepEqual(issues({ ...photo, pens: [{ crash: 0, barrelPart: 'base', oilPct: 40, leakPctPerSec: 0 }, { crash: 0, barrelPart: 'top' }] }),
     ['Barrel is 40 % full'], 'a repaired barrel states its fill without a leak rate');
+  assert.deepEqual(issues({ ...photo, pens: [{ crash: 0, barrelPart: 'base', oilPct: 100, leakPctPerSec: 0 }, { crash: 0, barrelPart: 'top' }] }),
+    [], 'a full, undamaged barrel has no improvement potential and gets no status line');
+  assert.deepEqual(issues({ ...photo, pens: [{ crash: 0, barrelPart: 'base', oilPct: 100, leakPctPerSec: 0 }, { crash: 5, barrelPart: 'top' }] }),
+    ['Barrel is 100 % full and leaking 1 % per second'], 'a full but leaking barrel still gets its status line');
+  assert.deepEqual(issues({ ...photo, pens: [
+    { crash: 0, barrelPart: 'base', oilPct: 100, leakPctPerSec: 0 }, { crash: 0, barrelPart: 'top' },
+    { crash: 0, barrelPart: 'base', oilPct: 75, leakPctPerSec: 0 }, { crash: 0, barrelPart: 'top' },
+  ] }), ['Barrel is 75 % full'], 'with several barrels only the improvable ones are listed');
   assert.ok(stripHeight(bad) > stripHeight(photo), 'the caption strip grows with the list');
   console.log('damage symbol ok');
 }

@@ -12,16 +12,23 @@ export function boxStatus(pen) {
 }
 
 // What is wrong with the stack, one line per box (the lowest box is box 1): its damage points and whether it sits crooked.
-// A barrel pair counts as one box and reports its oil fill and leak rate instead of damage points.
+// A barrel pair counts as one box and reports its oil fill and leak rate instead of damage points, but only when
+// there is something to improve: a full, undamaged barrel gets no status line.
 export function issues(photo) {
   const out = [];
   (photo.pens || []).forEach((pen, i) => {
     if (pen?.barrelPart === 'top') return;
     const status = boxStatus(pen), pts = status.damaged ? Math.round(pen?.crash || 0) : 0, bits = [];
     if (pen?.barrelPart === 'base' && pen.oilPct !== undefined) {
-      // The barrel line replaces the damage line: oil is the score now.
-      const rate = pen.leakPctPerSec > 0 ? pen.leakPctPerSec.toFixed(1).replace(/\.0$/, '') : null;
-      out.push(`Barrel is ${pen.oilPct} % full${rate ? ` and leaking ${rate} % per second` : ''}`);
+      // The barrel line replaces the damage line: oil is the score now. Damage on either half means it is
+      // leaking (while oil remains), even if the stamped rate rounded down to 0.0 %/s.
+      const top = photo.pens[i + 1]?.barrelPart === 'top' ? photo.pens[i + 1] : null;
+      const damage = (pen.crash || 0) + (top?.crash || 0);
+      const leak = pen.leakPctPerSec > 0 ? pen.leakPctPerSec : damage > 0 && pen.oilPct > 0 ? damage * 0.2 : 0;
+      if (pen.oilPct < 100 || leak > 0) {
+        const rate = leak > 0 ? leak < 0.05 ? '<0.1' : leak.toFixed(1).replace(/\.0$/, '') : null;
+        out.push(`Barrel is ${pen.oilPct} % full${rate ? ` and leaking ${rate} % per second` : ''}`);
+      }
     } else if (pts > 0) bits.push(`has ${pts} pt damage`);
     if (pen?.shift === undefined) {
       if (pen?.sq > 0) bits.push('is rotated');
