@@ -814,6 +814,42 @@ console.log('score tests passed');
   assert.deepEqual([lostBreakdown(easy.g, true).crash, lostBreakdown(easy.g, true).oil], [20, 25]);
 }
 
+// Normal mode: the floating damage indicator still shows at the moment of
+// damage (box and barrel), but it does not make the deduction known — the
+// live score overview hides it until the inspector photographs the stack.
+{
+  const damageRun = (zone, stack) => {
+    const g = newGame(1, 0, true);
+    flatWorld(g);
+    g.zones = [zone];
+    g.stacks = [stack];
+    const f = g.fl;
+    f.x = 6; f.y = 5; f.a = 0; f.speed = 0;
+    const before = score(g, true);
+    driveUntil(g, 10, 8);
+    g.H = 2;
+    assert.equal(forkDown(g), 'blocked', 'forks lowered through the stack damage it');
+    return { g, stack, before };
+  };
+  const box = damageRun({ x: 10, y: 5, color: 0, count: 2 },
+    { x: 10, y: 5, layers: [0, 0], rots: [0, 0], offs: [{ x: 0, y: 0 }, { x: 0, y: 0 }], a: 0 });
+  const boxHit = box.g.hits.find((h) => h.pts);
+  assert.ok(boxHit && boxHit.pts === 10 && !boxHit.hidden, 'Normal box damage floats up at once');
+  assert.equal(score(box.g, true), box.before, 'live score unchanged by unphotographed damage');
+  assert.equal(lostBreakdown(box.g, true).crash, 0, 'HUD breakdown still hides the crash');
+  assert.equal(box.stack.pen[1].knownCrash, undefined, 'floating indicator does not make the deduction known');
+  const key = '10,5,0';
+  box.g.inspections = { seen: [key], sigs: { [key]: stackSig(box.stack) }, photos: { [key]: { pens: [{ shift: 0 }] } } };
+  assert.equal(score(box.g, true), box.before - 10, 'deduction enters the overview at the inspector photo');
+  const barrel = damageRun({ x: 10, y: 5, color: 6, count: 1 },
+    { x: 10, y: 5, layers: [6, 6], rots: [0, 0], offs: [{ x: 0, y: 0 }, { x: 0, y: 0 }], a: 0,
+      pen: [{ crash: 0, sq: 0, barrelPart: 'base', barrelId: 'b:indicator', oilDropped: 0, oilFraction: 0 },
+        { crash: 0, sq: 0, barrelPart: 'top', barrelId: 'b:indicator' }] });
+  const barrelHit = barrel.g.hits.find((h) => h.pts);
+  assert.ok(barrelHit && barrelHit.pts === 10 && !barrelHit.hidden, 'Normal barrel damage floats up at once');
+  assert.equal(score(barrel.g, true), barrel.before, 'live score unchanged by unphotographed barrel damage');
+}
+
 // Repair completion: small popup, and a known deduction comes back; an
 // unknown one stays hidden with the final score still correct.
 {

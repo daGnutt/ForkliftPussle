@@ -716,13 +716,13 @@ function hurt(g, pens, pts, x, y, z, owner = null) {
   lost = Math.round(lost);
   if (lost <= 0) return;
   g.hits ||= [];
-  // Normal mode (internal `hard`): the deduction popup stays hidden until the
-  // inspector has photographed that stack; crash sound/particles still fire.
-  const zone = owner && g.stacks?.includes(owner) ? g.zones?.find((z) => stackFillsZone(owner, z)) : null;
-  const hidden = !!g.hard && !(zone && hasReport(g, owner, zone));
+  // The floating damage indicator shows at the moment of damage in every
+  // mode. In Normal mode (internal `hard`) it does not make the deduction
+  // "known": the live score overview still hides it until the inspector
+  // photographs the stack (see showDeductions / knownCrash).
   const prev = owner && g.hits.find((h) => h.owner === owner && g.clock - h.t < HIT_MERGE);
-  if (prev) { prev.pts += lost; prev.x = x; prev.y = y; prev.z = z; prev.t = g.clock; prev.hidden = hidden; }
-  else g.hits.push({ x, y, z, pts: lost, t: g.clock, owner, ...(hidden && { hidden }) });
+  if (prev) { prev.pts += lost; prev.x = x; prev.y = y; prev.z = z; prev.t = g.clock; }
+  else g.hits.push({ x, y, z, pts: lost, t: g.clock, owner });
   g.hitCount = (g.hitCount || 0) + 1;
 }
 

@@ -258,7 +258,7 @@ assert.equal(hasGameplayInput({ forkUp: true }), true, 'fork input resumes a sav
   assert.ok(toast.includes('var(--splash1)') && toast.includes('var(--border)') && toast.includes('border-radius: 10px'), 'toast uses the end-of-level panel language');
   assert.ok(!toast.includes('999px'), 'toast is no longer a pill');
   const views = readFileSync(new URL('../js/gl/views.js', import.meta.url), 'utf8');
-  assert.ok(views.includes('h.hidden || h.repaired'), 'no repaired label at the station');
+  assert.ok(views.includes('if (h.repaired) continue') && !views.includes('h.hidden'), 'damage indicators draw in Normal; no repaired label at the station');
   // Regression: repair completion showed '-undefined' over the station.
   for (const h of [{ repaired: true }, {}, { pts: undefined }, { pts: NaN }]) {
     assert.deepEqual(hitRows(h), [], 'hits without an amount render no label');
