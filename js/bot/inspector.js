@@ -526,8 +526,9 @@ export const makePhoto = (st, ok, view, dist, n, t, zone) => ({
       const dropped = Math.max(0, Math.min(50, (q.oilDropped || 0) + (q.oilFraction || 0)));
       pen.oilPct = Math.round((1 - dropped / 50) * 100);
       const damage = Math.min(100, (q.crash || 0) + (st.pen[i + 1].crash || 0));
-      // Leak model: damage/10 drops per second of 50, as percent per minute.
-      pen.leakPctPerMin = dropped >= 50 ? 0 : Math.round(damage * 12);
+      // Leak model: damage/10 drops per second of 50 total, each drop 2 %,
+      // so the rate is damage * 0.2 percent per second (damage 10 -> 2 %/s).
+      pen.leakPctPerSec = dropped >= 50 ? 0 : Math.round(damage * 2) / 10;
     }
     if (zone && q?.shift > 0) {
       const dx = st.x + (st.offs?.[i]?.x || 0) - zone.x, dy = st.y + (st.offs?.[i]?.y || 0) - zone.y;

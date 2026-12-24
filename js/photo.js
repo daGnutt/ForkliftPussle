@@ -20,7 +20,8 @@ export function issues(photo) {
     const status = boxStatus(pen), pts = status.damaged ? Math.round(pen?.crash || 0) : 0, bits = [];
     if (pen?.barrelPart === 'base' && pen.oilPct !== undefined) {
       // The barrel line replaces the damage line: oil is the score now.
-      out.push(`Barrel is ${pen.oilPct} % full${pen.leakPctPerMin > 0 ? ` and leaking ${pen.leakPctPerMin} % per minute` : ''}`);
+      const rate = pen.leakPctPerSec > 0 ? pen.leakPctPerSec.toFixed(1).replace(/\.0$/, '') : null;
+      out.push(`Barrel is ${pen.oilPct} % full${rate ? ` and leaking ${rate} % per second` : ''}`);
     } else if (pts > 0) bits.push(`has ${pts} pt damage`);
     if (pen?.shift === undefined) {
       if (pen?.sq > 0) bits.push('is rotated');

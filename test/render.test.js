@@ -3372,9 +3372,9 @@ console.log('render tests passed');
   assert.deepEqual(issues(bad), ['Box 1 has 23 pt damage', 'Box 3 has 5 pt damage and is rotated', 'Box 4 is rotated'], 'issues are listed per box, lowest box is 1');
   assert.deepEqual(issues({ ...photo, pens: [{ crash: 0 }, { crash: 0 }] }), []);
   assert.deepEqual(issues({ ...photo, pens: [{ crash: 30, wide: true, sq: 5 }, { crash: 20, barrelPart: 'base' }, { crash: 20, barrelPart: 'top' }] }), ['Box 1 is rotated', 'Box 2 has 20 pt damage'], 'wide-box damage is not listed (cannot be repaired); barrel damage is, wonkiness is');
-  assert.deepEqual(issues({ ...photo, pens: [{ crash: 2, barrelPart: 'base', oilPct: 60, leakPctPerMin: 48 }, { crash: 2, barrelPart: 'top' }] }),
-    ['Barrel is 60 % full and leaking 48 % per minute'], 'the barrel line states fill and leak rate instead of damage');
-  assert.deepEqual(issues({ ...photo, pens: [{ crash: 0, barrelPart: 'base', oilPct: 40, leakPctPerMin: 0 }, { crash: 0, barrelPart: 'top' }] }),
+  assert.deepEqual(issues({ ...photo, pens: [{ crash: 2, barrelPart: 'base', oilPct: 60, leakPctPerSec: 0.8 }, { crash: 2, barrelPart: 'top' }] }),
+    ['Barrel is 60 % full and leaking 0.8 % per second'], 'the barrel line states fill and leak rate instead of damage');
+  assert.deepEqual(issues({ ...photo, pens: [{ crash: 0, barrelPart: 'base', oilPct: 40, leakPctPerSec: 0 }, { crash: 0, barrelPart: 'top' }] }),
     ['Barrel is 40 % full'], 'a repaired barrel states its fill without a leak rate');
   assert.ok(stripHeight(bad) > stripHeight(photo), 'the caption strip grows with the list');
   console.log('damage symbol ok');
