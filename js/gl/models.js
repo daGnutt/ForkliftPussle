@@ -355,7 +355,7 @@ function rigidForklift() {
 }
 
 // Roof height display: a 7-segment digit (1-5) on the cream roof detail, tallest stack in the sensor
-// zone (roofDisplayHeight in game.js). Lit segments are the truck colour's complement, each with a thin
+// zone (roofDisplayHeight in game.js). Lit segments use the truck's shifted segment hue (see forklift.js), each with a thin
 // dark outline so the form reads even where segment/cream luminance contrast is weak (cyan on cream).
 // Unlit segments show as a faint ghost tint of the same hue, so off (no stack in zone) is a ghost 8.
 // Digit top points at the truck front; templates cached per digit, segment/ghost meshes white and

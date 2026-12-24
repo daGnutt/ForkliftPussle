@@ -3137,7 +3137,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.ok(hasInnerRoof, 'the solid roof has a broad downward-facing ceiling panel');
 }
 
-// Roof height display: complement-coloured 7-segment digit on the cream roof detail in overview/chase,
+// Roof height display: hue-shifted 7-segment digit (yellow truck red) on the cream roof detail in overview/chase,
 // never in cabin; unlit segments show as a faint ghost, so an empty zone is a ghost 8.
 {
   const g = newGame(1);
@@ -3150,15 +3150,15 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
       if (mesh.a[i + 2] > 1.44 && c.slice(0, 3).every((v, j) => Math.abs(mesh.a[i + 6 + j] - v) < 1e-6)) n++;
     return n;
   };
-  const expected = ['#4288fa', '#53e5e9', '#eb9951', '#dd5fd8'];
+  const expected = ['#fa4242', '#e953ac', '#51ebd4', '#a8dd5f'];
   for (let slot = 0; slot < 4; slot++) {
     const hex = '#' + truckSegmentColor(slot).slice(0, 3).map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('');
-    assert.equal(hex, expected[slot], `truck ${slot} segment colour is the body complement`);
+    assert.equal(hex, expected[slot], `truck ${slot} segment colour is body hue - 37.1 degrees`);
   }
-  const ghostExpected = ['#bacce8', '#bae7e8', '#e8d0ba', '#e8bae6'];
+  const ghostExpected = ['#e8baba', '#e8bad5', '#bae8e1', '#d5e8ba'];
   for (let slot = 0; slot < 4; slot++) {
     const hex = '#' + truckGhostColor(slot).slice(0, 3).map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('');
-    assert.equal(hex, ghostExpected[slot], `truck ${slot} ghost colour is a pale tint of the complement`);
+    assert.equal(hex, ghostExpected[slot], `truck ${slot} ghost colour is a pale tint of the segment hue`);
   }
   g.stacks = [stack([1, 2, 3, 4])];
   const ov = dynamicMeshes(g, 'ov', [8, 8]).opaque;
