@@ -95,6 +95,32 @@ obsolete.data.set('forklift-daily-2026-11-20', '{}');
 assert.notEqual(startDaily(obsolete, date).status, 'won', 'old per-date saves are discarded rather than migrated');
 assert.deepEqual(JSON.parse(obsolete.getItem('forklift-daily')).map(({ date: savedDate }) => savedDate), [date]);
 assert.equal(obsolete.length, 1, 'old per-date keys are removed');
+{
+  // Regression: the menu reads today's attempt, then yesterday's, on every
+  // open (refreshMenuDaily). Reading yesterday must not prune today's
+  // in-progress attempt from storage — that restarted the daily whenever
+  // the menu was opened outside the daily (e.g. to apply an update).
+  const menu = makeStore();
+  const yesterdayGame = startDaily(menu, '2026-12-23');
+  yesterdayGame.status = 'won';
+  yesterdayGame.time = 500;
+  saveDaily(menu, yesterdayGame);
+  const todayGame = startDaily(menu, '2026-12-24');
+  todayGame.time = 321;
+  saveDaily(menu, todayGame);
+  assert.equal(dailyAttempt(menu, '2026-12-24').time, 321);
+  assert.equal(dailyAttempt(menu, '2026-12-23').status, 'won');
+  assert.equal(dailyAttempt(menu, '2026-12-24').time, 321, 'reading yesterday must not delete today\'s attempt');
+  assert.deepEqual(JSON.parse(menu.getItem('forklift-daily')).map(({ date: savedDate }) => savedDate), ['2026-12-23', '2026-12-24']);
+  saveDaily(menu, yesterdayGame);
+  assert.equal(dailyAttempt(menu, '2026-12-24').time, 321, 'saving yesterday\'s game must not delete today\'s attempt');
+  const solo = makeStore();
+  const soloGame = startDaily(solo, '2026-12-24');
+  soloGame.time = 99;
+  saveDaily(solo, soloGame);
+  assert.equal(dailyAttempt(solo, '2026-12-23'), null);
+  assert.equal(dailyAttempt(solo, '2026-12-24').time, 99, 'reading a missing yesterday must not delete today\'s attempt');
+}
 store.setItem('forklift-daily', '{');
 assert.throws(() => startDaily(store, '2026-12-01'), SyntaxError, 'a corrupt attempt must not restart');
 assert.throws(() => startDaily({ getItem: () => null, setItem: () => { throw new Error('storage unavailable'); } }, date), /storage unavailable/);

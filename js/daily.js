@@ -76,7 +76,11 @@ function readDailySaves(store, date) {
   const allRecords = new Map();
   for (const entry of parsed) {
     if (!allRecords.has(entry.date)) allRecords.set(entry.date, entry.save);
-    if (keep.has(entry.date) && !records.has(entry.date)) records.set(entry.date, entry.save);
+    // Never prune records newer than the requested date: reading yesterday's
+    // attempt (the menu does this on every open) must not delete today's
+    // in-progress attempt, and saving yesterday's game after midnight must
+    // not delete today's either.
+    if ((keep.has(entry.date) || entry.date > date) && !records.has(entry.date)) records.set(entry.date, entry.save);
   }
   const oldKeys = legacyKeys(store);
   const changed = records.size !== parsed.length || oldKeys.length > 0;
