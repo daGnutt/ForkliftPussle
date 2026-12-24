@@ -153,7 +153,7 @@ assert.throws(() => startDaily({ getItem: () => null, setItem: () => { throw new
     document: { getElementById: () => streakEl }, localStorage: prefs,
     dailyDate: () => today, dailyAttempt, dailyStreak, splashMode, modeButtons,
     boardDoneToday: () => boardDone,
-    hardOpt: { checked: false, closest: () => button() }, startBtn: modeButtons.normal,
+    easyOpt: { checked: true, closest: () => button() }, startBtn: modeButtons.normal,
     waitingForInput: false, game: {}, level: 7, mp: null,
   };
   runInNewContext(refresh, context);

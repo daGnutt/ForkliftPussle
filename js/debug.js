@@ -294,7 +294,7 @@ export function createDebug() {
         `boxes in place ${placed}/${zoneBoxes}  zones ${zonesDone.length}/${g.zones.length}  boxes ${total}`,
         `stacks ${g.stacks.length}  carried ${g.carried ? g.carried.length : 0}  walls ${g.walls.length}`,
         `cleaning jobs ${cleaningJobCount(g)}`,
-        `level ${g.level ?? '?'} seed ${g.seed}  ${g.hard ? 'hard' : 'normal'}  H ${g.H}  status ${g.status}  t ${g.time.toFixed(1)}s`,
+        `level ${g.level ?? '?'} seed ${g.seed}  ${g.hard ? 'normal' : 'easy'}  H ${g.H}  status ${g.status}  t ${g.time.toFixed(1)}s`,
         `fl x ${g.fl.x.toFixed(2)} y ${g.fl.y.toFixed(2)} a ${g.fl.a.toFixed(2)} v ${g.fl.speed.toFixed(2)}`,
         `score ${score(g)}/${maxScore(g)}  heap ${mem}${view.paused ? '  PAUSED' : ''}`,
         ...endless,

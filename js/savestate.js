@@ -12,7 +12,7 @@ const LEVEL_LAYOUT_VERSION = 5;
 const INSPECTION_VERSION = 4;
 const HATCH_VERSION = 2;
 export class HardPhysicsVersionError extends Error {
-  constructor() { super('Saved hard-mode physics is no longer compatible'); }
+  constructor() { super('Saved normal-mode physics is no longer compatible'); }
 }
 
 const clone = (v) => JSON.parse(JSON.stringify(v));
@@ -27,6 +27,8 @@ const okPen = (p) => !!p && num(p.crash) && num(p.sq) &&
   (p.inspected === undefined || typeof p.inspected === 'boolean') &&
   (p.reportedDamage === undefined || typeof p.reportedDamage === 'boolean') &&
   (p.reportedWonky === undefined || typeof p.reportedWonky === 'boolean') &&
+  (p.knownCrash === undefined || num(p.knownCrash) && p.knownCrash >= 0 && p.knownCrash <= 50) &&
+  (p.knownOil === undefined || num(p.knownOil) && p.knownOil >= 0 && p.knownOil <= 50) &&
   (p.playerTouched === undefined || typeof p.playerTouched === 'boolean') &&
   (p.oilDropped === undefined || Number.isInteger(p.oilDropped) && p.oilDropped >= 0 && p.oilDropped <= 50) &&
   (p.oilFraction === undefined || num(p.oilFraction) && p.oilFraction >= 0 && p.oilFraction < 1);

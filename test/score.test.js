@@ -25,6 +25,7 @@ import { TRUCK_BONUS, lorryHonks, newEndless, stepEndless, endEndless, rampDecal
 import { newGame, update, addTruck, removeTruck, truckView, isGhost, ghostBetween, forkUp, forkDown, stackInZone, isParked, isFinished, score, maxScore, lostBreakdown, zoneWonky, zoneDone, zonePoints, zoneLabelPos, stackZ, wonkyStack, fallView } from '../js/game.js';
 
 import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
+import { stackSig } from '../js/bot/inspector.js';
 
 // Submitting and ending a normal level persists the next level for the splash.
 {
@@ -779,4 +780,80 @@ console.log('score tests passed');
   assert.ok(dropped > 10, 'it leaked while being repaired');
   for (let i = 0; i < 60 * 10; i++) update(g, null, 1 / 60);
   assert.equal(st.pen[0].oilDropped + st.pen[0].oilFraction, dropped, 'the leak stopped after repair');
+}
+
+
+// Normal mode (internal hard) hides damage/oil deductions until the inspector
+// photographs the stack; Easy mode shows them immediately. Placement points
+// show at once in both.
+{
+  const setup = (hard) => {
+    const g = newGame(1, 0, hard);
+    flatWorld(g);
+    g.zones = [{ x: 12, y: 5, color: 0, count: 1 }, { x: 14, y: 5, color: 6, count: 1 }];
+    const box = { x: 12, y: 5, layers: [0], rots: [0], offs: [{ x: 0, y: 0 }], a: 0, pen: [{ crash: 20, sq: 0 }] };
+    const barrel = { x: 14, y: 5, layers: [6, 6], rots: [0, 0], offs: [{ x: 0, y: 0 }, { x: 0, y: 0 }], a: 0,
+      pen: [{ crash: 0, sq: 0, barrelPart: 'base', barrelId: 'b:hidden', oilDropped: 25, oilFraction: 0 },
+        { crash: 0, sq: 0, barrelPart: 'top', barrelId: 'b:hidden' }] };
+    g.stacks = [box, barrel];
+    Object.assign(g.fl, { x: 1, y: 1, speed: 0 });
+    return { g, box, barrel };
+  };
+  const normal = setup(true);
+  assert.equal(score(normal.g, true), 200, 'Normal live score: placement points only, deductions hidden');
+  assert.deepEqual([lostBreakdown(normal.g, true).crash, lostBreakdown(normal.g, true).oil], [0, 0], 'Normal HUD breakdown hides crash and oil');
+  assert.equal(score(normal.g), 155, 'final score counts every deduction');
+  // Inspector photographs the box stack: its crash deduction appears, oil stays hidden.
+  const key = '12,5,0';
+  normal.g.inspections = { seen: [key], sigs: { [key]: stackSig(normal.box) }, photos: { [key]: { pens: [{ shift: 0 }] } } };
+  assert.equal(score(normal.g, true), 180, 'photographed stack deduction revealed');
+  assert.equal(lostBreakdown(normal.g, true).crash, 20);
+  assert.equal(lostBreakdown(normal.g, true).oil, 0, 'unphotographed barrel oil still hidden');
+  const easy = setup(false);
+  assert.equal(score(easy.g, true), 155, 'Easy live score deducts immediately');
+  assert.deepEqual([lostBreakdown(easy.g, true).crash, lostBreakdown(easy.g, true).oil], [20, 25]);
+}
+
+// Repair completion: small popup, and a known deduction comes back; an
+// unknown one stays hidden with the final score still correct.
+{
+  const repairRun = (hard, pen) => {
+    const g = newGame(3, 0, hard);
+    flatWorld(g);
+    g.zones = [];
+    const st = { x: g.repair.x, y: g.repair.y, layers: [0], rots: [0], offs: [{ x: 0, y: 0 }], a: 0, pen: [pen] };
+    g.stacks = [st];
+    Object.assign(g.fl, { x: 1, y: 1, speed: 0 });
+    const before = score(g, true);
+    for (let i = 0; i < 60 * 15 && pen.crash > 0; i++) update(g, null, 1 / 60);
+    return { g, st, pen, before };
+  };
+  const known = repairRun(true, { crash: 10, sq: 0, reportedDamage: true, knownCrash: 10 });
+  assert.equal(known.before, -10, 'known deduction stays visible while the box is at the station');
+  assert.equal(known.pen.crash, 0);
+  assert.equal(score(known.g, true), 0, 'known deduction removed when repair completes');
+  assert.equal(score(known.g), 0, 'final score correct, no phantom deduction');
+  assert.ok(known.g.hits.some((h) => h.repaired), 'repair-done popup triggered');
+  const unknown = repairRun(true, { crash: 10, sq: 0 });
+  assert.equal(unknown.before, 0, 'unknown deduction hidden in Normal');
+  assert.equal(score(unknown.g, true), 0, 'nothing visible changes when an unknown deduction is repaired');
+  assert.equal(score(unknown.g), 0, 'final score correct');
+  assert.ok(unknown.g.hits.some((h) => h.repaired), 'popup still shows for unknown damage');
+  const easy = repairRun(false, { crash: 10, sq: 0 });
+  assert.equal(easy.before, -10, 'Easy deduction visible immediately');
+  assert.equal(score(easy.g, true), 0, 'Easy deduction removed when repair completes');
+  assert.ok(easy.g.hits.some((h) => h.repaired));
+}
+
+// Mode rename: Easy checkbox checked = Easy, unchecked = Normal; the stored
+// forklift-hard value is unchanged so old settings migrate as-is.
+{
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+  assert.match(html, /id="easyOpt"> Easy mode/, 'splash checkbox is Easy mode');
+  assert.match(html, /id="menuEasyOpt"> Easy mode/, 'menu checkbox is Easy mode');
+  assert.doesNotMatch(html, /Hard mode/, 'no Hard mode label remains');
+  assert.match(source, /easyOpt\.checked = !hard;/, 'checked means Easy (internal hard off)');
+  assert.match(source, /localStorage\.setItem\('forklift-hard', easyOpt\.checked \? '0' : '1'\)/, 'storage value unchanged: 1 = Normal');
+  assert.match(source, /let hard = localStorage\.getItem\('forklift-hard'\) === '1';/, 'old setting read as before; fresh player defaults to Easy');
 }

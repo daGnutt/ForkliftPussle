@@ -56,6 +56,7 @@ export function drawPov3d(ctx, g, x, y, w, h, dpr, look = null, autoHead = true,
   }
   if (g.debugBots) drawWorldDebug(ctx, g, floorProj(proj), g.debugOverlays);
   for (const hh of g.hits || []) {
+    if (hh.hidden) continue; // Normal mode: deduction not yet reported by the inspector
     const k = (g.clock - hh.t) / hitLife(hh);
     const p = proj(hh.x, hh.y, hh.z * (BOX_H + PAL) + 0.3 + k * 0.8);
     if (!p) continue;
@@ -156,6 +157,7 @@ export function drawOverview3d(ctx, g, rx, ry, rw, rh, cx, cy, s, dpr, orbit = n
   ctx.clip();
   if (g.debugBots) drawWorldDebug(ctx, g, floorProj(proj), g.debugOverlays);
   for (const h of g.hits || []) {
+    if (h.hidden) continue; // Normal mode: deduction not yet reported by the inspector
     const k = (g.clock - h.t) / hitLife(h);
     const p = proj(h.x, h.y, h.z * (BOX_H + PAL) + 0.4 + k * 1.2);
     if (!p) continue;

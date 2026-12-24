@@ -471,6 +471,7 @@ export function endEndless(g) {
   if (!e || e.over) return;
   e.over = true;
   g.status = 'over';
+  e.live = liveBayPoints(g); // final score counts every deduction, reported or not
 }
 
 // Lorries whose horn is sounding (an incoming truck arriving: one blast just before its gate opens, a delivery truck leaving: two with a short pause just before its gate closes, the label shown only during each blast), shaped like forklifts for the HONK label.

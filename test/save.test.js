@@ -75,7 +75,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   const loadEndless = source.match(/function loadEndless\(fresh = false\) \{[\s\S]*?\n\}/)[0];
   for (const time of [9.99, 10]) {
     const context = {
-      game: {}, mp: null, stateHistory: null, hardOpt: { checked: false }, hard: false,
+      game: {}, mp: null, stateHistory: null, easyOpt: { checked: true }, hard: false,
       recordOpen: false, recorded: false, manualEnd: false, splashOn: true,
       waitingForInput: false, gameplayInputSeen: false, seed: 1, ENDLESS_KEY: 'forklift-endless-state',
       localStorage: { getItem: () => JSON.stringify({ seed: 1, hard: false, state: { time } }) },
@@ -259,14 +259,14 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   const legacyHard = JSON.parse(json);
   delete legacyHard.hardPhysicsVersion;
   assert.deepEqual(deserializeGame(legacyHard).stacks, g.stacks, 'legacy hard-mode geometry converts without discarding cargo');
-  assert.throws(() => deserializeGame({ ...legacyHard, hardPhysicsVersion: 999 }), /hard-mode physics is no longer compatible/);
+  assert.throws(() => deserializeGame({ ...legacyHard, hardPhysicsVersion: 999 }), /normal-mode physics is no longer compatible/);
   const legacyEasy = serializeGame(newGame(3, 7));
   delete legacyEasy.hardPhysicsVersion;
   assert.equal(deserializeGame(legacyEasy).hard, false, 'easy-mode saves need no physics version');
   const endlessHard = serializeEndless(newEndless(7, true));
   delete endlessHard.hardPhysicsVersion;
   assert.equal(deserializeEndless(endlessHard).hard, true, 'legacy endless hard-mode geometry remains loadable');
-  assert.throws(() => deserializeEndless({ ...endlessHard, hardPhysicsVersion: 999 }), /hard-mode physics is no longer compatible/);
+  assert.throws(() => deserializeEndless({ ...endlessHard, hardPhysicsVersion: 999 }), /normal-mode physics is no longer compatible/);
   assert.equal(r.level, 3);
   assert.equal(r.seed, 7);
   assert.equal(r.hard, true);

@@ -703,7 +703,7 @@ export function dropSorterCargo(g, bot) {
 
 const HIT_LIFE = 1.2; // seconds a damage popup lives
 const SCORE_LIFE = 2.2; // finished-stack score popups stay longer so they can be read
-export const hitLife = (h) => (h.score || h.check ? SCORE_LIFE : HIT_LIFE); // `check`: the inspection bot's "inspected" label
+export const hitLife = (h) => (h.score || h.check || h.repaired ? SCORE_LIFE : HIT_LIFE); // `check`: the inspection bot's "inspected" label
 const HIT_MERGE = 0.6; // further damage to the same stack within this time adds to its popup
 
 // Applies crash points and records the actual loss as a floating popup (x, y, z in box heights).
@@ -716,9 +716,13 @@ function hurt(g, pens, pts, x, y, z, owner = null) {
   lost = Math.round(lost);
   if (lost <= 0) return;
   g.hits ||= [];
+  // Normal mode (internal `hard`): the deduction popup stays hidden until the
+  // inspector has photographed that stack; crash sound/particles still fire.
+  const zone = owner && g.stacks?.includes(owner) ? g.zones?.find((z) => stackFillsZone(owner, z)) : null;
+  const hidden = !!g.hard && !(zone && hasReport(g, owner, zone));
   const prev = owner && g.hits.find((h) => h.owner === owner && g.clock - h.t < HIT_MERGE);
-  if (prev) { prev.pts += lost; prev.x = x; prev.y = y; prev.z = z; prev.t = g.clock; }
-  else g.hits.push({ x, y, z, pts: lost, t: g.clock, owner });
+  if (prev) { prev.pts += lost; prev.x = x; prev.y = y; prev.z = z; prev.t = g.clock; prev.hidden = hidden; }
+  else g.hits.push({ x, y, z, pts: lost, t: g.clock, owner, ...(hidden && { hidden }) });
   g.hitCount = (g.hitCount || 0) + 1;
 }
 
@@ -779,11 +783,15 @@ export function isInspectedStack(g, s) {
   const z = g.zones.find((zone) => stackFillsZone(s, zone));
   return !!z && !!currentInspection(g, z, s);
 }
-const showPlacement = (g, s, z, reportedOnly) => !g.hard || !reportedOnly || g.status === 'won' || hasReport(g, s, z);
+// Deductions (crash, oil, placement) are revealed in the live score only
+// once the inspector has photographed the stack in Normal mode (internal
+// `hard`); Easy mode (and the final score) shows them immediately.
+const showDeductions = (g, s, z, reportedOnly) => !g.hard || !reportedOnly || g.status === 'won' || hasReport(g, s, z);
+const showLooseDeductions = (g, reportedOnly) => !g.hard || !reportedOnly || g.status === 'won';
 
 // Points of one stack's pens: `base` (max), minus crash damage (plain boxes
 // and wide boxes), minus leaked oil (barrels, one unit per pair), minus
-// crooked placement `square` when revealed. A barrel's placement loss is the
+// crooked placement `square` — all deductions only when revealed. A barrel's placement loss is the
 // pair's combined loss capped at SQUARE_POINTS, like a single box.
 function penPoints(g, pens, reveal) {
   let base = 0, crash = 0, oil = 0, square = 0;
@@ -791,14 +799,15 @@ function penPoints(g, pens, reveal) {
     const p = pens[i];
     if (isBarrelBase(pens, i)) {
       base += BOX_POINTS;
-      oil += OIL_POINTS * (1 - scoringOilLevel(g, p));
+      const oilLost = OIL_POINTS * (1 - scoringOilLevel(g, p));
+      oil += reveal ? oilLost : Math.min(p.knownOil || 0, oilLost); // unrevealed: only the inspector-reported part shows
       if (reveal) square += Math.min(SQUARE_POINTS, placementLoss(g, p) + placementLoss(g, pens[i + 1]));
       i++;
     } else if (p?.barrelPart === 'top') {
       // A barrel top without its base (should not happen) scores nothing.
     } else {
       base += boxPoints(p);
-      crash += p?.crash || 0;
+      crash += reveal ? p?.crash || 0 : Math.min(p?.knownCrash || 0, p?.crash || 0);
       if (reveal) square += placementLoss(g, p);
     }
   }
@@ -816,34 +825,40 @@ export function maxScore(g) {
 // from the crash figures.
 export function lostBreakdown(g, reportedOnly = false) {
   let crashLost = 0, repairableLost = 0, squareLost = 0, oilLost = 0;
-  const addPens = (pens) => {
+  const addPens = (pens, reveal) => {
     for (let i = 0; i < pens.length; i++) {
       const p = pens[i];
-      if (isBarrelBase(pens, i)) { oilLost += OIL_POINTS * (1 - scoringOilLevel(g, p)); i++; }
-      else if (p?.barrelPart !== 'top') {
-        crashLost += p.crash || 0;
-        if (repairable(p)) repairableLost += p.crash || 0;
+      if (isBarrelBase(pens, i)) {
+        const lost = OIL_POINTS * (1 - scoringOilLevel(g, p));
+        oilLost += reveal ? lost : Math.min(p.knownOil || 0, lost);
+        i++;
+      } else if (p?.barrelPart !== 'top') {
+        const lost = reveal ? p.crash || 0 : Math.min(p.knownCrash || 0, p.crash || 0);
+        crashLost += lost;
+        if (repairable(p)) repairableLost += lost;
       }
     }
   };
   for (const S of g.stacks) {
     ensure(S);
-    addPens(S.pen);
     const z = g.zones.find((z) => stackFillsZone(S, z));
-    if (z && showPlacement(g, S, z, reportedOnly)) {
+    const reveal = z ? showDeductions(g, S, z, reportedOnly) : showLooseDeductions(g, reportedOnly);
+    addPens(S.pen, reveal);
+    if (z && reveal) {
       refreshPlacement(g, S, z);
       squareLost += penPoints(g, S.pen, true).square;
     }
   }
-  for (const t of g.root.trucks) addPens(t.carriedPen || []);
+  for (const t of g.root.trucks) addPens(t.carriedPen || [], showLooseDeductions(g, reportedOnly));
   const crash = Math.round(crashLost), repairableCrash = Math.round(repairableLost);
   return { crash, repairableCrash, permanentCrash: crash - repairableCrash, square: Math.round(squareLost), oil: Math.round(oilLost) };
 }
 
-// Points earned: only boxes in a stack that completes a zone count, but crash
-// damage and leaked oil anywhere (loose stacks, carried boxes) are already
-// deducted, so they are not deducted again when that stack is dropped on a
-// drop point.
+// Points earned: only boxes in a stack that completes a zone count. Crash
+// damage and leaked oil anywhere (loose stacks, carried boxes) are deducted
+// too — immediately in Easy mode and in the final score; in Normal mode's
+// live score (`reportedOnly`) only once the inspector has photographed the
+// stack, so loose/carried deductions stay hidden until then.
 export function score(g, reportedOnly = false) {
   let pts = 0;
   const counted = new Set();
@@ -851,11 +866,11 @@ export function score(g, reportedOnly = false) {
     const S = stackForZone(g, z);
     if (!S || counted.has(S)) continue;
     counted.add(S);
-    const reveal = showPlacement(g, S, z, reportedOnly);
+    const reveal = showDeductions(g, S, z, reportedOnly);
     refreshPlacement(g, S, z);
     pts += penPoints(g, S.pen, reveal).total;
   }
-  const deduct = (pens) => { const p = penPoints(g, pens || [], false); pts -= p.crash + p.oil; };
+  const deduct = (pens) => { const p = penPoints(g, pens || [], showLooseDeductions(g, reportedOnly)); pts -= p.crash + p.oil; };
   for (const S of g.stacks) if (!counted.has(S)) { ensure(S); deduct(S.pen); }
   for (const t of g.root.trucks) deduct(t.carriedPen);
   return Math.round(pts);
@@ -2902,11 +2917,11 @@ export function zoneWonky(g, z) {
   return (zonePoints(g, z)?.square || 0) > 0;
 }
 
-// Points of the stack completing zone z: `base` (max for the stack: what the popup shows, since crash damage and leaked oil are already in the live score), `total` (base minus crash, leaked oil and crooked placement `square`); null while the zone is open.
+// Points of the stack completing zone z: `base` (max for the stack: what the placement popup shows), `total` (base minus crash, leaked oil and crooked placement `square` — deductions only when revealed, see showDeductions); null while the zone is open.
 export function zonePoints(g, z, reportedOnly = false) {
   const S = stackForZone(g, z);
   if (!S) return null;
-  const reveal = showPlacement(g, S, z, reportedOnly);
+  const reveal = showDeductions(g, S, z, reportedOnly);
   refreshPlacement(g, S, z);
   const pts = penPoints(g, S.pen, reveal);
   return { n: S.layers.length, base: pts.base, total: Math.round(pts.total), crash: Math.round(pts.crash), oil: Math.round(pts.oil), square: Math.round(pts.square) };

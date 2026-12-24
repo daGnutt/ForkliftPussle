@@ -104,7 +104,7 @@ function loadSaved() {
       waitingForInput = true;
     }
   } catch (err) {
-    if (err instanceof HardPhysicsVersionError) window.alert('This saved hard-mode level uses an incompatible physics version and will restart.');
+    if (err instanceof HardPhysicsVersionError) window.alert('This saved normal-mode level uses an incompatible physics version and will restart.');
     localStorage.removeItem('forklift-state');
   }
 }
@@ -408,7 +408,7 @@ function load(n) {
   if (mp?.role === 'guest') return; // only the host changes levels
   if (game.daily) saveState(); // park the daily attempt before hopping back
   stateHistory?.clear();
-  hard = hardOpt.checked;
+  hard = !easyOpt.checked;
   if (recordOpen) closeRecord();
   recorded = false;
   manualEnd = false;
@@ -433,7 +433,7 @@ function loadEndless(fresh = false) {
   if (mp?.role === 'guest') return;
   if (game.daily) saveState();
   stateHistory?.clear();
-  hard = hardOpt.checked;
+  hard = !easyOpt.checked;
   if (recordOpen) closeRecord();
   recorded = false;
   manualEnd = false;
@@ -448,7 +448,7 @@ function loadEndless(fresh = false) {
         waitingForInput = true;
       }
     } catch (err) {
-      if (err instanceof HardPhysicsVersionError) window.alert('This saved hard-mode endless game uses an incompatible physics version and will restart.');
+      if (err instanceof HardPhysicsVersionError) window.alert('This saved normal-mode endless game uses an incompatible physics version and will restart.');
       localStorage.removeItem(ENDLESS_KEY);
     }
   }
@@ -1168,13 +1168,13 @@ const wasd = () => keySel.value === 'wasd';
 let tutLastH = game.H;
 const tutorialOpt = document.getElementById('tutorialOpt');
 tutorialOpt.checked = tutStep >= 0;
-const hardOpt = document.getElementById('hardOpt');
+const easyOpt = document.getElementById('easyOpt');
 const modeButtons = { normal: startBtn, endless: document.getElementById('endlessStart'), daily: document.getElementById('dailyStart') };
 // A score for this name on today's board means the daily is done, even when
 // this browser's attempt never reached 'won' (finished elsewhere, or ended
 // after the score was submitted). Remembered so the splash and menu can act
 // on it synchronously: a one-off disable in the async lookup was undone by
-// the next refreshSplashMode() (hard-mode toggle, Enter on the splash).
+// the next refreshSplashMode() (easy-mode toggle, Enter on the splash).
 let dailyBoardDone = null; // { name, date }, name lower-cased
 const boardDoneToday = () => !!dailyBoardDone && dailyBoardDone.date === dailyDate()
   && dailyBoardDone.name === (localStorage.getItem('forklift-player') || '').trim().toLowerCase();
@@ -1199,21 +1199,21 @@ function refreshSplashMode() {
   if (attempt?.hard) localStorage.setItem('forklift-hard-played', '1');
   const completed = attempt?.status === 'won' || boardDoneToday();
   const dailyContinue = !!attempt && !completed;
-  const normalContinue = waitingForInput && !game.daily && !game.endless && game.status === 'play' && game.hard === hardOpt.checked;
+  const normalContinue = waitingForInput && !game.daily && !game.endless && game.status === 'play' && game.hard === !easyOpt.checked;
   startBtn.textContent = `${normalContinue ? 'Continue' : 'Start'} level ${level}`;
   modeButtons.daily.textContent = dailyContinue ? 'Continue' : 'Daily challenge';
   modeButtons.daily.disabled = completed;
   const { mode, hardHint } = splashMode(localStorage, {
-    hard: hardOpt.checked, dailyCompleted: completed, party: !!mp, normalContinue, dailyContinue,
+    hard: !easyOpt.checked, dailyCompleted: completed, party: !!mp, normalContinue, dailyContinue,
   });
   for (const [name, button] of Object.entries(modeButtons)) button.classList.toggle('recommended', name === mode);
-  hardOpt.closest('label').classList.toggle('hard-hint', hardHint);
+  easyOpt.closest('label').classList.toggle('hard-hint', hardHint);
   return modeButtons[mode];
 }
 const highlightedStart = () => refreshSplashMode();
-hardOpt.checked = hard;
-hardOpt.addEventListener('change', () => {
-  localStorage.setItem('forklift-hard', hardOpt.checked ? '1' : '0');
+easyOpt.checked = !hard;
+easyOpt.addEventListener('change', () => {
+  localStorage.setItem('forklift-hard', easyOpt.checked ? '0' : '1'); // storage key/value unchanged: '1' = Normal (internal hard)
   refreshSplashMode();
 });
 refreshSplashMode();
@@ -1222,7 +1222,7 @@ showTutorial();
 function startGame(endless = false) {
   if (hostBtn.disabled && !mp) return;
   if (mp?.role === 'guest' && !mp.go) return; // waiting for the host
-  if (!game.daily && mp?.role !== 'guest' && hardOpt.checked !== hard) {
+  if (!game.daily && mp?.role !== 'guest' && !easyOpt.checked !== hard) {
     load(level);
   }
   if (endless && mp?.role !== 'guest') loadEndless();
@@ -1398,7 +1398,7 @@ document.getElementById('mpHost').addEventListener('click', () => { startAudio()
 document.getElementById('mpLeave').addEventListener('click', () => leaveParty());
 
 function voteDescription(action) {
-  if (action.type === 'mode') return `Switch to ${action.hard ? 'hard' : 'easy'} mode`;
+  if (action.type === 'mode') return `Switch to ${action.hard ? 'normal' : 'easy'} mode`;
   if (action.type === 'level') return `Switch to level ${action.level}`;
   if (action.type === 'endless') return 'Switch to endless mode';
   const player = mp?.role === 'host' ? mp.host.players().find((p) => p.slot === action.slot) : game.trucks[action.slot];
@@ -1485,8 +1485,8 @@ function applyPartyVote(action) {
     if (mp) mp.host.kick(action.slot);
     else local.remove(game, action.slot);
   } else if (action.type === 'mode') {
-    hardOpt.checked = action.hard;
-    hardOpt.dispatchEvent(new Event('change'));
+    easyOpt.checked = !action.hard;
+    easyOpt.dispatchEvent(new Event('change'));
     if (game.endless) loadEndless(true); else load(level);
   } else if (action.type === 'level') {
     load(action.level);
@@ -1564,7 +1564,7 @@ function renderMpPage() {
     }
     return li;
   }));
-  document.getElementById('mpVoteMode').textContent = `Vote to switch to ${game.hard ? 'easy' : 'hard'} mode`;
+  document.getElementById('mpVoteMode').textContent = `Vote to switch to ${game.hard ? 'easy' : 'normal'} mode`;
   document.getElementById('mpVoteEndless').hidden = !!game.endless;
 }
 setInterval(() => { if (view.menuOpen && menuEl.dataset.page === 'party') renderMpPage(); }, 1000);
@@ -1782,10 +1782,10 @@ if (game) { game.botLevel = botLevelPreference; game.calmBots = botLevelPreferen
 let beaconLightsPreference = localStorage.getItem('forklift-beacon-lights') !== '0';
 setBeaconLightsEnabled(beaconLightsPreference);
 setParticlesEnabled(!reduceEffectsOn);
-const menuHardOpt = document.getElementById('menuHardOpt');
-menuHardOpt.addEventListener('change', () => {
-  hardOpt.checked = menuHardOpt.checked;
-  hardOpt.dispatchEvent(new Event('change'));
+const menuEasyOpt = document.getElementById('menuEasyOpt');
+menuEasyOpt.addEventListener('change', () => {
+  easyOpt.checked = menuEasyOpt.checked;
+  easyOpt.dispatchEvent(new Event('change'));
 });
 const localOpt = document.getElementById('localOpt');
 function stopLocal() {
@@ -1876,7 +1876,7 @@ function refreshMenuDaily() {
   const completed = localWon || boardDoneToday();
   const dailyContinue = !!attempt && !completed;
   const { mode } = splashMode(localStorage, {
-    hard: hardOpt.checked, dailyCompleted: completed, party: !!mp,
+    hard: !easyOpt.checked, dailyCompleted: completed, party: !!mp,
     normalContinue: waitingForInput && !game.daily && !game.endless && game.status === 'play',
     dailyContinue,
   });
@@ -1977,7 +1977,7 @@ function toggleMenu(open) {
     chaseZoomSel.value = view.chaseZoom ?? chaseZoomOf(Math.max(CHASE_TILES, (view.ovTiles || 14) * CHASE_DEFAULT));
     themeSel.value = themeMode();
     shadowSel.value = shadowQuality();
-    menuHardOpt.checked = hardOpt.checked;
+    menuEasyOpt.checked = easyOpt.checked;
     const mainPage = menuEl.querySelector('.page[data-page="main"]');
     const partyButton = document.getElementById('menuParty');
     const multiplayer = !!mp || (localOpt.checked && local.players > 0);
@@ -2352,7 +2352,7 @@ document.getElementById('stateImport').addEventListener('click', async () => {
   if (!g.endless) level = g.level;
   localStorage.setItem('forklift-hard', hard ? '1' : '0');
   if (!g.endless) localStorage.setItem('forklift-level', String(level));
-  hardOpt.checked = hard;
+  easyOpt.checked = !hard;
   game = g;
   rememberGame(localStorage, game);
   recorded = g.status === 'won';
