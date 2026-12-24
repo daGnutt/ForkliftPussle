@@ -1,6 +1,6 @@
 // Bump CACHE when shipping changes so clients drop stale files.
 // Format: date-serial, e.g. '20261218-1', '20261218-2' for a second ship that day.
-const CACHE = '20261224-14';
+const CACHE = '20261224-15';
 const CORE = [
   './', 'index.html', 'style.css', 'assets/icons/favicon.svg', 'manifest.webmanifest',
   'assets/icons/icon-192.png', 'assets/icons/icon-512.png', 'assets/icons/maskable-512.png',

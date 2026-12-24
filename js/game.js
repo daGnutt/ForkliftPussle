@@ -329,11 +329,9 @@ export const dropLift = (g, st) => (st.dropFrom != null ? Math.max(0, (g.root.tr
 // Proximity alert (any gear but R, occupied forks only, even when coasting or standing still): the area the carried stack sweeps in the next ALERT_AHEAD seconds along the current steering arc,
 // plus a close probe reaching at least ALERT_MIN_REACH tiles beyond the fork tips. Returns the probe polygons (also drawn in debug mode).
 const ALERT_AHEAD = 1, ALERT_STEP = 0.2, ALERT_MIN_REACH = 1, ALERT_MAX_TURN = Math.PI / 4; // the sweep stops once the heading has turned 45° either way (90° in total)
-export function crashProbes(g) {
+// The probe polygons for a load of half width `hy` carried at offset `o`, turned `rel` against the truck.
+function sensorProbes(g, hy, o, rel) {
   const f = g.fl;
-  if (!g.carried || g.status === 'over' || f.gear === 'R') return [];
-  const hy = halfY(g.carriedPen?.[0]);
-  const o = g.carriedOffs?.[0] || { x: 0, y: 0 };
   const x0 = FL.carryX - BOX_HALF_X + o.x, x1 = FL.tineX1 + ALERT_MIN_REACH + o.x;
   const m = toWorld(f, (x0 + x1) / 2, o.y), probes = [rectPoly(m.x, m.y, (x1 - x0) / 2, hy, f.a)];
   const v = Math.max(0, f.speed);
@@ -343,9 +341,35 @@ export function crashProbes(g) {
     a += (v * Math.tan(f.steer) / FL.L) * ALERT_STEP;
     if (Math.abs(a - f.a) > ALERT_MAX_TURN) break;
     const c = toWorld({ x, y, a }, FL.carryX + o.x, o.y);
-    probes.push(rectPoly(c.x, c.y, 0.5, hy, a + g.carriedRel));
+    probes.push(rectPoly(c.x, c.y, 0.5, hy, a + rel));
   }
   return probes;
+}
+
+export function crashProbes(g) {
+  if (!g.carried || g.status === 'over' || g.fl.gear === 'R') return [];
+  return sensorProbes(g, halfY(g.carriedPen?.[0]), g.carriedOffs?.[0] || { x: 0, y: 0 }, g.carriedRel);
+}
+
+// Roof height display: layers of the tallest stack in the sensor zone, 0 when the zone is empty. Same probe
+// geometry as the proximity alert, but the display also lives with empty forks (probe width then a standard
+// box, halfY 0.5) and reports stacks below the carried level / fork height too. The carried stack itself is
+// not in g.stacks, so it never counts; a barrel counts as its two layers.
+export function roofDisplayHeight(g) {
+  const f = g.fl;
+  if (g.status === 'over' || f.gear === 'R') return 0;
+  const probes = g.carried
+    ? sensorProbes(g, halfY(g.carriedPen?.[0]), g.carriedOffs?.[0] || { x: 0, y: 0 }, g.carriedRel)
+    : sensorProbes(g, halfY(null), { x: 0, y: 0 }, 0);
+  const reach = 4.2 + Math.max(0, f.speed); // bounds every probe (incl. carried offset) plus a stack's half diagonal
+  let best = 0;
+  for (const s of g.stacks) {
+    if (s.layers.length <= best) continue;
+    const dx = s.x - f.x, dy = s.y - f.y;
+    if (dx * dx + dy * dy > reach * reach) continue;
+    if (probes.some((p) => sat(p, stackPoly(s)))) best = s.layers.length;
+  }
+  return best;
 }
 
 // The stacks the alert's probes currently hit (at an overlapping height).

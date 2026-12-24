@@ -18,7 +18,7 @@ import { createPredictor } from '../js/net/predict.js';
 import { applySnapshot, createInterpolator, snapshot } from '../js/net/protocol.js';
 import { rectPoly, sat, overlapArea, halfY, palletRunnerDims } from '../js/geom.js';
 import { TRUCK_BONUS, lorryHonks, newEndless, stepEndless, endEndless, rampDecals, truckRoofs, numberRects, dockWaits, truckGeom, unloadRate, interval, endlessScore, animatedDoors } from '../js/endless.js';
-import { newGame, update, addTruck, removeTruck, truckView, isGhost, ghostBetween, forkUp, forkDown, stackInZone, isParked, isFinished, score, maxScore, lostBreakdown, zoneWonky, zoneDone, zonePoints, zoneLabelPos, stackZ, wonkyStack, fallView, carriedJoltZ, crashAlert, crashBlink, crashProbes, alertTriggers } from '../js/game.js';
+import { newGame, update, addTruck, removeTruck, truckView, isGhost, ghostBetween, forkUp, forkDown, stackInZone, isParked, isFinished, score, maxScore, lostBreakdown, zoneWonky, zoneDone, zonePoints, zoneLabelPos, stackZ, wonkyStack, fallView, carriedJoltZ, crashAlert, crashBlink, crashProbes, alertTriggers, roofDisplayHeight } from '../js/game.js';
 
 import { stackSig } from '../js/bot.js';
 import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
@@ -1242,6 +1242,36 @@ console.log('stacks tests passed');
   assert.deepEqual(alertTriggers(g), [g.stacks[0]].filter(() => crashAlert(g)));
   g.carried = null; assert.deepEqual(crashProbes(g), [], 'empty forks: no alert');
   assert.deepEqual(alertTriggers(g), []);
+}
+
+// Roof height display: tallest stack in the sensor zone, also with empty forks and below fork height.
+{
+  const g = newGame(1);
+  flatWorld(g);
+  const f = g.fl;
+  const stack = (x, y, layers) => ({ x, y, layers, rots: layers.map(() => 0), pen: layers.map(() => ({ crash: 0, sq: 0 })), a: 0, offs: layers.map(() => ({ x: 0, y: 0 })) });
+  f.a = 0; f.speed = 0; f.gear = 'D'; g.carried = null;
+  g.stacks = [stack(f.x + 2.2, f.y, [1, 2, 3, 4])];
+  assert.equal(roofDisplayHeight(g), 4, 'empty forks: display lives');
+  assert.equal(crashAlert(g), false, 'the alert itself still needs a load');
+  g.stacks.push(stack(f.x + 2.2, f.y + 1.2, [1, 2, 3, 4, 5]));
+  assert.equal(roofDisplayHeight(g), 4, 'a taller stack outside the probe width does not count');
+  g.stacks[1].y = f.y + 0.4;
+  assert.equal(roofDisplayHeight(g), 5, 'tallest stack in the zone wins');
+  g.stacks = [stack(f.x + 2.2, f.y, [6, 6])];
+  assert.equal(roofDisplayHeight(g), 2, 'a barrel counts as its two layers');
+  g.carried = [0, 1, 2]; g.carriedPen = [{ crash: 0, sq: 0 }]; g.carriedRots = [0]; g.carriedOffs = [{ x: 0, y: 0 }]; g.carriedRel = 0; g.H = 4;
+  g.stacks = [stack(f.x + 2.2, f.y, [1, 2])];
+  assert.equal(roofDisplayHeight(g), 2, 'stack below fork height still shows');
+  g.stacks = [];
+  assert.equal(roofDisplayHeight(g), 0, 'the carried stack itself never counts');
+  g.carried = null;
+  g.stacks = [stack(f.x + 6, f.y, [1, 2, 3, 4, 5])];
+  assert.equal(roofDisplayHeight(g), 0, 'far stack, standing still: display dark');
+  f.speed = 4;
+  assert.equal(roofDisplayHeight(g), 5, 'the steering-arc sweep reaches it at speed');
+  f.gear = 'R';
+  assert.equal(roofDisplayHeight(g), 0, 'not in gear R, like the alert zone');
 }
 { // follows the steering arc
   const g = newGame(1);

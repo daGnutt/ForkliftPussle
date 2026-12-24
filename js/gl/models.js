@@ -1,10 +1,10 @@
 import { COLORS } from '../level.js';
 import { theme } from '../theme.js';
-import { FL, MAX_LAYERS, toWorld, truckColor } from '../forklift.js';
+import { FL, MAX_LAYERS, toWorld, truckColor, truckSegmentColor } from '../forklift.js';
 import { topShapes, DENT_FILL } from '../dents.js';
 import { tapeShapes, TAPE_FILL } from '../repair.js';
 import { decalsEnabled, boxDeco, boxDecalShapes, OPEN_BOX_DECAL_EDGES } from '../decals.js';
-import { carriedDrawH, carriedWorldOffs, carriedJoltZ, liftedHf, crashBlink } from '../game.js';
+import { carriedDrawH, carriedWorldOffs, carriedJoltZ, liftedHf, crashBlink, roofDisplayHeight } from '../game.js';
 import { Mesh, parseColor, shade, mix } from './mesh.js';
 import { BOX_SCALE, BOX_HALF_X, halfY, palletRunnerDims, BOX_H, PAL, LEVEL_H, TINE_H, PALLET_DECK_H } from '../geom.js';
 
@@ -322,7 +322,7 @@ const liftDz = (g) => { const h = liftedHf(g); return h == null ? 0 : h * (BOX_H
 let forkliftGeometry;
 function rigidForklift() {
   if (forkliftGeometry) return forkliftGeometry;
-  const parts = Object.fromEntries(['body', 'counter', 'seat', 'mast0', 'posts0', 'mast1', 'posts1', 'roof', 'roofDetail'].map(k => [k, new Mesh()]));
+  const parts = Object.fromEntries(['body', 'counter', 'seat', 'mast0', 'posts0', 'mast1', 'posts1', 'roof'].map(k => [k, new Mesh()]));
   const W = FL.halfW;
   const box = (part, x0, y0, x1, y1, z0, z1, color = WHITE) =>
     parts[part].cuboid((x0 + x1) / 2, (y0 + y1) / 2, 0, Math.abs(x1 - x0) / 2, Math.abs(y1 - y0) / 2, z0, z1, color);
@@ -346,14 +346,62 @@ function rigidForklift() {
     box(`mast${i}`, FL.front - 0.115, s * 0.38 - mw * 0.9, FL.front + 0.015, s * 0.38 + mw * 0.9, 0.5, 1.5, '#555');
     for (const px of [-1.1, -0.05]) box(`posts${i}`, px - pw, s * 0.42 - pw, px + pw, s * 0.42 + pw, 0.5, 1.15 + CAB_RAISE, '#37474f');
   }
+  // The roof top stays bare: the height display (addRoofDisplay) owns that surface, lit or dark.
   box('roof', -1.2, -0.5, 0.05, 0.5, 1.15 + CAB_RAISE, 1.25 + CAB_RAISE);
-  box('roofDetail', -1.0, -0.33, -0.1, 0.33, 1.25 + CAB_RAISE, 1.27 + CAB_RAISE, '#fff3c4');
-  parts.roofDetail.tri([-0.1, -0.1, 1.275 + CAB_RAISE], [0.2, 0, 1.275 + CAB_RAISE], [-0.1, 0.1, 1.275 + CAB_RAISE], [0, 0, 1], parseColor('#c62828'));
   forkliftGeometry = parts;
   return parts;
 }
 
-export function addForklift(m, g, driverCamera = null, hideDriverHead = false) {
+// Roof height display: a 7-segment digit (1-5) over the whole roof top, tallest stack in the sensor zone
+// (roofDisplayHeight in game.js). Segments sit directly on the roof in the truck colour's complement, each
+// with a thin dark outline so the form reads even where segment/roof luminance contrast is weak. Off (no
+// stack in zone) draws nothing. Digit top points at the truck front; templates cached per digit, the
+// segment mesh white and tinted per truck on append.
+const SEGMENTS = { 1: 'bc', 2: 'abged', 3: 'abgcd', 4: 'fgbc', 5: 'afgcd' };
+const digitMeshes = new Map();
+function digitMesh(digit) {
+  let hit = digitMeshes.get(digit);
+  if (hit) return hit;
+  const cx = -0.575, halfH = 0.52, halfW = 0.36, t = 0.13, outline = 0.022;
+  const roofZ = 1.25 + CAB_RAISE;
+  // Segment centres/lengths in truck local coords: x along the digit's vertical (top = +x, the front),
+  // y across it (digit right = +y). Horizontal segments run along y, verticals along x.
+  const seg = {
+    a: [cx + halfH - t / 2, 0, true], g: [cx, 0, true], d: [cx - halfH + t / 2, 0, true],
+    f: [cx + halfH / 2, -halfW + t / 2, false], b: [cx + halfH / 2, halfW - t / 2, false],
+    e: [cx - halfH / 2, -halfW + t / 2, false], c: [cx - halfH / 2, halfW - t / 2, false],
+  };
+  const build = (grow, z, color, normal) => {
+    const mesh = new Mesh();
+    for (const name of SEGMENTS[digit]) {
+      const [sx, sy, horiz] = seg[name];
+      const len = (horiz ? halfW * 2 : halfH) - t + grow * 2, th = t + grow * 2;
+      // Pointed-end hexagon: length axis u, thickness axis v, mapped onto (x, y) per orientation.
+      const pts = [[-len / 2, 0], [-len / 2 + th / 2, th / 2], [len / 2 - th / 2, th / 2],
+        [len / 2, 0], [len / 2 - th / 2, -th / 2], [-len / 2 + th / 2, -th / 2]]
+        .map(([u, v]) => horiz ? [sx + v, sy + u] : [sx + u, sy + v]);
+      for (let i = 1; i + 1 < pts.length; i++)
+        mesh.tri([pts[0][0], pts[0][1], z], [pts[i][0], pts[i][1], z], [pts[i + 1][0], pts[i + 1][1], z], normal, color);
+    }
+    return mesh;
+  };
+  hit = {
+    outline: build(outline, roofZ + 0.004, parseColor('#1c2126'), [0, 0, 1]),
+    segment: build(0, roofZ + 0.008, WHITE, [0, 0, 0]), // emissive: a lit display, readable in dark mode too
+  };
+  digitMeshes.set(digit, hit);
+  return hit;
+}
+
+function addRoofDisplay(m, g, dz) {
+  const digit = Math.min(MAX_LAYERS, roofDisplayHeight(g));
+  if (!digit) return;
+  const { outline, segment } = digitMesh(digit);
+  m.append(outline, g.fl.x, g.fl.y, dz, g.fl.a);
+  m.append(segment, g.fl.x, g.fl.y, dz, g.fl.a, truckSegmentColor(g.truck.color));
+}
+
+export function addForklift(m, g, driverCamera = null, hideDriverHead = false, roofDisplay = false) {
   const f = g.fl, a = f.a, W = FL.halfW, pal = truckColor(g.truck.color);
   const dz = liftDz(g); // a truck on another's tines rides on top of them
   const box = (x0, y0, x1, y1, z0, z1, col, opts) => {
@@ -401,7 +449,7 @@ export function addForklift(m, g, driverCamera = null, hideDriverHead = false) {
     }
   }
   append('roof', pal.roof);
-  append('roofDetail');
+  if (roofDisplay) addRoofDisplay(m, g, dz);
 }
 
 // Fork carriage: backrest, upright shank and a blade with a tapered, thinner tip per tine.

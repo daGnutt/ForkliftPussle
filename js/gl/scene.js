@@ -619,14 +619,14 @@ export function dynamicMeshes(g, mode, eye, driverCamera = null, reusable = fals
     const transform = popScale < 1 ? { x: t.fl.x, y: t.fl.y, z: lift, scale: popScale } : null;
     om.transform = tm.transform = transform;
     addCarried(m, tm, t);
-    addForklift(m, t, truckCamera(t));
+    addForklift(m, t, truckCamera(t), false, mode === 'ov'); // roof display: overview/chase only, not cabin
     addForks(m, t);
     om.transform = tm.transform = null;
     tm.alpha = 1;
   }
   const bare = mode === 'pov' && !g.photoScene && bareForksEnabled();
   if (!g.truck.gone) {
-    if (!bare) addForklift(om, g, driverCamera || truckCamera(g), mode === 'pov' && !g.photoScene);
+    if (!bare) addForklift(om, g, driverCamera || truckCamera(g), mode === 'pov' && !g.photoScene, mode === 'ov');
     addForks(om, g, bare);
   }
   addMarks(tm, g, mode);
