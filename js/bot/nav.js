@@ -255,6 +255,37 @@ export function routeDistance(grid, bot, point, radius = 1.5, maxCost = 80) {
 export function routeDistances(grid, bot, points, radius = 1.5, maxCost = 80, accept = null, onFound = null) {
   if (!points.length) return [];
   if (points.length === 1 && !accept) return [routeDistance(grid, bot, points[0], radius, maxCost)];
+  if (onFound && !accept && radius > 0) {
+    // Branch-and-bound callers stop the walk early, so building every
+    // point's target disc up front (160 skid marks x ~113 cells) cost more
+    // than the walk. Bucket the points and test the neighbourhood of each
+    // popped cell instead; distances and the cap are unchanged.
+    const distances = points.map(() => Infinity), buckets = new Map();
+    for (const [index, point] of points.entries()) {
+      const key = Math.floor(point.x / radius) + Math.floor(point.y / radius) * 4096;
+      if (!buckets.has(key)) buckets.set(key, []);
+      buckets.get(key).push(index);
+    }
+    let cap = Infinity, remaining = points.length;
+    walkRoutes(grid, bot, maxCost, (_id, i, j, cost) => {
+      const x = (i + 0.5) * CELL, y = (j + 0.5) * CELL;
+      const bx = Math.floor(x / radius), by = Math.floor(y / radius);
+      for (let bj = by - 1; bj <= by + 1; bj++) for (let bi = bx - 1; bi <= bx + 1; bi++) {
+        const bucket = buckets.get(bi + bj * 4096);
+        if (!bucket) continue;
+        for (const index of bucket) {
+          if (distances[index] !== Infinity) continue;
+          const point = points[index];
+          if (Math.hypot(x - point.x, y - point.y) > radius) continue;
+          distances[index] = cost;
+          remaining--;
+          cap = Math.min(cap, onFound(index, cost) ?? Infinity);
+        }
+      }
+      return remaining === 0;
+    }, () => cap);
+    return distances;
+  }
   const { nx, ny, blocked } = grid, targets = new Map(), distances = points.map(() => Infinity);
   let remaining = 0;
   for (const [index, point] of points.entries()) {
@@ -361,6 +392,10 @@ export const routeMaxCost = (g) => Math.max(80, 2 * (g.w + g.h) + DOOR_FLOW_PREF
 // For score-only searches, scoreBound(cost) must bound every score at or beyond that route cost.
 // options.stats, when given, receives { visited, capped, costPruned }: capped/costPruned
 // mean the search ran out of budget, which is not evidence that the goal is unreachable.
+// options.acceptScore stops the search once a popped cell scores at most that:
+// a ranked goal whose score-0 disc is blocked (cleaner skid mark against a
+// stack) otherwise explores the whole map proving no cell scores 0, even
+// though the caller accepts a cell well outside the disc.
 export function plan(grid, from, maxCost, score, goal = null, traffic = null, options = null) {
   const { nx, ny, blocked } = grid, n = nx * ny;
   const directionRules = [];
@@ -423,6 +458,7 @@ export function plan(grid, from, maxCost, score, goal = null, traffic = null, op
     const i = id % nx, j = (id - i) / nx;
     const sc = score((i + 0.5) * CELL, (j + 0.5) * CELL, c, bestScore);
     if (sc < bestScore) { bestScore = sc; best = id; }
+    if (options?.acceptScore != null && bestScore <= options.acceptScore) break;
     if (goal && !goal.ranked && !blocked[id] && goals.some((p) => Math.hypot((i + 0.5) * CELL - p.x, (j + 0.5) * CELL - p.y) < goal.radius)) {
       best = id;
       break;
@@ -738,7 +774,7 @@ export function waitPlan(g, bot, grid, minTravel = 0) {
 
 function planWithoutTrucks(g, bot, score, reached, slim, goal, scoreBound, maxCost = 80) {
   const grid = buildGrid(g, 0.45, slim, bot, true);
-  const path = plan(grid, bot, maxCost, score, goal, null, { scoreBound });
+  const path = plan(grid, bot, maxCost, score, goal, null, { scoreBound, acceptScore: goal?.acceptScore });
   return { path, reachable: reached(path.at(-1) || bot) };
 }
 
@@ -754,7 +790,7 @@ export function reachableWithoutBots(g, bot, score, reached, slim = false, score
 
 export function yieldToBots(g, bot, score, reached, grid, slim = bot === g.tapeBot, goal = null, scoreBound = null, maxCost = 80) {
   if (!bots(g).some((b) => b !== bot && b.show > 0)) { bot.botWaitSince = null; return false; }
-  const path = plan(buildGrid(g, 0.45, slim, bot, false, true), bot, maxCost, score, goal, null, { scoreBound });
+  const path = plan(buildGrid(g, 0.45, slim, bot, false, true), bot, maxCost, score, goal, null, { scoreBound, acceptScore: goal?.acceptScore });
   if (!reached(path.at(-1) || bot)) { bot.botWaitSince = null; return false; }
   bot.botWaitSince ??= g.clock;
   bot.routeRetryAt = g.clock + REPLAN;
@@ -826,9 +862,9 @@ export function startTruckWait(g, bot, grid, score, slim = false, goal = null, s
     if (nearest) blockers.add(nearest.index);
   }
 
-  const approachGoal = { ...approach, radius: 0.3 };
+  const approachGoal = { ...approach, radius: 0.3, maxNodes: 3000 };
   const approachScore = (x, y, cost) => Math.hypot(x - approach.x, y - approach.y) * 10 + cost * 0.02;
-  const path = plan(grid, bot, maxCost, approachScore, approachGoal);
+  const path = plan(grid, bot, maxCost, approachScore, approachGoal, null, { acceptScore: 4 });
   const end = path.at(-1) || bot;
   bot.path = Math.hypot(end.x - approach.x, end.y - approach.y) <= 0.4 ? path : [];
   if (inHallway(g, bot.path.at(-1) || bot, radius)) {
@@ -874,8 +910,11 @@ export function stepRouteLoiter(g, bot, dt) {
     if (bot.path.length && blockedAhead(g, bot)) bot.path = [];
     if (bot.path.length || bot.passing) followPath(g, bot, SPEED * dt, dt);
     pushOut(g, bot);
+    // Face the truck once parked at the wait point; turning toward it while
+    // still driving there fights followPath's own turning and can stall
+    // the bot short of the point (level 127 cleaner wait geometry).
     const truck = wait.blockers.map(({ index }) => g.trucks[index]).find((candidate) => candidate && !candidate.gone);
-    if (truck) turnTo(bot, Math.atan2(truck.fl.y - bot.y, truck.fl.x - bot.x), dt);
+    if (truck && !bot.path.length && !bot.passing) turnTo(bot, Math.atan2(truck.fl.y - bot.y, truck.fl.x - bot.x), dt);
     return true;
   }
   loiter.time += dt; loiter.elapsed += dt;
@@ -925,7 +964,7 @@ export function goalPlan(g, bot, key, score, reached, scoreBound = null, goal = 
   const slim = bot === g.tapeBot;
   if (pending?.stage === 'bots') {
     const grid = buildGrid(g, 0.45, slim, bot);
-    if (yieldToBots(g, bot, pending.score, pending.reached, grid, slim, null, pending.scoreBound)) {
+    if (yieldToBots(g, bot, pending.score, pending.reached, grid, slim, pending.goal, pending.scoreBound)) {
       goalPlanPending.delete(bot);
       return bot.path;
     }
@@ -933,7 +972,7 @@ export function goalPlan(g, bot, key, score, reached, scoreBound = null, goal = 
   }
   if (pending?.stage === 'trucks') {
     const grid = buildGrid(g, 0.45, slim, bot);
-    const bypass = planWithoutTrucks(g, bot, pending.score, pending.reached, slim, null, pending.scoreBound);
+    const bypass = planWithoutTrucks(g, bot, pending.score, pending.reached, slim, pending.goal, pending.scoreBound);
     if (bypass.reachable) return deferGoalPlan(g, bot, pending, 'truck-wait', { openPath: bypass.path });
     goalPlanPending.delete(bot);
     return failGoalPlan(g, bot, key, grid);
@@ -941,7 +980,7 @@ export function goalPlan(g, bot, key, score, reached, scoreBound = null, goal = 
   if (pending?.stage === 'truck-wait') {
     goalPlanPending.delete(bot);
     bot.waitT = 0;
-    startTruckWait(g, bot, buildGrid(g, 0.45, slim, bot), pending.score, slim, null, pending.scoreBound, pending.openPath);
+    startTruckWait(g, bot, buildGrid(g, 0.45, slim, bot), pending.score, slim, pending.goal, pending.scoreBound, pending.openPath);
     return bot.path;
   }
 
@@ -949,10 +988,13 @@ export function goalPlan(g, bot, key, score, reached, scoreBound = null, goal = 
   // A ranked goal only guides the search (A* heuristic toward the goal disc);
   // score still ranks cells and the first score-0 cell popped is the same
   // minimum-cost goal cell Dijkstra would have found, without exploring
-  // every cheaper cell on the map first.
-  const path = plan(grid, bot, 80, score, goal, null, { scoreBound });
+  // every cheaper cell on the map first. acceptScore (in the goal) stops
+  // earlier still, at a cell the caller already accepts as arrived.
+  const stats = {};
+  const path = plan(grid, bot, 80, score, goal, null, { scoreBound, acceptScore: goal?.acceptScore, stats });
   const end = path.length ? path[path.length - 1] : bot;
   const reachable = reached(end);
+  bot.goalPlanPartial = false;
   if (reachable) {
     goalPlanPending.delete(bot);
     routeResult(g, bot, true);
@@ -960,7 +1002,18 @@ export function goalPlan(g, bot, key, score, reached, scoreBound = null, goal = 
     bot.waitT = 0;
     return path;
   }
-  return deferGoalPlan(g, bot, { key, score, reached, scoreBound, slim }, 'bots');
+  // Node-capped with real progress toward the goal is a partial route, not
+  // a failed one: drive it and replan from closer (caller sets the retry).
+  if (stats.capped && goal && path.length
+    && Math.hypot(end.x - goal.x, end.y - goal.y) < Math.hypot(bot.x - goal.x, bot.y - goal.y) - 1) {
+    goalPlanPending.delete(bot);
+    routeResult(g, bot, true);
+    bot.waiting = false;
+    bot.waitT = 0;
+    bot.goalPlanPartial = true;
+    return path;
+  }
+  return deferGoalPlan(g, bot, { key, score, reached, scoreBound, slim, goal }, 'bots');
 }
 
 // Spills out in the open first, oil under a stack only once those are done; within each group small drops first

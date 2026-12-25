@@ -508,15 +508,26 @@ export function stepLoiter(g, bot, dt) {
         }
       }
       const previous = bot.path;
+      // The score is the expensive part (parkingSpot + edge over every wall
+      // and stack, ~17 us a cell), and the hallway preference runs the whole
+      // search twice when the first finds nothing. Cache per cell across
+      // both runs; nothing the score reads moves during the tick.
+      const cellCache = new Map();
       const path = preferHallwayClear(g, bot, (allow) => plan(grid, bot, 3, (x, y, cost, best) => {
         if (cost * 0.4 >= best) return Infinity;
-        const p = { x, y };
-        if (!parkingSpot(g, bot, p, allow)) return Infinity;
-        let edge = 2;
-        for (const w of g.walls) edge = Math.min(edge, rectDist(x, y, w));
-        for (const s of g.stacks) edge = Math.min(edge, Math.hypot(x - s.x, y - s.y) - STACK_R);
-        return cost * 0.4 + Math.max(0, edge)
-          + (allow ? hallwayParkingCost(g, p, bot.navRadius ?? BOT_R) : 0);
+        const key = Math.round(x / CELL) + Math.round(y / CELL) * 4096;
+        let cell = cellCache.get(key);
+        if (!cell) {
+          const p = { x, y };
+          let edge = 2;
+          for (const w of g.walls) edge = Math.min(edge, rectDist(x, y, w));
+          for (const s of g.stacks) edge = Math.min(edge, Math.hypot(x - s.x, y - s.y) - STACK_R);
+          cell = { spot: parkingSpot(g, bot, p, true), hallway: inHallway(g, p, bot.navRadius ?? BOT_R),
+            edge: Math.max(0, edge), hallCost: hallwayParkingCost(g, p, bot.navRadius ?? BOT_R) };
+          cellCache.set(key, cell);
+        }
+        if (!cell.spot || !allow && cell.hallway) return Infinity;
+        return cost * 0.4 + cell.edge + (allow ? cell.hallCost : 0);
       }), () => parkingSpot(g, bot, bot, false));
       bot.path = inHallway(g, path.at(-1) || bot, bot.navRadius ?? BOT_R)
         && parkingSpot(g, bot, previous.at(-1) || bot) && !betterHallwayWait(g, bot, previous, path) ? previous : path;

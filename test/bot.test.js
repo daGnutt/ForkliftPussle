@@ -7596,4 +7596,61 @@ for (const hard of [false, true]) {
     assert.equal(g.botTickMs[name], 100, `${name} timing accumulates over both substeps`);
 }
 
+// Cleaner skid goal against a stack (level 127): every score-0 cell of the
+// ranked goal disc is blocked, so the search explored the whole map
+// (16894 nodes) although arrival accepts goal.r + 0.5. acceptScore stops
+// at the at-job radius instead.
+{
+  const nx = 176, ny = 124, blocked = new Uint8Array(nx * ny);
+  const goal = { x: 31.06, y: 11.52 }, bot = { x: 29.58, y: 11.88 };
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++)
+    if (Math.hypot((i + 0.5) * 0.25 - goal.x, (j + 0.5) * 0.25 - goal.y) < 0.4) blocked[j * nx + i] = 1;
+  const grid = { nx, ny, blocked, doors: [], doorDirections: new Map(), radius: 0.35 };
+  const score = (x, y) => Math.max(0, Math.hypot(x - goal.x, y - goal.y) - 0.35) * 10;
+  const stats = {};
+  const path = plan(grid, bot, 80, score, { ...goal, radius: 0.85, ranked: true, maxNodes: 6000 },
+    null, { scoreBound: () => 0, acceptScore: 1.2, stats });
+  assert.ok(stats.visited < 200, `acceptScore stops early, visited ${stats.visited}`);
+  assert.ok(path.length && Math.hypot(path.at(-1).x - goal.x, path.at(-1).y - goal.y) <= 0.47 + 0.25,
+    'path ends within the at-job radius');
+  const whole = {};
+  plan(grid, bot, 80, score, { ...goal, radius: 0.35, ranked: true }, null, { scoreBound: () => 0, stats: whole });
+  assert.ok(whole.visited > 10000, `without acceptScore the blocked disc explores the map, visited ${whole.visited}`);
+}
+
+// Bucketed routeDistances (branch-and-bound path) returns the same
+// distances as one routeDistance per point for every point it finds.
+{
+  const g = newGame(22);
+  flatWorld(g); g.stacks = [];
+  const bot = { x: 5, y: 5, show: 1 };
+  const grid = buildGrid(g, 0.45, false, bot);
+  const points = Array.from({ length: 60 }, (_, i) => ({ x: 3 + (i % 10) * 4, y: 3 + Math.floor(i / 10) * 5 }));
+  let bestD = Infinity;
+  const distances = routeDistances(grid, bot, points, 1.5, 80, null, (index, cost) => {
+    bestD = Math.min(bestD, cost);
+    return bestD;
+  });
+  assert.ok(distances.some(Number.isFinite), 'bucket walk finds the nearest point');
+  distances.forEach((d, index) => {
+    if (Number.isFinite(d)) assert.equal(d, routeDistance(grid, bot, points[index], 1.5, 80),
+      'bucket distance matches the disc search');
+  });
+}
+
+// A skid mark against a stack is still picked and cleaned, no route failures.
+{
+  const g = newGame(22);
+  flatWorld(g);
+  g.inspector = g.coneBot = g.tapeBot = g.fixBot = g.sorterBot = null;
+  g.stacks = [{ x: 20, y: 15, layers: [1], rots: [0], pen: [{ crash: 0, sq: 0 }] }];
+  g.oil = [];
+  g.skidMarks = [{ id: 'against-stack', x: 20.9, y: 15, a: 0, left: 1 }];
+  Object.assign(g.fl, { x: 41, y: 29, speed: 0 });
+  Object.assign(g.bot, { x: 15, y: 15, show: 1, mode: 'out', state: 'loiter', path: [], task: null });
+  for (let i = 0; i < 120 * 60 && g.skidMarks.length; i++) update(g, NONE, 1 / 120);
+  assert.equal(g.skidMarks.length, 0, 'cleaner scrubs the mark against the stack');
+  assert.equal(g.bot.routeFailures || 0, 0, 'no route failures reaching it');
+}
+
 console.log('bot tests passed');

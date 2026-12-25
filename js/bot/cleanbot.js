@@ -237,6 +237,17 @@ export function scaleCleaners(g, solved = false) {
   retireOne(extras, (b, i) => b.enabled && count < i * 400 + 200);
 }
 
+// Any free reachable cell within the routeDistances disc of a mark.
+function discReachable(grid, reachable, m) {
+  for (let j = Math.max(0, Math.ceil((m.y - 1.5) / CELL - 0.5)); j <= Math.min(grid.ny - 1, Math.floor((m.y + 1.5) / CELL - 0.5)); j++)
+    for (let i = Math.max(0, Math.ceil((m.x - 1.5) / CELL - 0.5)); i <= Math.min(grid.nx - 1, Math.floor((m.x + 1.5) / CELL - 0.5)); i++) {
+      const id = j * grid.nx + i;
+      if (!grid.blocked[id] && reachable[id]
+        && Math.hypot((i + 0.5) * CELL - m.x, (j + 0.5) * CELL - m.y) <= 1.5) return true;
+    }
+  return false;
+}
+
 function cleanBotStep(g, bot, dt, dropArea) {
   if (!bot || !g.hatch) return;
   if (bot.retiring && !bot.task && !bot.photoSkidTask) { bot.retiring = false; bot.enabled = false; return; }
@@ -272,38 +283,50 @@ function cleanBotStep(g, bot, dt, dropArea) {
     // Exact branch-and-bound for the argmin below: with 100+ skid marks the
     // unbounded routeDistances walk runs until the farthest mark is found
     // (most of the map), but only the nearest by route+spread matters.
-    // Unreachable marks keep their Euclidean fallback (seeded into bestD via
-    // a cheap reachableCells prefilter); reachable marks pruned by the cap
-    // have route+spread above the best found, so they cannot win or tie.
-    let distances = [], markReachable = null, markSpreads = null;
+    // Unreachable marks keep their Euclidean fallback. The walk is capped
+    // at the smallest Euclidean+spread: a mark found at or under that cap
+    // beats every Euclidean fallback, so no reachableCells prefilter (a
+    // full-map BFS per pick) is needed. Only when nothing is found under
+    // the cap -- nearest mark behind a wall, or all unreachable -- does
+    // the old seeded walk with the prefilter run.
+    let markD = null;
     if (marks.length && requestRouteTicket(g, bot)) {
       const grid = buildGrid(g, 0.45, false, bot);
-      const reachable = reachableCells(grid, bot);
-      markReachable = marks.map((m) => {
-        for (let j = Math.max(0, Math.ceil((m.y - 1.5) / CELL - 0.5)); j <= Math.min(grid.ny - 1, Math.floor((m.y + 1.5) / CELL - 0.5)); j++)
-          for (let i = Math.max(0, Math.ceil((m.x - 1.5) / CELL - 0.5)); i <= Math.min(grid.nx - 1, Math.floor((m.x + 1.5) / CELL - 0.5)); i++) {
-            const id = j * grid.nx + i;
-            if (!grid.blocked[id] && reachable[id]
-              && Math.hypot((i + 0.5) * CELL - m.x, (j + 0.5) * CELL - m.y) <= 1.5) return true;
-          }
-        return false;
-      });
       const spreads = marks.map((m) => spreadPenalty(g, bot, m.x, m.y));
-      let bestD = Infinity;
-      marks.forEach((m, index) => {
-        if (!markReachable[index]) bestD = Math.min(bestD, Math.hypot(m.x - bot.x, m.y - bot.y) + spreads[index]);
+      const euclid = marks.map((m, index) => Math.hypot(m.x - bot.x, m.y - bot.y) + spreads[index]);
+      const capE = Math.min(...euclid);
+      let bestFound = Infinity;
+      let distances = routeDistances(grid, bot, marks, 1.5, 80, null, (index, cost) => {
+        bestFound = Math.min(bestFound, cost + spreads[index]);
+        return Math.min(capE, bestFound);
       });
-      distances = routeDistances(grid, bot, marks, 1.5, 80, null, (index, cost) => {
-        bestD = Math.min(bestD, cost + spreads[index]);
-        return bestD;
-      });
-      markSpreads = spreads;
+      if (bestFound <= capE) {
+        markD = marks.map((m, index) => Number.isFinite(distances[index]) ? distances[index] + spreads[index] : Infinity);
+        // An unreachable mark tying the winner on Euclidean fallback and
+        // earlier in the list would have won the old argmin; check only
+        // those (exact ties are the only case that can matter).
+        const winner = markD.indexOf(Math.min(...markD));
+        const tied = marks.flatMap((m, index) => index < winner && !Number.isFinite(distances[index]) && euclid[index] <= bestFound ? [index] : []);
+        if (tied.length) {
+          const reachable = reachableCells(grid, bot);
+          for (const index of tied) if (!discReachable(grid, reachable, marks[index])) markD[index] = euclid[index];
+        }
+      } else {
+        const reachable = reachableCells(grid, bot);
+        const markReachable = marks.map((m) => discReachable(grid, reachable, m));
+        let bestD = Infinity;
+        marks.forEach((m, index) => { if (!markReachable[index]) bestD = Math.min(bestD, euclid[index]); });
+        distances = routeDistances(grid, bot, marks, 1.5, 80, null, (index, cost) => {
+          bestD = Math.min(bestD, cost + spreads[index]);
+          return bestD;
+        });
+        markD = marks.map((m, index) => Number.isFinite(distances[index]) ? distances[index] + spreads[index]
+          : markReachable[index] ? Infinity : euclid[index]);
+      }
     }
     const mark = marks.reduce((best, m, index) => {
-      const found = distances[index];
-      const d = Number.isFinite(found) ? found + (markSpreads?.[index] ?? spreadPenalty(g, bot, m.x, m.y))
-        : markReachable?.[index] ? Infinity
-          : Math.hypot(m.x - bot.x, m.y - bot.y) + spreadPenalty(g, bot, m.x, m.y);
+      const d = markD ? markD[index]
+        : Math.hypot(m.x - bot.x, m.y - bot.y) + spreadPenalty(g, bot, m.x, m.y);
       return !best || d < best.d ? { item: m, d } : best;
     }, null)?.item;
     const target = spill || mark;
@@ -351,11 +374,19 @@ function cleanBotStep(g, bot, dt, dropArea) {
   if (blocked) bot.repath = 0;
   if (!sweeping && bot.repath <= 0 && routeReady(g, bot)) {
     if (requestRouteTicket(g, bot)) {
+      // The goal disc is the acceptance radius, not the dirt radius: a skid
+      // mark against a stack has every score-0 cell blocked, and a ranked
+      // search for one explored the whole map (level 127: 16894 nodes)
+      // although arrival accepts goal.r + 0.5. acceptScore stops at the
+      // at-job radius; the node cap bounds a truly unreachable goal.
+      const acceptR = task.covered ? REACH - 0.05 : task.type === 'spill' ? goal.r + 0.12 : goal.r + 0.5;
+      const atJobR = task.covered ? REACH - 0.05 : goal.r + 0.12;
       bot.path = goalPlan(g, bot, key, (x, y) => Math.max(0, Math.hypot(x - goal.x, y - goal.y) - goal.r) * 10,
-        (e) => { const d = Math.hypot(e.x - goal.x, e.y - goal.y); return task.covered ? d <= REACH - 0.05 : task.type === 'spill' ? d <= goal.r + 0.12 : d < goal.r + 0.5; },
-        () => 0, { x: goal.x, y: goal.y, radius: goal.r, ranked: true });
+        (e) => Math.hypot(e.x - goal.x, e.y - goal.y) <= acceptR,
+        () => 0, { x: goal.x, y: goal.y, radius: acceptR, ranked: true, maxNodes: 6000,
+          acceptScore: Math.max(0, (atJobR - goal.r) * 10) });
       if (!bot.task || bot.routeFailed || bot.routeLoiter) return;
-      bot.repath = hasPendingGoalPlan(bot, key) ? 0 : (bot.waiting || !bot.path.length ? REPLAN : KEEP_ROUTE); // a route is kept until something disturbs it
+      bot.repath = hasPendingGoalPlan(bot, key) ? 0 : (bot.waiting || !bot.path.length || bot.goalPlanPartial ? REPLAN : KEEP_ROUTE); // a route is kept until something disturbs it
     } else if (blocked || !bot.path.length) {
       if (blocked) { bot.path = []; bot.passing = null; }
       bot.waiting = true;
