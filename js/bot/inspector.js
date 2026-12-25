@@ -445,8 +445,18 @@ function pickInspectorJob(g, bot, jobs) {
   if (!jobs.length) return { best: null, truckBlocked: false };
   const grid = buildGrid(g, 0.45, false, bot);
   let best = null, truckBlocked = null, botBlocked = null;
-  for (const { zone, stack } of jobs) {
-    if (!stack) continue;
+  // Nearest first, so a job whose zone is farther than the best route found
+  // (minus the photo disc it can end in) cannot win and is not planned at all.
+  const ordered = jobs.filter((job) => job.stack)
+    .sort((a, b) => Math.hypot(a.zone.x - bot.x, a.zone.y - bot.y) - Math.hypot(b.zone.x - bot.x, b.zone.y - bot.y));
+  const plannedZones = [];
+  for (const { zone, stack } of ordered) {
+    if (best && Math.hypot(zone.x - bot.x, zone.y - bot.y) - PHOTO_MAX_DIST >= best.length) continue;
+    // Adjacent zones share almost the whole route; planning every zone in a
+    // cluster re-ran the same cross-map search per zone (level 126: two
+    // zones 1.6 apart, two full searches). The nearest of a cluster is
+    // photographed first and the rest are picked next time.
+    if (best && plannedZones.some((z) => Math.hypot(z.x - zone.x, z.y - zone.y) < 2)) continue;
     const turn = (stack?.rots?.[0] ?? stack?.a ?? 0) + Math.PI / 4;
     const corner = (x, y) => {
       const d = Math.atan2(y - zone.y, x - zone.x) - turn;
@@ -475,18 +485,40 @@ function pickInspectorJob(g, bot, jobs) {
           nearLayers.push({ cx, cy, hy, rot: s.rots?.[i] ?? s.a ?? 0 });
       }
     }
-    const score = (x, y, cost) => {
-      if (!reached({ x, y })) return 100000 + Math.hypot(x - zone.x, y - zone.y);
+    // Viewpoint quality without travel: sight, clearance and corner terms.
+    const quality = (x, y) => {
       const a = Math.atan2(zone.y - y, zone.x - x);
       const lens = { x: x + Math.cos(a) * 0.3, y: y + Math.sin(a) * 0.3 };
       const clearance = cameraClearance(stack, lens), preferred = PHOTO_CLEARANCE + 0.05;
       const blocked = nearWalls.some((w) => sightHits(lens, stack, w.cx, w.cy, w.hw, w.hh))
         || nearLayers.some((l) => sightHits(lens, stack, l.cx, l.cy, BOX_HALF_X, l.hy, l.rot));
       return (blocked ? 10000 : 0) + (clearance < preferred ? 1000 + (preferred - clearance) * 100 : (clearance - preferred) * 10)
-        + corner(x, y) + cost * 0.02;
+        + corner(x, y);
     };
+    const score = (x, y, cost) => reached({ x, y }) ? quality(x, y) + cost * 0.02
+      : 100000 + Math.hypot(x - zone.x, y - zone.y);
     const scoreBound = (cost) => cost * 0.02;
-    const path = plan(grid, bot, 80, score, null, null, { scoreBound });
+    // The score-only plan below is a Dijkstra over the whole reachable map:
+    // scoreBound (cost * 0.02) cannot break before maxCost on a big map, so
+    // every pending job cost a full-map search (level 126: 2 jobs, 33944
+    // nodes, 133 ms). The viewpoint only depends on cells in the photo
+    // disc, so pick the best disc cell first and A* straight to it; the
+    // full search remains as the fallback when that cell cannot be reached
+    // (truck on the corner, pocket, capped search), preserving its choice.
+    let viewpoint = null, viewpointRank = Infinity;
+    const i0 = Math.max(0, Math.floor((zone.x - PHOTO_MAX_DIST) / CELL)), i1 = Math.min(grid.nx - 1, Math.floor((zone.x + PHOTO_MAX_DIST) / CELL));
+    const j0 = Math.max(0, Math.floor((zone.y - PHOTO_MAX_DIST) / CELL)), j1 = Math.min(grid.ny - 1, Math.floor((zone.y + PHOTO_MAX_DIST) / CELL));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const x = (i + 0.5) * CELL, y = (j + 0.5) * CELL;
+      if (!reached({ x, y }) || grid.blocked[j * grid.nx + i]) continue;
+      const rank = quality(x, y) + Math.hypot(x - bot.x, y - bot.y) * 0.02;
+      if (rank < viewpointRank) { viewpointRank = rank; viewpoint = { x, y }; }
+    }
+    let path = viewpoint ? plan(grid, bot, 80, (x, y) => Math.hypot(x - viewpoint.x, y - viewpoint.y),
+      { ...viewpoint, radius: 0.01 }, null, { maxNodes: 6000 }) : [];
+    const attemptEnd = path.at(-1) || bot;
+    if (!reached(attemptEnd) || Math.hypot(attemptEnd.x - viewpoint.x, attemptEnd.y - viewpoint.y) > 0.5)
+      path = plan(grid, bot, 80, score, null, null, { scoreBound });
     const end = path.at(-1) || bot;
     if (!reached(end)) {
       if (!truckBlocked && reachableWithoutTrucks(g, bot, score, reached, false, null, scoreBound)) truckBlocked = { score, reached, scoreBound };
@@ -494,6 +526,7 @@ function pickInspectorJob(g, bot, jobs) {
       continue;
     }
     const length = pathLength(bot, path);
+    plannedZones.push(zone);
     if (!best || length < best.length) best = { key: zoneKey(zone), zone, path, length };
   }
   return { best, truckBlocked, botBlocked, grid };
@@ -768,7 +801,15 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
       const grid = buildGrid(g, 0.45, false, bot);
       const score = (x, y, c) => Math.hypot(x - task.goal.x, y - task.goal.y) * 10 + c * 0.02;
       const scoreBound = (cost) => cost * 0.02;
-      bot.path = plan(grid, bot, 80, score, null, null, { scoreBound });
+      // A* straight to the goal first: the score-only plan is a full-map
+      // Dijkstra whose bound cannot break early (see pickInspectorJob), and
+      // a blocked-ahead replan on a big map cost as much as a job pick. The
+      // score plan remains the fallback when the goal cannot be reached.
+      bot.path = plan(grid, bot, 80, (x, y) => Math.hypot(x - task.goal.x, y - task.goal.y),
+        { ...task.goal, radius: AT_JOB }, null, { maxNodes: 6000 });
+      const attemptEnd = bot.path.at(-1) || bot;
+      if (Math.hypot(attemptEnd.x - task.goal.x, attemptEnd.y - task.goal.y) >= AT_JOB)
+        bot.path = plan(grid, bot, 80, score, null, null, { scoreBound });
       const end = bot.path.at(-1) || bot;
       const reached = Math.hypot(end.x - task.goal.x, end.y - task.goal.y) < AT_JOB;
       if (!reached && yieldToBots(g, bot, score,

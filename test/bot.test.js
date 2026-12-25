@@ -2419,6 +2419,34 @@ for (const { x, y, a, cones } of [
   assert.equal(roomWaypoint(g, { x: 20, y: 7 }, { x: 24, y: 7 }), null, 'same-room goals still get no door');
 }
 
+// Level 126: the stack pick ran a score-only Dijkstra over the whole
+// reachable map per pending job (scoreBound cost * 0.02 cannot break before
+// maxCost), 33944 nodes and 133 ms for two adjacent zones. The viewpoint is
+// now chosen from the photo disc and routed to with A*, adjacent zones are
+// planned once per cluster, and both stacks are still photographed.
+{
+  const g = solo('inspector'), b = out(g.inspector, { x: 40, y: 28, state: 'going-to-work', repath: 0 });
+  g.w = 44; g.h = 31; g.walls = []; g.rooms = []; g.doors = []; g.areas = [];
+  const zones = [{ x: 2.7, y: 5.1, color: 0, count: 1 }, { x: 1.1, y: 5.1, color: 0, count: 1 }];
+  g.zones = zones;
+  g.stacks = zones.map((z) => ({ x: z.x, y: z.y, layers: [0], rots: [0], pen: [{ crash: 0, sq: 0 }] }));
+  const stackAt = (z) => g.stacks.find((s) => Math.hypot(s.x - z.x, s.y - z.y) < 0.5);
+  Object.assign(g.fl, { x: 43, y: 2, a: 0, speed: 0 });
+  for (let i = 0; i < 40 && !b.task; i++) {
+    g.clock += 0.05;
+    stepInspector(g, 0.05, g.zones, stackAt, () => false);
+  }
+  assert.equal(b.task?.key, '2.7,5.1,0', 'the nearest zone of the far cluster is picked first');
+  const goalDist = Math.hypot(b.task.goal.x - 2.7, b.task.goal.y - 5.1);
+  assert.ok(goalDist > 1 && goalDist < 3.5, 'the viewpoint sits in the photo disc at a sane clearance');
+  for (let i = 0; i < 6000 && g.inspections.seen.length < 2; i++) {
+    g.clock += 0.05;
+    stepInspector(g, 0.05, g.zones, stackAt, () => false);
+  }
+  assert.equal(g.inspections.seen.length, 2, 'both clustered stacks are photographed, neither starved');
+  assert.equal(b.routeFailures, 0, 'the A* viewpoint route is not a route failure');
+}
+
 // Level 124: idle bots following the tape bot from across the map ran one
 // 3000-node plan per candidate spot, twice for the hallway preference,
 // every retry second. One capped parking search toward all candidates,
