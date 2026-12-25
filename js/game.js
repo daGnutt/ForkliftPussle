@@ -12,7 +12,7 @@ import { capturePhotoScene } from './photo-scene.js';
 import { explodeBot, stepBotExplosions, stepBotImpacts } from './bot/recovery.js';
 import { beginRouteTick, endRouteTick } from './bot/nav.js';
 import { stepCompanions, markPlayerPens, playerOf, forgetTruck } from './bot/companion.js';
-import { updateMotionSpeed, recordTruckMotion } from './bot/common.js';
+import { updateMotionSpeed, recordTruckMotion, areaMarkKey, zonesInArea } from './bot/common.js';
 
 const FORKLIFT_MASS = 6;
 const MIN_SUPPORT = 0.5; // fraction of a box that must rest on the box below, else it falls off the stack
@@ -355,22 +355,24 @@ export function crashProbes(g) {
 // geometry as the proximity alert, but the display also lives with empty forks (probe width then a standard
 // box, halfY 0.5) and reports stacks below the carried level / fork height too. The carried stack itself is
 // not in g.stacks, so it never counts; a barrel counts as its two layers.
-export function roofDisplayHeight(g) {
+export function sensorStack(g) {
   const f = g.fl;
-  if (g.status === 'over' || f.gear === 'R') return 0;
+  if (g.status === 'over' || f.gear === 'R') return null;
   const probes = g.carried
     ? sensorProbes(g, halfY(g.carriedPen?.[0]), g.carriedOffs?.[0] || { x: 0, y: 0 }, g.carriedRel)
     : sensorProbes(g, halfY(null), { x: 0, y: 0 }, 0);
   const reach = 4.2 + Math.max(0, f.speed); // bounds every probe (incl. carried offset) plus a stack's half diagonal
-  let best = 0;
+  let best = null;
   for (const s of g.stacks) {
-    if (s.layers.length <= best) continue;
+    if (best && s.layers.length <= best.layers.length) continue;
     const dx = s.x - f.x, dy = s.y - f.y;
     if (dx * dx + dy * dy > reach * reach) continue;
-    if (probes.some((p) => sat(p, stackPoly(s)))) best = s.layers.length;
+    if (probes.some((p) => sat(p, stackPoly(s)))) best = s;
   }
   return best;
 }
+
+export const roofDisplayHeight = (g) => sensorStack(g)?.layers.length || 0;
 
 // The stacks the alert's probes currently hit (at an overlapping height).
 export function alertTriggers(g) {
@@ -950,7 +952,7 @@ export function gameFromLayout(lvl, levelNumber, seed = 0, hard = false) {
     doors: lvl.doors,
     rooms: lvl.rooms,
     stacks: lvl.stacks.map((s) => wonkyStack(s)),
-    inspections: { seen: [], sigs: {}, photos: {}, areaPhotos: {}, checkedAreas: [] },
+    inspections: { seen: [], sigs: {}, photos: {}, areaPhotos: {}, checkedAreas: [], recall: {} },
     parking: { ...toWorld(lvl.start, (FL.back + FL.front) / 2, 0), a: lvl.start.a },
     start: { x: lvl.start.x, y: lvl.start.y, a: lvl.start.a },
     trucks: [makeTruck(lvl.start)],
@@ -1964,6 +1966,90 @@ function watchForkedStack(g) {
   }
 }
 
+// Inspection-photo recall: approaching a photographed stack with empty forks
+// re-shows the inspector's last picture of it. The memory lives in
+// `inspections.recall` (keyed by drop point, like `inspections.photos`), so
+// it syncs to guests and survives a save; the host maintains it here and
+// every client computes its own trigger with recallPhotoFor. A picture is
+// remembered until the stack's composition changes (split, merged, rebuilt —
+// by anyone), the inspector photographs it again (the new picture replaces
+// it), the whole stack leaves its drop area, or an area photo covers it.
+// Damage or a poke does not forget it: the old picture stays honest-old
+// until the re-inspection picture arrives. `inspections.photos` cannot
+// serve as the memory: pendingZones deletes it the moment the stack is
+// touched.
+const inRect = (r, x, y) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+const sameLayers = (a, b) => a.length === b.length && a.every((c, i) => c === b[i]);
+
+function maintainPhotoRecall(g) {
+  const insp = g.inspections;
+  if (!insp) return;
+  const recall = insp.recall ||= {};
+  // An area photo forgets the member stacks' pictures (it is only taken
+  // when nothing can be improved). Only a newly taken one clears: a stack
+  // re-photographed after an area photo keeps its picture, and area photos
+  // restored from a save or snapshot are not news.
+  const seenArea = g.recallAreaSeen ||= new Map(Object.entries(insp.areaPhotos || {}));
+  for (const [key, photo] of Object.entries(insp.areaPhotos || {})) {
+    if (seenArea.get(key) === photo) continue;
+    seenArea.set(key, photo);
+    const area = (g.areas || []).find((a) => areaMarkKey(a) === key);
+    if (area) for (const z of zonesInArea(g, area)) delete recall[inspectionKey(z)];
+  }
+  // A fresh stack picture (first photo or re-inspection) replaces the memory.
+  for (const [key, photo] of Object.entries(insp.photos || {})) {
+    if (recall[key]?.photo === photo) continue;
+    const zone = g.zones.find((z) => inspectionKey(z) === key);
+    if (!zone) continue;
+    // The stack may already have been poked out of zone-filling position in
+    // the tick since the picture; fall back to the nearest stack matching it.
+    const stack = stackForZone(g, zone)
+      || g.stacks.filter((s) => sameLayers(s.layers, photo.layers || []))
+        .sort((a, b) => Math.hypot(a.x - zone.x, a.y - zone.y) - Math.hypot(b.x - zone.x, b.y - zone.y))[0];
+    if (!stack) continue;
+    const area = (g.areas || []).find((a) => zone.x >= a.x && zone.x < a.x + a.w && zone.y >= a.y && zone.y < a.y + a.h)
+      || { x: zone.x - 0.5, y: zone.y - 0.5, w: 1, h: 1 };
+    recall[key] = { key, photo, layers: [...stack.layers], x: stack.x, y: stack.y, area: { x: area.x, y: area.y, w: area.w, h: area.h } };
+  }
+  // Forget a picture whose stack no longer exists whole inside its drop
+  // area: split or rebuilt (no stack with the same layers), carried or
+  // pushed out of the area. While a truck carries it whole inside the area
+  // the memory survives; the fork-photo rules govern the card meanwhile.
+  for (const [key, entry] of Object.entries(recall)) {
+    let best = null, bd = Infinity;
+    for (const s of g.stacks) {
+      if (!sameLayers(s.layers, entry.layers) || !inRect(entry.area, s.x, s.y)) continue;
+      const d = Math.hypot(s.x - entry.x, s.y - entry.y);
+      if (d < bd) { best = s; bd = d; }
+    }
+    if (!best) {
+      for (const t of g.trucks) {
+        if (t.gone || !t.carried || !sameLayers(t.carried, entry.layers)) continue;
+        const c = carriedCenter(t);
+        if (inRect(entry.area, c.x, c.y)) { best = c; break; }
+      }
+    }
+    if (!best) delete recall[key];
+    else { entry.x = best.x; entry.y = best.y; }
+  }
+}
+
+// The remembered picture to show the local player right now, or null: empty
+// forks and the governing (tallest) stack in the roof display's sensor zone
+// is a photographed stack still remembered. No fall-through to a lower
+// photographed stack — the roof digit and the card name the same stack.
+// Driving away only hides the card; the memory lasts per maintainPhotoRecall.
+export function recallPhotoFor(g) {
+  if (g.carried) return null;
+  const s = sensorStack(g);
+  if (!s) return null;
+  for (const entry of Object.values(g.inspections?.recall || {})) {
+    if (sameLayers(s.layers, entry.layers) && inRect(entry.area, s.x, s.y)
+      && Math.hypot(s.x - entry.x, s.y - entry.y) < 0.6) return entry;
+  }
+  return null;
+}
+
 // Steps the game. `input` drives the local truck; the other trucks use their `input` field (set by the host from the network).
 export function update(g, input, dt) {
   // Per-bot timing for slowdown reports accumulates over the whole tick:
@@ -2019,6 +2105,7 @@ function updateStep(g, input, dt) {
   stepConeCollisions(root);
   stepOil(root, dt);
   if (!root.truck.gone) watchForkedStack(root);
+  maintainPhotoRecall(root);
   stepRepair(root, dt, root.trucks.flatMap((t, i) => (t.gone ? [] : [truckView(root, i).fl])));
   stepBotImpacts(root);
   scaleCleaners(root, root.zones.length > 0 && isSolved(root));

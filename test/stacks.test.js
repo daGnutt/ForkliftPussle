@@ -17,7 +17,7 @@ import { createPredictor } from '../js/net/predict.js';
 import { applySnapshot, createInterpolator, snapshot } from '../js/net/protocol.js';
 import { rectPoly, sat, overlapArea, halfY, palletRunnerDims } from '../js/geom.js';
 import { TRUCK_BONUS, lorryHonks, newEndless, stepEndless, endEndless, rampDecals, truckRoofs, numberRects, dockWaits, truckGeom, unloadRate, interval, endlessScore, animatedDoors } from '../js/endless.js';
-import { newGame, update, addTruck, removeTruck, truckView, isGhost, ghostBetween, forkUp, forkDown, stackInZone, isParked, isFinished, score, maxScore, lostBreakdown, zoneWonky, zoneDone, zonePoints, zoneLabelPos, stackZ, wonkyStack, fallView, carriedJoltZ, crashAlert, crashBlink, crashProbes, alertTriggers, roofDisplayHeight } from '../js/game.js';
+import { newGame, update, addTruck, removeTruck, truckView, isGhost, ghostBetween, forkUp, forkDown, stackInZone, isParked, isFinished, score, maxScore, lostBreakdown, zoneWonky, zoneDone, zonePoints, zoneLabelPos, stackZ, wonkyStack, fallView, carriedJoltZ, crashAlert, crashBlink, crashProbes, alertTriggers, roofDisplayHeight, recallPhotoFor } from '../js/game.js';
 
 import { stackSig } from '../js/bot.js';
 import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
@@ -1208,6 +1208,114 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   run(g, NONE, 0.05);
   assert.ok(!g.forkPhoto, 'a half outside the area does not trigger the card');
   console.log('last picture ok');
+}
+
+// Photo recall: empty forks facing a photographed stack in the roof sensor
+// zone re-show its picture; the memory lasts until the stack is split, moved
+// whole out of its drop area, re-photographed, or covered by an area photo.
+{
+  const setup = () => {
+    const g = newGame(1);
+    flatWorld(g);
+    g.zones = [{ x: 10, y: 5, w: 1, h: 1, count: 2, color: 0 }];
+    g.areas = [{ x: 9, y: 4, w: 4, h: 3, color: 0 }];
+    const pen = [{ crash: 0, sq: 0 }, { crash: 0, sq: 0 }];
+    g.stacks = [{ x: 10, y: 5, layers: [0, 0], rots: [0, 0], a: 0, pen, offs: [{ x: 0, y: 0 }, { x: 0, y: 0 }] }];
+    const photo = { n: 1, t: 10, ok: true, layers: [0, 0], pens: pen.map((p) => ({ ...p })), at: { x: 10, y: 5 }, sig: 's1', scene: { fake: 1 } };
+    Object.assign(g.inspections, { seen: ['10,5,0'], sigs: { '10,5,0': stackSig(g.stacks[0]) }, photos: { '10,5,0': photo } });
+    const approach = () => { g.fl.x = 7.8; g.fl.y = 5; g.fl.a = 0; g.fl.speed = 0; g.fl.gear = 'D'; };
+    const away = () => { g.fl.x = 3; g.fl.y = 5; g.fl.a = 0; g.fl.speed = 0; };
+    away();
+    run(g, NONE, 0.05); // the host remembers the picture
+    return { g, photo, pen, approach, away };
+  };
+  let { g, photo, approach, away } = setup();
+  assert.equal(recallPhotoFor(g), null, 'stack outside the sensor zone: no card');
+  approach();
+  assert.equal(recallPhotoFor(g)?.photo, photo, 'empty forks facing the photographed stack recall its picture');
+  away();
+  assert.equal(recallPhotoFor(g), null, 'driving away hides the card');
+  approach();
+  assert.equal(recallPhotoFor(g)?.photo, photo, 'driving back shows it again');
+  g.carried = [1]; g.carriedPen = [{ crash: 0, sq: 0 }]; g.carriedRots = [0]; g.carriedOffs = [{ x: 0, y: 0 }]; g.carriedRel = 0;
+  assert.equal(recallPhotoFor(g), null, 'loaded forks: no recall');
+  g.carried = null;
+  // A taller unphotographed stack in the zone governs: no fall-through.
+  g.stacks.push({ x: 10, y: 5.4, layers: [1, 1, 1], rots: [0, 0, 0], a: 0, pen: [{ crash: 0, sq: 0 }, { crash: 0, sq: 0 }, { crash: 0, sq: 0 }], offs: [{ x: 0, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 0 }] });
+  assert.equal(recallPhotoFor(g), null, 'tallest stack governs, like the roof digit');
+  g.stacks.pop();
+  assert.equal(recallPhotoFor(g)?.photo, photo, 'governing stack photographed again');
+  // Damage and a poke do not forget: the old picture stays until re-inspection.
+  g.stacks[0].pen[0].crash = 30;
+  g.stacks[0].touched = true;
+  g.stacks[0].x = 10.4;
+  delete g.inspections.photos['10,5,0']; // pendingZones drops the stored picture on touch
+  run(g, NONE, 0.05);
+  assert.equal(recallPhotoFor(g)?.photo, photo, 'damaged and nudged within the area: old picture recalled');
+  // Re-inspection replaces the memory.
+  const photo2 = { ...photo, n: 2, t: 20, ok: false, sig: 's2' };
+  g.stacks[0].x = 10; g.stacks[0].touched = false;
+  g.inspections.photos['10,5,0'] = photo2;
+  run(g, NONE, 0.05);
+  assert.equal(recallPhotoFor(g)?.photo, photo2, 'the new picture replaces the recalled one');
+  // An area photo forgets the member stacks' pictures.
+  g.inspections.areaPhotos['0:9,4,4,3'] = { n: 3, t: 30, ok: true, layers: [0, 0], pens: [], sig: 'a1' };
+  run(g, NONE, 0.05);
+  assert.equal(recallPhotoFor(g), null, 'area photo: stack pictures forgotten');
+  const photo3 = { ...photo, n: 4, t: 40, sig: 's3' };
+  g.inspections.photos['10,5,0'] = photo3;
+  run(g, NONE, 0.05);
+  assert.equal(recallPhotoFor(g)?.photo, photo3, 're-photographed after the area photo: remembered again');
+  // Splitting forgets for good, whoever splits it; rejoining does not revive.
+  const pen = g.stacks[0].pen;
+  g.stacks = [
+    { x: 10, y: 5, layers: [0], rots: [0], a: 0, pen: [pen[0]], offs: [{ x: 0, y: 0 }] },
+    { x: 11.5, y: 5, layers: [0], rots: [0], a: 0, pen: [pen[1]], offs: [{ x: 0, y: 0 }] },
+  ];
+  run(g, NONE, 0.05);
+  assert.equal(recallPhotoFor(g), null, 'split stack: picture forgotten');
+  g.stacks = [{ x: 10, y: 5, layers: [0, 0], rots: [0, 0], a: 0, pen, offs: [{ x: 0, y: 0 }, { x: 0, y: 0 }] }];
+  run(g, NONE, 0.05);
+  assert.equal(recallPhotoFor(g), null, 'rejoined stack does not revive the picture');
+  // Lifted whole and set back inside the area: survives. Carried out: forgotten.
+  ({ g, photo, approach, away } = setup());
+  const whole = g.stacks[0];
+  g.stacks = [];
+  g.carried = [0, 0]; g.carriedPen = whole.pen; g.carriedRots = [0, 0]; g.carriedOffs = [{ x: 0, y: 0 }, { x: 0, y: 0 }]; g.carriedRel = 0;
+  g.fl.x = 8.5; g.fl.y = 5; g.fl.a = 0; g.fl.speed = 0; // carried centre inside the area
+  run(g, NONE, 0.05);
+  g.carried = null;
+  g.stacks = [whole];
+  approach();
+  assert.equal(recallPhotoFor(g)?.photo, photo, 'lifted whole and set back in the area: picture survives');
+  g.stacks = [];
+  g.carried = [0, 0]; g.carriedPen = whole.pen; g.carriedRots = [0, 0]; g.carriedOffs = [{ x: 0, y: 0 }, { x: 0, y: 0 }]; g.carriedRel = 0;
+  g.fl.x = 16; g.fl.y = 5; g.fl.a = 0; g.fl.speed = 0; // carried centre outside the area
+  run(g, NONE, 0.05);
+  g.carried = null;
+  g.stacks = [whole];
+  approach();
+  run(g, NONE, 0.05);
+  assert.equal(recallPhotoFor(g), null, 'carried whole out of the drop area: picture forgotten');
+  // Moved whole out of the area on the floor: forgotten too.
+  ({ g, photo, approach } = setup());
+  g.stacks[0].x = 15;
+  run(g, NONE, 0.05);
+  g.stacks[0].x = 10;
+  approach();
+  run(g, NONE, 0.05);
+  assert.equal(recallPhotoFor(g), null, 'moved whole outside the drop area: picture forgotten');
+  // A guest computes its own trigger from the synced memory (scene stripped).
+  ({ g, photo, approach } = setup());
+  approach();
+  const snap = snapshot(g, true, false); // the guest wire form: scenes travel separately
+  assert.equal(snap.inspections.recall['10,5,0'].photo.scene, undefined, 'snapshot strips the recall scene');
+  const guest = newGame(1);
+  flatWorld(guest);
+  guest.zones = g.zones; guest.areas = g.areas;
+  applySnapshot(guest, snap);
+  assert.equal(recallPhotoFor(guest)?.photo.n, photo.n, 'guest recalls from synced state with its own sensor zone');
+  console.log('photo recall ok');
 }
 
 console.log('stacks tests passed');

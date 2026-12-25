@@ -32,6 +32,7 @@ export function createHost({ relay, getGame, levelInfo, isStarted, name, meta, o
     const photos = [
       ...Object.entries(g.inspections?.photos || {}),
       ...Object.entries(g.inspections?.areaPhotos || {}).map(([key, photo]) => [`area:${key}`, photo]),
+      ...Object.entries(g.inspections?.recall || {}).map(([key, entry]) => [`recall:${key}`, entry.photo]),
     ];
     const liveKeys = new Set(photos.map(([key]) => key));
     for (const key of sent.keys()) if (!liveKeys.has(key)) sent.delete(key);

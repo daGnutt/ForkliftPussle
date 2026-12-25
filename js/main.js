@@ -1,5 +1,5 @@
 import './firstplay.js';
-import { newGame, update, endPhotos, forkUp, forkDown, zoneDone, zoneWonky, score, liveTrucks, topOpen, truckPopChanges, crashAlert, removeTruck, truckView } from './game.js';
+import { newGame, update, endPhotos, forkUp, forkDown, zoneDone, zoneWonky, score, liveTrucks, topOpen, truckPopChanges, crashAlert, removeTruck, truckView, recallPhotoFor } from './game.js';
 import { newEndless, stepEndless, endEndless, endlessScore } from './endless.js';
 import { createInput, createCameraPointerInput, inTouchControlZone, hasGameplayInput } from './input.js';
 import { createLocal } from './local.js';
@@ -253,7 +253,7 @@ let galleryGame = null;
 let botGame = null, botPrev = new Map(), botSaid = new WeakSet();
 let sorterCalls = new Map();
 const repairedToasts = new Set(); // keys of repair-completion hits already toasted
-let heldForkPhoto = null;
+let heldForkPhoto = null, lastHeldKey = null;
 function watchBots() {
   const playDroid = (...a) => { if (game.status !== 'won') droid(...a); }; // silent on the end-of-level screen
   const loaded = botGame !== game; // first look at this game (new level, or restored from a save): its existing photo is not news
@@ -292,8 +292,18 @@ function watchBots() {
     }
   }
   if (game.photo && !botSaid.has(game.photo)) { botSaid.add(game.photo); if (!reduceEffectsOn && !loaded && game.status !== 'won') showPhoto(game.photo); } // after the level the gallery shows them
-  if (game.forkPhoto && !botSaid.has(game.forkPhoto)) { botSaid.add(game.forkPhoto); if (heldForkPhoto && heldForkPhoto !== game.forkPhoto.photo) hidePhoto(heldForkPhoto); heldForkPhoto = game.forkPhoto.photo; if (!reduceEffectsOn) showPhoto(game.forkPhoto.photo, Infinity, true); } // tines in a damaged stack: keep the observer's picture up until the stack leaves its zone or the card is tapped
-  if (!game.forkPhoto && heldForkPhoto) { hidePhoto(heldForkPhoto); heldForkPhoto = null; }
+  // Held picture cards: tines in a flagged stack (forkPhoto), or empty forks
+  // facing a photographed stack in the sensor zone (photo recall). The card
+  // stays up while its trigger holds; tapping it hides it until the trigger
+  // drops and fires again. A new inspector picture replaces a recalled one.
+  const held = game.forkPhoto || recallPhotoFor(game);
+  // Identity of the current showing episode: a tapped-away card stays hidden
+  // while the same trigger holds, and comes back when it fires again. The
+  // recall key is by value, since a guest's snapshots replace the objects.
+  const heldKey = !held ? null : held === game.forkPhoto ? held : `${held.key}:${held.photo.n}:${held.photo.t}`;
+  if (held && heldKey !== lastHeldKey) { if (heldForkPhoto && heldForkPhoto !== held.photo) hidePhoto(heldForkPhoto); heldForkPhoto = held.photo; if (!reduceEffectsOn) showPhoto(held.photo, Infinity, true); }
+  if (!held && heldForkPhoto) { hidePhoto(heldForkPhoto); heldForkPhoto = null; }
+  lastHeldKey = heldKey;
   for (const h of game.hits || []) {
     if (h.repaired) { // toast, visible wherever the player is (also for guests: hits sync)
       const key = `${h.t}:${h.x}:${h.y}`;

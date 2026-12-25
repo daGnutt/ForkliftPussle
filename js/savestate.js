@@ -92,7 +92,7 @@ function restoreInspections(g, data) {
     for (const p of pens) delete p.inspected;
   }
   if (g.hard && ![2, 3, INSPECTION_VERSION].includes(data.inspectionVersion)) {
-    g.inspections = { seen: [], sigs: {}, photos: {}, areaPhotos: {}, checkedAreas: [] };
+    g.inspections = { seen: [], sigs: {}, photos: {}, areaPhotos: {}, checkedAreas: [], recall: {} };
     g.photo = null;
     return;
   }
