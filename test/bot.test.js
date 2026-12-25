@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { inHallway } from '../js/hallways.js';
-import { startTruckWait, stepRouteLoiter } from '../js/bot/nav.js';
+import { startTruckWait, stepRouteLoiter, roomWaypoint } from '../js/bot/nav.js';
 import { parkingGoalPlan } from '../js/bot/nav.js';
 import { safeDoorwayPassing } from '../js/bot/common.js';
 import { doorwayFrame, pairedDoorDirections, doorwayArrows, doorwayFlowArrow } from '../js/doorways.js';
@@ -2374,6 +2374,49 @@ for (const { x, y, a, cones } of [
   const photo = g.inspections.areaPhotos[areaMarkKey(area)];
   assert.ok(photo && photo.dist >= photo.frameRadius, 'the pocket area photo frames the whole area');
   assert.equal(b.routeFailures, 0, 'the full-radius viewpoint is not a route failure');
+}
+
+// Level 126: a door approach leg ended in the 1-tile wall band between
+// rooms, where roomAtPoint is -1 and roomWaypoint returned null. The pick
+// fell back to a partial viewpoint route back into the previous room, the
+// door existed again there, and the inspector ping-ponged between the two
+// approach goals forever without taking the last area photo. Geometry
+// mirrors the level: area in the south-west room, inspector starting in
+// the band north of the south-east room, route NE -> NW -> SW.
+{
+  const g = solo('inspector'), b = out(g.inspector, { x: 22.38, y: 14.13, state: 'going-to-work', repath: 0 });
+  const area = { color: 5, x: 8.28, y: 15.3, w: 1.38, h: 2.53 };
+  g.w = 44; g.h = 31; g.areas = [area];
+  g.rooms = [
+    { x: 16, y: 0, w: 16, h: 14 }, { x: 0, y: 0, w: 15, h: 13 },
+    { x: 0, y: 14, w: 15, h: 12.6 }, { x: 16, y: 15, w: 16, h: 7.2 },
+  ];
+  g.doors = [{ x: 22, y: 14, w: 2, h: 1 }, { x: 15, y: 5, w: 1, h: 2 }, { x: 7, y: 13, w: 2, h: 1 }];
+  g.walls = [
+    { x: -3, y: -3, w: 50, h: 3 }, { x: -3, y: 0, w: 3, h: 31 },
+    { x: 44, y: 0, w: 3, h: 31 }, { x: -3, y: 31, w: 50, h: 3 },
+    { x: 15, y: 0, w: 1, h: 5 }, { x: 15, y: 7, w: 1, h: 19.6 },
+    { x: 16, y: 14, w: 6, h: 1 }, { x: 24, y: 14, w: 8, h: 1 },
+    { x: 0, y: 13, w: 7, h: 1 }, { x: 9, y: 13, w: 6, h: 1 },
+    { x: 16, y: 22.2, w: 16, h: 1 }, { x: 0, y: 26.6, w: 15, h: 1 },
+    { x: 32, y: 0, w: 1, h: 22.2 },
+  ];
+  const stackAt = fillTapeAreas(g, [area]);
+  scanTapeZone(g, g.zones[0], stackAt(g.zones[0]));
+  g.tapes = [{ key: areaMarkKey(area), ...area, postRevision: 1 }];
+  g.inspections.areaPhotos = {};
+  Object.assign(g.fl, { x: 30, y: 2, a: 0, speed: 0 });
+  for (let i = 0; i < 6000 && !g.inspections.areaPhotos[areaMarkKey(area)]; i++) {
+    g.clock += 0.05;
+    stepInspector(g, 0.05, g.zones, stackAt, () => false);
+  }
+  assert.ok(g.inspections.areaPhotos[areaMarkKey(area)],
+    'the inspector leaves the wall band and photographs the far area instead of ping-ponging');
+  assert.equal(b.routeFailures, 0, 'band approach legs are not route failures');
+  const center = { x: area.x + area.w / 2, y: area.y + area.h / 2 };
+  const door = roomWaypoint(g, { x: 22.38, y: 14.13 }, center);
+  assert.ok(door && door.x < 16, 'a point in the wall band resolves to the nearest room and routes onward');
+  assert.equal(roomWaypoint(g, { x: 20, y: 7 }, { x: 24, y: 7 }), null, 'same-room goals still get no door');
 }
 
 // Level 124: idle bots following the tape bot from across the map ran one

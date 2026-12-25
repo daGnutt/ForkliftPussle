@@ -34,9 +34,26 @@ export function nearBox(s, x, y, margin) {
 // graph route from `from` to `goal`, or null when same room / no route.
 // Lets a capped local A* aim at the next door (e.g. head south first)
 // instead of exhausting its budget against the wrong wall.
+// A point in the wall band between rooms belongs to no room; resolve it to
+// the nearest room instead of giving up. Returning null there dropped the
+// door guidance exactly where a truncated approach leg ends (level 126:
+// the inspector ping-ponged between a door approach ending in the band and
+// a partial viewpoint route back, forever). Nearest room keeps the route
+// going: nearer the far side routes onward, nearer the near side re-aims
+// at the same door.
 export function roomWaypoint(g, from, goal) {
   if (!g.rooms?.length || !g.doors?.length) return null;
-  const start = roomAtPoint(g.rooms, from), target = roomAtPoint(g.rooms, goal);
+  const roomOf = (p) => {
+    const room = roomAtPoint(g.rooms, p);
+    if (room >= 0) return room;
+    let best = -1, bestDist = Infinity;
+    for (const [i, r] of g.rooms.entries()) {
+      const d = rectDist(p.x, p.y, r);
+      if (d < bestDist) { bestDist = d; best = i; }
+    }
+    return best;
+  };
+  const start = roomOf(from), target = roomOf(goal);
   if (start < 0 || target < 0 || start === target) return null;
   const conns = doorwayConnections(g.rooms, g.doors);
   const directions = pairedDoorDirections(g.rooms, g.doors);
