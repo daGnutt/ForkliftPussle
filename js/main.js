@@ -548,9 +548,9 @@ function continueAfterGallery() {
   nextLevel();
 }
 
-function beginGallery(action = continueAfterGallery) {
+function beginGallery(action = continueAfterGallery, ending = false) {
   gallerySeen = game;
-  galleryPhase = { game, action, until: performance.now() + 3000 };
+  galleryPhase = { game, action, ending, until: performance.now() + 3000 };
   view.gallery = 'scores';
   roundPanel.hidden = true;
   galleryPadPrev = new Map(standardPads().map(({ index, gp }) => [index, gp.buttons.map((b) => b.pressed)]));
@@ -939,14 +939,18 @@ document.getElementById('recordForm').addEventListener('submit', (e) => {
   }
   closeRecord();
   if (action === 'end') {
-    if (mp) { leaveParty(); return; }
+    // Same rotating end photos as Continue; the first press afterwards ends.
+    // The submit press itself cannot dismiss: it landed before the gallery armed.
+    if (mp) { beginGallery(() => leaveParty(), true); return; }
     const normalLevel = !game.daily && !game.endless;
     if (normalLevel) {
       localStorage.setItem('forklift-level', String(level + 1));
       localStorage.removeItem('forklift-state');
     }
-    if (installedPwa()) { window.close(); setTimeout(() => returnToSplash(normalLevel), 400); }
-    else returnToSplash(normalLevel);
+    beginGallery(() => {
+      if (installedPwa()) { window.close(); setTimeout(() => returnToSplash(normalLevel), 400); }
+      else returnToSplash(normalLevel);
+    }, true);
   } else if (action === 'continue') {
     if (mp?.role === 'guest' && roundDisplay?.eligible) roundReadyButton.click();
     else if (mp?.role === 'guest' && mp.hostObserver && !roundDisplay) galleryReadyGame = game;
@@ -2654,7 +2658,8 @@ function frame(now) {
   }
   if (galleryReadyGame && galleryReadyGame !== game) galleryReadyGame = null;
   if (galleryPhase && now >= galleryPhase.until) view.gallery = 'photos';
-  view.galleryHint = galleryInput === 'touch' ? 'Touch to continue' : galleryInput === 'gamepad' ? 'Press any button to continue' : 'Press any key to continue';
+  const galleryVerb = galleryPhase?.ending ? (!mp && installedPwa() ? 'close' : 'finish') : 'continue';
+  view.galleryHint = galleryInput === 'touch' ? `Touch to ${galleryVerb}` : galleryInput === 'gamepad' ? `Press any button to ${galleryVerb}` : `Press any key to ${galleryVerb}`;
   pollGalleryPads();
   game.debugBots = !!debug && debugOverlays.bots;
   game.debugOverlays = debugOverlays;

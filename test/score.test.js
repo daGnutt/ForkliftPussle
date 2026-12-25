@@ -26,38 +26,49 @@ import { newGame, update, addTruck, removeTruck, truckView, isGhost, ghostBetwee
 import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
 import { stackSig } from '../js/bot/inspector.js';
 
-// Submitting and ending a normal level persists the next level for the splash.
+// Submitting and ending shows the rotating end photos first; the press after
+// that returns to the splash (or closes the installed PWA), with the next
+// level already persisted.
 {
   const source = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
   const submit = source.match(/document\.getElementById\('recordForm'\)\.addEventListener\('submit', \(e\) => \{[\s\S]*?\n\}\);/)[0];
   const splash = source.match(/function returnToSplash\(clearLevel = false\) \{[\s\S]*?\n\}/)[0];
-  for (const daily of [false, true]) {
+  for (const [daily, pwa] of [[false, false], [true, false], [false, true]]) {
     const data = new Map([['forklift-level', '4'], ['forklift-state', 'old save']]);
     const localStorage = { getItem: (key) => data.get(key) ?? null, setItem: (key, value) => data.set(key, value), removeItem: (key) => data.delete(key) };
     const location = { href: 'https://example.test/?level=4&seed=abc&skip', reload() { this.reloaded = true; } };
-    let submitHandler, nextCalls = 0, galleries = 0, saves = 0;
+    let submitHandler, nextCalls = 0, galleries = 0, saves = 0, galleryAction = null, galleryEnding = null, closes = 0, fallback = null;
     const context = {
       document: { getElementById: () => ({ addEventListener: (_, fn) => { submitHandler = fn; } }) },
       localStorage, location, URL,
       history: { replaceState: (_, __, url) => { location.href = url.href; } },
       game: daily ? { daily: '2026-12-08', status: 'won' } : { status: 'won' }, level: 4, seed: 1,
       pending: { seed: 1, level: daily ? -1 : 4, result: {}, needsName: true }, recordName: { value: 'Player' },
-      mp: null, gallerySeen: null, installedPwa: () => false,
+      mp: null, gallerySeen: null, installedPwa: () => pwa,
+      window: { close: () => { closes++; } }, setTimeout: (fn) => { fallback = fn; },
       savePlayerName() {}, addTop() {}, saveBest() { saves++; }, boardLevel: () => daily ? -1 : 4,
       getBest() {}, getTop() {}, view: {}, closeRecord() {},
       syncScores: () => Promise.resolve(), refreshGlobal() {}, refreshDailyPositions() {},
       nextLevel: () => { nextCalls++; },
-      beginGallery: () => { galleries++; },
+      beginGallery: (action, ending) => { galleries++; galleryAction = action; galleryEnding = ending; },
     };
     runInNewContext(`${splash}\n${submit}`, context);
     submitHandler({ preventDefault() {}, submitter: { dataset: { afterSave: 'end' } } });
-    assert.ok(location.reloaded, 'saving and ending immediately returns to the splash');
+    assert.equal(galleries, 1, 'saving and ending enters the photo gallery first');
+    assert.equal(galleryEnding, true);
+    assert.ok(!location.reloaded && closes === 0, 'nothing closes before the dismissing press');
+    assert.equal(data.get('forklift-level'), daily ? '4' : '5', 'next level persists before the gallery');
+    assert.equal(data.has('forklift-state'), daily);
+    galleryAction();
+    if (pwa) {
+      assert.equal(closes, 1, 'the dismissing press closes the installed PWA');
+      assert.ok(!location.reloaded, 'splash fallback waits in case the close is refused');
+      fallback();
+    }
+    assert.ok(location.reloaded, 'the dismissing press returns to the splash');
     const url = new URL(location.href);
-    assert.ok(location.reloaded);
     assert.equal(url.searchParams.get('seed'), 'abc');
     assert.equal(url.searchParams.has('skip'), false);
-    assert.equal(data.get('forklift-level'), daily ? '4' : '5');
-    assert.equal(data.has('forklift-state'), daily);
     assert.equal(url.searchParams.get('level'), daily ? '4' : null);
     const nextStart = Number(url.searchParams.get('level')) || Number(localStorage.getItem('forklift-level')) || 1;
     assert.equal(nextStart, daily ? 4 : 5);
@@ -65,12 +76,13 @@ import { stackSig } from '../js/bot/inspector.js';
     location.reloaded = false;
     submitHandler({ preventDefault() {}, submitter: { dataset: { afterSave: 'continue' } } });
     assert.equal(nextCalls, 0, 'saving does not immediately continue');
-    assert.equal(galleries, 1, 'saving and continuing enters the timed gallery');
+    assert.equal(galleries, 2, 'saving and continuing enters the timed gallery');
+    assert.equal(galleryEnding, undefined, 'continue gallery is not an ending gallery');
     assert.equal(location.reloaded, false);
     context.pending.needsName = false;
     submitHandler({ preventDefault() {}, submitter: { dataset: { afterSave: 'continue' } } });
     assert.equal(saves, 2, 'a non-record completion does not overwrite the best');
-    assert.equal(galleries, 2);
+    assert.equal(galleries, 3);
   }
 }
 
@@ -79,12 +91,12 @@ import { stackSig } from '../js/bot/inspector.js';
   const source = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
   const submit = source.match(/document\.getElementById\('recordForm'\)\.addEventListener\('submit', \(e\) => \{[\s\S]*?\n\}\);/)[0];
   const actions = source.match(/function showRecordActions\(level, needsName = true\) \{[\s\S]*?\n\}/)[0];
-  let handler, ready = 0, gallery = 0;
+  let handler, ready = 0, gallery = 0, left = 0, galleryAction = null;
   const context = {
     document: { getElementById: () => ({ addEventListener: (_, fn) => { handler = fn; } }) },
     game: { status: 'won' }, mp: { role: 'guest', hostObserver: true }, pending: { needsName: false },
     roundDisplay: { eligible: true }, roundReadyButton: { click: () => ready++ }, galleryReadyGame: null,
-    closeRecord() {}, beginGallery: () => gallery++,
+    closeRecord() {}, beginGallery: (action) => { gallery++; galleryAction = action; }, leaveParty: () => left++,
     recordSave: {}, recordSaveEnd: {}, recordSaveContinue: {}, recordNameLabel: {}, recordScores: {}, recordTitle: {},
   };
   runInNewContext(`${actions}\n${submit}`, context);
@@ -97,6 +109,10 @@ import { stackSig } from '../js/bot/inspector.js';
   context.roundDisplay = null;
   handler({ preventDefault() {}, submitter: { dataset: { afterSave: 'continue' } } });
   assert.equal(context.galleryReadyGame, context.game, 'readiness is deferred if the round message has not arrived');
+  handler({ preventDefault() {}, submitter: { dataset: { afterSave: 'end' } } });
+  assert.equal(left, 0, 'a guest ending also sees the end photos before leaving');
+  galleryAction();
+  assert.equal(left, 1, 'the dismissing press leaves the party');
   context.mp = { role: 'host' };
   context.showRecordActions(true, false);
   assert.equal(context.recordSaveEnd.hidden, true, 'the host cannot end the party from this screen');
