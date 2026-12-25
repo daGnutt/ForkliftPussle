@@ -103,7 +103,9 @@ export function createInput(handlers) {
   });
   // Touches are re-evaluated from the full list of live touches on every event, so a lost end/cancel
   // (common in installed PWAs: system gestures, edge swipes) or a finger sliding between buttons can't leave
-  // a key stuck or dead. A touch that started on a button keeps controlling whichever button is under it.
+  // a key stuck or dead. A touch that started on a drive/steer button keeps controlling whichever such button
+  // is under it. Fork buttons are the exception: only a touch starting on one activates it, and sliding off
+  // locks that touch out of every button until it is released.
   // Virtual joystick (#stick, shown by the "joystick" touch scheme): the offset from its centre becomes arrow-key state plus analog thr/str (dead zone rescaled to 0..1).
   const stickEl = document.getElementById('stick');
   const knob = stickEl?.querySelector('.knob');
@@ -140,7 +142,8 @@ export function createInput(handlers) {
   });
   stickEl?.addEventListener('pointermove', (e) => { if (e.pointerType !== 'touch' && e.pointerId === stickId) stickMove(e.clientX, e.clientY); });
   for (const type of ['pointerup', 'pointercancel']) stickEl?.addEventListener(type, (e) => { if (e.pointerType !== 'touch' && e.pointerId === stickId) stickRelease(); });
-  const padTouches = new Set();
+  const FORK_KEYS = new Set(['KeyA', 'KeyZ']);
+  const padTouches = new Map(); // touch id -> { fork: key|null, locked } (fork touches lock out on slide-off)
   const touchKeys = new Set();
   // A tap shorter than a frame (easy in an installed PWA, where touch
   // delivery can batch) must still register: hold the key briefly.
@@ -178,18 +181,21 @@ export function createInput(handlers) {
       if (stickId === null && stickEl?.contains(t.target) && inStick(t.clientX, t.clientY)) { stickId = t.identifier; stickByTouch = true; handlers.anyKey?.(); }
       buttonRects = null; // layout may have settled since the last resize (rotation, fullscreen)
       const b = buttonAt(t.clientX, t.clientY);
-      if (b && (b.contains(t.target) || t.target?.id === 'game' || t.target?.id === 'touch')) padTouches.add(t.identifier); // expanded hit area counts; overlays keep their taps
+      if (b && (b.contains(t.target) || t.target?.id === 'game' || t.target?.id === 'touch')) padTouches.set(t.identifier, { fork: FORK_KEYS.has(b.dataset.key) ? b.dataset.key : null, locked: false }); // expanded hit area counts; overlays keep their taps
     }
     if (stickByTouch) {
       const st = live.get(stickId);
       if (st) stickMove(st.clientX, st.clientY); else stickRelease();
     }
-    for (const id of [...padTouches]) if (!live.has(id)) padTouches.delete(id);
+    for (const id of [...padTouches.keys()]) if (!live.has(id)) padTouches.delete(id);
     const keys = new Set();
-    for (const id of padTouches) {
+    for (const [id, pad] of padTouches) {
       const t = live.get(id);
       const b = buttonAt(t.clientX, t.clientY);
-      if (b) keys.add(b.dataset.key);
+      if (pad.fork) {
+        if (!pad.locked && b?.dataset.key === pad.fork) keys.add(pad.fork);
+        else pad.locked = true; // slid off (or back in): dead until released, no transfer to other buttons
+      } else if (b && !FORK_KEYS.has(b.dataset.key)) keys.add(b.dataset.key); // sliding onto a fork button never activates it
     }
     for (const b of buttons) b.classList.toggle('on', keys.has(b.dataset.key));
     const now = performance.now();

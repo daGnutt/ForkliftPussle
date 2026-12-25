@@ -561,6 +561,99 @@ assert.equal(hasGameplayInput({ forkUp: true }), true, 'fork input resumes a sav
   globalThis.window = savedWindow;
 }
 
+// Fork buttons take no slide: direct press only, slide-off locks the touch out until release.
+// Drive/steer buttons keep sliding between themselves, and other fingers are unaffected.
+{
+  const listeners = {};
+  const savedDocument = globalThis.document, savedWindow = globalThis.window;
+  const button = (key, left) => ({
+    dataset: { key }, addEventListener() {}, contains(target) { return target === this; },
+    getBoundingClientRect: () => ({ left, right: left + 40, top: 0, bottom: 40, width: 40 }),
+    classList: { on: false, toggle(c, on) { this.on = on; }, remove() { this.on = false; } },
+  });
+  const left = button('ArrowLeft', 0), right = button('ArrowRight', 40);
+  const forkDown = button('KeyZ', 80), forkUp = button('KeyA', 120), forward = button('ArrowUp', 160);
+  globalThis.document = { querySelectorAll: () => [left, right, forkDown, forkUp, forward], getElementById: () => null };
+  globalThis.window = { addEventListener: (type, f) => { (listeners[type] ??= []).push(f); } };
+  const calls = [];
+  const inp = createInput({ up: () => calls.push('up'), down: () => calls.push('down') });
+  const touch = (id, x, target) => ({ identifier: id, clientX: x, clientY: 20, target });
+  const emit = (type, touches, changedTouches) => {
+    for (const f of listeners[type]) f({ type, touches, changedTouches, cancelable: true, preventDefault() {} });
+  };
+  const wait = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 120); // outlast the minimum hold
+  // Direct fork press works; sliding off ends it and locks the touch out of steering and of the fork itself.
+  let t = touch(1, 140, forkUp);
+  emit('touchstart', [t], [t]);
+  assert.deepEqual(calls, ['up'], 'a direct fork press activates');
+  assert.ok(inp.state().forkUp && forkUp.classList.on);
+  t = touch(1, 20, forkUp);
+  emit('touchmove', [t], [t]);
+  wait();
+  assert.equal(inp.state().forkUp, false, 'sliding off the fork button ends it');
+  assert.equal(inp.state().left, false, 'the slid-off touch cannot activate steering');
+  assert.ok(!forkUp.classList.on && !left.classList.on, 'no stuck highlight after slide-off');
+  t = touch(1, 140, forkUp);
+  emit('touchmove', [t], [t]);
+  assert.deepEqual(calls, ['up'], 'sliding back in does not re-activate the fork');
+  assert.equal(inp.state().forkUp, false);
+  emit('touchend', [], [t]);
+  // Steering slides between drive buttons, but sliding onto a fork button does not activate it,
+  // and the same touch can slide back to steering (it never started on a fork button).
+  t = touch(2, 20, left);
+  emit('touchstart', [t], [t]);
+  t = touch(2, 60, left);
+  emit('touchmove', [t], [t]);
+  assert.ok(inp.state().right, 'steering still slides across');
+  wait();
+  assert.equal(inp.state().left, false, 'the slid-off steering key releases after the minimum hold');
+  t = touch(2, 140, left);
+  emit('touchmove', [t], [t]);
+  assert.deepEqual(calls, ['up'], 'sliding onto fork up does not activate it');
+  assert.equal(inp.state().forkUp, false);
+  assert.ok(!forkUp.classList.on, 'fork button does not light up on slide-in');
+  wait();
+  assert.equal(inp.state().right, false);
+  t = touch(2, 180, left);
+  emit('touchmove', [t], [t]);
+  assert.ok(inp.state().up, 'the touch can still slide onto forward after passing the fork button');
+  emit('touchend', [], [t]);
+  wait();
+  // Fork down to fork up directly: the second fork button does not activate.
+  t = touch(3, 100, forkDown);
+  emit('touchstart', [t], [t]);
+  assert.deepEqual(calls, ['up', 'down'], 'a direct fork-down press activates');
+  assert.ok(inp.state().forkDown);
+  t = touch(3, 140, forkDown);
+  emit('touchmove', [t], [t]);
+  wait();
+  assert.equal(inp.state().forkDown, false, 'sliding off fork down ends it');
+  assert.equal(inp.state().forkUp, false, 'fork up does not activate by sliding across');
+  assert.deepEqual(calls, ['up', 'down']);
+  emit('touchend', [], [t]);
+  // Multi-touch: locking one finger out leaves the other steering; after release the fork works again.
+  const f = touch(4, 140, forkUp), s = touch(5, 20, left);
+  emit('touchstart', [f], [f]);
+  emit('touchstart', [f, s], [s]);
+  assert.ok(inp.state().forkUp && inp.state().left, 'fork and steering held by two fingers');
+  const f2 = touch(4, 60, forkUp);
+  emit('touchmove', [f2, s], [f2]);
+  wait();
+  assert.equal(inp.state().forkUp, false);
+  assert.equal(inp.state().right, false, 'the locked finger does not steer');
+  assert.ok(inp.state().left, 'the other finger keeps steering');
+  emit('touchend', [s], [f2]);
+  assert.ok(inp.state().left, 'releasing the locked finger leaves steering held');
+  emit('touchend', [], [s]);
+  wait();
+  t = touch(6, 140, forkUp);
+  emit('touchstart', [t], [t]);
+  assert.ok(inp.state().forkUp, 'a fresh direct press works after release');
+  emit('touchend', [], [t]);
+  globalThis.document = savedDocument;
+  globalThis.window = savedWindow;
+}
+
 // D-pad selects GL camera modes and resets the active camera
 {
   const calls = [];
