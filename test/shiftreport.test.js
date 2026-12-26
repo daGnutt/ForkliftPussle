@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { newGame, update, stepSkidMarks } from '../js/game.js';
 import { serializeGame, deserializeGame } from '../js/savestate.js';
 import { snapshot, applySnapshot } from '../js/net/protocol.js';
-import { drawResults } from '../js/render.js';
+import { drawResults, wrapBalanced } from '../js/render.js';
 import {
   POOL, newShiftStats, normalizeShift, noteShiftContact, shiftKindBump,
   buildShiftContext, renderTemplate, buildShiftReport, noteWrongWay,
@@ -308,6 +308,67 @@ const derivedBase = { photos: 4, timeSecs: 300, parking: 'neat', players: 1, loc
   assert.ok(texts.some((t) => t.includes('All zones approved')), 'endless end screen report');
   assert.ok(texts.includes('Score: 900 points'));
   assert.equal(texts[texts.length - 1], 'Tap to play again');
+}
+
+// Balanced caption wrap: no orphaned closing word in portrait widths,
+// never more lines than greedy, no line over width. Proportional fake
+// measure (narrow i/l, wide m/w) so the sweep is not monospace-trivial.
+{
+  const charW = (c) => ('il.,\''.includes(c) ? 3 : 'mwMW'.includes(c) ? 11 : c === ' ' ? 4 : 7);
+  const ctx = { measureText: (t) => ({ width: [...t].reduce((s, c) => s + charW(c), 0) }) };
+  const greedy = (text, maxW) => {
+    const out = []; let cur = '';
+    for (const w of text.split(' ')) {
+      const next = cur ? `${cur} ${w}` : w;
+      if (cur && ctx.measureText(next).width > maxW) { out.push(cur); cur = w; } else cur = next;
+    }
+    if (cur) out.push(cur);
+    return out;
+  };
+  const examples = [
+    'Three barrels leaked. All three were taped, filled, and forgiven.',
+    'Oil was spilled. Oil was cleaned. The floor remembers.',
+    'A tape line wandered and was redrawn. Order restored.',
+    'The sorter worked without interruption. Rare. Noted.',
+  ];
+  for (const text of examples) {
+    const lines = wrapBalanced(ctx, text, 390 - 28);
+    assert.ok(lines.length < 2 || lines.at(-1).includes(' '),
+      `no widow @390: ${JSON.stringify(lines)}`);
+    assert.equal(lines.length, greedy(text, 390 - 28).length, 'same line count as greedy');
+    for (const line of lines) assert.ok(ctx.measureText(line).width <= 390 - 28, 'within width');
+  }
+  assert.deepEqual(wrapBalanced(ctx, '', 362), []);
+  assert.deepEqual(wrapBalanced(ctx, 'Noted.', 362), ['Noted.']);
+  assert.deepEqual(wrapBalanced(ctx, 'A quiet shift.', 362), ['A quiet shift.']);
+  assert.deepEqual(wrapBalanced({}, 'A quiet shift.', 362), ['A quiet shift.'],
+    'no measureText falls back unwrapped');
+
+  // Whole pool sweep: every rendered template, four portrait widths.
+  const shift = newShiftStats();
+  shift.hornCount = [9]; shift.hornSecs = [12]; shift.skidTiles = 180;
+  const sctx = buildShiftContext(shift, { photos: 6, timeSecs: 1200, tapeColour: 'red' });
+  let checked = 0;
+  for (const tpl of Object.values(POOL).flat()) {
+    for (const n of [1, 3]) {
+      if (tpl.nFrom) sctx[tpl.nFrom] = n;
+      const text = renderTemplate(tpl, sctx, { n, km: 1.8, botKind: 'cone' });
+      for (const vw of [360, 390, 412, 430]) {
+        const maxW = vw - 28;
+        const lines = wrapBalanced(ctx, text, maxW);
+        assert.ok(lines.length <= greedy(text, maxW).length,
+          `${tpl.id} @${vw} no extra lines`);
+        assert.ok(lines.length < 2 || lines.at(-1).includes(' '),
+          `${tpl.id} @${vw} no widow: ${JSON.stringify(lines)}`);
+        for (const line of lines) {
+          assert.ok(ctx.measureText(line).width <= maxW || !line.includes(' '),
+            `${tpl.id} @${vw} line within width`);
+        }
+        checked++;
+      }
+    }
+  }
+  assert.ok(checked > 1000, `pool sweep covered ${checked} cases`);
 }
 
 console.log('shiftreport tests passed');

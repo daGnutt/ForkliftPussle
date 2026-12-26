@@ -979,7 +979,7 @@ function drawShiftCaption(ctx, view, hint) {
   ctx.textBaseline = 'middle';
   ctx.font = '15px sans-serif';
   const wrapped = ctx.measureText
-    ? report.flatMap((line) => wrapText(ctx, line, width - 28)) : report;
+    ? report.flatMap((line) => wrapBalanced(ctx, line, width - 28)) : report;
   const score = view.galleryScore || null;
   const barH = Math.max(44, 12 + wrapped.length * 19 + (score ? 18 : 0) + 24);
   ctx.fillStyle = 'rgba(0,0,0,0.75)';
@@ -1079,5 +1079,58 @@ function wrapText(ctx, text, maxWidth) {
     if (cur && ctx.measureText(next).width > maxWidth) { out.push(cur); cur = w; } else cur = next;
   }
   if (cur) out.push(cur);
+  return out;
+}
+
+// Balanced wrap for the shift-report caption: same line count cap as greedy
+// wrapText, but breaks are chosen (DP over words, squared-slack cost) so
+// lines come out even and a statement never ends on a lone orphaned word
+// when any same-count breaking avoids it. A short last line is penalised
+// too, less heavily. Falls back to the unwrapped text without measureText.
+export function wrapBalanced(ctx, text, maxWidth) {
+  if (!text) return [];
+  if (!ctx.measureText) return [text];
+  const words = text.split(' ').filter(Boolean);
+  if (words.length < 2) return [text];
+  const greedyCount = wrapText(ctx, text, maxWidth).length;
+  if (greedyCount < 2) return [text];
+  const spaceW = ctx.measureText(' ').width;
+  const wordW = words.map((w) => ctx.measureText(w).width);
+  // Prefix widths: lineWidth(i, j) = words i..j-1 joined with spaces.
+  const prefix = [0];
+  for (const w of wordW) prefix.push(prefix.at(-1) + w + spaceW);
+  const lineWidth = (i, j) => prefix[j] - prefix[i] - spaceW;
+  const M2 = maxWidth * maxWidth;
+  const memo = new Map();
+  const solve = (i, used) => {
+    if (i === words.length) return { cost: 0, breaks: [] };
+    const key = i * 100 + used;
+    if (memo.has(key)) return memo.get(key);
+    let best = null;
+    for (let j = i + 1; j <= words.length; j++) {
+      const w = lineWidth(i, j);
+      if (w > maxWidth && j > i + 1) break; // overlong single word may stay
+      const last = j === words.length;
+      if (!last && used + 1 >= greedyCount) continue; // never more lines than greedy
+      const slack = Math.max(0, maxWidth - w);
+      let cost = slack * slack * (last ? 0.25 : 1);
+      if (last && j - i === 1) cost += 4 * M2; // widow: lone closing word
+      else if (last && w < 0.3 * maxWidth) cost += 0.5 * M2; // merely short
+      const rest = solve(j, used + 1);
+      if (!rest) continue;
+      cost += rest.cost;
+      if (!best || cost < best.cost) best = { cost, breaks: [j, ...rest.breaks] };
+    }
+    memo.set(key, best);
+    return best;
+  };
+  const solved = solve(0, 0);
+  if (!solved) return wrapText(ctx, text, maxWidth);
+  const out = [];
+  let start = 0;
+  for (const end of solved.breaks) {
+    out.push(words.slice(start, end).join(' '));
+    start = end;
+  }
   return out;
 }
