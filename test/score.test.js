@@ -152,18 +152,19 @@ import { stackSig } from '../js/bot/inspector.js';
 {
   const source = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
   const check = source.match(/function checkRecord\(\) \{[\s\S]*?\n\}/)[0];
-  const game = { status: 'won', time: 10 };
+  const game = { status: 'won', time: 10 }; let statsSent = 0;
   const context = {
     game, recorded: false, gallerySeen: game, seed: 1, level: 2,
     mp: { observer: true, host: { roundPlayers: () => ['Alice'], startRound() {}, roundState: () => ({ id: 1 }), token: 'token' }, code: 'code' },
     score: () => 100, finalScore: (points) => points, observerPartyScore: () => ({ board: 'board', entry: {} }),
     submitPartyScore: async () => null, isTesting: () => false, refreshCompletionScores() {},
-    recordScoreMessage: {}, roundScoreMessage: {},
+    recordScoreMessage: {}, roundScoreMessage: {}, sendShiftStats() { statsSent++; },
   };
   runInNewContext(check, context);
   context.checkRecord();
   await Promise.resolve();
   assert.equal(context.recordScoreMessage.textContent, 'Could not submit the party score.');
+  assert.equal(statsSent, 1, 'observer sends end-of-level statistics once');
 }
 
 // Observer scores retain the full round roster and use the mode's party board.
@@ -180,6 +181,34 @@ import { stackSig } from '../js/bot/inspector.js';
   assert.equal(five.board, '0:3:p5');
   assert.deepEqual(five.entry.party.players, ['a', 'b', 'c', 'd', 'e'], 'all participants are sent, including players who left');
   assert.equal(observerPartyScore(0, 1, ['Observer'], 10, 2, 'ABCDE', 'token').entry.name, 'Observer', 'a guest named Observer remains eligible');
+}
+
+
+// End-of-level statistics gating: ask/no stay silent, yes sends once per game.
+{
+  const source = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+  const send = source.match(/let statsSentGame = null;[\s\S]*?\n}\n/)[0];
+  for (const consent of ['ask', 'no', 'yes']) {
+    const game = { status: 'won', level: 5, seed: 7, time: 100, scoreTime: 90, shift: {}, botLevel: 'normal' };
+    let built = 0, sentStats = 0;
+    const context = { game, mp: null, localOpt: { checked: false }, local: { players: 0 },
+      getConsent: () => consent, localStorage: {}, ensureShiftReport() {},
+      derivedShift: () => ({ party: false, camera: { cab: 10 } }),
+      endlessScore: () => 0, finalScore: (points) => points, score: () => 500,
+      levelHitches: { over25: 1, over50: 0, over100: 0, worst: 30, ticks: 5400 },
+      shiftReportLines: [{ text: 'A quiet shift.', templateId: 'work.clean.0' }],
+      buildShiftStats: (info, meta) => { built++; assert.equal(info.score, 500); assert.equal(meta.level, 5); return { category: 'shift_stats' }; },
+      reportShiftStats: () => { sentStats++; }, crashMode: () => 'solo-hard' };
+    runInNewContext(send, context);
+    context.sendShiftStats(); context.sendShiftStats();
+    assert.equal(sentStats, consent === 'yes' ? 1 : 0, `${consent}: statistics ${consent === 'yes' ? 'send once' : 'stay silent'}`);
+    assert.equal(built, consent === 'yes' ? 1 : 0);
+  }
+  assert.match(source, /if \(mp\?\.role === 'guest'\) return;[^\n]*\n  sendShiftStats\(\);/,
+    'guests never send statistics; the simulating client does');
+  assert.match(source, /hitchGame !== game/, 'hitch totals reset on a new game');
+  assert.doesNotMatch(source.match(/slowCounts\.over25 = slowCounts\.over50[^;]*;/)[0], /levelHitches/,
+    'slowdown reports do not reset whole-level hitch totals');
 }
 
 // Damage to a loose stack lowers the score right away (negative before anything is on a drop point).
@@ -602,10 +631,14 @@ console.log('score tests passed');
 
 // Crash reports: consent answers, payload shape, 512 KB state limit and the client-side rate limit.
 {
-  const { getConsent, setConsent, resolveAnswer, buildBotCrash, buildSlowTick, buildUserReport, fitState, reportCrash, submitUserReport, CONSENT_KEY, MAX_STATE } = await import('../js/crashreport.js');
+  const { getConsent, setConsent, resolveAnswer, buildBotCrash, buildSlowTick, buildUserReport, buildShiftStats, fitState, reportCrash, reportShiftStats, submitUserReport, CONSENT_KEY, MAX_STATE, MAX_DETAIL, VERSION } = await import('../js/crashreport.js');
   const store = new Map(), storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
   assert.equal(getConsent(storage), 'ask', '? is the default');
+  store.set(CONSENT_KEY, 'yes');
+  assert.equal(getConsent(storage), 'ask', 'pre-statistics yes re-asks once under the wider scope');
   setConsent(storage, 'yes'); assert.equal(getConsent(storage), 'yes');
+  assert.equal(store.get(CONSENT_KEY), 'yes2', 'yes is stored versioned');
+  setConsent(storage, 'no'); assert.equal(getConsent(storage), 'no', 'no needs no re-asking');
   setConsent(storage, 'bogus'); assert.equal(store.get(CONSENT_KEY), 'ask');
   assert.deepEqual(resolveAnswer('yes'), { send: true, consent: 'yes' });
   assert.deepEqual(resolveAnswer('no'), { send: false, consent: 'no' });
@@ -618,13 +651,13 @@ console.log('score tests passed');
   assert.equal(r.category, 'bot_navigation');
   assert.match(r.category, /^[a-z][a-z0-9_]{1,31}$/);
   assert.ok(r.message.length <= 300 && r.message.includes('inspector'));
-  assert.equal(r.level, 3); assert.equal(r.seed, 7); assert.equal(r.mode, 'solo-hard');
+  assert.equal(r.level, 3); assert.equal(r.seed, 7); assert.equal(r.mode, 'solo-hard'); assert.equal(r.version, VERSION);
   assert.equal(r.detail.clock, 83.212);
   assert.equal(r.state.encoding, 'gzip', 'state is always gzipped for proxy body limits');
   assert.ok(deserializeGame(await decodeState(JSON.stringify(r.state))), 'the state reloads as a level save');
   assert.equal((await buildBotCrash({ ...info, reason: 'stuck' }, {})).category, 'bot_stuck');
   const feedback = await buildUserReport({ category: 'feedback', message: '  Hello  ' });
-  assert.deepEqual(feedback, { category: 'feedback', message: 'Hello' });
+  assert.deepEqual(feedback, { category: 'feedback', message: 'Hello', version: VERSION });
   const slowdown = await buildUserReport({ category: 'slowdown', message: 'Slow frame rate', level: 3, seed: 7, mode: 'solo-hard', snapshot: serializeGame(g) });
   assert.equal(slowdown.category, 'slowdown');
   assert.ok(deserializeGame(await decodeState(JSON.stringify(slowdown.state))));
@@ -733,6 +766,38 @@ console.log('score tests passed');
     assert.equal(slow.detail.stateDropped, true, 'slowdowns flag a dropped state like bot crashes');
   }
 
+
+  // End-of-level statistics: compact state, headline detail, dedupe-stable.
+  {
+    const shift = { runOver: { cone: 2 }, skidTiles: 123.4567, hornCount: [3, 4], hornSecs: [1.23456, 2],
+      wrongWayCount: [1, 0], barrelRepairCounts: Object.fromEntries(
+        Array.from({ length: 10_000 }, (_, i) => [`barrel:${i}`, i % 3])) };
+    const info = { shift, derived: { party: true, players: 2, zones: 17, photos: 19,
+        camera: { cab: 100, ov: 0, chase: 0 }, parking: 'neat' },
+      score: 4368, timeSecs: 1224, hitches: { over25: 12, over50: 0, over100: 0, worst: 31.4, ticks: 73_440 },
+      botLevel: 'normal', lines: [{ text: 'The tape bot has been informed.', templateId: 'tape.1' }] };
+    const stats = buildShiftStats(info, { level: 128, seed: 7, mode: 'host-hard' });
+    assert.equal(stats.category, 'shift_stats');
+    assert.match(stats.category, /^[a-z][a-z0-9_]{1,31}$/);
+    assert.equal(stats.version, VERSION);
+    assert.equal(stats.message, 'Level 128 complete: 4368 pts, 20m24s, 12 hitches over 25 ms');
+    assert.equal(stats.state.shift.barrelRepairCounts, undefined, 'unbounded id map never ships');
+    assert.ok(stats.state.shift.barrelsRepairedTwice > 3000);
+    assert.equal(stats.state.shift.hornCount, 7, 'party per-truck arrays aggregate');
+    assert.equal(stats.state.derived.camera, undefined, 'camera time is solo-only');
+    assert.equal(stats.state.shift.skidTiles, 123.457, 'floats round to 3 decimals');
+    assert.ok(new TextEncoder().encode(JSON.stringify(stats.detail)).length <= MAX_DETAIL,
+      'detail stays under 4 KB with extreme statistics');
+    assert.deepEqual(buildShiftStats(info, { level: 128, seed: 7, mode: 'host-hard' }), stats,
+      'identical shift builds an identical payload for server dedupe');
+    const solo = buildShiftStats({ ...info, derived: { party: false, camera: { cab: 100, ov: 20, chase: 0 } } },
+      { level: 128, seed: 7, mode: 'solo-hard' });
+    assert.deepEqual(solo.state.shift.hornCount, [3, 4], 'solo keeps per-truck arrays');
+    assert.equal(solo.state.derived.camera.cab, 100, 'solo keeps camera time');
+    const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
+    assert.equal(sw.match(/const CACHE = '([^']+)'/)[1], VERSION, 'VERSION matches sw.js CACHE');
+  }
+
   const posts = [];
   const fetchFn = (url, opts) => { posts.push({ url, opts }); return Promise.reject(new Error('offline')); };
   for (let i = 0; i < 12; i++) reportCrash(r, { fetchFn, now: 1000 + i });
@@ -750,6 +815,21 @@ console.log('score tests passed');
   assert.equal(userPost.url, 'https://gameapi.gnutt.se/api/games/forklift/crashes');
   assert.deepEqual(JSON.parse(userPost.opts.body), feedback);
   assert.equal(await submitUserReport(feedback, { fetchFn: async () => ({ ok: false }), now: 300_001 }), false);
+  // Statistics queue behind the shared rate limit instead of dropping.
+  {
+    const sentBodies = [];
+    const fetchFn = (url, opts) => { sentBodies.push(JSON.parse(opts.body)); return Promise.resolve({ ok: true }); };
+    for (let i = 0; i < 10; i++) reportCrash(r, { fetchFn, now: 400_000 + i });
+    let timer = null;
+    const stats = buildShiftStats({ shift: {}, derived: {}, score: 1, timeSecs: 60,
+      hitches: { over25: 0, ticks: 3600 } }, { level: 1, seed: 1, mode: 'solo' });
+    assert.equal(reportShiftStats(stats, { fetchFn, now: 400_100,
+      setTimeoutFn: (fn, wait) => { timer = { fn, wait }; return { unref() {} }; } }), false,
+      'rate-limited statistics queue instead of dropping');
+    assert.ok(timer && timer.wait > 59_000 && timer.wait <= 60_001, 'retry waits out the window');
+    timer.fn();
+    assert.equal(sentBodies.at(-1).category, 'shift_stats', 'queued statistics send on retry');
+  }
 }
 
 // Oil barrels score by remaining oil: one unit, 100 full/straight, 50

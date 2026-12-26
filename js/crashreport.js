@@ -1,19 +1,25 @@
 // Crash reports to the game API (https://gameapi.gnutt.se): fire-and-forget, never throws, consent stored in localStorage.
 import { encodeState } from './savestate.js';
+import { normalizeShift } from './shiftreport.js';
 
 const API = 'https://gameapi.gnutt.se/api/games';
 const GAME = 'forklift';
 export const CONSENT_KEY = 'forklift-crash-reports';
+// Must match CACHE in sw.js (a test asserts it): reports carry it as `version`.
+export const VERSION = '20261226-12';
 export const MAX_STATE = 512 * 1024, MAX_DETAIL = 4 * 1024; // stay under proxy body limits
 const PER_MINUTE = 10; // server limit per IP
 
-// 'yes' (✓), 'ask' (?, default) or 'no' (✗).
+// 'yes' (✓), 'ask' (?, default) or 'no' (✗). The stored 'yes' is versioned:
+// consent scope grew (end-of-level statistics joined explosion/stutter
+// reports), so a pre-statistics 'yes' reads back as 'ask' once and the
+// player re-approves with the updated text. 'no' needs no re-asking.
 export function getConsent(storage) {
   const v = storage?.getItem(CONSENT_KEY);
-  return v === 'yes' || v === 'no' ? v : 'ask';
+  return v === 'yes2' ? 'yes' : v === 'no' ? 'no' : 'ask';
 }
 export function setConsent(storage, v) {
-  storage?.setItem(CONSENT_KEY, v === 'yes' || v === 'no' ? v : 'ask');
+  storage?.setItem(CONSENT_KEY, v === 'yes' ? 'yes2' : v === 'no' ? 'no' : 'ask');
 }
 
 // Popup answer → whether to send the pending reports and the setting afterwards.
@@ -92,6 +98,7 @@ export async function buildBotCrash(info, { level, seed, mode, snapshot }) {
   return {
     category: info.reason === 'stuck' ? 'bot_stuck' : 'bot_navigation',
     message: `${info.bot} ${info.reason === 'stuck' ? 'stuck' : 'route failed'} ${Math.max(info.routeFailures || 0, info.stuckFailures || 0)}x, exploded`.slice(0, 300),
+    version: VERSION,
     ...(Number.isInteger(level) && { level }),
     ...(Number.isInteger(seed) && { seed }),
     ...(mode && { mode: String(mode).slice(0, 32) }),
@@ -105,6 +112,7 @@ export async function buildSlowTick(info, { level, seed, mode, snapshot }) {
   return {
     category: 'slowdown',
     message: `Sim tick took ${Math.round(info.ms)} ms`.slice(0, 300),
+    version: VERSION,
     ...(Number.isInteger(level) && { level }),
     ...(Number.isInteger(seed) && { seed }),
     ...(mode && { mode: String(mode).slice(0, 32) }),
@@ -117,6 +125,7 @@ export async function buildUserReport({ category, message, level, seed, mode, sn
   const report = {
     category: category === 'slowdown' ? 'slowdown' : 'feedback',
     message: String(message).trim().slice(0, MAX_DETAIL),
+    version: VERSION,
   };
   if (snapshot) {
     const state = await fitState(snapshot);
@@ -130,6 +139,87 @@ export async function buildUserReport({ category, message, level, seed, mode, sn
     if (!state) report.message = `${report.message} (game state too large to attach)`.slice(0, MAX_DETAIL);
   }
   return report;
+}
+
+// --- End-of-level shift statistics ---------------------------------------
+// One summary per completed level, sent only under 'yes' consent (ask is a
+// silent no: no prompt, no toast). The statistics object rides in `state`
+// so the server's (game, category, state) dedupe is content-based -- an
+// identical replay within the hour bumps the count instead of duplicating.
+// No warehouse snapshot: counters only, ~1-2 KB.
+const compactValue = (v) => {
+  if (typeof v === 'number') return Number.isFinite(v) ? round(v) : undefined;
+  if (Array.isArray(v)) {
+    const out = v.map(compactValue);
+    return out.some((x) => x) ? out.map((x) => x ?? 0) : undefined;
+  }
+  if (v && typeof v === 'object') {
+    const out = {};
+    for (const [k, x] of Object.entries(v)) {
+      const c = compactValue(x);
+      if (c !== undefined && c !== 0 && c !== false && c !== null) out[k] = c;
+    }
+    return Object.keys(out).length ? out : undefined;
+  }
+  return v || undefined;
+};
+
+// g.shift made report-sized: the unbounded barrelRepairCounts id map becomes
+// a count of barrels repaired at least twice, floats round to 3 decimals,
+// zeros drop out. Per-truck arrays aggregate to sums in a party (the host
+// reports the shift, not a driver); solo they stay per truck. Camera time
+// is client-local and only rides along solo.
+export function compactShiftStats(shift, derived = {}) {
+  const s = normalizeShift(shift), party = !!derived.party;
+  const { barrelRepairCounts, ...rest } = s;
+  const out = { ...rest,
+    barrelsRepairedTwice: Object.values(barrelRepairCounts).filter((n) => n >= 2).length };
+  if (party) {
+    for (const [k, v] of Object.entries(out)) {
+      if (Array.isArray(v)) out[k] = v.reduce((n, x) => n + (Number.isFinite(x) ? x : 0), 0);
+    }
+  }
+  const derivedOut = { ...derived };
+  if (party) delete derivedOut.camera;
+  delete derivedOut.localTruck;
+  delete derivedOut.party;
+  return compactValue({ shift: out, derived: derivedOut }) || {};
+}
+
+const fmtDuration = (secs) => {
+  const t = Math.max(0, Math.round(secs || 0));
+  return `${Math.floor(t / 60)}m${String(t % 60).padStart(2, '0')}s`;
+};
+
+export function buildShiftStats(info, { level, seed, mode } = {}) {
+  const score = Math.round(info.score || 0), timeSecs = round(info.timeSecs || 0);
+  const hitches = {
+    over25: info.hitches?.over25 || 0, over50: info.hitches?.over50 || 0,
+    over100: info.hitches?.over100 || 0, worst: Math.round(info.hitches?.worst || 0),
+    ticks: info.hitches?.ticks || 0,
+  };
+  const lines = (info.lines || []).slice(0, 3).map((l) => String(l.text ?? l).slice(0, 200));
+  const templateIds = (info.lines || []).slice(0, 3).map((l) => String(l.templateId ?? '').slice(0, 64)).filter(Boolean);
+  const stats = compactShiftStats(info.shift, info.derived);
+  const state = { ...stats, score, timeSecs, hitches,
+    ...(info.botLevel && { botLevel: String(info.botLevel).slice(0, 32) }),
+    ...(templateIds.length && { templateIds }) };
+  let detail = { score, timeSecs, hitches,
+    ...(info.botLevel && { botLevel: String(info.botLevel).slice(0, 32) }),
+    ...(lines.length && { lines }), ...(templateIds.length && { templateIds }) };
+  if (bytes(detail) > MAX_DETAIL) detail = { score, timeSecs, hitches, truncated: true };
+  const label = info.derived?.endless ? 'Endless complete'
+    : info.derived?.daily ? 'Daily complete' : `Level ${level} complete`;
+  return {
+    category: 'shift_stats',
+    message: `${label}: ${score} pts, ${fmtDuration(timeSecs)}, ${hitches.over25} hitches over 25 ms`.slice(0, 300),
+    version: VERSION,
+    ...(Number.isInteger(level) && { level }),
+    ...(Number.isInteger(seed) && { seed }),
+    ...(mode && { mode: String(mode).slice(0, 32) }),
+    state,
+    detail,
+  };
 }
 
 const sent = [];
@@ -149,6 +239,28 @@ export function reportCrash(report, { fetchFn = globalThis.fetch, now = Date.now
     fetchFn(`${API}/${GAME}/crashes`, { method: 'POST', body, keepalive: body.length < 60_000 })?.catch?.(() => {});
   } catch { /* offline or blocked: drop it */ }
   return true;
+}
+
+// Statistics are one-per-level and small, but they share the 10/min budget
+// with slowdown reports -- and a hitchy level is exactly the one whose
+// summary matters. Queue behind the rate limit instead of dropping: retry
+// when the oldest reserved slot leaves the window, a few attempts at most.
+const statsQueue = [];
+let statsTimer = null;
+export function reportShiftStats(report, { fetchFn = globalThis.fetch, now = Date.now(),
+  setTimeoutFn = globalThis.setTimeout, attempts = 3 } = {}) {
+  if (reportCrash(report, { fetchFn, now })) return true;
+  if (attempts <= 0 || statsQueue.length >= 3) return false;
+  statsQueue.push({ report, fetchFn, setTimeoutFn, attempts: attempts - 1 });
+  if (!statsTimer) {
+    const wait = Math.max(0, (sent[0] ?? now) + 60_001 - now);
+    statsTimer = setTimeoutFn(() => {
+      statsTimer = null;
+      for (const item of statsQueue.splice(0)) reportShiftStats(item.report, item);
+    }, wait);
+    statsTimer?.unref?.();
+  }
+  return false;
 }
 
 export async function submitUserReport(report, { fetchFn = globalThis.fetch, now = Date.now() } = {}) {

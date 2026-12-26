@@ -60,7 +60,7 @@
   <div id="crashPrompt" class="hide" role="dialog" aria-modal="true" aria-labelledby="crashPromptTitle">
     <div class="box">
       <h2 id="crashPromptTitle">A bot exploded</h2>
-      <p>Send automatic feedback so the bug can be fixed? Reports are sent when a bot explodes or the game stutters, and contain the level and warehouse state &ndash; no personal data. You can change this later under Automatic feedback in the menu.</p>
+      <p>Send automatic feedback so the bug can be fixed? Reports are sent when a bot explodes or the game stutters, and a statistics summary at the end of each level. They contain the level, warehouse state and shift statistics &ndash; no personal data. You can change this later under Automatic feedback in the menu.</p>
       <div class="choices">
         <button type="button" data-answer="yes">Yes</button>
         <button type="button" data-answer="yesOnce">Yes, once</button>
@@ -79,7 +79,7 @@
         <button type="button" id="menuUpdate" class="primary" data-observer hidden>Update available &ndash; reload</button>
         <label class="item"><input type="checkbox" id="muteOpt"> <u>M</u>ute all sounds</label>
         <button type="button" id="menuRestart" class="sec" data-hostonly data-observer>Restart level</button>
-        <div class="row" id="crashOpt" role="radiogroup" aria-label="Automatic feedback" title="Send a report when a bot explodes or the game stutters: ✓ always, ? ask each time, ✗ never"><span>Automatic feedback</span> <span class="tri"><button type="button" data-consent="yes" role="radio" aria-label="Always">&#10003;</button><button type="button" data-consent="ask" role="radio" aria-label="Ask">?</button><button type="button" data-consent="no" role="radio" aria-label="Never">&#10007;</button></span></div>
+        <div class="row" id="crashOpt" role="radiogroup" aria-label="Automatic feedback" title="Send a report when a bot explodes or the game stutters, and a statistics summary at the end of each level: ✓ always, ? ask each time, ✗ never"><span>Automatic feedback</span> <span class="tri"><button type="button" data-consent="yes" role="radio" aria-label="Always">&#10003;</button><button type="button" data-consent="ask" role="radio" aria-label="Ask">?</button><button type="button" data-consent="no" role="radio" aria-label="Never">&#10007;</button></span></div>
         <hr>
         <button type="button" class="nav" data-go="play" data-observer><span>Play</span><i>&#9656;</i></button>
         <button type="button" class="nav" data-go="sound"><span>Sound</span><i>&#9656;</i></button>

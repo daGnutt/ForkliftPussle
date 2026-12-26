@@ -24,7 +24,7 @@ import { laserAllCones } from './bot/conebot.js';
 import { startBotExplosions, spawnAllBots, setBotCrashHook } from './bot/recovery.js';
 import { botSpeedAtLeast } from './bot/common.js';
 import { botVoiceEvent } from './bot/speech.js';
-import { getConsent, setConsent, resolveAnswer, buildBotCrash, buildSlowTick, buildUserReport, reportCrash, submitUserReport } from './crashreport.js';
+import { getConsent, setConsent, resolveAnswer, buildBotCrash, buildSlowTick, buildUserReport, buildShiftStats, reportCrash, reportShiftStats, submitUserReport } from './crashreport.js';
 import { setBareForks, bareForksEnabled } from './gl/models.js';
 import { setParticlesEnabled } from './gl/particles.js';
 import { setDecalsEnabled } from './decals.js';
@@ -931,7 +931,7 @@ function refreshCompletionScores() {
 // never rerolls), recorded into the anti-repeat memory at the same moment.
 // In a party the memory is not used for selection and player stats aggregate
 // every truck, so everyone reads the same report.
-let shiftReportGame = null;
+let shiftReportGame = null, shiftReportLines = [];
 let cameraGame = null;
 const cameraSecs = { cab: 0, ov: 0, chase: 0 }; // client-local only, never saved/synced
 function derivedShift() {
@@ -982,6 +982,7 @@ function ensureShiftReport() {
     scoreTime: game.scoreTime ?? game.time,
     memory: mp ? null : readShiftMemory(localStorage),
   });
+  shiftReportLines = report.lines;
   view.shiftReport = report.lines.map((l) => l.text);
   shiftReportGame = game;
   recordShiftReport(localStorage, report);
@@ -1076,11 +1077,35 @@ function recordEndless(force = false) {
   if (!(touch && recordName.value)) recordName.focus();
 }
 
+// End-of-level statistics under automatic feedback: one shift_stats summary
+// per completed level, only under 'yes' consent (ask is a silent no -- no
+// prompt after every level, no toast), only from the client running the
+// simulation (checkRecord already returns for guests; observer/host/solo/
+// local send). Endless sends at game over / manual end via checkRecord,
+// never per banked bay. Own latch so gallery reopening never resends.
+let statsSentGame = null;
+function sendShiftStats() {
+  if (statsSentGame === game) return;
+  statsSentGame = game;
+  if (getConsent(localStorage) !== 'yes') return;
+  ensureShiftReport();
+  const derived = derivedShift();
+  if (mp || (localOpt.checked && local.players)) delete derived.camera; // camera time is solo-only
+  const report = buildShiftStats({
+    shift: game.shift, derived,
+    score: game.endless ? endlessScore(game.endless) : finalScore(score(game), game.scoreTime ?? game.time),
+    timeSecs: game.endless ? game.time : (game.scoreTime ?? game.time),
+    hitches: { ...levelHitches }, botLevel: game.botLevel, lines: shiftReportLines,
+  }, { level: game.level, seed: game.seed, mode: crashMode() });
+  reportShiftStats(report);
+}
+
 function checkRecord() {
   if ((game.status !== 'won' && !(game.endless && game.status === 'over')) || recorded) return;
   if (game.daily && !saveState()) return;
   recorded = true;
   if (mp?.role === 'guest') return; // the host submits the shared score
+  sendShiftStats();
   if (mp?.observer) {
     const completed = game;
     const players = mp.host.roundPlayers();
@@ -2693,6 +2718,10 @@ let lastSlowTickReport = -Infinity, lastBigSlowTickReport = -Infinity;
 // True slow-tick frequency: count every tick over the thresholds between
 // reports, so a report shows how many hitches the cooldown hid.
 const slowCounts = { over25: 0, over50: 0, over100: 0, worst: 0, since: 0 };
+// Whole-level hitch totals for the end-of-level statistics: unlike
+// slowCounts these never reset per slowdown report, only on a new game.
+const levelHitches = { over25: 0, over50: 0, over100: 0, worst: 0, ticks: 0 };
+let hitchGame = null;
 let acc = 0, last = performance.now();
 // Render interpolation: the sim runs at 60 Hz, but positions are drawn
 // interpolated between the last two steps so 120 Hz screens stay smooth.
@@ -2771,7 +2800,8 @@ function frame(now) {
   const t0 = performance.now();
   let steps = 0;
   if (cameraGame !== game) { cameraGame = game; cameraSecs.cab = cameraSecs.ov = cameraSecs.chase = 0; }
-  if (shiftReportGame && shiftReportGame !== game) { shiftReportGame = null; view.shiftReport = null; }
+  if (hitchGame !== game) { hitchGame = game; levelHitches.over25 = levelHitches.over50 = levelHitches.over100 = levelHitches.worst = levelHitches.ticks = 0; }
+  if (shiftReportGame && shiftReportGame !== game) { shiftReportGame = null; shiftReportLines = []; view.shiftReport = null; }
   if (!splashOn && !view.paused && game.status === 'play' && game.started) {
     cameraSecs[view.mode === 'cabin' ? 'cab' : view.mode === 'chase' ? 'chase' : 'ov'] += dtReal;
   }
@@ -2848,7 +2878,12 @@ function frame(now) {
     const tickStart = performance.now();
     update(game, mp?.observer ? null : inp, STEP);
     const tickMs = performance.now() - tickStart;
+    levelHitches.ticks++;
     if (tickMs > 25) {
+      levelHitches.over25++;
+      if (tickMs > 50) levelHitches.over50++;
+      if (tickMs > 100) levelHitches.over100++;
+      if (tickMs > levelHitches.worst) levelHitches.worst = tickMs;
       slowCounts.over25++;
       if (tickMs > 50) slowCounts.over50++;
       if (tickMs > 100) slowCounts.over100++;
