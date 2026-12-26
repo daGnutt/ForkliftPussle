@@ -357,9 +357,10 @@ function rigidForklift() {
 
 // Roof display: a 14-segment glyph on the cream roof detail. Normally the height digit (1-5,
 // tallest stack in the sensor zone); with an empty sensor zone and single-colour cargo it shows the
-// zone-navigation arrow instead — one lit inner segment pointing the way (roofGlyph in repairhint.js
-// decides, digit first). Lit segments use the truck's shifted segment hue (see forklift.js), each
-// with a thin dark outline so the form reads even where segment/cream luminance contrast is weak
+// zone-navigation arrow instead — one lit inner segment pointing the way, or an X inside the
+// arrival radius (roofGlyph in repairhint.js decides, digit first). Lit segments use the truck's
+// shifted segment hue (see forklift.js), each with a thin dark outline so the form reads even
+// where segment/cream luminance contrast is weak
 // (cyan on cream). All fourteen segments ghost when unlit, paler and thinner than the lit ones, so
 // off reads as an unlit 14-segment display. Glyph top points at the truck front, glyph right is the
 // truck's right; templates cached per glyph, segment/ghost meshes white and tinted per truck.
@@ -370,6 +371,7 @@ export const ROOF_GLYPHS = {
   off: '', 0: 'ABCDEFHM', 1: 'HBC', 2: 'ABNJED', 3: 'ABJCD', 4: 'FBNJC',
   5: 'AFNJCD', 6: 'AFNJECD', 7: 'ABC', 8: 'AFBNJECD', 9: 'AFBNJCD',
   N: 'G', NE: 'H', E: 'J', SE: 'K', S: 'L', SW: 'M', W: 'N', NW: 'P',
+  X: 'PHMK', // arrival: all four inner diagonals — X marks the spot
 };
 const glyphMeshes = new Map();
 function glyphMesh(glyph) {
@@ -414,7 +416,7 @@ function glyphMesh(glyph) {
   };
   const lit = ROOF_GLYPHS[glyph] || '';
   const unlit = 'ABCDEFGHJKLMNP'.split('').filter((n) => !lit.includes(n)).join('');
-  const arrow = glyph.length > 1 || 'NSEW'.includes(glyph);
+  const arrow = glyph === 'X' || glyph.length > 1 || 'NSEW'.includes(glyph); // arrow/X segments bolder
   hit = {
     // Cream detail top is roofZ + 0.02; ghost sits on it, outline and lit segments above the ghost.
     // Ghost segments are thinner than lit ones so the full ghost stays texture, not ornament.

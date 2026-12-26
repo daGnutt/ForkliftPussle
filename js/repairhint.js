@@ -94,8 +94,11 @@ function routeTarget(g, destination, route) {
 // Return the next doorway toward the repair station, or the station after the last doorway.
 export const repairRouteTarget = (g) => routeTarget(g, g.repair);
 
-// Route same-colour cargo toward the nearest unfinished matching drop zone.
-export function colorRouteTarget(g) {
+// Route same-colour cargo toward the nearest unfinished matching drop zone. The info form also
+// reports arrival: a destination exists but the truck is inside the radius where the guidance
+// arrow hides (routeTarget null), which the roof display shows as its X glyph. No destination
+// (empty/mixed cargo, no unfinished matching zone) is null, distinct from arrived.
+export function colorRouteInfo(g) {
   if (g.status !== 'play' || !g.carried?.length || !g.carried.every((color) => color === g.carried[0])) return null;
   const color = g.carried[0];
   const zones = (g.zones || []).filter((zone) => zone.color === color && !zoneDone(g, zone));
@@ -103,8 +106,11 @@ export function colorRouteTarget(g) {
   const links = g.rooms?.length && g.doors?.length ? doorLinks(g) : null; // one door graph for every candidate zone
   const routes = zones.map((zone) => ({ zone, route: routeInfo(g, zone, links) }));
   routes.sort((a, b) => a.route.distance - b.route.distance);
-  return routeTarget(g, routes[0].zone, routes[0].route);
+  const { zone, route } = routes[0];
+  if (dist(g.fl, zone) <= 3) return { target: null, arrived: true, zone };
+  return { target: routeTarget(g, zone, route), arrived: false, zone };
 }
+export const colorRouteTarget = (g) => colorRouteInfo(g)?.target ?? null;
 
 const hint = { on: false, force: false, sorter: null, tip: false, repairGps: true };
 // `force` is the barrel tutorial: arrow even for uninspected damage in Normal.
@@ -148,8 +154,9 @@ export function gpsArrowAngle(g, channel, target) {
 // single-colour cargo toward its drop zone, else off (full ghost). The arrow is one inner segment
 // of the 14-segment display, direction relative to the truck front in 45° sectors; the spring angle
 // smooths waypoint switches and sector hysteresis stops boundary flicker while turning. The digit
-// stays off in reverse (sensorStack is null there) but the arrow lives. No arrival glyph: inside
-// the arrival radius colorRouteTarget is null and the display ghosts. Computed from synced state
+// stays off in reverse (sensorStack is null there) but the arrow lives. Inside the arrival radius
+// the arrow becomes an X (all four inner diagonals — X marks the spot; digits mean stack height,
+// so arrival gets its own glyph, not a 0). Computed from synced state
 // for every truck, so all players see the same roofs; spring/hysteresis poses are view state and
 // can differ for a frame or two near a sector boundary.
 const ROOF_DIRS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
@@ -166,11 +173,13 @@ export function roofGlyph(g) {
     || cached.status !== g.status) {
     cached = {
       root: g.root || g, clock: g.clock, x: g.fl.x, y: g.fl.y, carriedKey,
-      zones: g.zones, stacksLen: g.stacks?.length, status: g.status, target: colorRouteTarget(g),
+      zones: g.zones, stacksLen: g.stacks?.length, status: g.status, info: colorRouteInfo(g),
     };
     roofTargets.set(owner, cached);
   }
-  const target = cached.target;
+  if (!cached.info) return 'off';
+  if (cached.info.arrived) return 'X';
+  const target = cached.info.target;
   if (!target) return 'off';
   const bearing = Math.atan2(target.y - g.fl.y, target.x - g.fl.x);
   const rel = angleDelta(gpsArrowAngle(g, 'roof-zone', bearing) - g.fl.a);

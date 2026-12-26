@@ -3193,9 +3193,10 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     Object.fromEntries(['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'].map((k) => [k, ROOF_GLYPHS[k]])),
     { N: 'G', NE: 'H', E: 'J', SE: 'K', S: 'L', SW: 'M', W: 'N', NW: 'P' },
     'each arrow direction lights exactly one inner segment');
+  assert.equal(ROOF_GLYPHS.X, 'PHMK', 'arrival X lights all four inner diagonals');
 }
 
-// Roof navigation arrow: digit priority, sectors, hysteresis, reverse, arrival ghost.
+// Roof navigation arrow: digit priority, sectors, hysteresis, reverse, arrival X.
 {
   const mk = (zone) => ({
     status: 'play', clock: 0, truck: {},
@@ -3214,15 +3215,30 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   g.fl.gear = 'R';
   assert.equal(roofGlyph(g), 'N', 'in reverse the digit is off but the arrow lives');
   g.fl.gear = 'D'; g.stacks = [];
+  g.zones = [{ x: 13.1, y: 10, color: 1, count: 1 }];
+  assert.equal(roofGlyph(g), 'N', 'just beyond the arrival radius the arrow still guides');
+  assert.ok(gpsTargets(g).zone, 'dashboard zone arrow still shows beyond the arrival radius');
+  g.zones = [{ x: 13, y: 10, color: 1, count: 1 }];
+  assert.equal(roofGlyph(g), 'X', 'exactly three tiles from the destination is arrival: X marks the spot');
+  assert.equal(gpsTargets(g).zone, null, 'dashboard zone arrow still hides at arrival, unchanged');
   g.zones = [{ x: 12, y: 10, color: 1, count: 1 }];
-  assert.equal(roofGlyph(g), 'off', 'inside the arrival radius there is no arrival glyph, just ghost');
-  g.zones = [{ x: 18, y: 10, color: 1, count: 1 }];
+  assert.equal(roofGlyph(g), 'X', 'inside the arrival radius the X shows, not ghost');
+  g.stacks = [{ x: 12.2, y: 10, layers: [1, 2, 3], rots: [0, 0, 0], pen: [{}, {}, {}], a: 0, offs: [{ x: 0, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 0 }] }];
+  assert.equal(roofGlyph(g), '3', 'a stack in the sensor zone wins over the arrival X');
+  g.fl.gear = 'R';
+  assert.equal(roofGlyph(g), 'X', 'in reverse the digit is off but the arrival X lives');
+  g.fl.gear = 'D'; g.stacks = [];
+  g.zones = [{ x: 12, y: 10, color: 2, count: 1 }];
+  assert.equal(roofGlyph(g), 'off', 'no matching destination nearby: ghost, not X');
+  g.zones = [{ x: 12, y: 10, color: 1, count: 1 }];
   g.carried = [1, 2];
-  assert.equal(roofGlyph(g), 'off', 'mixed-colour cargo has no arrow');
+  assert.equal(roofGlyph(g), 'off', 'mixed-colour cargo has no arrow, even at the zone');
   g.carried = [6, 6]; g.zones = [{ x: 18, y: 10, color: 6, count: 1 }];
   assert.equal(roofGlyph(g), 'N', 'a barrel is single-colour cargo and guides too');
-  g.carried = null;
-  assert.equal(roofGlyph(g), 'off', 'empty forks and empty sensor zone: ghost');
+  g.zones = [{ x: 12, y: 10, color: 6, count: 1 }];
+  assert.equal(roofGlyph(g), 'X', 'a barrel at its zone shows the arrival X too');
+  g.carried = null; g.zones = [{ x: 12, y: 10, color: 1, count: 1 }];
+  assert.equal(roofGlyph(g), 'off', 'empty forks at a zone: ghost, no X without cargo');
   // Sector hysteresis: settle north, drift just past the 22.5° boundary, then well past it.
   const h = mk({ x: 18, y: 10, color: 1, count: 1 });
   const settle = (deg) => {
@@ -3259,6 +3275,11 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.equal(segVerts(ov, 1, truckGhostColor), 13 * 12, 'its other thirteen segments ghost');
   assert.equal(segVerts(ov, 0), 0, 'the local truck, empty forks and empty zone, shows no lit segment');
   assert.equal(segVerts(ov, 0, truckGhostColor), 14 * 12, 'the local truck ghosts all fourteen');
+  g.zones = [{ x: 22, y: 8, color: 1, count: 1 }]; // within arrival radius of the other truck
+  const arrived = dynamicMeshes(g, 'ov', [8, 8]).opaque;
+  assert.equal(segVerts(arrived, 1), 4 * 12, 'the other truck at its zone shows the arrival X (four diagonals)');
+  assert.equal(segVerts(arrived, 1, truckGhostColor), 10 * 12, 'its other ten segments ghost');
+  assert.equal(segVerts(arrived, 0), 0, 'the local truck still shows no lit segment');
 }
 
 // Dark mode: headlights, reverse/brake lights; ceiling fixtures give no point light
