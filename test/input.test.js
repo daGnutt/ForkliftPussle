@@ -13,7 +13,7 @@ const { createInput, createCameraPointerInput, hasGameplayInput } = await import
 import { drive } from '../js/forklift.js';
 import { newGame, update, forkDown } from '../js/game.js';
 import { createLocal } from '../js/local.js';
-import { CHASE_TILT, overviewRotation } from '../js/gl/camera.js';
+import { CHASE_TILT, CHASE_TILES, CHASE_DEFAULT, chaseTiles, chaseZoom, overviewRotation } from '../js/gl/camera.js';
 import { repairArrowWanted, repairHintWanted, setRepairHint, setRepairTip, setSorterHint, gpsTargets, repairHintOn, repairTipVisible } from '../js/repairhint.js';
 import { barrelTutorialStep, nearestSorterPad, BARREL_LEAK_KEY, BARREL_REFILL_KEY, BARREL_REFILL_WATCH_KEY } from '../js/barreltutorial.js';
 import { hitRows } from '../js/gl/overlay.js';
@@ -458,6 +458,179 @@ assert.equal(hasGameplayInput({ forkUp: true }), true, 'fork input resumes a sav
   event('pointerdown', 5, 50, 50, { pointerType: 'mouse' });
   event('pointerup', 5, 50, 50, { pointerType: 'mouse' });
   assert.deepEqual(calls, [['tap', 'mouse']], 'mouse clicks remain available for double-clicking');
+}
+
+// Two-finger arbiter: pinch wins on distance change, resting fingers honk
+// after the delay, a latched horn converts on a larger change, and pad or
+// menu touches never take part. Timers are driven by hand.
+{
+  const setup = (allowed = () => true) => {
+    const listeners = {}, calls = [], timers = [];
+    const canvas = { addEventListener: (type, f) => { listeners[type] = f; } };
+    createCameraPointerInput(canvas, {
+      allowed,
+      move: (dx, dy) => calls.push(['move', dx, dy]),
+      tap: () => calls.push(['tap']),
+      horn: (on) => calls.push(['horn', on]),
+      pinch: (ratio) => calls.push(['pinch', Math.round(ratio * 100) / 100]),
+      pinchEnd: () => calls.push(['pinchEnd']),
+      schedule: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
+      cancelSchedule: (h) => { timers[h - 1] = null; },
+    });
+    const event = (type, id, x, y, extra = {}) => listeners[type]({ type, pointerId: id, pointerType: 'touch', clientX: x, clientY: y, ...extra });
+    const fireTimers = () => timers.splice(0).forEach((t) => t?.fn());
+    return { calls, timers, event, fireTimers };
+  };
+  // Resting fingers: no horn before the delay, horn after, off on release;
+  // the remaining finger is dead, then a fresh tap works again.
+  {
+    const { calls, timers, event, fireTimers } = setup();
+    event('pointerdown', 1, 50, 50);
+    event('pointerdown', 2, 150, 50);
+    assert.deepEqual(calls, [], 'two fingers down: nothing yet');
+    assert.equal(timers[0].ms, 180, 'horn delay is 180 ms');
+    event('pointermove', 2, 158, 50); // 8 px shaky honk: still resting
+    fireTimers();
+    assert.deepEqual(calls, [['horn', true]], 'still fingers honk after the delay');
+    event('pointerup', 1, 50, 50);
+    assert.deepEqual(calls, [['horn', true], ['horn', false]], 'releasing one finger ends the horn');
+    event('pointermove', 2, 200, 50);
+    event('pointerup', 2, 200, 50);
+    assert.deepEqual(calls, [['horn', true], ['horn', false]], 'remaining finger neither orbits nor taps');
+    event('pointerdown', 3, 50, 50);
+    event('pointerup', 3, 50, 50);
+    assert.deepEqual(calls.at(-1), ['tap'], 'gestures reset once all fingers are up');
+  }
+  // Pinch before the delay: horn never fires, ratio tracks finger distance.
+  {
+    const { calls, event, fireTimers } = setup();
+    event('pointerdown', 1, 50, 50);
+    event('pointerdown', 2, 150, 50);
+    event('pointermove', 2, 163, 50); // 13 px: not yet a pinch
+    assert.deepEqual(calls, [], 'under the pinch threshold nothing happens');
+    event('pointermove', 2, 170, 50); // 20 px: pinch
+    fireTimers();
+    assert.deepEqual(calls, [['pinch', 1.2]], 'distance change pinches, horn never fires');
+    event('pointermove', 2, 200, 50);
+    event('pointerup', 2, 200, 50);
+    assert.deepEqual(calls, [['pinch', 1.2], ['pinch', 1.5], ['pinchEnd']], 'pinch ratio follows, ends on release');
+    event('pointermove', 1, 90, 50);
+    event('pointerup', 1, 90, 50);
+    assert.equal(calls.length, 3, 'remaining finger is dead after pinch');
+  }
+  // Two-finger tap does nothing.
+  {
+    const { calls, event, fireTimers } = setup();
+    event('pointerdown', 1, 50, 50);
+    event('pointerdown', 2, 150, 50);
+    event('pointerup', 1, 50, 50);
+    event('pointerup', 2, 150, 50);
+    fireTimers();
+    assert.deepEqual(calls, [], 'a two-finger tap neither honks, pinches nor taps');
+  }
+  // Slow pinch start: horn latches, a larger change converts and rebases.
+  {
+    const { calls, event, fireTimers } = setup();
+    event('pointerdown', 1, 50, 50);
+    event('pointerdown', 2, 150, 50);
+    fireTimers();
+    event('pointermove', 2, 170, 50); // 20 px: under the conversion threshold
+    assert.deepEqual(calls, [['horn', true]], 'small movement keeps the latched horn');
+    event('pointermove', 2, 185, 50); // 35 px: convert, zoom rebases to 1
+    assert.deepEqual(calls, [['horn', true], ['horn', false], ['pinch', 1]], 'large change converts horn to pinch');
+    event('pointermove', 2, 220, 50);
+    assert.deepEqual(calls.at(-1), ['pinch', 1.26], 'pinch ratio counts from the conversion point');
+    event('pointerup', 1, 50, 50);
+    event('pointerup', 2, 220, 50);
+    assert.deepEqual(calls.at(-1), ['pinchEnd']);
+  }
+  // A third canvas finger kills a latched horn until all fingers are up.
+  {
+    const { calls, event, fireTimers } = setup();
+    event('pointerdown', 1, 50, 50);
+    event('pointerdown', 2, 150, 50);
+    fireTimers();
+    event('pointerdown', 3, 250, 50);
+    assert.deepEqual(calls, [['horn', true], ['horn', false]], 'third finger ends the horn');
+    event('pointerup', 1, 50, 50);
+    event('pointerup', 2, 150, 50);
+    event('pointermove', 3, 300, 50);
+    event('pointerup', 3, 300, 50);
+    assert.equal(calls.length, 2, 'surviving fingers stay dead');
+  }
+  // Pad touch (not allowed) plus one canvas finger: no horn, no pinch;
+  // pad thumb plus two canvas fingers still pinches (zoom while driving).
+  {
+    const { calls, event, fireTimers } = setup((e) => e.clientX >= 100);
+    event('pointerdown', 1, 20, 50); // pad
+    event('pointerdown', 2, 150, 50); // canvas
+    fireTimers();
+    assert.deepEqual(calls, [], 'pad + canvas finger does not honk');
+    event('pointerdown', 3, 250, 50); // second canvas finger
+    event('pointermove', 3, 290, 50);
+    assert.deepEqual(calls, [['pinch', 1.4]], 'two canvas fingers pinch beside a pad thumb');
+    event('pointerup', 3, 290, 50);
+    event('pointerup', 2, 150, 50);
+    event('pointerup', 1, 20, 50);
+  }
+  // Menu open (nothing allowed): no gesture at all.
+  {
+    const { calls, event, fireTimers } = setup(() => false);
+    event('pointerdown', 1, 50, 50);
+    event('pointerdown', 2, 150, 50);
+    event('pointermove', 2, 220, 50);
+    fireTimers();
+    event('pointerup', 1, 50, 50);
+    event('pointerup', 2, 220, 50);
+    assert.deepEqual(calls, [], 'no pinch, horn or tap while the menu is open');
+  }
+}
+
+// Main's pinch handler writes the active mode's zoom, clamped, persisted on
+// release; the cabin ignores pinch movement.
+{
+  const source = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+  const pinchAt = source.indexOf('let pinchZoom = null;');
+  const setup = source.slice(pinchAt, source.indexOf('  move: (dx, dy, e) => {', pinchAt));
+  const store = new Map();
+  let opts = null;
+  const context = {
+    canvas: {}, mp: null, splashOn: false, specialTouch: new WeakSet(), game: { trucks: [{}] },
+    view: { mode: 'overview', zoom: null, chaseZoom: null, ovTiles: 14, menuOpen: false, shared: false },
+    document: { querySelectorAll: () => [] },
+    matchMedia: () => ({ matches: true }),
+    inTouchControlZone: () => false,
+    glAvailable: () => true,
+    createCameraPointerInput: (c, o) => { opts = o; return () => false; },
+    chaseTilesOf: chaseTiles, chaseZoomOf: chaseZoom, CHASE_TILES, CHASE_DEFAULT,
+    localStorage: { setItem: (k, v) => store.set(k, v) },
+    touchHorn: false,
+  };
+  context.canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 800, height: 400 });
+  runInNewContext(setup + 'move: () => {}, tap: () => {}, cancel: () => {} });', context);
+  opts.pinch(2); // fingers twice as far apart: half the tiles, zoomed in
+  assert.equal(context.view.zoom, chaseZoom(7), 'overview pinch zooms from the current tiles');
+  assert.equal(store.size, 0, 'nothing persisted mid-pinch');
+  opts.pinch(100);
+  assert.equal(context.view.zoom, 100, 'zoom clamps at 100');
+  opts.pinch(0.01);
+  assert.equal(context.view.zoom, 0, 'zoom clamps at 0');
+  opts.pinchEnd();
+  assert.equal(store.get('forklift-ov-zoom'), '0', 'overview zoom persists on release');
+  context.view.mode = 'chase';
+  context.view.chaseZoom = 50;
+  opts.pinch(2);
+  assert.equal(context.view.chaseZoom, chaseZoom(chaseTiles(50) / 2), 'chase pinch zooms from the chase tiles');
+  opts.pinchEnd();
+  assert.equal(store.get('forklift-chase-zoom'), String(context.view.chaseZoom), 'chase zoom persists on release');
+  context.view.mode = 'cabin';
+  const zoomBefore = context.view.zoom, chaseBefore = context.view.chaseZoom;
+  opts.pinch(3);
+  opts.pinchEnd();
+  assert.equal(context.view.zoom, zoomBefore, 'cabin pinch does not zoom the overview');
+  assert.equal(context.view.chaseZoom, chaseBefore, 'cabin pinch does not zoom the chase camera');
+  opts.horn(true);
+  assert.equal(context.touchHorn, true, 'horn callback drives the touch horn state');
 }
 
 // Gamepad drives, steers and fires one-shot actions on the press edge

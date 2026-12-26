@@ -472,7 +472,7 @@ Three layouts:
 Touch gestures:
 - Fingers can slide between buttons.
 - Drag the view to orbit; double-tap for the chase camera.
-- Hold two fingers to honk.
+- Rest two fingers on the view to honk (after a short delay, so a pinch can win); pinch to zoom the overview/chase camera.
 - Tap the results board to continue.
 - First-person isn't offered on touch, except as a hidden easter egg: tap the minimap in landscape.
 - Battery-saver options (lower resolution, capped frame rate, fewer effects) default to on for touch.

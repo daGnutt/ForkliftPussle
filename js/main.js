@@ -31,7 +31,7 @@ import { glAvailable, attachGlCanvas, onGlLost } from './gl/renderer.js';
 import { themeMode, setThemeMode, theme } from './theme.js';
 import { shadowQuality, setShadowQuality } from './gl/shadow.js';
 import { setBeaconLightsEnabled } from './beacon-lights.js';
-import { chaseDrift, chaseOrbit, lookYawDelta, toggleCabinView, enterRotatedChase, springRotatedChase, holdingRotatedChase, advanceRotatedChase, overviewRotation, CHASE_TILES, CHASE_DEFAULT, CHASE_TILT, chaseZoom as chaseZoomOf, cameraLook } from './gl/camera.js';
+import { chaseDrift, chaseOrbit, lookYawDelta, toggleCabinView, enterRotatedChase, springRotatedChase, holdingRotatedChase, advanceRotatedChase, overviewRotation, CHASE_TILES, CHASE_DEFAULT, CHASE_TILT, chaseZoom as chaseZoomOf, chaseTiles as chaseTilesOf, cameraLook } from './gl/camera.js';
 import { initTestingBanner, isTesting } from './testing.js';
 import { startSplash3d } from './splash3d.js';
 import { repairArrowWanted, repairHintWanted, setRepairHint, setRepairTip, setSorterHint, setRepairGpsOption, REPAIRED_KEY } from './repairhint.js';
@@ -692,7 +692,9 @@ function resetCamera() {
 const local = createLocal();
 view.localCameras = local.cameras;
 const startBtn = document.getElementById('startBtn');
+let touchHorn = false; // two resting canvas fingers, arbitrated against pinch zoom in createCameraPointerInput
 const input = createInput({
+  touchHorn: () => touchHorn,
   anyKey: startAudio,
   fullscreen: toggleFullscreen,
   toggleChase,
@@ -848,13 +850,41 @@ function tapped(e) {
     lastTap = { t: now, x: e.clientX, y: e.clientY };
   }
 }
+// A canvas touch inside a pad button's expanded hit area belongs to the pad
+// (syncTouches claims it), so it must not count toward pinch or horn either.
+const inPadHitArea = (e) => [...document.querySelectorAll('#touch [data-key]')].some((b) => {
+  const r = b.getBoundingClientRect();
+  return r.width > 0 && e.clientX >= r.left - 6 && e.clientX <= r.right + 6 && e.clientY >= r.top - 6 && e.clientY <= r.bottom + 6;
+});
+let pinchZoom = null; // { mode, startTiles } captured when a pinch starts; cabin captures too and ignores movement
 const cameraDragging = createCameraPointerInput(canvas, {
-  allowed: (e) => {
+  // Pinch/horn work even without GL (the software overview zooms too);
+  // orbit/tap additionally need the GL camera.
+  gestureAllowed: (e) => {
     if (mp?.observer || e.target !== canvas || splashOn || recordOpen || view.menuOpen || specialTouch.has(e)) return false;
     if (e.pointerType !== 'touch') return true;
-    if (!glAvailable()) return false;
+    if (inPadHitArea(e)) return false;
     const r = canvas.getBoundingClientRect();
     return !inTouchControlZone(e.clientX - r.left, e.clientY - r.top, r.width, r.height, matchMedia('(orientation: landscape)').matches, view.shared ? game.trucks.length : 1);
+  },
+  allowed: (e) => e.pointerType !== 'touch' || glAvailable(),
+  horn: (on) => { touchHorn = on; },
+  pinch: (ratio) => {
+    if (view.menuOpen || splashOn) return;
+    if (!pinchZoom) {
+      pinchZoom = view.mode === 'chase'
+        ? { mode: 'chase', startTiles: view.chaseZoom != null ? chaseTilesOf(view.chaseZoom) : Math.max(CHASE_TILES, (view.ovTiles || 14) * CHASE_DEFAULT) }
+        : { mode: view.mode, startTiles: view.zoom != null ? chaseTilesOf(view.zoom) : (view.ovTiles || 14) };
+    }
+    if (pinchZoom.mode === 'cabin') return; // no cabin zoom; resting fingers still honk
+    const zoom = chaseZoomOf(pinchZoom.startTiles / ratio); // clamped 0..100
+    if (pinchZoom.mode === 'chase') view.chaseZoom = zoom;
+    else view.zoom = zoom;
+  },
+  pinchEnd: () => {
+    if (pinchZoom?.mode === 'chase') localStorage.setItem('forklift-chase-zoom', String(view.chaseZoom));
+    else if (pinchZoom?.mode === 'overview') localStorage.setItem('forklift-ov-zoom', String(view.zoom));
+    pinchZoom = null;
   },
   move: (dx, dy, e) => {
     lastTap = null;
@@ -1045,7 +1075,7 @@ const TUTORIAL = [
   } },
   { done: 'cab', html: 'For a more immersive experience, press <b>Tab</b> or <b>M</b> to switch to the cab view (and again to return to the overview).' },
   { done: 'info', get html() { return isTouch
-    ? 'Hold two fingers on the canvas to <b>honk</b>. Open <b>Menu</b> → <b>Info</b> for scoring and more tips.'
+    ? 'Rest two fingers on the view to <b>honk</b>, pinch to <b>zoom</b>. Open <b>Menu</b> → <b>Info</b> for scoring and more tips.'
     : 'Extras: <b>C</b> chase camera, <b>,</b>/<b>.</b> rotate the camera (<b>Z</b>/<b>X</b> with WASD), <b>V</b> reset camera (or drag it), hold <b>H</b> to honk, <b>F</b> full screen. Press <b>P</b> / <b>Esc</b> for the menu → <b>Info</b> for scoring and more tips.'; },
     extra: () => (theme().dark
       ? ' Prefer a brighter scene? Switch <b>Colour mode</b> to <b>Light</b> under Graphics.'

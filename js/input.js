@@ -13,18 +13,97 @@ const SCHEMES = {
   wasd: { ArrowUp: null, ArrowDown: null, ArrowLeft: null, ArrowRight: null, KeyW: 'ArrowUp', KeyS: 'ArrowDown', KeyA: 'ArrowLeft', KeyD: 'ArrowRight', KeyE: 'KeyA', KeyQ: 'KeyZ', KeyZ: 'KeyW', KeyX: 'KeyQ', Comma: 'KeyW', Period: 'KeyQ' },
 };
 
-export function createCameraPointerInput(canvas, { allowed, move, tap, cancel }) {
+// Two-finger arbiter thresholds: a finger-distance change of PINCH_MIN_PX
+// classifies the gesture as a pinch before the horn can latch after
+// HORN_DELAY_MS of stillness. Once the horn has latched, only a larger
+// change (PINCH_CONVERT_PX) converts it to a pinch, so a shaky honk stays
+// a honk. All three are feel constants, tuned by playtest.
+export const PINCH_MIN_PX = 14;
+export const HORN_DELAY_MS = 180;
+export const PINCH_CONVERT_PX = 28;
+
+export function createCameraPointerInput(canvas, { allowed, gestureAllowed = allowed, move, tap, cancel, horn, pinch, pinchEnd, schedule = (fn, ms) => setTimeout(fn, ms), cancelSchedule = (h) => clearTimeout(h) }) {
   let drag = null;
-  const touches = new Set();
+  // Canvas touches by pointer id. Only touches `allowed` at touchdown take
+  // part in gestures; pad/control-zone touches never zoom or honk. A touch
+  // left over from a finished two-finger gesture is `dead` — no orbit, tap
+  // or horn — until every finger is up.
+  const touches = new Map();
+  let gesture = null; // { kind: 'pending'|'horn'|'pinch', ids: [a, b], d0, timer }
+  const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const clearTimer = () => { if (gesture?.timer != null) { cancelSchedule(gesture.timer); gesture.timer = null; } };
+  // Ends the two-finger gesture (if any), releasing horn/pinch, and marks
+  // the surviving touches dead. `keep` is a touch being removed right now.
+  const endGesture = (keep = null) => {
+    if (!gesture) return;
+    clearTimer();
+    if (gesture.kind === 'horn') horn?.(false);
+    if (gesture.kind === 'pinch') pinchEnd?.();
+    for (const id of gesture.ids) if (id !== keep && touches.has(id)) touches.get(id).dead = true;
+    gesture = null;
+  };
   canvas.addEventListener('pointerdown', (e) => {
-    if (e.pointerType === 'touch') {
-      touches.add(e.pointerId);
-      if (touches.size > 1) { drag = null; cancel?.(); return; }
+    if (e.pointerType !== 'touch') {
+      if (!gestureAllowed(e) || !allowed(e)) return;
+      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
+      return;
     }
-    if (!allowed(e)) return;
-    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
+    if (touches.has(e.pointerId)) return;
+    const t = { x: e.clientX, y: e.clientY, ok: false, dead: false };
+    touches.set(e.pointerId, t);
+    if (gesture) { // a third canvas finger kills the gesture until all fingers are up
+      endGesture();
+      t.dead = true;
+      cancel?.();
+      return;
+    }
+    if ([...touches.values()].some((o) => o.dead)) { t.dead = true; return; }
+    if (!gestureAllowed(e)) return; // pad/control zone/menu: never counts, never cancels a drag
+    t.ok = true;
+    const others = [...touches.entries()].filter(([id, o]) => id !== e.pointerId && o.ok && !o.dead);
+    if (others.length === 1) {
+      // Second canvas finger: orbit/tap is cancelled and the arbiter waits
+      // to see whether this is a pinch or a resting honk.
+      drag = null;
+      cancel?.();
+      gesture = { kind: 'pending', ids: [others[0][0], e.pointerId], d0: dist(others[0][1], t), timer: null };
+      gesture.timer = schedule(() => {
+        if (gesture?.kind !== 'pending') return;
+        gesture.kind = 'horn';
+        gesture.timer = null;
+        horn?.(true);
+      }, HORN_DELAY_MS);
+      return;
+    }
+    if (allowed(e)) drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
   });
   canvas.addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'touch') {
+      const t = touches.get(e.pointerId);
+      if (!t) return;
+      t.x = e.clientX; t.y = e.clientY;
+      if (gesture && gesture.ids.includes(e.pointerId)) {
+        const [a, b] = gesture.ids.map((id) => touches.get(id));
+        if (!a || !b) return;
+        const d = dist(a, b);
+        if (gesture.kind === 'pending' && Math.abs(d - gesture.d0) >= PINCH_MIN_PX) {
+          clearTimer();
+          gesture.kind = 'pinch';
+          pinch?.(d / gesture.d0);
+        } else if (gesture.kind === 'horn' && Math.abs(d - gesture.d0) >= PINCH_CONVERT_PX) {
+          // Forgiving conversion: a slow pinch start that latched the horn
+          // still becomes a pinch; zoom rebases here so it does not jump.
+          horn?.(false);
+          gesture.kind = 'pinch';
+          gesture.d0 = d;
+          pinch?.(1);
+        } else if (gesture.kind === 'pinch') {
+          pinch?.(d / gesture.d0);
+        }
+        return;
+      }
+      if (t.dead || !t.ok) return;
+    }
     if (!drag || e.pointerId !== drag.id) return;
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     if (!drag.moved && Math.hypot(dx, dy) < 6) return;
@@ -33,6 +112,14 @@ export function createCameraPointerInput(canvas, { allowed, move, tap, cancel })
     move(dx, dy, e);
   });
   const end = (e) => {
+    if (e.pointerType === 'touch' && gesture?.ids.includes(e.pointerId)) {
+      // One finger up ends pending/horn/pinch (a two-finger tap does
+      // nothing); the remaining finger stays dead until all fingers are up.
+      endGesture(e.pointerId);
+      if (e.type === 'pointercancel') cancel?.();
+      touches.delete(e.pointerId);
+      return;
+    }
     if (drag && e.pointerId === drag.id) {
       if (!drag.moved && e.type === 'pointerup') tap(e);
       if (e.type === 'pointercancel') cancel?.();
@@ -42,6 +129,7 @@ export function createCameraPointerInput(canvas, { allowed, move, tap, cancel })
   };
   canvas.addEventListener('pointerup', end);
   canvas.addEventListener('pointercancel', end);
+  window.addEventListener('blur', () => { endGesture(); touches.clear(); drag = null; });
   return () => !!drag?.moved;
 }
 
@@ -149,7 +237,6 @@ export function createInput(handlers) {
   // delivery can batch) must still register: hold the key briefly.
   const TOUCH_MIN_HOLD_MS = 90;
   const touchKeySince = new Map(), touchLingerUntil = new Map();
-  let twoFingerHorn = false;
   let debug = typeof location !== 'undefined' && new URLSearchParams(location.search).has('touchdebug');
   let debugEl = null, debugLog = [];
   const setTouchDebug = (on) => {
@@ -168,14 +255,13 @@ export function createInput(handlers) {
     if (debug && e.type !== 'touchmove') dbg(`${e.type} live=${e.touches.length} pad=${padTouches.size} keys=${[...touchKeys].join('+') || '-'}`);
     if (handlers.blocked?.()) { // menu open: drop all pad touches so they neither steer nor steal taps from the menu
       stickRelease();
-      twoFingerHorn = false;
       if (padTouches.size || touchKeys.size) { padTouches.clear(); touchKeys.clear(); touchKeySince.clear(); touchLingerUntil.clear(); down.clear(); buttons.forEach((b) => b.classList.remove('on')); }
       return;
     }
     const live = new Map();
     for (const t of e.touches) live.set(t.identifier, t);
-    // Two fingers resting on the canvas (not on the pad) hold the horn; one finger still orbits/taps.
-    twoFingerHorn = [...live.values()].filter((t) => t.target?.id === 'game').length >= 2;
+    // Two canvas fingers are arbitrated between pinch zoom and the horn in
+    // createCameraPointerInput; pad touches here never count toward either.
     for (const t of e.changedTouches) {
       if (e.type !== 'touchstart') continue;
       if (stickId === null && stickEl?.contains(t.target) && inStick(t.clientX, t.clientY)) { stickId = t.identifier; stickByTouch = true; handlers.anyKey?.(); }
@@ -223,7 +309,7 @@ export function createInput(handlers) {
     press(code);
   });
   window.addEventListener('keyup', (e) => down.delete(keyOf(e.code)));
-  window.addEventListener('blur', () => { stickRelease(); twoFingerHorn = false; down.clear(); held.clear(); padTouches.clear(); touchKeys.clear(); touchKeySince.clear(); touchLingerUntil.clear(); });
+  window.addEventListener('blur', () => { stickRelease(); down.clear(); held.clear(); padTouches.clear(); touchKeys.clear(); touchKeySince.clear(); touchLingerUntil.clear(); });
   // Gamepad (standard mapping), polled on every state() call. Held controls are merged into state(); buttons act on their press edge.
   // Drive: right trigger forward, left trigger back; steer: left stick X; fork up: A/RB; fork down: B/LB (hard mode: tap = next level, hold = fluid);
   // horn: X; look: right stick X; camera: d-pad up overview / left cabin / right chase / down reset; menu: Start (also closes it).
@@ -293,7 +379,7 @@ export function createInput(handlers) {
     setScheme: (name) => { scheme = SCHEMES[name] ?? SCHEMES.arrows; down.clear(); },
     setLocalMode: (on) => { localMode = on; },
     setPadBlocked: (on) => { padBlocked = on; },
-    clear: () => { stickRelease(); twoFingerHorn = false; down.clear(); held.clear(); padTouches.clear(); touchKeys.clear(); touchKeySince.clear(); touchLingerUntil.clear(); buttons.forEach((b) => b.classList.remove('on')); },
+    clear: () => { stickRelease(); down.clear(); held.clear(); padTouches.clear(); touchKeys.clear(); touchKeySince.clear(); touchLingerUntil.clear(); buttons.forEach((b) => b.classList.remove('on')); },
     state: () => {
       const now = performance.now();
       for (const [c, until] of touchLingerUntil) if (now >= until) {
@@ -317,7 +403,7 @@ export function createInput(handlers) {
         lookD: pad.lookD,
         motionSource,
         brake: !!stickRect() && stickId === null && !kThr && !pad.thr, // joystick scheme shown but untouched: brake
-        horn: down.has('KeyH') || twoFingerHorn || pad.horn,
+        horn: down.has('KeyH') || !!handlers.touchHorn?.() || pad.horn,
         forkUp: down.has('KeyA') || pad.forkUp, // held fork keys: hard mode reads them (tap = next level, hold = fluid); easy mode uses the press handlers
         forkDown: down.has('KeyZ'),
       };
