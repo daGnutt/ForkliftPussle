@@ -968,24 +968,54 @@ export function draw(ctx, g, view) {
   }
 }
 
+// Shift-report caption (variant A): report lines under the photo pile in
+// the gallery hint field, which grows to fit them; the score is demoted to
+// a small line and the touch/key hint stays last.
+function drawShiftCaption(ctx, view, hint) {
+  const { width, height } = view;
+  const report = view.shiftReport || [];
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '15px sans-serif';
+  const wrapped = ctx.measureText
+    ? report.flatMap((line) => wrapText(ctx, line, width - 28)) : report;
+  const score = view.galleryScore || null;
+  const barH = Math.max(44, 12 + wrapped.length * 19 + (score ? 18 : 0) + 24);
+  ctx.fillStyle = 'rgba(0,0,0,0.75)';
+  ctx.fillRect(0, height - barH, width, barH);
+  let y = height - barH + 16;
+  ctx.fillStyle = '#fff';
+  for (const line of wrapped) { ctx.fillText(line, width / 2, y, width - 20); y += 19; }
+  if (score) {
+    ctx.font = '12px sans-serif';
+    ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    ctx.fillText(score, width / 2, y + 1, width - 20);
+    y += 18;
+  }
+  ctx.font = '14px sans-serif';
+  ctx.fillStyle = '#fff';
+  ctx.fillText(hint, width / 2, y + 4, width - 20);
+  ctx.restore();
+}
+
 // The end-of-level results panel, drawn on its own overlay canvas (above the gallery photos) instead of on the game canvas.
 export function drawResults(ctx, g, view) {
   const { width, height } = view;
   ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
   ctx.clearRect(0, 0, width, height);
+  if (g.endless && g.status === 'over' && view.shiftReport?.length && !view.shiftReportHidden) {
+    // Endless: the report shows once, on the end screen (not per banked bay).
+    drawShiftCaption(ctx, view, view.round ? 'Waiting for the next round'
+      : view.touch ? 'Tap to play again' : 'Press Enter to play again');
+    return;
+  }
   if (g.status !== 'won') return;
   if (view.gallery) {
     if (view.gallery === 'entry') return;
     if (view.gallery === 'photos' || view.gallery === 'waiting') {
-      ctx.save();
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.font = '14px sans-serif';
-      ctx.fillStyle = 'rgba(0,0,0,0.75)';
-      ctx.fillRect(0, height - 44, width, 44);
-      ctx.fillStyle = '#fff';
-      ctx.fillText(view.gallery === 'waiting' ? 'Waiting for the next round' : view.galleryHint, width / 2, height - 22, width - 20);
-      ctx.restore();
+      drawShiftCaption(ctx, view,
+        view.gallery === 'waiting' ? 'Waiting for the next round' : view.galleryHint);
       return;
     }
     const title = g.daily ? 'Daily challenge complete!' : 'Level complete!';

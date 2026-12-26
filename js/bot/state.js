@@ -5,6 +5,7 @@ import { stepLoiter, goHome } from './loiter.js';
 import { speak } from './speech.js';
 import { stepRecovery, hatchBlocked, startFloorArrival, routeReady } from './recovery.js';
 import { roomAtPoint } from '../doorways.js';
+import { shiftBump, shiftKindBump, botKindForKey } from '../shiftreport.js';
 
 export { bots, botKey, outranks };
 
@@ -56,7 +57,12 @@ export function setState(bot, next) {
   }
 }
 
-function enterFlee(g, bot) {
+function enterFlee(g, bot, threatKind = null) {
+  const kind = botKindForKey(botKey(g, bot));
+  if (kind) shiftKindBump(g, 'flees', kind);
+  if (threatKind === 'truck') shiftBump(g, 'fleesFromTruck');
+  else if (threatKind) shiftBump(g, 'fleesFromBot');
+  if (bot === g.tapeBot && tapeDeploying(bot)) shiftBump(g, 'tapeRefusals');
   const fleeFromRoom = bot.state === 'loiter' ? roomAtPoint(g.rooms || [], bot) : -1;
   const truckWait = bot.routeLoiter?.truckWait;
   const companion = bot.companion || bot.companionRoute;
@@ -199,7 +205,7 @@ export function stepHead(g, bot, dt, hasWork) {
     if (bot.state !== 'flee') {
       cancelRouteRequest(g, bot);
       if (g.calmBots && g.botLevel !== 'calm' && !hasWork) bot.calmHome = true;
-      enterFlee(g, bot);
+      enterFlee(g, bot, threat.kind);
     }
     if (g.calmBots && g.botLevel !== 'calm' && bot.calmHome) {
       bot.fleeCalmAt = g.clock + FLEE_COOLDOWN;

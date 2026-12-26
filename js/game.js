@@ -6,7 +6,8 @@ import { addDent, dentIndex, toLocalDir } from './dents.js';
 import { BARREL_COLOR, OIL_DRAIN_SIZE, generateLevel } from './level.js';
 import { makeStation, stepRepair, repairable, recordDropAngle, REPAIR_MAST_H } from './repair.js';
 import { clearReportedWonky } from './inspection-findings.js';
-import { BOT_R, botDrawPos, botHeight, bots, makeHatch, makeBot, makeInspector, makeConeBot, makeTapeBot, makeFixBot, makeSorterBot, makeSorterPads, scaleCleaners, stepBot, stepInspector, stepConeBot, stepTapeBot, stepFixBot, stepSorterBot, stepConeCollisions, stepTapeCollisions, stackSig, makePhoto, currentInspection, currentAreaPhoto } from './bot.js';
+import { BOT_R, botDrawPos, botHeight, bots, botKey, circlesOf, makeHatch, makeBot, makeInspector, makeConeBot, makeTapeBot, makeFixBot, makeSorterBot, makeSorterPads, scaleCleaners, stepBot, stepInspector, stepConeBot, stepTapeBot, stepFixBot, stepSorterBot, stepConeCollisions, stepTapeCollisions, stackSig, makePhoto, currentInspection, currentAreaPhoto } from './bot.js';
+import { newShiftStats, ensureShift, shiftBump, shiftTruckBump, shiftKindBump, botKindForKey, noteShiftContact, noteWrongWay } from './shiftreport.js';
 import { closingSpeed, contactCorrection, palletSupported, solveContacts, tinesInPallet, supported } from './hard-physics.js';
 import { capturePhotoScene } from './photo-scene.js';
 import { explodeBot, stepBotExplosions, stepBotImpacts } from './bot/recovery.js';
@@ -765,6 +766,7 @@ function crash(g, pens, owner, count = pens.length, dent = null, speed = Math.ab
   const hardPallet = g.hard && g.stacks.includes(owner);
   if (speed < (hardPallet ? HARD_PALLET_CRASH_MIN_SPEED : CRASH_MIN_SPEED) || g.clock - (owner.hitAt ?? -1) < CRASH_COOLDOWN) return;
   owner.hitAt = g.clock;
+  if (g.stacks.includes(owner)) shiftTruckBump(g.root, 'stackCrashes', g.root.trucks.indexOf(g.truck));
   let pts = Math.min(5, Math.max(1, Math.round(speed)));
   if (hardPallet) pts = Math.max(1, Math.round(pts * HARD_PALLET_DAMAGE_FACTOR));
   const c = owner === g ? carriedCenter(g) : owner;
@@ -953,6 +955,7 @@ export function gameFromLayout(lvl, levelNumber, seed = 0, hard = false) {
     rooms: lvl.rooms,
     stacks: lvl.stacks.map((s) => wonkyStack(s)),
     inspections: { seen: [], sigs: {}, photos: {}, areaPhotos: {}, checkedAreas: [], recall: {} },
+    shift: newShiftStats(), // shift-report counters (host-counted, saved/snapshotted)
     parking: { ...toWorld(lvl.start, (FL.back + FL.front) / 2, 0), a: lvl.start.a },
     start: { x: lvl.start.x, y: lvl.start.y, a: lvl.start.a },
     trucks: [makeTruck(lvl.start)],
@@ -1071,7 +1074,8 @@ function releaseCrashBox(s) {
 }
 
 function liftBoxes(g, S, from) {
-  if (from > 0) clearReportedWonky(S.pen);
+  if (from > 0) { clearReportedWonky(S.pen); shiftBump(g.root, 'splits'); }
+  shiftBump(g.root, 'boxesCarried', S.layers.length - from);
   markPlayerPens(S.pen, g.truck.id, g.clock);
   if (from === 0) { delete S.crashGroup; delete S.crashItem; delete S.crashHandled; }
   markTapeNear(g, S, g.truck.id);
@@ -1454,6 +1458,7 @@ function applyHardImpacts(g, hardImpacts) {
   for (const [owner, impacts] of impactsByOwner) {
     if (g.clock - (owner.hitAt ?? -1) < CRASH_COOLDOWN) continue;
     owner.hitAt = g.clock;
+    shiftTruckBump(g.root, 'stackCrashes', g.root.trucks.indexOf(g.truck));
     const points = impacts.map(({ speed }) => Math.max(1, Math.round(Math.min(5, Math.max(1, Math.round(speed))) * HARD_PALLET_DAMAGE_FACTOR)));
     hurt(g, impacts.map(({ pen }) => pen), points, owner.x, owner.y, owner.pen.length, owner);
     for (const { pen, dx, dy, kind, rot } of impacts) dentBoxes([pen], 1, { kind, dx, dy, rots: [rot] });
@@ -1837,6 +1842,7 @@ function wallContact(g, speed, kept) {
     if (g.clock - g.bonkAt > BONK_COOLDOWN) {
       g.bonkAt = g.clock;
       g.bonks++;
+      shiftTruckBump(g.root, 'wallCrashes', g.root.trucks.indexOf(g.truck));
       g.bonkPower = Math.min(1, v * lost / 4);
     }
   } else if (v > SCRAPE_MIN_SPEED) {
@@ -2094,8 +2100,32 @@ function updateStep(g, input, dt) {
   root.trucks.forEach((t, i) => {
     if (t.gone) return;
     const previousSpeed = t.fl.speed;
+    const prevCentre = toWorld(t.fl, (FL.back + FL.front) / 2, 0);
     stepTruck(truckView(root, i), i === root.self && input != null ? input : t.input, dt);
+    noteWrongWay(root, i, prevCentre, toWorld(t.fl, (FL.back + FL.front) / 2, 0), dt);
     recordTruckMotion(t, previousSpeed, root.clock, dt);
+    const speed = t.fl.speed;
+    if (Math.abs(speed) > 0.05) {
+      shiftTruckBump(root, 'driveSecs', i, dt);
+      shiftTruckBump(root, 'truckTiles', i, Math.abs(speed) * dt);
+      if (speed < -0.05) {
+        shiftTruckBump(root, 'reverseSecs', i, dt);
+        shiftTruckBump(root, 'reverseTiles', i, Math.abs(speed) * dt);
+        if (root.parking && Math.hypot(t.fl.x - root.parking.x, t.fl.y - root.parking.y) < 1.2) {
+          ensureShift(root).parkedReverse[i] = 1;
+        }
+      }
+    }
+  });
+  // Bots run over: truck/body contact while moving, latched per episode.
+  bots(root).forEach((bot, bi) => {
+    const kind = botKindForKey(botKey(root, bot));
+    if (!kind) return;
+    root.trucks.forEach((t, i) => {
+      const active = !t.gone && bot.show === 1 && !bot.floorTile && Math.abs(t.fl.speed) > 0.15
+        && circlesOf(t, botHeight(root, bot)).some((c) => Math.hypot(bot.x - c.x, bot.y - c.y) < c.r + BOT_R);
+      if (noteShiftContact(root, `runover:${i}:${bi}`, active)) shiftKindBump(root, 'runOver', kind);
+    });
   });
   if (root.trucks.length > 1) root.trucks.forEach((t, i) => {
     if (!t.gone && t.liftedBy < 0) clearWallOverlaps(truckView(root, i));
@@ -2143,6 +2173,10 @@ function updateStep(g, input, dt) {
   timedBot('fixBot', () => stepFixBot(root, dt));
   timedBot('sorterBot', () => stepSorterBot(root, dt));
   root.botPlanKeys = { cleaner: root.bot?.planKey, inspector: root.inspector?.planKey, coneBot: root.coneBot?.planKey, tapeBot: root.tapeBot?.planKey, fixBot: root.fixBot?.planKey, sorterBot: root.sorterBot?.planKey };
+  if (root.inspector?.show === 1 && botStarts.get(root.inspector)?.show === 1) {
+    const start = botStarts.get(root.inspector);
+    shiftBump(root, 'inspectorTiles', Math.hypot(root.inspector.x - start.x, root.inspector.y - start.y));
+  }
   for (const b of bots(root)) {
     const start = botStarts.get(b);
     const speed = dt > 0 && start?.show === 1 && b.show === 1 ? Math.hypot(b.x - start.x, b.y - start.y) / dt : 0;
@@ -2177,6 +2211,7 @@ export function stepSkidMarks(g) {
       if (p.x < 0 || p.y < 0 || p.x > g.w || p.y > g.h) return;
       if (g.skidMarks.some((m) => Math.hypot(m.x - p.x, m.y - p.y) < 0.2)) return;
       g.skidMarks.push({ id: `skid:${t.id}:${i}:${g.clock}`, x: p.x, y: p.y, a: t.fl.a, left: 1, sourceTruck: t.id });
+      shiftBump(g, 'skidTiles', Math.abs(t.fl.speed) * 0.12 / 4); // one mark per wheel per 0.12 s
     });
   }
 }
@@ -2279,7 +2314,7 @@ export const REPAIR_GRATE_HALF = 0.7;
 
 function dropOil(root, barrel) {
   const spill = { id: `${barrel.id}:${barrel.base.oilDropped}`, x: barrel.x, y: barrel.y, r: Math.sqrt(OIL_DROP_AREA), drops: 1, sourceTruck: barrel.base.sourceTruck ?? null };
-  if (oilTouchesDrain(root, spill)) return;
+  if (oilTouchesDrain(root, spill)) return false;
   // Radius squared measures area, so merging conserves oil volume.
   for (let i = 0; i < root.oil.length;) {
     const other = root.oil[i];
@@ -2293,8 +2328,9 @@ function dropOil(root, barrel) {
     root.oil.splice(i, 1);
     i = 0;
   }
-  if (oilTouchesDrain(root, spill)) return;
+  if (oilTouchesDrain(root, spill)) return false;
   root.oil.push(spill);
+  return true;
 }
 
 function stepOil(root, dt) {
@@ -2329,11 +2365,14 @@ function stepOil(root, dt) {
     base.oilDropped ??= 0;
     if (base.oilDropped >= OIL_DROPS) continue;
     base.oilFraction = (base.oilFraction || 0) + barrel.damage * dt / 10;
+    const wasDry = base.oilDropped === 0;
     while (base.oilFraction >= 1 - 1e-9 && base.oilDropped < OIL_DROPS) {
       base.oilFraction = Math.max(0, base.oilFraction - 1);
       base.oilDropped++;
-      dropOil(root, barrel);
+      shiftBump(root, 'oilLostDrops');
+      if (dropOil(root, barrel)) shiftBump(root, 'oilSpilledDrops');
     }
+    if (wasDry && base.oilDropped > 0) shiftBump(root, 'barrelsLeaked');
     if (base.oilDropped === OIL_DROPS) base.oilFraction = 0;
   }
 }
@@ -2353,6 +2392,11 @@ function stepTruck(g, input, dt) {
   const f = g.fl;
   const hornOn = !!input.horn;
   if (hornOn && !g.horn && g.root.clock - (g.truck.waveAt ?? -1e9) >= WAVE_COOLDOWN) { g.truck.waveAt = g.root.clock; hornWave(g.root, g.truck); }
+  if (hornOn) {
+    const i = g.root.trucks.indexOf(g.truck);
+    if (!g.horn) shiftTruckBump(g.root, 'hornCount', i);
+    shiftTruckBump(g.root, 'hornSecs', i, dt);
+  }
   g.horn = hornOn;
   syncHy(g);
   stepForks(g, input, dt);

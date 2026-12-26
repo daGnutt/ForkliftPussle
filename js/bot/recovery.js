@@ -8,6 +8,7 @@ import { makeTapeBot } from './tapebot.js';
 import { makeFixBot, fixAbort } from './fixbot.js';
 import { makeSorterBot, abortSorterBot } from './sorterbot.js';
 import { dropSorterCargo } from '../game.js';
+import { shiftKindBump, botKindForKey } from '../shiftreport.js';
 
 export const MAX_ROUTE_FAILURES = 5, BOT_OIL_RADIUS = 0.65, RESPAWN_SECS = 1;
 const BOT_IMPACT_SPEED = 2.6;
@@ -88,6 +89,8 @@ export const tileOpening = (tile) => Math.max(0, Math.min(1, tile.t / TILE_OPEN_
 
 export function explodeBot(g, bot) {
   const burst = { x: bot.x, y: bot.y, t: g.clock }, generation = (bot.generation || 0) + 1;
+  const kind = botKindForKey(botKey(g, bot));
+  if (kind) shiftKindBump(g, 'botExplosions', kind);
   if (bot === g.fixBot) fixAbort(g, bot, bot.fix);
   if (bot === g.sorterBot) { dropSorterCargo(g, bot); abortSorterBot(g, bot); }
   (g.oil ||= []).push({ id: `bot:${botKey(g, bot)}:${generation}:${g.clock}`, x: burst.x, y: burst.y, r: BOT_OIL_RADIUS });

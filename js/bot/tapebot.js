@@ -9,6 +9,7 @@ import { LEVEL_H } from '../geom.js';
 import { addBotShape, addLightbar, addTrackTreads } from './mesh.js';
 import { beaconColor, beaconPulse, proximityBeaconOn } from './state.js';
 import { playerOf } from './companion.js';
+import { shiftBump } from '../shiftreport.js';
 
 // ============================================================================
 // 1. CONSTANTS & FACTORY
@@ -452,6 +453,7 @@ registerCommit('post', (g, bot, s, phase) => {
     const routes = tape.detours ||= [null, null, null, null];
     const route = routes[d.edge] ||= { from: d.from, points: [], endLink: false };
     route.points.push({ x: s.at.x, y: s.at.y, present: true, link: true });
+    shiftBump(g, 'tapeDetours');
     postChanged(tape);
     bot.path = []; bot.planKey = null; bot.repath = 0;
     return;
@@ -460,6 +462,7 @@ registerCommit('post', (g, bot, s, phase) => {
     const route = tape.detours?.[d.edge], point = route?.points[d.index];
     if (!point) return;
     point.present = false; point.link = false;
+    shiftBump(g, 'tapeHeals');
     postChanged(tape);
     if (route.points[d.index + 1]) route.points[d.index + 1].link = false;
     else route.endLink = false;

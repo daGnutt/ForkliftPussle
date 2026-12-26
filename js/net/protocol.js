@@ -8,6 +8,7 @@ import { makeTruck } from '../game.js';
 import { endlessSnapshot, restoreEndless } from '../endless.js';
 import { setStation } from '../repair.js';
 import { BOT_KEYS } from '../bot/common.js';
+import { normalizeShift } from '../shiftreport.js';
 
 const TRUCK_FIELDS = ['id', 'color', 'name', 'gone', 'fl', 'carried', 'carriedRel', 'carriedRots', 'carriedPen', 'carriedOffs', 'carriedRest', 'bonks', 'bonkPower', 'bonkAt', 'scrape', 'contact', 'slip', 'H', 'hy', 'hf', 'dropH', 'ef', 'hitAt', 'horn', 'lifting', 'liftedBy', 'liftRel', 'perchZ', 'rideLv', 'rideOff', 'cameraLook'];
 export const SNAPSHOT_HZ = 30;
@@ -64,6 +65,7 @@ export function snapshot(g, withStacks = true, withPhotoScenes = true) {
     bot: r.bot,
     extraCleaners: r.extraCleaners || [],
     inspections,
+    shift: r.shift,
     inspector: r.inspector,
     coneBot: r.coneBot,
     tapeBot: r.tapeBot,
@@ -118,6 +120,7 @@ export function applySnapshot(g, s) {
   if (s.extraCleaners !== undefined) g.extraCleaners = s.extraCleaners;
   if (s.inspector !== undefined) g.inspector = s.inspector;
   if (s.inspections !== undefined) g.inspections = s.inspections;
+  if (s.shift !== undefined) g.shift = normalizeShift(s.shift);
   if (s.coneBot !== undefined) g.coneBot = s.coneBot;
   if (s.tapeBot !== undefined) g.tapeBot = s.tapeBot;
   if (s.fixBot !== undefined) g.fixBot = s.fixBot;

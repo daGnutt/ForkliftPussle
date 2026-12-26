@@ -9,6 +9,7 @@ import { stepWorker } from './worker.js';
 import { startSpawn, startDespawn, stepSeq, registerCommit } from './spawn.js';
 import { addBotShape, addLightbar } from './mesh.js';
 import { beaconColor, beaconPulse, proximityBeaconOn } from './state.js';
+import { shiftBump } from '../shiftreport.js';
 
 // ============================================================================
 // 1. CONSTANTS & FACTORY
@@ -506,7 +507,7 @@ registerCommit('cone', (g, bot, s, phase) => {
   const d = s.data;
   if (phase === 'despawn') {
     const i = g.cones.findIndex((c) => c.id === d.id && Math.hypot(c.x - s.at.x, c.y - s.at.y) < 0.22);
-    if (i >= 0) { bot.lastJobTruck = d.sourceTruck ?? null; g.cones.splice(i, 1); }
+    if (i >= 0) { bot.lastJobTruck = d.sourceTruck ?? null; g.cones.splice(i, 1); shiftBump(g, 'conesRetrieved'); }
     return;
   }
   if (!clearConeSpot(g, s.at)) return;
@@ -514,6 +515,7 @@ registerCommit('cone', (g, bot, s, phase) => {
   if (d.goalId?.startsWith('crash:')) bot.crashLap = { key: coneWorkKey({ id: d.goalId }), id: d.goalId };
   const old = d.old && g.cones.find((c) => c.id === d.old);
   if (old) old.retire = true;
+  shiftBump(g, 'conesPlaced');
   g.cones.push({ id: d.id, goalId: d.goalId, x: s.at.x, y: s.at.y, a: 0, tipped: false, squished: false,
     misplaced: d.misplaced, placedX: s.at.x, placedY: s.at.y, retryAt: d.misplaced ? g.clock + CONE_RETRY_SECS : 0 });
 });
@@ -709,6 +711,7 @@ function stepLaser(g, bot, dt) {
     fires.push({ n: (g.fireSeq = (g.fireSeq || 0) + 1), x: cone.x, y: cone.y, t: g.clock });
   } else if (L.phase === 'burn' && L.t >= LASER_BURN) {
     g.cones.splice(g.cones.indexOf(cone), 1);
+    shiftBump(g, 'conesLasered');
     bot.lastJobTruck = L.sourceTruck ?? null;
     L.phase = 'close'; L.t = 0;
   } else if (L.phase === 'close' && L.t >= LASER_CLOSE) {

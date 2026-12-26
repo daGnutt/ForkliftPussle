@@ -5,6 +5,7 @@ import { playerOf } from './companion.js';
 import { BOX_H, BOX_HALF_X, halfY, PAL } from '../geom.js';
 import { addBotShape, addLightbar, addTrackTreads } from './mesh.js';
 import { beaconPulse } from './state.js';
+import { shiftBump } from '../shiftreport.js';
 
 export const FIX_HOVER = 0.4, FIX_H_FOLDED = 0.5, FIX_H_OPEN = 2.2;
 export const FIX_BEAM_SECS = 0.9, FIX_UNFOLD_SECS = 0.7, FIX_GIVE_UP = 90, FIX_REACH = 2.1;
@@ -359,6 +360,8 @@ function fixBotStep(g, dt) {
     }
     if (p >= 1) {
       const halfWidth = halfY((bot.carry || s)?.pen?.[0]);
+      shiftBump(g, 'fixRights');
+      if ((bot.carry || s)?.pen?.[0]?.barrelPart) shiftBump(g, 'fixBarrelRights');
       if (bot.carry) { placeBox(g, bot.carry, sp); bot.carry = null; }
       else if (s) { setLoose(s, { x: sp.x, y: sp.y, a: sp.a, set: true }); for (const q of s.pen) delete q.loose.lift; }
       bot.fixLeave = { x: sp.x, y: sp.y, a: bot.a, kind: job.kind, halfWidth };

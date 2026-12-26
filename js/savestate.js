@@ -6,6 +6,7 @@ import { bots, laneAt, makeBot, makeHatch, currentInspection } from './bot.js';
 import { HARD_PHYSICS_VERSION } from './hard-physics.js';
 import { setStation } from './repair.js';
 import { recordBoxFindings } from './inspection-findings.js';
+import { normalizeShift } from './shiftreport.js';
 
 const SAVE_VERSION = 1;
 const LEVEL_LAYOUT_VERSION = 5;
@@ -60,7 +61,7 @@ function migrateHatch(g, data) {
   }
 }
 
-const DYNAMIC = ['stacks', 'fl', 'carried', 'carriedRel', 'carriedRots', 'carriedPen', 'carriedOffs', 'carriedRest', 'oil', 'skidMarks', 'cones', 'tapes', 'repair', 'bot', 'extraCleaners', 'inspector', 'inspections', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot', 'sorterPads', 'botArrivalTile', 'photo', 'bonks', 'H', 'hy', 'hf', 'dropH', 'status', 'time', 'scoreTime', 'scoreSigs', 'scoreOil', 'started', 'clock'];
+const DYNAMIC = ['stacks', 'fl', 'carried', 'carriedRel', 'carriedRots', 'carriedPen', 'carriedOffs', 'carriedRest', 'oil', 'skidMarks', 'cones', 'tapes', 'repair', 'bot', 'extraCleaners', 'inspector', 'inspections', 'shift', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot', 'sorterPads', 'botArrivalTile', 'photo', 'bonks', 'H', 'hy', 'hf', 'dropH', 'status', 'time', 'scoreTime', 'scoreSigs', 'scoreOil', 'started', 'clock'];
 
 // Plain-JSON snapshot of a level in progress; the static layout is regenerated from (level, seed, hard).
 export function serializeGame(g, seedText = '') {
@@ -206,6 +207,7 @@ export function deserializeGame(data) {
   const ph = g.photo; // the observer's last picture; a malformed one is dropped rather than failing the load
   if (ph != null && !(Array.isArray(ph.layers) && Array.isArray(ph.pens) && Array.isArray(ph.rots) && Array.isArray(ph.offs) && num(ph.at?.x) && num(ph.at?.y))) g.photo = null;
   restoreForkHeight(g, data.hardPhysicsVersion);
+  g.shift = normalizeShift(g.shift); // old saves without counters default to zeros
   if (!num(g.time)) g.time = 0;
   // Saves from before `clock` was stored: start it past every stack's last-hit time so cooldowns have expired.
   if (!num(g.clock)) g.clock = Math.max(0, ...g.stacks.map((st) => st.hitAt ?? 0)) + 1;
@@ -264,6 +266,7 @@ export function deserializeEndless(data) {
   migrateBots(g);
   migrateHatch(g, data);
   restoreForkHeight(g, data.hardPhysicsVersion);
+  g.shift = normalizeShift(g.shift);
   if (!num(g.time)) g.time = 0;
   if (!num(g.bonks)) g.bonks = 0;
   g.started = false; // the start board (with the high scores) shows until the truck moves again

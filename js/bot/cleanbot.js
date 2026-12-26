@@ -5,6 +5,7 @@ import { addBotShape, addLightbar, addTrackTreads } from './mesh.js';
 import { routeReady } from './recovery.js';
 import { goHome } from './loiter.js';
 import { OIL_DROP_AREA } from '../game.js';
+import { ensureShift, shiftBump } from '../shiftreport.js';
 
 export const CLEAN_SECS = 5; // seconds per oil drop
 export const SOLVED_CLEAN_MULT = 3; // oil cleaning speed-up once every zone is filled
@@ -224,6 +225,8 @@ export function scaleCleaners(g, solved = false) {
       if (!retireOne(extras, (b) => b.enabled)) break;
       enabled--;
     }
+    const shift = ensureShift(g);
+    shift.cleanerReinforcements = Math.max(shift.cleanerReinforcements || 0, enabled);
     return;
   }
   while (count > (extras.length + 1) * 400) extras.push({ ...makeBot(g), enabled: true, debugSpawn: true });
@@ -235,6 +238,9 @@ export function scaleCleaners(g, solved = false) {
     }
   });
   retireOne(extras, (b, i) => b.enabled && count < i * 400 + 200);
+  const shift = ensureShift(g);
+  shift.cleanerReinforcements = Math.max(shift.cleanerReinforcements || 0,
+    extras.filter((b) => b.enabled).length);
 }
 
 // Any free reachable cell within the routeDistances disc of a mark.
@@ -443,12 +449,16 @@ function cleanBotStep(g, bot, dt, dropArea) {
     bot.cleaning = true;
     if (reaching) turnAfterPath(bot, Math.atan2(goal.y - bot.y, goal.x - bot.x), dt);
     if (task.type === 'spill') {
-      const drops = spillDrops(target, dropArea) - dt * (g.solvedCleanBoost ? SOLVED_CLEAN_MULT : 1) / CLEAN_SECS;
-      if (drops <= 1e-9) { bot.lastJobTruck = target.sourceTruck ?? null; g.oil.splice(g.oil.indexOf(target), 1); bot.task = null; }
+      const before = spillDrops(target, dropArea);
+      const drops = before - dt * (g.solvedCleanBoost ? SOLVED_CLEAN_MULT : 1) / CLEAN_SECS;
+      shiftBump(g, 'oilDropsCleaned', Math.min(before, Math.max(0, before - drops)));
+      if (drops <= 1e-9) { bot.lastJobTruck = target.sourceTruck ?? null; g.oil.splice(g.oil.indexOf(target), 1); bot.task = null; shiftBump(g, 'oilCleaned'); }
       else { target.drops = drops; target.r = Math.sqrt(drops * dropArea); }
     } else {
+      const marksBefore = g.skidMarks.length;
       for (const m of g.skidMarks) if (safeMark(m) && Math.hypot(m.x - goal.x, m.y - goal.y) < 0.5) m.left -= dt / SKID_CLEAN_SECS;
       g.skidMarks = g.skidMarks.filter((m) => m.left > 1e-9);
+      if (g.skidMarks.length < marksBefore) shiftBump(g, 'skidCleaned', marksBefore - g.skidMarks.length);
       if (!g.skidMarks.includes(target)) { bot.lastJobTruck = target.sourceTruck ?? null; bot.task = null; }
     }
   }

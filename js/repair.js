@@ -1,5 +1,6 @@
 import { LEVEL_H, pointRectDist, rectPoly, sat } from './geom.js';
 import { FL, toLocal, toWorld } from './forklift.js';
+import { ensureShift, shiftBump } from './shiftreport.js';
 
 // The repair station, a pallet turntable wrapping machine: a round turntable with a film mast (a solid post, `r.mast`) beside it. A turntable is next to the parking spot that holds one single box at a time. A box on it spins and is repaired at
 // RATE crash points per second; while a truck is within PAUSE_DIST of the pad the box stands still and nothing is repaired.
@@ -132,6 +133,11 @@ export function stepRepair(g, dt, fls) {
   if (pens.every((q) => q.crash <= 0)) { // Keep the repaired cargo turning until its saved orientation is reached.
     if (damage > 0) { // the ongoing repair just finished: small popup at the station
       (g.hits ||= []).push({ x: s.x, y: s.y, z: s.layers.length, t: g.clock, owner: null, repaired: true });
+      if (isBarrel(s)) {
+        shiftBump(g, 'barrelsRepaired');
+        const id = s.pen[0].barrelId;
+        if (id) { const counts = ensureShift(g).barrelRepairCounts; counts[id] = (counts[id] || 0) + 1; }
+      } else shiftBump(g, 'boxesRepaired');
     }
     for (const q of pens) { q.crash = 0; delete q.dent; delete q.reportedDamage; delete q.knownCrash; }
     r.acc = 0;

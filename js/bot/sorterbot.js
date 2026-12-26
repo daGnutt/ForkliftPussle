@@ -12,6 +12,7 @@ import { BARREL_COLOR } from '../level.js';
 import { dropSorterCargo } from '../game.js';
 import { REPAIR_MAST_H, repairable } from '../repair.js';
 import { clearReportedWonky } from '../inspection-findings.js';
+import { shiftBump } from '../shiftreport.js';
 
 export const SORTER_SCAN_SECS = 1;
 export const SORTER_SCARE_DISTANCE = SCARE;
@@ -329,6 +330,7 @@ function chaseStation(g, bot, job) {
     if (o === bot || o.show !== 1 || o.state === 'flee') continue;
     if (o.state === 'working' && outranks(g, o, bot)) continue;
     if (sorterDistance(o, job.plan.center) >= SORTER_FAN_RADIUS + SORTER_SLOT_RADIUS + BOT_R) continue;
+    if (!(o.yelledUntil > g.clock)) shiftBump(g, 'sorterChases');
     o.yelledBy = botKey(g, bot); o.yelledUntil = g.clock + YELL_SECS;
     if (!(bot.say?.until > g.clock)) speak(g, bot, 'yell');
   }
@@ -581,6 +583,7 @@ function finishJob(g, bot, job) {
   releaseTokens(g, job);
   bot.jobs = bot.jobs.filter((item) => item !== job);
   bot.active = null; bot.arm = 0; bot.navRadius = BOT_R; bot.path = []; bot.repath = 0;
+  shiftBump(g, job.kind === 'refill' ? 'barrelsRefilled' : 'sorterJobs');
   event(g, bot, job.kind === 'refill' ? 'refill-complete' : 'sort-complete', job);
   if (damaged && (needsSorting(g, damaged, g.hard || !!g.endless || !!job.pad) || needsAlignment(damaged))) {
     const pad = (g.sorterPads || []).find((p) => p.id === job.pad);

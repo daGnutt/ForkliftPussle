@@ -1,5 +1,6 @@
 import './firstplay.js';
-import { newGame, update, endPhotos, forkUp, forkDown, zoneDone, zoneWonky, score, liveTrucks, topOpen, truckPopChanges, crashAlert, removeTruck, truckView, recallPhotoFor } from './game.js';
+import { newGame, update, endPhotos, forkUp, forkDown, zoneDone, zoneWonky, score, liveTrucks, topOpen, truckPopChanges, crashAlert, removeTruck, truckView, recallPhotoFor, lostBreakdown, isParked } from './game.js';
+import { buildShiftReport, readShiftMemory, recordShiftReport, COLOUR_NAMES } from './shiftreport.js';
 import { newEndless, stepEndless, endEndless, endlessScore } from './endless.js';
 import { createInput, createCameraPointerInput, inTouchControlZone, hasGameplayInput } from './input.js';
 import { createLocal } from './local.js';
@@ -9,7 +10,7 @@ import { createHost } from './net/host.js';
 import { createGuest, withoutJoinParam } from './net/guest.js';
 import { createVote } from './net/vote.js';
 import { applySnapshot } from './net/protocol.js';
-import { truckColor } from './forklift.js';
+import { truckColor, FL, toWorld } from './forklift.js';
 import { getBest, getTop, addTop, lowestUnscored, beats, saveBest, finalScore, timePenalty, formatTime } from './highscores.js';
 import { serializeGame, deserializeGame, serializeEndless, deserializeEndless, encodeState, decodeState, HardPhysicsVersionError } from './savestate.js';
 import { createStateHistory } from './state-history.js';
@@ -926,6 +927,66 @@ function refreshCompletionScores() {
   });
 }
 
+// Shift report caption: computed once per finished game (gallery reopening
+// never rerolls), recorded into the anti-repeat memory at the same moment.
+// In a party the memory is not used for selection and player stats aggregate
+// every truck, so everyone reads the same report.
+let shiftReportGame = null;
+let cameraGame = null;
+const cameraSecs = { cab: 0, ov: 0, chase: 0 }; // client-local only, never saved/synced
+function derivedShift() {
+  const photos = Object.values(game.inspections?.photos || {});
+  const pens = [...game.stacks.flatMap((s) => s.pen || []),
+    ...game.trucks.flatMap((t) => t.carriedPen || [])];
+  const barrelBases = pens.filter((p) => p?.barrelPart === 'base');
+  const tape = (game.tapes || []).find((t) => (t.detours || []).some((route) =>
+    route?.points?.some((p) => p.present && p.x > t.x + 0.12 && p.x < t.x + t.w - 0.12
+      && p.y > t.y + 0.12 && p.y < t.y + t.h - 0.12)));
+  const truckIndex = mp?.observer ? game.trucks.findIndex((t, i) => !t.gone && isParked(truckView(game, i)))
+    : game.self;
+  const truck = game.trucks[truckIndex];
+  let parking = 'where', parkingPerfect = false;
+  if (truck && game.parking && isParked(truckView(game, truckIndex))) {
+    const centre = toWorld(truck.fl, (FL.back + FL.front) / 2, 0);
+    const offset = Math.hypot(centre.x - game.parking.x, centre.y - game.parking.y);
+    let da = Math.abs((truck.fl.a - game.parking.a) % (2 * Math.PI));
+    if (da > Math.PI) da = 2 * Math.PI - da;
+    parkingPerfect = offset < 0.15 && da < 0.05;
+    parking = offset > 0.4 || da > 0.18 ? 'crooked' : 'neat';
+  }
+  const lost = game.endless ? { crash: 0, oil: 0, square: 0 } : lostBreakdown(game);
+  return {
+    zones: game.zones.length, lostTotal: lost.crash + lost.oil + lost.square, lostCrash: lost.crash,
+    photos: photos.length + Object.keys(game.inspections?.areaPhotos || {}).length,
+    photosBad: photos.filter((p) => !p.ok).length,
+    areaPhotos: Object.keys(game.inspections?.areaPhotos || {}).length,
+    timeSecs: game.scoreTime ?? game.time,
+    stillDamaged: pens.filter((p) => p?.crash > 0 && p.barrelPart !== 'top' && !p.wide).length,
+    barrels: barrelBases.length,
+    partFull: barrelBases.filter((p) => (p.oilDropped || 0) + (p.oilFraction || 0) > 0).length,
+    oilLeft: (game.oil || []).length, conesPresent: (game.cones || []).length,
+    tapesComplete: (game.tapes || []).filter((t) => !t.broken).length,
+    tapeColour: tape ? COLOUR_NAMES[tape.color] : null,
+    parking, parkingPerfect, daily: !!game.daily, endless: !!game.endless,
+    players: mp?.observer ? mp.host.roundPlayers().length : liveTrucks(game).length,
+    finished: game.status === 'won' || game.status === 'over',
+    localTruck: mp?.observer ? null : game.self, party: !!mp,
+    camera: cameraGame === game ? { ...cameraSecs } : null,
+    sorterPresent: !!game.sorterBot, fixPresent: !!game.fixBot,
+  };
+}
+function ensureShiftReport() {
+  if (shiftReportGame === game) return;
+  const report = buildShiftReport({
+    shift: game.shift, derived: derivedShift(), seed: game.seed ?? seed,
+    scoreTime: game.scoreTime ?? game.time,
+    memory: mp ? null : readShiftMemory(localStorage),
+  });
+  view.shiftReport = report.lines.map((l) => l.text);
+  shiftReportGame = game;
+  recordShiftReport(localStorage, report);
+}
+
 function openCompletion(needsName = false) {
   gallerySeen = game;
   view.gallery = 'entry';
@@ -935,6 +996,7 @@ function openCompletion(needsName = false) {
   showRecordActions(true, needsName);
   const result = finalScore(score(game), game.scoreTime ?? game.time);
   view.galleryScore = `Final score: ${result}`;
+  ensureShiftReport();
   document.getElementById('recordInfo').textContent = `${game.daily ? `Daily ${game.daily}` : `Level ${level}`}: ${score(game)} − ${timePenalty(game.scoreTime ?? game.time)} time = ${result} points (${formatTime(game.scoreTime ?? game.time)})`;
   recordName.value = localStorage.getItem('forklift-player') || '';
   recordOpen = true;
@@ -990,6 +1052,8 @@ document.getElementById('recordForm').addEventListener('submit', (e) => {
 
 // Game over in endless mode: the run's points go to the local and global lists (level 0 of the seed).
 function recordEndless(force = false) {
+  ensureShiftReport();
+  view.galleryScore = `Score: ${endlessScore(game.endless)} points`;
   if (!mp) localStorage.removeItem(ENDLESS_KEY);
   const result = { score: endlessScore(game.endless), time: game.time };
   if (!result.score) return;
@@ -2706,6 +2770,16 @@ function frame(now) {
   if (view.paused) acc = 0;
   const t0 = performance.now();
   let steps = 0;
+  if (cameraGame !== game) { cameraGame = game; cameraSecs.cab = cameraSecs.ov = cameraSecs.chase = 0; }
+  if (shiftReportGame && shiftReportGame !== game) { shiftReportGame = null; view.shiftReport = null; }
+  if (!splashOn && !view.paused && game.status === 'play' && game.started) {
+    cameraSecs[view.mode === 'cabin' ? 'cab' : view.mode === 'chase' ? 'chase' : 'ov'] += dtReal;
+  }
+  view.shiftReportHidden = splashOn;
+  if (game.endless && game.status === 'over' && !splashOn) {
+    ensureShiftReport();
+    view.galleryScore = `Score: ${endlessScore(game.endless)} points`;
+  }
   // Camera follow-up for one step of `dt` seconds (the heading of the chase camera, look-around spring-back).
   const cameraStep = (inp, dt) => {
     view.gamepadCab = inp.motionSource === 'gamepad';

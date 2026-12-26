@@ -8,6 +8,7 @@ import { BOX_HALF_X, BOX_H, PAL, halfY, pointRectDist } from '../geom.js';
 import { addBotShape, addLightbar } from './mesh.js';
 import { routeReady, routeResult } from './recovery.js';
 import { playerOf } from './companion.js';
+import { shiftBump } from '../shiftreport.js';
 import { sightHits, photoPoseAlmostReady } from './loiter.js';
 
 // ============================================================================
@@ -561,6 +562,8 @@ function photographArea(g, bot, task, stack, stackAt) {
   photo.stackSigs = Object.fromEntries(zones.map((zone) => [zoneKey(zone), stackSig(stackAt(zone))]));
   photo.scene = capturePhotoScene(g, stack, view, dist, inspectorFlashlight(bot, g), center);
   g.photo = photo;
+  if (g.inspections.areaPhotos?.[key]) shiftBump(g, 'retakes');
+  shiftBump(g, 'photosTaken');
   (g.inspections.areaPhotos ||= {})[key] = photo;
   (g.hits ||= []).push({ x: bot.x, y: bot.y, z: 0.5, t: g.clock, owner: null, check: 'perfect' });
   bot.flash = 1;
@@ -654,6 +657,7 @@ function stepInspectorWork(g, bot, dt, task, done, stackAt, wonky) {
   }
 
   if (g.inspections.seen.includes(key)) {
+    shiftBump(g, 'retakes');
     g.inspections.seen = g.inspections.seen.filter((k) => k !== key);
     if (g.inspections.photos) delete g.inspections.photos[key];
   }
@@ -683,6 +687,7 @@ function stepInspectorWork(g, bot, dt, task, done, stackAt, wonky) {
     stack.touched = false;
     g.photo.at = { x: stack.x, y: stack.y };
     g.photo.sig = stackSig(stack);
+    shiftBump(g, 'photosTaken');
     (g.inspections.photos ||= {})[key] = g.photo;
     g.inspections.seen.push(key);
     (g.hits ||= []).push({
