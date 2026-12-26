@@ -588,6 +588,7 @@ export function dynamicMeshes(g, mode, eye, driverCamera = null, reusable = fals
     om.transform = tm.transform = transform;
     addCarried(m, tm, t);
     addForklift(m, t, truckCamera(t), false, mode === 'ov'); // roof display: overview/chase only, not cabin
+    addCabDisplay(m, t); // A-pillar box is part of the model: on every truck, in every view
     addForks(m, t);
     om.transform = tm.transform = null;
     tm.alpha = 1;
@@ -596,9 +597,10 @@ export function dynamicMeshes(g, mode, eye, driverCamera = null, reusable = fals
   if (!g.truck.gone) {
     if (!bare) addForklift(om, g, driverCamera || truckCamera(g), mode === 'pov' && !g.photoScene, mode === 'ov');
     addForks(om, g, bare);
-    // Cabin A-pillar display: local truck only, outside the body branch so bare forks
-    // keeps it (box only there; the bracket arm needs the pillar the setting hides).
-    if (mode === 'pov') addCabDisplay(om, g, !bare);
+    // Cabin A-pillar display: part of the model in every view (chase/overview/minimap too,
+    // too small to read there), outside the body branch so bare forks keeps it (box only
+    // there; the bracket arm needs the pillar the setting hides).
+    addCabDisplay(om, g, !bare);
   }
   addMarks(tm, g, mode);
   if (!shadowsEnabled()) addBlobShadows(tm, g);

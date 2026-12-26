@@ -365,8 +365,8 @@ function rigidForklift() {
 // visible only where the digit does not light, and less visible while the height warning is on.
 // roofGlyphs in repairhint.js decides both channels. Lit segments use the truck's
 // shifted segment hue (see forklift.js), each with a thin dark outline so the form reads even
-// where segment/cream luminance contrast is weak (cyan on cream); the dimmed arrow's outline dims
-// with it, else the arrow would read at full strength. All fourteen segments ghost when unlit,
+// where segment/cream luminance contrast is weak (cyan on cream); the navigation outline is
+// the same full dark — outline carries form, fill carries strength. All fourteen segments ghost when unlit,
 // paler and thinner than the lit ones, so off reads as an unlit 14-segment display. Glyph top
 // points at the truck front, glyph right is the truck's right; templates cached per digit/nav
 // combination as submeshes per strength level, white and tinted per truck at append.
@@ -478,9 +478,12 @@ function appendGlyph(m, g, dz, mesh, digit, nav) {
   at(mesh.ghost, truckGhostColor(g.truck.color));
   if (!digit && !nav) return;
   const seg = truckSegmentColor(g.truck.color);
-  // Navigation always lights its lamp to ROOF_NAV_STRENGTH, outline included, digit or not.
-  // A segment lit by both is in the digit layer at full strength — one lamp, capped at 100%.
-  at(mesh.nav.outline, roofStrengthColor(ROOF_OUTLINE, ROOF_NAV_STRENGTH));
+  // Navigation always lights its lamp to ROOF_NAV_STRENGTH, digit or not; its outline stays
+  // full dark like the digit's — the outline carries the form, the fill carries the strength,
+  // so a 40% arrow (teal on cream especially) still reads. Ghost segments get no outline:
+  // the off display stays texture, not a decorated plate. A segment lit by both channels is
+  // in the digit layer at full strength — one lamp, capped at 100%.
+  at(mesh.nav.outline, ROOF_OUTLINE);
   at(mesh.nav.segment, roofStrengthColor(seg, ROOF_NAV_STRENGTH));
   at(mesh.digit.outline, ROOF_OUTLINE);
   at(mesh.digit.segment, seg);
@@ -495,8 +498,10 @@ function addRoofDisplay(m, g, dz) {
 // the left A-pillar (local y is the truck's right, so the left pillar is at y = -0.42),
 // angled to face the driver's nominal eye, so the cabin shows the same height/navigation
 // information as the roof. It replaces the dashboard's zone arrow (repair and sorter
-// dashboard arrows remain). Drawn for the local truck in cabin view only, outside the
-// forklift body branch, so it stays visible with bare forks (floating where the pillar
+// dashboard arrows remain). The box is part of the whole truck model: every truck carries
+// it in every view — readable in the cabin, technically visible (too small to use) in
+// chase/overview/minimap and on other trucks, glyphs live. Drawn outside the forklift
+// body branch, so it stays visible with bare forks (floating where the pillar
 // was — the price of that setting); in the normal cabin a short bracket arm ties it to
 // the pillar. Glyph right is the driver's right and glyph top is up: right × up points
 // away from the driver, so digits read correctly, never mirrored.

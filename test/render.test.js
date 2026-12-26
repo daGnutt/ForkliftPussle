@@ -3307,13 +3307,13 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   const outline = parseColor('#1c2126');
   const dimOutline = roofStrengthColor(outline, ROOF_NAV_STRENGTH);
   assert.equal(ROOF_NAV_STRENGTH, 0.4, 'navigation lights its lamp to 40%, digit to 100%');
-  // Digit 3 + N arrow (G, in the digit's cavity): digit full, arrow dim with dimmed outline.
+  // Digit 3 + N arrow (G, in the digit's cavity): digit full, arrow dim, outline full dark.
   g.stacks = [stack([1, 2, 3])]; g.zones = [{ x: 16, y: 8, color: 1, count: 1 }];
   let ov = dynamicMeshes(g, 'ov', [8, 8]).opaque;
   assert.equal(count(ov, full), 5 * 12, 'digit 3 at full strength beside the arrow');
   assert.equal(count(ov, dim), 12, 'the N arrow segment dimmed under the digit');
-  assert.equal(count(ov, dimOutline), 12, 'the dimmed arrow outline dims with it');
-  assert.equal(count(ov, outline), 5 * 12, 'the digit outline stays dark');
+  assert.equal(count(ov, dimOutline), 0, 'no dimmed outline anywhere: navigation outline is full dark');
+  assert.equal(count(ov, outline), 6 * 12, 'digit and navigation outlines both full dark');
   assert.equal(count(ov, ghost), 8 * 12, 'segments in neither channel ghost');
   // Digit 2 + E arrow (J overlaps the digit's middle): the shared lamp is already at full from
   // the digit, so the arrow adds nothing there — navigation hides under the height warning.
@@ -3335,7 +3335,8 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   ov = dynamicMeshes(g, 'ov', [8, 8]).opaque;
   assert.equal(count(ov, full), 0, 'arrow alone is not full strength');
   assert.equal(count(ov, dim), 12, 'arrow alone lights at 40%');
-  assert.equal(count(ov, dimOutline), 12, 'arrow alone outline dims with it');
+  assert.equal(count(ov, dimOutline), 0, 'arrow alone: no dimmed outline');
+  assert.equal(count(ov, outline), 12, 'arrow alone outline full dark, fill at 40%');
   g.zones = [{ x: 10, y: 8, color: 1, count: 1 }];
   ov = dynamicMeshes(g, 'ov', [8, 8]).opaque;
   assert.equal(count(ov, full), 0, 'arrival X alone is not full strength');
@@ -3364,7 +3365,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
 
 
 // Cabin A-pillar display: same glyphs and lamp model as the roof, smaller box inside the
-// left pillar, local truck in cabin view only — including bare forks — replacing the
+// left pillar, part of every truck model in every view — including bare forks — replacing the
 // dashboard zone arrow. Digit orientation is the driver's: glyph right is truck right.
 {
   const g = newGame(1);
@@ -3393,11 +3394,17 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.equal(near(pov, ghost).length, 8 * 12, 'cabin box: the other eight segments ghost');
   assert.ok(near(pov, parseColor('#fff3c4')).length > 0, 'cabin box: cream backdrop behind the glyph');
   assert.ok(near(pov, parseColor('#46525a'), centre, 0.4).length > 0, 'normal cabin: bracket arm ties the box to the pillar');
-  // Overview has the roof display instead, no cabin box.
+  // The box is part of the whole model: overview/chase show it too (too small to read
+  // there, glyphs live), beside the roof display.
   const ov = dynamicMeshes(g, 'ov', [8, 8]).opaque;
-  assert.equal(near(ov, full).length + near(ov, dim).length + near(ov, ghost).length, 0,
-    'overview: no cabin box glyph at the pillar');
-  assert.equal(near(ov, parseColor('#46525a'), centre, 0.4).length, 0, 'overview: no bracket either');
+  assert.equal(near(ov, full).length, 5 * 12, 'overview: cabin box digit shows on the model');
+  assert.equal(near(ov, dim).length, 12, 'overview: cabin box navigation shows on the model');
+  assert.equal(near(ov, ghost).length, 8 * 12, 'overview: cabin box ghost shows on the model');
+  assert.ok(near(ov, parseColor('#fff3c4')).length > 0, 'overview: cabin box housing on the model');
+  assert.ok(near(ov, parseColor('#46525a'), centre, 0.4).length > 0, 'overview: bracket arm on the model');
+  // Navigation outline full dark in the cabin box too; ghost segments have no outline.
+  assert.equal(near(pov, parseColor('#1c2126')).length, 6 * 12,
+    'cabin box: digit and navigation outlines full dark, ghost unoutlined');
   // Bare forks hides body and pillar, never the box.
   setBareForks(true);
   pov = dynamicMeshes(g, 'pov', [8, 8]).opaque;
@@ -3424,15 +3431,20 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   pov = dynamicMeshes(g, 'pov', [8, 8]).opaque;
   assert.equal(near(pov, full).length, 6 * 12, 'cabin box: digit 5 at full strength at arrival');
   assert.equal(near(pov, dim).length, 4 * 12, 'cabin box: arrival X at 40% beside the digit');
-  // Own truck only: another truck in the cabin view gets no pillar box.
+  // Every truck carries the box: another truck shows its own glyph in its own colour.
   const other = truckView(g, addTruck(g, 'Other', 1));
   Object.assign(other.fl, { x: 20, y: 8, a: 0, speed: 0, gear: 'D' });
   other.carried = [1]; other.carriedPen = [{ crash: 0, sq: 0 }]; other.carriedOffs = [{ x: 0, y: 0 }]; other.carriedRel = 0;
   g.zones = [{ x: 28, y: 8, color: 1, count: 1 }];
   pov = dynamicMeshes(g, 'pov', [8, 8]).opaque;
   const otherCentre = [20 + CAB_DISPLAY.center[0], 8 + CAB_DISPLAY.center[1], CAB_DISPLAY.center[2]];
-  assert.equal(near(pov, roofStrengthColor(truckSegmentColor(1), ROOF_NAV_STRENGTH), otherCentre).length, 0,
-    'another truck shows no cabin box in the local cabin view');
+  assert.equal(near(pov, roofStrengthColor(truckSegmentColor(1), ROOF_NAV_STRENGTH), otherCentre).length, 12,
+    'another truck shows its cabin box arrow at 40% in its own colour');
+  assert.equal(near(pov, truckGhostColor(1), otherCentre).length, 13 * 12,
+    'another truck cabin box ghosts its unlit segments');
+  const otherOv = dynamicMeshes(g, 'ov', [8, 8]).opaque;
+  assert.equal(near(otherOv, roofStrengthColor(truckSegmentColor(1), ROOF_NAV_STRENGTH), otherCentre).length, 12,
+    'overview: another truck cabin box arrow shows on its model');
   // Dashboard keeps repair and sorter arrows; the zone channel is gone.
   const fills = [], ctx = new Proxy({ fill: () => fills.push(ctx.fillStyle) },
     { get: (t, k) => k in t ? t[k] : () => {}, set: (t, k, v) => { t[k] = v; return true; } });
