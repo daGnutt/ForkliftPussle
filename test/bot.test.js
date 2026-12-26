@@ -24,7 +24,7 @@ import { stepHead, threatOf, settle, setState, yellIfBlocked } from '../js/bot/s
 import { goHome, sightHits, viewingSpot, stepLoiter } from '../js/bot/loiter.js';
 import { stepWorker } from '../js/bot/worker.js';
 import { stepCompanions, roomAt, markPlayerPens, playerOf } from '../js/bot/companion.js';
-import { BOX_SECS, AREA_SECS, LAMP_MAX_SPEED, inspectorFlashlight, inspectorLampPose, scanBeam, pendingZones } from '../js/bot/inspector.js';
+import { BOX_SECS, AREA_SECS, LAMP_MAX_SPEED, PHOTO_OBSCURED_MAX_ATTEMPTS, inspectorFlashlight, inspectorLampPose, scanBeam, pendingZones } from '../js/bot/inspector.js';
 import { snapshot, applySnapshot } from '../js/net/protocol.js';
 import { SPEED } from '../js/bot/common.js';
 
@@ -2417,6 +2417,78 @@ for (const { x, y, a, cones } of [
   const door = roomWaypoint(g, { x: 22.38, y: 14.13 }, center);
   assert.ok(door && door.x < 16, 'a point in the wall band resolves to the nearest room and routes onward');
   assert.equal(roomWaypoint(g, { x: 20, y: 7 }, { x: 24, y: 7 }), null, 'same-room goals still get no door');
+}
+
+// Level 129: the last area photo was taken from north through the row of
+// stacks in front of the barrel area — every sample point blocked, photo
+// still ok. The pick measured sight against walls only, and the shoot never
+// revalidated. Now the pick rejects obscured viewpoints, the shoot aborts
+// and re-picks when the sight is blocked, and starvation eventually accepts
+// the least-bad viewpoint instead of waiting forever.
+{
+  const setup = () => {
+    const g = solo('inspector'), b = out(g.inspector, { x: 4.625, y: 13.875, state: 'going-to-work', repath: 0 });
+    const area = { color: 6, x: 1.26, y: 6.81, w: 2.73, h: 1.38 };
+    g.w = 16; g.h = 18; g.rooms = []; g.doors = []; g.areas = [area];
+    g.walls = [
+      { x: -3, y: -3, w: 22, h: 3 }, { x: -3, y: 0, w: 3, h: 18 },
+      { x: 16, y: 0, w: 3, h: 18 }, { x: -3, y: 18, w: 22, h: 3 },
+    ];
+    const stackAt = fillTapeAreas(g, [area]);
+    scanTapeZone(g, g.zones[0], stackAt(g.zones[0]));
+    g.tapes = [{ key: areaMarkKey(area), ...area, postRevision: 1 }];
+    g.inspections.areaPhotos = {};
+    // The colour-1 row between the north viewpoint and the barrels.
+    g.stacks.push(
+      { x: 2.64, y: 11.56, layers: [1, 1], rots: [0, 0], pen: [{ crash: 0, sq: 0 }, { crash: 0, sq: 0 }] },
+      { x: 4.25, y: 11.66, layers: [1], rots: [0], pen: [{ crash: 0, sq: 0 }] },
+    );
+    Object.assign(g.fl, { x: 14, y: 16, a: 0, speed: 0 });
+    return { g, b, area, stackAt };
+  };
+  const step = ({ g, stackAt }) => {
+    g.clock += 0.05;
+    stepInspector(g, 0.05, g.zones, stackAt, () => false);
+  };
+
+  // Pick + travel: the photo is taken from a clear side, not through the row.
+  {
+    const ctx = setup(), { g, b, area } = ctx;
+    for (let i = 0; i < 6000 && !g.inspections.areaPhotos[areaMarkKey(area)]; i++) step(ctx);
+    assert.ok(g.inspections.areaPhotos[areaMarkKey(area)], 'the barrel area is photographed');
+    assert.ok(b.x > 5, `the photo is taken from the clear east side, not through the row (x=${b.x})`);
+    assert.equal(b.routeFailures, 0, 'obscured viewpoints are not route failures');
+  }
+
+  // Shoot revalidation: already standing at the blocked north goal when the
+  // scan finishes, the inspector aborts instead of photographing the row,
+  // then re-picks and shoots clean once the transient blockage clears.
+  {
+    const ctx = setup(), { g, b, area } = ctx, key = areaMarkKey(area);
+    const center = { x: area.x + area.w / 2, y: area.y + area.h / 2 };
+    Object.assign(b, { state: 'working', shooting: 0, repath: 1e9,
+      task: { type: 'zone-photo', key, area, zones: g.zones, center, target: center, goal: { x: b.x, y: b.y } },
+      job: { key, area, phase: 'zone-photo' } });
+    for (let i = 0; i < 200 && b.task; i++) step(ctx);
+    assert.equal(g.inspections.areaPhotos[key], undefined, 'no photo is taken through the blocking row');
+    assert.equal(b.photoObscured?.[key], 1, 'the obscured abort is counted');
+    g.stacks = g.stacks.filter((s) => s.y < 10); // the row is moved away
+    b.repath = 0;
+    for (let i = 0; i < 6000 && !g.inspections.areaPhotos[key]; i++) step(ctx);
+    assert.ok(g.inspections.areaPhotos[key], 'the photo is taken once the blockage clears');
+  }
+
+  // Starvation: every side blocked, the least-bad viewpoint is eventually
+  // accepted and the photo taken rather than waited on forever.
+  {
+    const ctx = setup(), { g, b, area } = ctx, key = areaMarkKey(area);
+    for (const [x, y] of [[2.6, 3.9], [6.6, 7.5], [2.6, 11.56], [-0.5, 7.5]])
+      g.stacks.push({ x, y, layers: [1, 1, 1], rots: [0, 0, 0],
+        pen: [{ crash: 0, sq: 0 }, { crash: 0, sq: 0 }, { crash: 0, sq: 0 }] });
+    b.photoObscured = { [key]: PHOTO_OBSCURED_MAX_ATTEMPTS };
+    for (let i = 0; i < 6000 && !g.inspections.areaPhotos[key]; i++) step(ctx);
+    assert.ok(g.inspections.areaPhotos[key], 'starvation accepts the least-bad viewpoint');
+  }
 }
 
 // Level 126: the stack pick ran a score-only Dijkstra over the whole

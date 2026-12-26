@@ -24,6 +24,21 @@ export const BOX_SECS = 1.2;
 // Grouped area photos take twice as long as an individual stack scan.
 export const AREA_SECS = BOX_SECS * 2;
 export const AREA_MAX_SECS = 5;
+// A viewpoint whose sight lines to the area are blocked for more than this
+// share of sample points is obscured: the pick rejects it while a clearer
+// one exists, and the shoot revalidates and aborts rather than photograph
+// through the stacks in between (level 129: 28/28 sample points blocked by
+// the row in front, photo still ok=true). Zero, matching the old wall-only
+// corner check: every corner must be visible when a viewpoint allows it,
+// and the starvation guard below covers the cases where none does.
+export const PHOTO_OBSCURED_MAX_SHARE = 0;
+// Starvation guard: after this many obscured aborts for the same photo, or
+// this long trying, the least-bad viewpoint is accepted and the photo is
+// taken anyway. An obscured photo beats no photo and an inspector looping
+// between approach goals forever.
+export const PHOTO_OBSCURED_MAX_ATTEMPTS = 3;
+export const PHOTO_OBSCURED_STARVE_SECS = 45;
+export const PHOTO_OBSCURED_SKIP_SECS = 2;
 // Duration of the inspection flash after a photo is taken.
 export const FLASH_SECS = 0.35;
 // Radius of the inspection bot's wheels, used to convert travel into wheel rotation.
@@ -281,10 +296,86 @@ export function currentAreaPhoto(g, area, stackAt = (z) => g.stacks.find((s) => 
     }) ? photo : null;
 }
 
+// Sight obstacles near a photo subject: walls and stack layers, as rects.
+// Stacks whose centre lies in `exclude` (the area being photographed, or the
+// stack itself) are the subject, not obstacles. Trucks and bots are left
+// out: they move, and posing bots belong in the frame.
+function sightObstacles(g, center, range, exclude = null) {
+  const out = [];
+  for (const w of g.walls) {
+    const cx = w.x + w.w / 2, cy = w.y + w.h / 2;
+    if (Math.hypot(cx - center.x, cy - center.y) <= range + Math.hypot(w.w / 2, w.h / 2))
+      out.push({ cx, cy, hx: w.w / 2, hy: w.h / 2, rot: 0 });
+  }
+  for (const s of g.stacks) {
+    if (exclude && (s === exclude || (exclude.w != null
+      && s.x >= exclude.x - 0.75 && s.x <= exclude.x + exclude.w + 0.75
+      && s.y >= exclude.y - 0.75 && s.y <= exclude.y + exclude.h + 0.75))) continue;
+    for (let i = 0; i < s.layers.length; i++) {
+      const off = s.offs?.[i] || { x: 0, y: 0 }, hy = halfY(s.pen?.[i]);
+      const cx = s.x + off.x, cy = s.y + off.y;
+      if (Math.hypot(cx - center.x, cy - center.y) <= range + Math.hypot(BOX_HALF_X, hy))
+        out.push({ cx, cy, hx: BOX_HALF_X, hy, rot: s.rots?.[i] ?? s.a ?? 0 });
+    }
+  }
+  return out;
+}
+
+// Share of sample points whose sight line from `p` is blocked. Counting
+// stops once the share exceeds `cap`, so a fully blocked viewpoint costs
+// only enough samples to prove it.
+function obscuredShare(obstacles, p, points, cap = 1) {
+  let blocked = 0;
+  for (const point of points) {
+    if (obstacles.some((o) => sightHits(p, point, o.cx, o.cy, o.hx, o.hy, o.rot))) blocked++;
+    if (blocked / points.length > cap) return blocked / points.length;
+  }
+  return blocked / points.length;
+}
+
+function areaSamplePoints(area) {
+  const nx = Math.max(2, Math.min(8, Math.round(area.w / 0.5)));
+  const ny = Math.max(2, Math.min(8, Math.round(area.h / 0.5)));
+  const points = [{ x: area.x + area.w / 2, y: area.y + area.h / 2 },
+    { x: area.x, y: area.y }, { x: area.x + area.w, y: area.y },
+    { x: area.x + area.w, y: area.y + area.h }, { x: area.x, y: area.y + area.h }];
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++)
+    points.push({ x: area.x + (i + 0.5) * area.w / nx, y: area.y + (j + 0.5) * area.h / ny });
+  return points;
+}
+
+const photoObscuredAttempts = (bot, key) => bot.photoObscured?.[key] || 0;
+
+function photoStarved(g, bot, key) {
+  return photoObscuredAttempts(bot, key) >= PHOTO_OBSCURED_MAX_ATTEMPTS
+    || (bot.photoWait?.key === key && g.clock - bot.photoWait.since >= PHOTO_OBSCURED_STARVE_SECS);
+}
+
+function notePhotoWait(g, bot, key) {
+  if (bot.photoWait?.key !== key) bot.photoWait = { key, since: g.clock };
+}
+
+function clearPhotoObscured(bot, key) {
+  if (bot.photoObscured) delete bot.photoObscured[key];
+  if (bot.photoWait?.key === key) bot.photoWait = null;
+}
+
+// The shoot moment found the sight blocked: count the attempt and skip the
+// job briefly so the re-pick starts from a fresh base angle (and stack
+// photos can proceed meanwhile) instead of looping on the same goal.
+function abortObscuredPhoto(g, bot, key) {
+  (bot.photoObscured ||= {})[key] = photoObscuredAttempts(bot, key) + 1;
+  notePhotoWait(g, bot, key);
+  abortInspectorJob(g, bot, PHOTO_OBSCURED_SKIP_SECS);
+  settle(g, bot, false, false);
+  return false;
+}
+
 function findAreaPhotoJobs(g, done, stackAt) {
   const doneKeys = new Set(done.map(zoneKey)), trucks = truckCircles(g);
   return (g.areas || []).flatMap((area) => {
     const key = areaMarkKey(area), zones = areaZones(g, area), tape = g.tapes?.find((t) => t.key === key);
+    if (skipped(g, g.inspector, key)) return [];
     const tapeBot = g.tapeBot;
     if (!zones.length || !tape || zones.some((z) => !doneKeys.has(zoneKey(z))
       || currentInspection(g, z, stackAt(z))?.ok !== true)) return [];
@@ -360,13 +451,15 @@ function pickAreaPhotoJob(g, bot, jobs) {
       best = approachBest(job, door, 0.75, 1);
       if (best) continue;
     }
-    const nearWalls = g.walls.filter((w) => Math.hypot(w.x + w.w / 2 - center.x, w.y + w.h / 2 - center.y) < radius + 12);
-    const corners = [center, { x: area.x, y: area.y }, { x: area.x + area.w, y: area.y },
-      { x: area.x + area.w, y: area.y + area.h }, { x: area.x, y: area.y + area.h }];
-    const clearView = (p) => corners.every((c) => !nearWalls.some((w) =>
-      sightHits(p, c, w.x + w.w / 2, w.y + w.h / 2, w.w / 2, w.h / 2)));
+    notePhotoWait(g, bot, job.key);
+    // Sight is measured against walls and the stacks in between, not walls
+    // alone: a viewpoint behind another row photographs that row (level
+    // 129). The least-obscured candidate is kept as the starvation fallback.
+    const obstacles = sightObstacles(g, center, radius + 12, area);
+    const samples = areaSamplePoints(area);
+    const starved = photoStarved(g, bot, job.key);
     const base = Math.atan2(bot.y - center.y, bot.x - center.x);
-    let viewpoint = null;
+    let viewpoint = null, fallback = null, fallbackShare = Infinity;
     // Ring size outer, angle inner: every angle at full radius is tried
     // before the ring shrinks. Angle-outer let a pocket at the base angle
     // shrink straight to the smallest ring (level 125: viewpoint 1.46 tiles
@@ -377,10 +470,15 @@ function pickAreaPhotoJob(g, bot, jobs) {
       for (let k = 0; k < 16 && !viewpoint; k++) {
         const angle = base + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * Math.PI / 8;
         const p = { x: center.x + Math.cos(angle) * (radius + extra), y: center.y + Math.sin(angle) * (radius + extra) };
-        if (clearBotSpot(g, bot, p) && clearView(p)) viewpoint = p;
+        if (!clearBotSpot(g, bot, p)) continue;
+        const share = obscuredShare(obstacles, p, samples,
+          Math.max(PHOTO_OBSCURED_MAX_SHARE, Math.min(fallbackShare, 1)));
+        if (share <= PHOTO_OBSCURED_MAX_SHARE) viewpoint = p;
+        else if (share < fallbackShare) { fallback = p; fallbackShare = share; }
       }
       if (viewpoint) break;
     }
+    if (!viewpoint && starved && fallback) viewpoint = fallback;
     if (!viewpoint) {
       const target = door || center;
       // Already inside the ring with no viewpoint: approach has nowhere to
@@ -589,6 +687,19 @@ function stepAreaPhotoWork(g, bot, dt, task, done, stackAt) {
   if (turning && !timedOut) return true;
   bot.shooting += dt;
   if (!timedOut && (bot.shooting < AREA_SECS || photoPoseAlmostReady(g, task.key, (candidate) => threatOf(g, candidate, true).kind))) return true;
+  // Revalidate the sight at the shoot moment: the goal was frozen at pick
+  // time, and what stood between lens and area then — or moved there during
+  // the travel and pose wait — would otherwise be photographed instead of
+  // the area. Abort and re-pick; the starvation guard eventually accepts
+  // the least-bad viewpoint so the photo is never waited on forever.
+  if (!photoStarved(g, bot, task.key)) {
+    const lens = { x: bot.x + Math.cos(bot.a) * 0.3, y: bot.y + Math.sin(bot.a) * 0.3 };
+    const share = obscuredShare(
+      sightObstacles(g, task.center, Math.hypot(bot.x - task.center.x, bot.y - task.center.y) + 2, task.area),
+      lens, areaSamplePoints(task.area), PHOTO_OBSCURED_MAX_SHARE);
+    if (share > PHOTO_OBSCURED_MAX_SHARE) return abortObscuredPhoto(g, bot, task.key);
+  }
+  clearPhotoObscured(bot, task.key);
   photographArea(g, bot, task, stack, stackAt);
   return false;
 }
@@ -667,6 +778,16 @@ function stepInspectorWork(g, bot, dt, task, done, stackAt, wonky) {
   if (bot.shooting < BOX_SECS) return true;
 
   const lens = { x: bot.x + Math.cos(bot.a) * 0.3, y: bot.y + Math.sin(bot.a) * 0.3 };
+  // Same shoot-moment revalidation as area photos: the pick penalised a
+  // blocked sight line but never rejected it, and the goal froze at pick
+  // time. Abort and re-pick from a fresh angle; starvation accepts anyway.
+  notePhotoWait(g, bot, key);
+  if (!photoStarved(g, bot, key)) {
+    const blocked = sightObstacles(g, stack, PHOTO_MAX_DIST + 1, stack)
+      .some((o) => sightHits(lens, stack, o.cx, o.cy, o.hx, o.hy, o.rot));
+    if (blocked) return abortObscuredPhoto(g, bot, key);
+  }
+  clearPhotoObscured(bot, key);
   const photo = stack && complete && makePhoto(
     stack,
     !wonky(stack, zone) && !stack.pen.some((q) => q?.crash > 0 && repairable(q))

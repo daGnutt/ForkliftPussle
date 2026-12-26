@@ -6,7 +6,7 @@ const API = 'https://gameapi.gnutt.se/api/games';
 const GAME = 'forklift';
 export const CONSENT_KEY = 'forklift-crash-reports';
 // Must match CACHE in sw.js (a test asserts it): reports carry it as `version`.
-export const VERSION = '20261226-12';
+export const VERSION = '20261226-13';
 export const MAX_STATE = 512 * 1024, MAX_DETAIL = 4 * 1024; // stay under proxy body limits
 const PER_MINUTE = 10; // server limit per IP
 
