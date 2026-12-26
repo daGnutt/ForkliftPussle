@@ -1,5 +1,4 @@
 import { repairable } from './repair.js';
-import { COLORS } from './level.js';
 import { zoneDone, carriedDrawH, carriedWorldOffs, sensorStack } from './game.js';
 import { FL, MAX_LAYERS, toWorld } from './forklift.js';
 import { BOX_HALF_X, halfY, LEVEL_H } from './geom.js';
@@ -120,10 +119,12 @@ export const repairHintOn = () => hint.on;
 export const setRepairTip = (on) => { hint.tip = on; };
 export const repairTipVisible = () => hint.tip;
 export const setRepairGpsOption = (repair) => { hint.repairGps = repair; };
+// Stack-edge/dashboard guidance channels. Zone navigation is not one of them any more:
+// it lives on the roof display in overview/chase and the cabin A-pillar box in cabin view,
+// always on with no option. Repair and sorter guidance remain here.
 export const gpsTargets = (g) => ({
   repair: hint.repairGps && hint.on && (hint.force || repairArrowWanted(g)) ? repairRouteTarget(g) : null,
   sorter: hint.sorter ? routeTarget(g, hint.sorter) : null,
-  zone: colorRouteTarget(g), // zone navigation is always on: roof arrow in overview/chase, dashboard in cabin
 });
 
 const arrowPoses = new WeakMap();
@@ -259,9 +260,10 @@ export function drawHintGlow(ctx, x, y, r, clock) {
 }
 
 // Dashboard directions stay truck-relative; only changes in world bearing are sprung.
+// Repair and sorter only: zone navigation moved to the cabin A-pillar display box.
 export function drawGpsDashboard(ctx, g, x, y, w, h) {
-  const { repair, sorter, zone } = gpsTargets(g);
-  if (g.truck?.gone || (!repair && !sorter && !zone)) return;
+  const { repair, sorter } = gpsTargets(g);
+  if (g.truck?.gone || (!repair && !sorter)) return;
   const size = Math.max(14, Math.min(32, Math.min(w, h) * 0.055));
   const cx = x + w / 2, cy = y + h * 0.7;
   const direction = (target, channel) => {
@@ -275,8 +277,5 @@ export function drawGpsDashboard(ctx, g, x, y, w, h) {
   }
   if (sorter) {
     drawHintArrow(ctx, cx, cy - size * 1.8, direction(sorter, 'dashboard-sorter'), size, g.clock, '#42a5f5');
-  }
-  if (zone) {
-    drawHintArrow(ctx, cx + size * 1.8, cy, direction(zone, 'dashboard-zone'), size, g.clock, COLORS[g.carried[0]]);
   }
 }

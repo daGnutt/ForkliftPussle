@@ -13,7 +13,7 @@ import { reverseLight } from '../revlight.js';
 import { theme } from '../theme.js';
 import { Mesh, parseColor, shade } from './mesh.js';
 import { shadowsEnabled, shadowQuality } from './shadow.js';
-import { addCarried, addFilmWrap, addForklift, addForks, addStack, bareForksEnabled, BOX_H, CARRIAGE_LAMP_UP, LAMP_Y, PAL, ROOF_LAMP_X, ROOF_LAMP_Y, ROOF_LAMP_Z, TAIL_X, TAIL_Z, WALL_H } from './models.js';
+import { addCabDisplay, addCarried, addFilmWrap, addForklift, addForks, addStack, bareForksEnabled, BOX_H, CARRIAGE_LAMP_UP, LAMP_Y, PAL, ROOF_LAMP_X, ROOF_LAMP_Y, ROOF_LAMP_Z, TAIL_X, TAIL_Z, WALL_H } from './models.js';
 import { povCamera, syncedChaseDriverCamera } from './camera.js';
 import { addParticles, effectsEnabled } from './particles.js';
 import { chargerDecal, paintWallDecals } from './wall-decals.js';
@@ -596,6 +596,9 @@ export function dynamicMeshes(g, mode, eye, driverCamera = null, reusable = fals
   if (!g.truck.gone) {
     if (!bare) addForklift(om, g, driverCamera || truckCamera(g), mode === 'pov' && !g.photoScene, mode === 'ov');
     addForks(om, g, bare);
+    // Cabin A-pillar display: local truck only, outside the body branch so bare forks
+    // keeps it (box only there; the bracket arm needs the pillar the setting hides).
+    if (mode === 'pov') addCabDisplay(om, g, !bare);
   }
   addMarks(tm, g, mode);
   if (!shadowsEnabled()) addBlobShadows(tm, g);

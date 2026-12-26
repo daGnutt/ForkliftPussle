@@ -389,45 +389,51 @@ export const roofStrengthColor = (color, strength) => {
   const k = Math.min(1, Math.max(0, strength));
   return [0, 1, 2].map((i) => ROOF_CREAM[i] + k * (color[i] - ROOF_CREAM[i])).concat(1);
 };
-const glyphMeshes = new Map();
-function glyphMesh(digit, nav) {
-  const key = `${digit || ''}|${nav || ''}`;
-  let hit = glyphMeshes.get(key);
-  if (hit) return hit;
-  const cx = -0.575, halfH = 0.52, halfW = 0.36, outline = 0.022;
-  const roofZ = 1.25 + CAB_RAISE;
-  const top = cx + halfH, mid = cx, bot = cx - halfH, inset = 0.07;
-  // Segment centrelines in truck local coords: x along the glyph's vertical (top = +x, the front),
-  // y across it (glyph right = +y), as [x0, y0, x1, y1] tip to tip.
-  const seg = {
-    A: [top - inset, -halfW + inset, top - inset, halfW - inset],
-    D: [bot + inset, -halfW + inset, bot + inset, halfW - inset],
-    F: [mid + inset, -halfW + inset, top - inset, -halfW + inset],
-    B: [mid + inset, halfW - inset, top - inset, halfW - inset],
-    E: [bot + inset, -halfW + inset, mid - inset, -halfW + inset],
-    C: [bot + inset, halfW - inset, mid - inset, halfW - inset],
-    N: [mid, -halfW + 0.03, mid, -0.025],
-    J: [mid, 0.025, mid, halfW - 0.03],
-    G: [mid + inset, 0, top - inset, 0],
-    L: [bot + inset, 0, mid - inset, 0],
-    P: [top - 0.09, -halfW + 0.09, mid + 0.05, -0.05],
-    H: [top - 0.09, halfW - 0.09, mid + 0.05, 0.05],
-    M: [bot + 0.09, -halfW + 0.09, mid - 0.05, -0.05],
-    K: [bot + 0.09, halfW - 0.09, mid - 0.05, 0.05],
+// Segment centrelines in glyph coords: t across (glyph right = +t), s up (glyph top = +s),
+// as [t0, s0, t1, s1] tip to tip. One table drives both displays: the roof glyph lies flat
+// (s toward the truck front, t toward the truck's right) and the cabin box stands on the
+// left A-pillar facing the driver (s up, t toward the truck's right as the driver sees it),
+// so a digit reads the same way in both places and never mirrored.
+function segmentLines(halfH, halfW, inset) {
+  const top = halfH, mid = 0, bot = -halfH;
+  const k = halfH / 0.52; // the small offsets below were tuned at the roof's halfH
+  return {
+    A: [-halfW + inset, top - inset, halfW - inset, top - inset],
+    D: [-halfW + inset, bot + inset, halfW - inset, bot + inset],
+    F: [-halfW + inset, mid + inset, -halfW + inset, top - inset],
+    B: [halfW - inset, mid + inset, halfW - inset, top - inset],
+    E: [-halfW + inset, bot + inset, -halfW + inset, mid - inset],
+    C: [halfW - inset, bot + inset, halfW - inset, mid - inset],
+    N: [-halfW + 0.03 * k, mid, -0.025 * k, mid],
+    J: [0.025 * k, mid, halfW - 0.03 * k, mid],
+    G: [0, mid + inset, 0, top - inset],
+    L: [0, bot + inset, 0, mid - inset],
+    P: [-halfW + 0.09 * k, top - 0.09 * k, -0.05 * k, mid + 0.05 * k],
+    H: [halfW - 0.09 * k, top - 0.09 * k, 0.05 * k, mid + 0.05 * k],
+    M: [-halfW + 0.09 * k, bot + 0.09 * k, -0.05 * k, mid - 0.05 * k],
+    K: [halfW - 0.09 * k, bot + 0.09 * k, 0.05 * k, mid - 0.05 * k],
   };
-  const build = (names, th, grow, z, color, normal) => {
+}
+
+// Glyph layers for one digit/nav combination on one display. `place(t, s, w)` maps glyph
+// coords plus an out-of-plane offset to a truck-local point; `normal` is the display's
+// outward face normal (ghost/outline shading; lit segments are emissive). Thicknesses are
+// in glyph units. Submeshes are white, tinted per truck and strength level at append.
+function glyphLayers(digit, nav, seg, place, normal, th, outline, w) {
+  const build = (names, thick, grow, off, shaded) => {
     const mesh = new Mesh();
     for (const name of names) {
-      const [x0, y0, x1, y1] = seg[name];
-      const dx = x1 - x0, dy = y1 - y0, len = Math.hypot(dx, dy) + grow * 2, t = th + grow * 2;
-      const ux = dx / (len - grow * 2), uy = dy / (len - grow * 2); // length axis
-      const mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+      const [t0, s0, t1, s1] = seg[name];
+      const dt = t1 - t0, ds = s1 - s0, base = Math.hypot(dt, ds);
+      const len = base + grow * 2, t = thick + grow * 2;
+      const ut = dt / base, us = ds / base; // length axis in glyph coords
+      const mt = (t0 + t1) / 2, ms = (s0 + s1) / 2;
       // Pointed-end hexagon along the segment, thickness axis perpendicular.
       const pts = [[-len / 2, 0], [-len / 2 + t / 2, t / 2], [len / 2 - t / 2, t / 2],
         [len / 2, 0], [len / 2 - t / 2, -t / 2], [-len / 2 + t / 2, -t / 2]]
-        .map(([u, v]) => [mx + u * ux - v * uy, my + u * uy + v * ux]);
+        .map(([u, v]) => place(mt + u * ut + v * us, ms + u * us - v * ut, off));
       for (let i = 1; i + 1 < pts.length; i++)
-        mesh.tri([pts[0][0], pts[0][1], z], [pts[i][0], pts[i][1], z], [pts[i + 1][0], pts[i + 1][1], z], normal, color);
+        mesh.tri(pts[0], pts[i], pts[i + 1], shaded ? normal : [0, 0, 0], WHITE);
     }
     return mesh;
   };
@@ -435,29 +441,39 @@ function glyphMesh(digit, nav) {
   const navSegs = nav ? ROOF_GLYPHS[nav] : '';
   const only = (names, other) => names.split('').filter((n) => !other.includes(n)).join('');
   const unlit = 'ABCDEFGHJKLMNP'.split('').filter((n) => !digitSegs.includes(n) && !navSegs.includes(n)).join('');
-  // Cream detail top is roofZ + 0.02; ghost sits on it, outlines and lit segments above the ghost,
-  // the navigation layer a hair below the digit layer where their geometry crosses. Ghost segments
-  // are thinner than lit ones so the full ghost stays texture, not ornament; navigation segments
-  // are bolder than digit segments, as the lone arrow was. Submeshes are white, tinted per truck
-  // and strength level at append (addRoofDisplay).
-  const layer = (names, th, oz, sz) => ({
-    outline: build(names, th, outline, roofZ + oz, WHITE, [0, 0, 1]),
-    segment: build(names, th, 0, roofZ + sz, WHITE, [0, 0, 0]), // emissive: readable in dark mode too
+  // Ghost sits on the cream, outlines and lit segments above the ghost, the navigation layer
+  // a hair below the digit layer where their geometry crosses. Ghost segments are thinner
+  // than lit ones so the full ghost stays texture, not ornament; navigation segments are
+  // bolder than digit segments, as the lone arrow was.
+  const layer = (names, thick, ow, sw) => ({
+    outline: build(names, thick, outline, ow, true),
+    segment: build(names, thick, 0, sw, false), // emissive: readable in dark mode too
   });
-  hit = {
-    ghost: build(unlit, 0.07, 0, roofZ + 0.024, WHITE, [0, 0, 1]), // shaded, not emissive
+  return {
+    ghost: build(unlit, th.ghost, 0, w.ghost, true), // shaded, not emissive
     // A segment lit by both channels is the digit's lamp at full strength, geometry included:
     // it belongs to the digit layer, and navigation shows only in the segments left over.
-    digit: layer(digitSegs, 0.135, 0.027, 0.03),
-    nav: layer(only(navSegs, digitSegs), 0.17, 0.0265, 0.029),
+    digit: layer(digitSegs, th.digit, w.digitOutline, w.digit),
+    nav: layer(only(navSegs, digitSegs), th.nav, w.navOutline, w.nav),
   };
+}
+
+const glyphMeshes = new Map();
+function glyphMesh(digit, nav) {
+  const key = `${digit || ''}|${nav || ''}`;
+  let hit = glyphMeshes.get(key);
+  if (hit) return hit;
+  const cx = -0.575, roofZ = 1.25 + CAB_RAISE;
+  // Cream detail top is roofZ + 0.02; the glyph layers sit just above it.
+  hit = glyphLayers(digit, nav, segmentLines(0.52, 0.36, 0.07),
+    (t, s, w) => [cx + s, t, roofZ + w], [0, 0, 1],
+    { ghost: 0.07, digit: 0.135, nav: 0.17 }, 0.022,
+    { ghost: 0.024, navOutline: 0.0265, nav: 0.029, digitOutline: 0.027, digit: 0.03 });
   glyphMeshes.set(key, hit);
   return hit;
 }
 
-function addRoofDisplay(m, g, dz) {
-  const { digit, nav } = roofGlyphs(g);
-  const mesh = glyphMesh(digit, nav);
+function appendGlyph(m, g, dz, mesh, digit, nav) {
   const at = (sub, color) => m.append(sub, g.fl.x, g.fl.y, dz, g.fl.a, color);
   at(mesh.ghost, truckGhostColor(g.truck.color));
   if (!digit && !nav) return;
@@ -468,6 +484,91 @@ function addRoofDisplay(m, g, dz) {
   at(mesh.nav.segment, roofStrengthColor(seg, ROOF_NAV_STRENGTH));
   at(mesh.digit.outline, ROOF_OUTLINE);
   at(mesh.digit.segment, seg);
+}
+
+function addRoofDisplay(m, g, dz) {
+  const { digit, nav } = roofGlyphs(g);
+  appendGlyph(m, g, dz, glyphMesh(digit, nav), digit, nav);
+}
+
+// Cabin display: the same 14-segment glyphs and lamp model in a small box on the inside of
+// the left A-pillar (local y is the truck's right, so the left pillar is at y = -0.42),
+// angled to face the driver's nominal eye, so the cabin shows the same height/navigation
+// information as the roof. It replaces the dashboard's zone arrow (repair and sorter
+// dashboard arrows remain). Drawn for the local truck in cabin view only, outside the
+// forklift body branch, so it stays visible with bare forks (floating where the pillar
+// was — the price of that setting); in the normal cabin a short bracket arm ties it to
+// the pillar. Glyph right is the driver's right and glyph top is up: right × up points
+// away from the driver, so digits read correctly, never mirrored.
+const CAB_EYE = [-0.75, 0, 1.05]; // nominal driver eye, truck local (camera.js EYE_X/EYE_Z)
+export const CAB_DISPLAY = (() => {
+  const center = [-0.12, -0.335, 1.02]; // inside the left front pillar, cz ~1.02
+  const toEye = CAB_EYE.map((v, i) => v - center[i]);
+  const flat = Math.hypot(toEye[0], toEye[1]);
+  const normal = [toEye[0] / flat, toEye[1] / flat, 0]; // face normal, toward the driver
+  const right = [normal[1], -normal[0], 0]; // glyph right: right × up = -normal (away from driver)
+  return {
+    center, normal, right, up: [0, 0, 1],
+    height: 0.26, width: 0.20, depth: 0.035, // the smaller box from the mockup
+    glyphHalfH: 0.10, glyphHalfW: 0.10 * 0.36 / 0.52,
+    pillar: [-0.05, -0.42, 1.02], // left front pillar centreline at box height
+  };
+})();
+const cabGlyphMeshes = new Map();
+let cabHousingMesh = null;
+function cabGlyphMesh(digit, nav) {
+  const key = `${digit || ''}|${nav || ''}`;
+  let hit = cabGlyphMeshes.get(key);
+  if (hit) return hit;
+  const { center, normal, right } = CAB_DISPLAY;
+  const scale = CAB_DISPLAY.glyphHalfH / 0.52;
+  const place = (t, s, w) => [0, 1, 2].map((i) => center[i] + right[i] * t + (i === 2 ? s : 0) + normal[i] * w);
+  hit = glyphLayers(digit, nav,
+    segmentLines(CAB_DISPLAY.glyphHalfH, CAB_DISPLAY.glyphHalfW, 0.07 * scale),
+    place, normal,
+    { ghost: 0.07 * scale, digit: 0.135 * scale, nav: 0.17 * scale }, 0.022 * scale,
+    { ghost: 0.021, navOutline: 0.022, nav: 0.023, digitOutline: 0.0225, digit: 0.024 });
+  cabGlyphMeshes.set(key, hit);
+  return hit;
+}
+function cabHousing() {
+  if (cabHousingMesh) return cabHousingMesh;
+  const { center, normal, right, height, width, depth } = CAB_DISPLAY;
+  const mesh = new Mesh();
+  const at = (t, s, w) => [0, 1, 2].map((i) => center[i] + right[i] * t + (i === 2 ? s : 0) + normal[i] * w);
+  const hw = width / 2, hh = height / 2, hd = depth / 2;
+  const housing = parseColor('#25292c');
+  // Oriented box: front/back faces along the normal, sides along right/up.
+  const face = (corners, n, color) => mesh.quad(...corners, n, color);
+  face([at(-hw, -hh, hd), at(hw, -hh, hd), at(hw, hh, hd), at(-hw, hh, hd)], normal, housing);
+  face([at(hw, -hh, -hd), at(-hw, -hh, -hd), at(-hw, hh, -hd), at(hw, hh, -hd)],
+    normal.map((v) => -v), housing);
+  face([at(-hw, -hh, -hd), at(-hw, -hh, hd), at(-hw, hh, hd), at(-hw, hh, -hd)],
+    right.map((v) => -v), housing);
+  face([at(hw, -hh, hd), at(hw, -hh, -hd), at(hw, hh, -hd), at(hw, hh, hd)], right, housing);
+  face([at(-hw, hh, hd), at(hw, hh, hd), at(hw, hh, -hd), at(-hw, hh, -hd)], [0, 0, 1], housing);
+  face([at(-hw, -hh, -hd), at(hw, -hh, -hd), at(hw, -hh, hd), at(-hw, -hh, hd)], [0, 0, -1], housing);
+  // Cream backdrop inset on the front face, under the glyph (ghost sits just above it).
+  const cw = width / 2 - 0.015, ch = height / 2 - 0.015;
+  face([at(-cw, -ch, hd + 0.001), at(cw, -ch, hd + 0.001), at(cw, ch, hd + 0.001), at(-cw, ch, hd + 0.001)],
+    normal, ROOF_CREAM);
+  cabHousingMesh = mesh;
+  return mesh;
+}
+
+export function addCabDisplay(m, g, bracket = true) {
+  const dz = liftDz(g);
+  m.append(cabHousing(), g.fl.x, g.fl.y, dz, g.fl.a);
+  if (bracket) {
+    // Short arm from the pillar to the back of the box, so it does not float in the
+    // normal cabin. Bare forks draws the box only (the pillar is hidden there).
+    const { center, normal, right, pillar, depth } = CAB_DISPLAY;
+    const back = [0, 1, 2].map((i) => center[i] - right[i] * 0.05 - normal[i] * depth / 2);
+    const world = ([x, y, z]) => { const p = toWorld(g.fl, x, y); return [p.x, p.y, z + dz]; };
+    driverLimb(m, world(pillar), world(back), 0.018, '#46525a', null, true);
+  }
+  const { digit, nav } = roofGlyphs(g);
+  appendGlyph(m, g, dz, cabGlyphMesh(digit, nav), digit, nav);
 }
 
 export function addForklift(m, g, driverCamera = null, hideDriverHead = false, roofDisplay = false) {

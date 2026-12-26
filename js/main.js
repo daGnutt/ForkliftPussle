@@ -1864,7 +1864,7 @@ repairGpsOpt.addEventListener('change', () => {
   setRepairGpsOption(repairGpsOpt.checked);
 });
 setRepairGpsOption(repairGpsOpt.checked);
-// Zone navigation has no option any more (roof arrow + cabin dashboard, always on); drop the old key.
+// Zone navigation has no option any more (roof arrow + cabin A-pillar box, always on); drop the old key.
 localStorage.removeItem('forklift-zone-gps');
 const chaseZoomSel = document.getElementById('chaseZoom');
 const overviewRotationSel = document.getElementById('overviewRotation');

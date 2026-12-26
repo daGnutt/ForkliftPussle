@@ -146,7 +146,7 @@ assert.equal(hasGameplayInput({ forkUp: true }), true, 'fork input resumes a sav
 }
 
 // The repair GPS checkbox defaults on and persists; the drop-zone GPS option is gone
-// (zone navigation is always on: roof arrow in overview/chase, dashboard arrow in cabin).
+// (zone navigation is always on: roof arrow in overview/chase, A-pillar box in cabin).
 {
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   const camera = html.split('<div class="page" data-page="camera" hidden>')[1].split('<div class="page"')[0];
