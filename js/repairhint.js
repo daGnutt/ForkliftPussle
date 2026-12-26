@@ -151,8 +151,8 @@ export function gpsArrowAngle(g, channel, target) {
 
 // Roof display glyphs for one truck, as two simultaneous channels: the height digit while a stack
 // is in the sensor zone, and the zone-navigation arrow while carrying single-colour cargo toward
-// its drop zone. The digit renders at full strength and the arrow dimmed under it (models.js
-// blends; alone, the arrow is the primary channel at full strength). The arrow is one inner
+// its drop zone. The digit renders at full strength and the arrow at 40% (models.js blends
+// one lamp per segment, capped at full). The arrow is one inner
 // segment of the 14-segment display, direction relative to the truck front in 45° sectors; the
 // spring angle smooths waypoint switches and sector hysteresis stops boundary flicker while
 // turning. The digit stays off in reverse (sensorStack is null there) but the arrow lives. Inside

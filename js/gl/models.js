@@ -359,9 +359,11 @@ function rigidForklift() {
 // digit (1-5, tallest stack in the sensor zone) at full strength, and under it the zone-navigation
 // arrow (one lit inner segment pointing the way, or an X inside the arrival radius) dimmed to
 // ROOF_NAV_STRENGTH, so close-quarters height reads first and guidance stays present as a pale
-// layer in the digit's cavities. Alone, the arrow is the primary channel at full strength. A
-// segment lit by both channels renders brighter than either (strengths add over the cream
-// backdrop). roofGlyphs in repairhint.js decides both channels. Lit segments use the truck's
+// layer in the digit's cavities. Each segment is one lamp: navigation always drives it to
+// ROOF_NAV_STRENGTH (40%), with or without a digit, the height digit drives it to full, and
+// a segment lit by both shows the stronger of the two — never above full — so navigation is
+// visible only where the digit does not light, and less visible while the height warning is on.
+// roofGlyphs in repairhint.js decides both channels. Lit segments use the truck's
 // shifted segment hue (see forklift.js), each with a thin dark outline so the form reads even
 // where segment/cream luminance contrast is weak (cyan on cream); the dimmed arrow's outline dims
 // with it, else the arrow would read at full strength. All fourteen segments ghost when unlit,
@@ -377,14 +379,16 @@ export const ROOF_GLYPHS = {
   N: 'G', NE: 'H', E: 'J', SE: 'K', S: 'L', SW: 'M', W: 'N', NW: 'P',
   X: 'PHMK', // arrival: all four inner diagonals — X marks the spot
 };
-// Navigation strength under a digit (1 = digit strength). Tunable: the mockup used 0.40 and
-// suggested 0.40-0.50 for phone width.
-export const ROOF_NAV_STRENGTH = 0.45;
+// Navigation lamp strength (1 = digit strength): navigation lights its segment to 40%, the
+// height digit to 100%, and no segment ever exceeds 100%.
+export const ROOF_NAV_STRENGTH = 0.40;
 const ROOF_CREAM = parseColor('#fff3c4'), ROOF_OUTLINE = parseColor('#1c2126');
-// Emissive strength over the cream backdrop: 0 = cream, 1 = the colour itself, above 1 (a segment
-// lit by digit and navigation together) extrapolates past it, clamped per channel.
-export const roofStrengthColor = (color, strength) =>
-  [0, 1, 2].map((i) => Math.min(1, Math.max(0, ROOF_CREAM[i] + strength * (color[i] - ROOF_CREAM[i])))).concat(1);
+// Emissive strength over the cream backdrop: 0 = cream, 1 = the colour itself. One lamp per
+// segment, so strength caps at 1 however many channels light it.
+export const roofStrengthColor = (color, strength) => {
+  const k = Math.min(1, Math.max(0, strength));
+  return [0, 1, 2].map((i) => ROOF_CREAM[i] + k * (color[i] - ROOF_CREAM[i])).concat(1);
+};
 const glyphMeshes = new Map();
 function glyphMesh(digit, nav) {
   const key = `${digit || ''}|${nav || ''}`;
@@ -430,7 +434,6 @@ function glyphMesh(digit, nav) {
   const digitSegs = digit ? ROOF_GLYPHS[digit] : '';
   const navSegs = nav ? ROOF_GLYPHS[nav] : '';
   const only = (names, other) => names.split('').filter((n) => !other.includes(n)).join('');
-  const both = digitSegs.split('').filter((n) => navSegs.includes(n)).join('');
   const unlit = 'ABCDEFGHJKLMNP'.split('').filter((n) => !digitSegs.includes(n) && !navSegs.includes(n)).join('');
   // Cream detail top is roofZ + 0.02; ghost sits on it, outlines and lit segments above the ghost,
   // the navigation layer a hair below the digit layer where their geometry crosses. Ghost segments
@@ -443,9 +446,10 @@ function glyphMesh(digit, nav) {
   });
   hit = {
     ghost: build(unlit, 0.07, 0, roofZ + 0.024, WHITE, [0, 0, 1]), // shaded, not emissive
-    digit: layer(only(digitSegs, navSegs), 0.135, 0.027, 0.03),
+    // A segment lit by both channels is the digit's lamp at full strength, geometry included:
+    // it belongs to the digit layer, and navigation shows only in the segments left over.
+    digit: layer(digitSegs, 0.135, 0.027, 0.03),
     nav: layer(only(navSegs, digitSegs), 0.17, 0.0265, 0.029),
-    both: layer(both, 0.17, 0.027, 0.03),
   };
   glyphMeshes.set(key, hit);
   return hit;
@@ -458,15 +462,12 @@ function addRoofDisplay(m, g, dz) {
   at(mesh.ghost, truckGhostColor(g.truck.color));
   if (!digit && !nav) return;
   const seg = truckSegmentColor(g.truck.color);
-  // Navigation alone is the primary channel at full strength; under a digit it dims, outline
-  // included. A segment lit by both channels adds the strengths and renders brighter than either.
-  const navStrength = digit ? ROOF_NAV_STRENGTH : 1;
-  at(mesh.nav.outline, roofStrengthColor(ROOF_OUTLINE, navStrength));
-  at(mesh.nav.segment, roofStrengthColor(seg, navStrength));
+  // Navigation always lights its lamp to ROOF_NAV_STRENGTH, outline included, digit or not.
+  // A segment lit by both is in the digit layer at full strength — one lamp, capped at 100%.
+  at(mesh.nav.outline, roofStrengthColor(ROOF_OUTLINE, ROOF_NAV_STRENGTH));
+  at(mesh.nav.segment, roofStrengthColor(seg, ROOF_NAV_STRENGTH));
   at(mesh.digit.outline, ROOF_OUTLINE);
   at(mesh.digit.segment, seg);
-  at(mesh.both.outline, ROOF_OUTLINE);
-  at(mesh.both.segment, roofStrengthColor(seg, 1 + ROOF_NAV_STRENGTH));
 }
 
 export function addForklift(m, g, driverCamera = null, hideDriverHead = false, roofDisplay = false) {

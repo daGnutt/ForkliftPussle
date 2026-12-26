@@ -3271,19 +3271,21 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     return n;
   };
   const ov = dynamicMeshes(g, 'ov', [8, 8]).opaque;
-  assert.equal(segVerts(ov, 1), 12, 'the other truck shows its navigation arrow (one lit segment)');
+  assert.equal(segVerts(ov, 1, (slot) => roofStrengthColor(truckSegmentColor(slot), ROOF_NAV_STRENGTH)), 12,
+    'the other truck shows its navigation arrow at 40% (one lit segment)');
   assert.equal(segVerts(ov, 1, truckGhostColor), 13 * 12, 'its other thirteen segments ghost');
   assert.equal(segVerts(ov, 0), 0, 'the local truck, empty forks and empty zone, shows no lit segment');
   assert.equal(segVerts(ov, 0, truckGhostColor), 14 * 12, 'the local truck ghosts all fourteen');
   g.zones = [{ x: 22, y: 8, color: 1, count: 1 }]; // within arrival radius of the other truck
   const arrived = dynamicMeshes(g, 'ov', [8, 8]).opaque;
-  assert.equal(segVerts(arrived, 1), 4 * 12, 'the other truck at its zone shows the arrival X (four diagonals)');
+  assert.equal(segVerts(arrived, 1, (slot) => roofStrengthColor(truckSegmentColor(slot), ROOF_NAV_STRENGTH)), 4 * 12,
+    'the other truck at its zone shows the arrival X at 40% (four diagonals)');
   assert.equal(segVerts(arrived, 1, truckGhostColor), 10 * 12, 'its other ten segments ghost');
   assert.equal(segVerts(arrived, 0), 0, 'the local truck still shows no lit segment');
 }
 
-// Roof blend: digit at full strength, navigation dimmed under it, overlap brighter than either;
-// navigation alone (or in reverse, digit off) is the primary channel at full strength.
+// Roof blend: one lamp per segment — navigation always lights it to 40%, the height digit to
+// full, a segment lit by both capped at full (indistinguishable from digit-only).
 {
   const g = newGame(1);
   g.fl.x = 8; g.fl.y = 8; g.fl.a = 0; g.fl.speed = 0; g.fl.gear = 'D';
@@ -3299,10 +3301,11 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   const full = truckSegmentColor(0);
   const dim = roofStrengthColor(full, ROOF_NAV_STRENGTH);
   const bright = roofStrengthColor(full, 1 + ROOF_NAV_STRENGTH);
+  assert.deepEqual(bright, roofStrengthColor(full, 1), 'one lamp per segment: strength caps at full');
   const ghost = truckGhostColor(0);
   const outline = parseColor('#1c2126');
   const dimOutline = roofStrengthColor(outline, ROOF_NAV_STRENGTH);
-  assert.ok(ROOF_NAV_STRENGTH > 0.3 && ROOF_NAV_STRENGTH < 0.6, 'navigation strength is a dimmed layer, not a second digit');
+  assert.equal(ROOF_NAV_STRENGTH, 0.4, 'navigation lights its lamp to 40%, digit to 100%');
   // Digit 3 + N arrow (G, in the digit's cavity): digit full, arrow dim with dimmed outline.
   g.stacks = [stack([1, 2, 3])]; g.zones = [{ x: 16, y: 8, color: 1, count: 1 }];
   let ov = dynamicMeshes(g, 'ov', [8, 8]).opaque;
@@ -3311,13 +3314,14 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.equal(count(ov, dimOutline), 12, 'the dimmed arrow outline dims with it');
   assert.equal(count(ov, outline), 5 * 12, 'the digit outline stays dark');
   assert.equal(count(ov, ghost), 8 * 12, 'segments in neither channel ghost');
-  // Digit 2 + E arrow (J overlaps the digit's middle): the shared segment renders brighter.
+  // Digit 2 + E arrow (J overlaps the digit's middle): the shared lamp is already at full from
+  // the digit, so the arrow adds nothing there — navigation hides under the height warning.
   g.stacks = [stack([1, 2])]; g.zones = [{ x: 8, y: 16, color: 1, count: 1 }];
   g.clock += 5; // let the arrow spring settle east
   ov = dynamicMeshes(g, 'ov', [8, 8]).opaque;
-  assert.equal(count(ov, full), 5 * 12, 'digit 2 segments outside the overlap at full strength');
-  assert.equal(count(ov, bright), 12, 'the double-lit J segment brighter than either channel');
-  assert.equal(count(ov, dim), 0, 'no dim-only navigation segment in the overlap case');
+  assert.equal(count(ov, full), 6 * 12, 'digit 2 all six segments at full strength, overlap included');
+  assert.equal(count(ov, dim), 0, 'no dim navigation segment survives the overlap');
+  assert.equal(count(ov, outline), 6 * 12, 'the overlap segment keeps the digit outline');
   assert.equal(count(ov, ghost), 8 * 12, 'the other eight segments ghost');
   // Digit 5 + arrival X: X dim beside the digit.
   g.stacks = [stack([1, 2, 3, 4, 5])]; g.zones = [{ x: 10, y: 8, color: 1, count: 1 }];
@@ -3325,21 +3329,21 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.equal(count(ov, full), 6 * 12, 'digit 5 at full strength at arrival');
   assert.equal(count(ov, dim), 4 * 12, 'the arrival X dimmed beside the digit');
   assert.equal(count(ov, ghost), 4 * 12, 'the remaining four segments ghost');
-  // Arrow alone and X alone: full strength, dark outline, as before the blend.
+  // Arrow alone and X alone: still 40% — navigation never lights its lamp past that.
   g.stacks = []; g.zones = [{ x: 16, y: 8, color: 1, count: 1 }];
   ov = dynamicMeshes(g, 'ov', [8, 8]).opaque;
-  assert.equal(count(ov, full), 12, 'arrow alone at full strength');
-  assert.equal(count(ov, dim), 0, 'arrow alone is not dimmed');
-  assert.equal(count(ov, outline), 12, 'arrow alone keeps the dark outline');
+  assert.equal(count(ov, full), 0, 'arrow alone is not full strength');
+  assert.equal(count(ov, dim), 12, 'arrow alone lights at 40%');
+  assert.equal(count(ov, dimOutline), 12, 'arrow alone outline dims with it');
   g.zones = [{ x: 10, y: 8, color: 1, count: 1 }];
   ov = dynamicMeshes(g, 'ov', [8, 8]).opaque;
-  assert.equal(count(ov, full), 4 * 12, 'arrival X alone at full strength');
-  assert.equal(count(ov, dim), 0, 'arrival X alone is not dimmed');
-  // Reverse: digit off even with a stack in the zone, arrow full strength.
+  assert.equal(count(ov, full), 0, 'arrival X alone is not full strength');
+  assert.equal(count(ov, dim), 4 * 12, 'arrival X alone lights at 40%');
+  // Reverse: digit off even with a stack in the zone, arrow still 40%.
   g.stacks = [stack([1, 2, 3])]; g.zones = [{ x: 16, y: 8, color: 1, count: 1 }]; g.fl.gear = 'R';
   ov = dynamicMeshes(g, 'ov', [8, 8]).opaque;
-  assert.equal(count(ov, full), 12, 'in reverse the arrow is full strength, no digit above it');
-  assert.equal(count(ov, dim), 0, 'in reverse nothing is dimmed');
+  assert.equal(count(ov, full), 0, 'in reverse no digit segment lights');
+  assert.equal(count(ov, dim), 12, 'in reverse the arrow still lights at 40%');
   assert.equal(count(ov, ghost), 13 * 12, 'in reverse the digit segments ghost');
   g.fl.gear = 'D';
   // Multiplayer: the other truck blends digit and arrow in its own colour; local roof untouched.
