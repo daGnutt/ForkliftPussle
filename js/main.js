@@ -34,7 +34,7 @@ import { setBeaconLightsEnabled } from './beacon-lights.js';
 import { chaseDrift, chaseOrbit, lookYawDelta, toggleCabinView, enterRotatedChase, springRotatedChase, holdingRotatedChase, advanceRotatedChase, overviewRotation, CHASE_TILES, CHASE_DEFAULT, CHASE_TILT, chaseZoom as chaseZoomOf, cameraLook } from './gl/camera.js';
 import { initTestingBanner, isTesting } from './testing.js';
 import { startSplash3d } from './splash3d.js';
-import { repairArrowWanted, repairHintWanted, setRepairHint, setRepairTip, setSorterHint, setGpsOptions, REPAIRED_KEY } from './repairhint.js';
+import { repairArrowWanted, repairHintWanted, setRepairHint, setRepairTip, setSorterHint, setRepairGpsOption, REPAIRED_KEY } from './repairhint.js';
 import { BARREL_LEAK_KEY, BARREL_REFILL_KEY, BARREL_REFILL_WATCH_KEY, barrelTutorialStep, nearestSorterPad } from './barreltutorial.js';
 import { loadTutorialParts, partDone, tutorialCheckboxChecked, markTutorialPart, setExistingTutorialParts, hasDamagedBox, hasTumbledBox } from './tutorialparts.js';
 import { standardPads } from './gamepad.js';
@@ -1858,15 +1858,14 @@ function showRumbleSupport() {
 }
 setInterval(() => { if (view.menuOpen && menuEl.dataset.page === 'rumble') showRumbleSupport(); }, 1000); // the game loop is paused in the menu
 const repairGpsOpt = document.getElementById('repairGpsOpt');
-const zoneGpsOpt = document.getElementById('zoneGpsOpt');
-for (const [box, key] of [[repairGpsOpt, 'forklift-repair-gps'], [zoneGpsOpt, 'forklift-zone-gps']]) {
-  box.checked = localStorage.getItem(key) !== '0';
-  box.addEventListener('change', () => {
-    localStorage.setItem(key, box.checked ? '1' : '0');
-    setGpsOptions(repairGpsOpt.checked, zoneGpsOpt.checked);
-  });
-}
-setGpsOptions(repairGpsOpt.checked, zoneGpsOpt.checked);
+repairGpsOpt.checked = localStorage.getItem('forklift-repair-gps') !== '0';
+repairGpsOpt.addEventListener('change', () => {
+  localStorage.setItem('forklift-repair-gps', repairGpsOpt.checked ? '1' : '0');
+  setRepairGpsOption(repairGpsOpt.checked);
+});
+setRepairGpsOption(repairGpsOpt.checked);
+// Zone navigation has no option any more (roof arrow + cabin dashboard, always on); drop the old key.
+localStorage.removeItem('forklift-zone-gps');
 const chaseZoomSel = document.getElementById('chaseZoom');
 const overviewRotationSel = document.getElementById('overviewRotation');
 const overviewRotationValue = document.getElementById('overviewRotationValue');

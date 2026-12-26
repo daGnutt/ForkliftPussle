@@ -10,7 +10,7 @@ import { chaseOrbit, lookYawDelta, toggleCabinView, cameraLook } from '../js/gl/
 import { chaseDrift, povCamera, overviewCamera, overviewFitScale, overviewRotation, overviewUp, chaseCamera, chaseDriverCamera, chaseCameraLook, syncedChaseDriverCamera, chaseRig, chaseTiles, chaseZoom, clearChaseTilt, groundFootprint, blendCameras, enterRotatedChase, springRotatedChase, advanceRotatedChase, CHASE_TILT } from '../js/gl/camera.js';
 import { staticMeshes, dynamicMeshes, addRepairFilm, wallCaps, ceilingClip, renderMode, CEILING_HIDE_Z, WALL_LIGHT_OCCLUDER_Z } from '../js/gl/scene.js';
 import { createCameraSwoop } from '../js/gl/views.js';
-import { addStack as addGLStack, addForks as addGLForks, addForklift as addGLForklift, addDriver, setBareForks, PAL, PALLET_COLOR, ROOF_LAMP_X, ROOF_LAMP_Z, TAIL_X } from '../js/gl/models.js';
+import { addStack as addGLStack, addForks as addGLForks, addForklift as addGLForklift, addDriver, setBareForks, PAL, PALLET_COLOR, ROOF_LAMP_X, ROOF_LAMP_Z, TAIL_X, ROOF_GLYPHS } from '../js/gl/models.js';
 import { tapeShapes, TAPE_FILL, REPAIR_MAST_H } from '../js/repair.js';
 import { popupScale, placePhoto, drawPhoto, damageSpots, boxStatus, issues, stripHeight, scoreText } from '../js/photo.js';
 import { projectPoint } from '../js/gl/mat.js';
@@ -20,7 +20,7 @@ import { setThemeMode } from '../js/theme.js';
 import { setShadowQuality, shadowConfig } from '../js/gl/shadow.js';
 import { setVolume } from '../js/audio.js';
 import { draw, drawResults, drawForkGauge, observerLayout, placeObserverCard, observerObstacles } from '../js/render.js';
-import { drawHintArrow, drawGpsDashboard, carriedGpsBounds, drawGpsStackArrow, gpsTargets, gpsArrowAngle, setGpsOptions, setRepairHint, setRepairTip } from '../js/repairhint.js';
+import { drawHintArrow, drawGpsDashboard, carriedGpsBounds, drawGpsStackArrow, gpsTargets, gpsArrowAngle, setRepairGpsOption, setRepairHint, roofGlyph, setRepairTip } from '../js/repairhint.js';
 import { createDemo } from '../js/demo.js';
 import { createHost } from '../js/net/host.js';
 import { createGuest } from '../js/net/guest.js';
@@ -1768,15 +1768,16 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     'the cabin wrench stays close to its arrow');
 
   setRepairHint(true);
-  for (const [repair, zone, expected] of [[true, false, ['#f57c00']], [false, true, [COLORS[1]]], [false, false, []], [true, true, ['#f57c00', COLORS[1]]]]) {
-    setGpsOptions(repair, zone);
+  for (const [repair, expected] of [[true, ['#f57c00', COLORS[1]]], [false, [COLORS[1]]]]) {
+    setRepairGpsOption(repair);
     const targets = gpsTargets(g);
     assert.equal(!!targets.repair, repair, 'projected cargo uses the repair preference');
-    assert.equal(!!targets.zone, zone, 'projected cargo uses the drop-zone preference');
+    assert.ok(targets.zone, 'zone navigation is always on, no option any more');
     fills.length = 0;
     drawGpsDashboard(ctx, g, 0, 0, 300, 200);
-    assert.deepEqual(fills, expected, 'dashboard arrows use the same preferences');
+    assert.deepEqual(fills, expected, 'dashboard zone arrow stays regardless of the repair preference');
   }
+  setRepairGpsOption(true);
   setRepairHint(false);
   assert.equal(gpsTargets(g).repair, null, 'repair guidance remains gated by its active state');
   assert.ok(gpsTargets(g).zone, 'the drop-zone arrow is independent of repair guidance');
@@ -3134,8 +3135,8 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.ok(hasInnerRoof, 'the solid roof has a broad downward-facing ceiling panel');
 }
 
-// Roof height display: hue-shifted 7-segment digit (yellow truck red) on the cream roof detail in overview/chase,
-// never in cabin; unlit segments show as a faint ghost, so an empty zone is a ghost 8.
+// Roof display: hue-shifted 14-segment glyph (yellow truck red) on the cream roof detail in overview/chase,
+// never in cabin; all fourteen segments ghost when unlit, paler and thinner than the lit ones.
 {
   const g = newGame(1);
   g.fl.x = 8; g.fl.y = 8; g.fl.a = 0; g.fl.speed = 0; g.fl.gear = 'D'; g.carried = null;
@@ -3152,7 +3153,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     const hex = '#' + truckSegmentColor(slot).slice(0, 3).map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('');
     assert.equal(hex, expected[slot], `truck ${slot} segment colour is body hue - 37.1 degrees`);
   }
-  const ghostExpected = ['#e8baba', '#e8bad5', '#bae8e1', '#d5e8ba'];
+  const ghostExpected = ['#ead1d1', '#ead1e0', '#d1eae7', '#e0ead1'];
   for (let slot = 0; slot < 4; slot++) {
     const hex = '#' + truckGhostColor(slot).slice(0, 3).map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('');
     assert.equal(hex, ghostExpected[slot], `truck ${slot} ghost colour is a pale tint of the segment hue`);
@@ -3160,8 +3161,8 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   g.stacks = [stack([1, 2, 3, 4])];
   const ov = dynamicMeshes(g, 'ov', [8, 8]).opaque;
   const pov = dynamicMeshes(g, 'pov', [8, 8]).opaque;
-  assert.equal(segVerts(ov, 0), 4 * 12, 'overview: digit 4 = four lit segments on the roof, empty forks');
-  assert.equal(segVerts(ov, 0, truckGhostColor), 3 * 12, 'digit 4: the other three segments ghost');
+  assert.equal(segVerts(ov, 0), 5 * 12, 'overview: digit 4 = F B N J C, five lit segments, empty forks');
+  assert.equal(segVerts(ov, 0, truckGhostColor), 9 * 12, 'digit 4: the other nine segments ghost');
   assert.equal(segVerts(pov, 0), 0, 'cabin view: no roof digit');
   assert.equal(segVerts(pov, 0, truckGhostColor), 0, 'cabin view: no ghost either');
   const cream = parseColor('#fff3c4');
@@ -3170,16 +3171,94 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     if (Math.abs(ov.a[i + 2] - 1.47) < 1e-6 && cream.slice(0, 3).every((v, j) => Math.abs(ov.a[i + 6 + j] - v) < 1e-6)) creamVerts++;
   assert.ok(creamVerts > 0, 'cream roof detail backdrop is back under the digit');
   g.stacks = [stack([1])];
-  assert.equal(segVerts(dynamicMeshes(g, 'ov', [8, 8]).opaque, 0), 2 * 12, 'digit 1 = two lit segments');
-  assert.equal(segVerts(dynamicMeshes(g, 'ov', [8, 8]).opaque, 0, truckGhostColor), 5 * 12, 'digit 1: five ghost segments');
+  assert.equal(segVerts(dynamicMeshes(g, 'ov', [8, 8]).opaque, 0), 3 * 12, 'digit 1 = H B C, three lit segments');
+  assert.equal(segVerts(dynamicMeshes(g, 'ov', [8, 8]).opaque, 0, truckGhostColor), 11 * 12, 'digit 1: eleven ghost segments');
   g.stacks = [];
   const off = dynamicMeshes(g, 'ov', [8, 8]).opaque;
   assert.equal(segVerts(off, 0), 0, 'empty zone: no lit segments');
-  assert.equal(segVerts(off, 0, truckGhostColor), 7 * 12, 'empty zone: ghost 8 on the cream detail');
+  assert.equal(segVerts(off, 0, truckGhostColor), 14 * 12, 'empty zone: full 14-segment ghost on the cream detail');
   g.stacks = [stack([1, 2, 3, 4, 5])];
   g.truck.color = 3;
-  assert.equal(segVerts(dynamicMeshes(g, 'ov', [8, 8]).opaque, 3), 5 * 12, 'green truck: magenta digit 5');
+  assert.equal(segVerts(dynamicMeshes(g, 'ov', [8, 8]).opaque, 3), 6 * 12, 'green truck: lime digit 5 = A F N J C D');
   g.truck.color = 0;
+}
+
+// Roof glyph table: Gnutt's font chart digits and one inner segment per arrow direction.
+{
+  assert.deepEqual(
+    Object.fromEntries(['off', 0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((k) => [k, ROOF_GLYPHS[k]])),
+    { off: '', 0: 'ABCDEFHM', 1: 'HBC', 2: 'ABNJED', 3: 'ABJCD', 4: 'FBNJC', 5: 'AFNJCD', 6: 'AFNJECD', 7: 'ABC', 8: 'AFBNJECD', 9: 'AFBNJCD' },
+    'digit segment sets follow the font chart (1 = H B C, 3 has N off, 7 = A B C, 0 lights H and M)');
+  assert.deepEqual(
+    Object.fromEntries(['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'].map((k) => [k, ROOF_GLYPHS[k]])),
+    { N: 'G', NE: 'H', E: 'J', SE: 'K', S: 'L', SW: 'M', W: 'N', NW: 'P' },
+    'each arrow direction lights exactly one inner segment');
+}
+
+// Roof navigation arrow: digit priority, sectors, hysteresis, reverse, arrival ghost.
+{
+  const mk = (zone) => ({
+    status: 'play', clock: 0, truck: {},
+    fl: { x: 10, y: 10, a: 0, speed: 0, steer: 0, gear: 'D' },
+    carried: [1], carriedPen: [{ crash: 0, sq: 0 }], carriedOffs: [{ x: 0, y: 0 }], carriedRel: 0,
+    stacks: [], zones: [zone], rooms: [], doors: [],
+  });
+  // Heading +x is the glyph top (N); +y is the glyph right (E).
+  for (const [dir, dx, dy] of [['N', 8, 0], ['NE', 8, 8], ['E', 0, 8], ['SE', -8, 8],
+    ['S', -8, 0], ['SW', -8, -8], ['W', 0, -8], ['NW', 8, -8]])
+    assert.equal(roofGlyph(mk({ x: 10 + dx, y: 10 + dy, color: 1, count: 1 })), dir, `zone ${dir} of the truck lights the ${dir} segment`);
+  const g = mk({ x: 18, y: 10, color: 1, count: 1 });
+  assert.equal(roofGlyph(g), 'N', 'single-colour cargo guides toward its zone');
+  g.stacks = [{ x: 12.2, y: 10, layers: [1, 2, 3], rots: [0, 0, 0], pen: [{}, {}, {}], a: 0, offs: [{ x: 0, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 0 }] }];
+  assert.equal(roofGlyph(g), '3', 'a stack in the sensor zone wins over the arrow');
+  g.fl.gear = 'R';
+  assert.equal(roofGlyph(g), 'N', 'in reverse the digit is off but the arrow lives');
+  g.fl.gear = 'D'; g.stacks = [];
+  g.zones = [{ x: 12, y: 10, color: 1, count: 1 }];
+  assert.equal(roofGlyph(g), 'off', 'inside the arrival radius there is no arrival glyph, just ghost');
+  g.zones = [{ x: 18, y: 10, color: 1, count: 1 }];
+  g.carried = [1, 2];
+  assert.equal(roofGlyph(g), 'off', 'mixed-colour cargo has no arrow');
+  g.carried = [6, 6]; g.zones = [{ x: 18, y: 10, color: 6, count: 1 }];
+  assert.equal(roofGlyph(g), 'N', 'a barrel is single-colour cargo and guides too');
+  g.carried = null;
+  assert.equal(roofGlyph(g), 'off', 'empty forks and empty sensor zone: ghost');
+  // Sector hysteresis: settle north, drift just past the 22.5° boundary, then well past it.
+  const h = mk({ x: 18, y: 10, color: 1, count: 1 });
+  const settle = (deg) => {
+    const r = deg * Math.PI / 180;
+    h.zones = [{ x: 10 + 8 * Math.cos(r), y: 10 + 8 * Math.sin(r), color: 1, count: 1 }];
+    let glyph;
+    for (let i = 0; i < 180; i++) { h.clock += 1 / 60; glyph = roofGlyph(h); }
+    return glyph;
+  };
+  assert.equal(settle(0), 'N');
+  assert.equal(settle(24), 'N', 'just past the sector boundary the arrow holds (hysteresis)');
+  assert.equal(settle(29), 'NE', 'well past the boundary it switches');
+  assert.equal(settle(20), 'NE', 'and holds coming back');
+}
+
+// Multiplayer: every truck's roof shows its own glyph, computed from the same synced state.
+{
+  const g = newGame(1);
+  g.fl.x = 8; g.fl.y = 8; g.fl.a = 0; g.fl.speed = 0; g.fl.gear = 'D'; g.carried = null;
+  g.stacks = []; g.ghostPairs = [];
+  const other = truckView(g, addTruck(g, 'Other', 1));
+  Object.assign(other.fl, { x: 20, y: 8, a: 0, speed: 0, gear: 'D' });
+  other.carried = [1]; other.carriedPen = [{ crash: 0, sq: 0 }]; other.carriedOffs = [{ x: 0, y: 0 }]; other.carriedRel = 0;
+  g.zones = [{ x: 28, y: 8, color: 1, count: 1 }];
+  const segVerts = (mesh, slot, color = truckSegmentColor) => {
+    const c = color(slot);
+    let n = 0;
+    for (let i = 0; i < mesh.n; i += 10)
+      if (mesh.a[i + 2] > 1.44 && c.slice(0, 3).every((v, j) => Math.abs(mesh.a[i + 6 + j] - v) < 1e-6)) n++;
+    return n;
+  };
+  const ov = dynamicMeshes(g, 'ov', [8, 8]).opaque;
+  assert.equal(segVerts(ov, 1), 12, 'the other truck shows its navigation arrow (one lit segment)');
+  assert.equal(segVerts(ov, 1, truckGhostColor), 13 * 12, 'its other thirteen segments ghost');
+  assert.equal(segVerts(ov, 0), 0, 'the local truck, empty forks and empty zone, shows no lit segment');
+  assert.equal(segVerts(ov, 0, truckGhostColor), 14 * 12, 'the local truck ghosts all fourteen');
 }
 
 // Dark mode: headlights, reverse/brake lights; ceiling fixtures give no point light

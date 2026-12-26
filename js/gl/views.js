@@ -108,10 +108,12 @@ export function createCameraSwoop() {
 }
 const swoopCamera = createCameraSwoop();
 
+// Stack-edge arrows in overview/chase: repair and sorter guidance only. Zone navigation lives on
+// the roof display here (and on the cabin dashboard), so it is not drawn at the stack any more.
 function drawCargoGps(ctx, g, proj, size, bounds = carriedGpsBounds(g, proj)) {
   if (!bounds || g.truck.gone) return;
-  const { repair, sorter, zone } = gpsTargets(g);
-  for (const [target, color, wrench] of [[repair, '#f57c00', true], [sorter, '#42a5f5', false], [zone, COLORS[g.carried[0]], false]]) {
+  const { repair, sorter } = gpsTargets(g);
+  for (const [target, color, wrench] of [[repair, '#f57c00', true], [sorter, '#42a5f5', false]]) {
     const point = target && proj(target.x, target.y, 0.1);
     if (point) drawGpsStackArrow(ctx, bounds, point, size, g.clock, color, wrench, g);
   }

@@ -4,7 +4,8 @@ import { FL, MAX_LAYERS, toWorld, truckColor, truckSegmentColor, truckGhostColor
 import { topShapes, DENT_FILL } from '../dents.js';
 import { tapeShapes, TAPE_FILL } from '../repair.js';
 import { decalsEnabled, boxDeco, boxDecalShapes, OPEN_BOX_DECAL_EDGES } from '../decals.js';
-import { carriedDrawH, carriedWorldOffs, carriedJoltZ, liftedHf, crashBlink, roofDisplayHeight } from '../game.js';
+import { carriedDrawH, carriedWorldOffs, carriedJoltZ, liftedHf, crashBlink } from '../game.js';
+import { roofGlyph } from '../repairhint.js';
 import { Mesh, parseColor, shade, mix } from './mesh.js';
 import { BOX_SCALE, BOX_HALF_X, halfY, palletRunnerDims, BOX_H, PAL, LEVEL_H, TINE_H, PALLET_DECK_H } from '../geom.js';
 
@@ -354,56 +355,82 @@ function rigidForklift() {
   return parts;
 }
 
-// Roof height display: a 7-segment digit (1-5) on the cream roof detail, tallest stack in the sensor
-// zone (roofDisplayHeight in game.js). Lit segments use the truck's shifted segment hue (see forklift.js), each with a thin
-// dark outline so the form reads even where segment/cream luminance contrast is weak (cyan on cream).
-// Unlit segments show as a faint ghost tint of the same hue, so off (no stack in zone) is a ghost 8.
-// Digit top points at the truck front; templates cached per digit, segment/ghost meshes white and
-// tinted per truck on append.
-const SEGMENTS = { 0: '', 1: 'bc', 2: 'abged', 3: 'abgcd', 4: 'fgbc', 5: 'afgcd' };
-const digitMeshes = new Map();
-function digitMesh(digit) {
-  let hit = digitMeshes.get(digit);
+// Roof display: a 14-segment glyph on the cream roof detail. Normally the height digit (1-5,
+// tallest stack in the sensor zone); with an empty sensor zone and single-colour cargo it shows the
+// zone-navigation arrow instead — one lit inner segment pointing the way (roofGlyph in repairhint.js
+// decides, digit first). Lit segments use the truck's shifted segment hue (see forklift.js), each
+// with a thin dark outline so the form reads even where segment/cream luminance contrast is weak
+// (cyan on cream). All fourteen segments ghost when unlit, paler and thinner than the lit ones, so
+// off reads as an unlit 14-segment display. Glyph top points at the truck front, glyph right is the
+// truck's right; templates cached per glyph, segment/ghost meshes white and tinted per truck.
+// Segment names follow the 14-segment diagram: A top, B/C right outer, D bottom, E/F left outer,
+// N/J middle split, G/L centre verticals, P/H/M/K diagonals (upper-left, upper-right, lower-left,
+// lower-right). Digit forms are Gnutt's font chart, not the standard ones (1 = H B C, 3 has N off).
+export const ROOF_GLYPHS = {
+  off: '', 0: 'ABCDEFHM', 1: 'HBC', 2: 'ABNJED', 3: 'ABJCD', 4: 'FBNJC',
+  5: 'AFNJCD', 6: 'AFNJECD', 7: 'ABC', 8: 'AFBNJECD', 9: 'AFBNJCD',
+  N: 'G', NE: 'H', E: 'J', SE: 'K', S: 'L', SW: 'M', W: 'N', NW: 'P',
+};
+const glyphMeshes = new Map();
+function glyphMesh(glyph) {
+  let hit = glyphMeshes.get(glyph);
   if (hit) return hit;
-  const cx = -0.575, halfH = 0.52, halfW = 0.36, t = 0.13, outline = 0.022;
+  const cx = -0.575, halfH = 0.52, halfW = 0.36, outline = 0.022;
   const roofZ = 1.25 + CAB_RAISE;
-  // Segment centres/lengths in truck local coords: x along the digit's vertical (top = +x, the front),
-  // y across it (digit right = +y). Horizontal segments run along y, verticals along x.
+  const top = cx + halfH, mid = cx, bot = cx - halfH, inset = 0.07;
+  // Segment centrelines in truck local coords: x along the glyph's vertical (top = +x, the front),
+  // y across it (glyph right = +y), as [x0, y0, x1, y1] tip to tip.
   const seg = {
-    a: [cx + halfH - t / 2, 0, true], g: [cx, 0, true], d: [cx - halfH + t / 2, 0, true],
-    f: [cx + halfH / 2, -halfW + t / 2, false], b: [cx + halfH / 2, halfW - t / 2, false],
-    e: [cx - halfH / 2, -halfW + t / 2, false], c: [cx - halfH / 2, halfW - t / 2, false],
+    A: [top - inset, -halfW + inset, top - inset, halfW - inset],
+    D: [bot + inset, -halfW + inset, bot + inset, halfW - inset],
+    F: [mid + inset, -halfW + inset, top - inset, -halfW + inset],
+    B: [mid + inset, halfW - inset, top - inset, halfW - inset],
+    E: [bot + inset, -halfW + inset, mid - inset, -halfW + inset],
+    C: [bot + inset, halfW - inset, mid - inset, halfW - inset],
+    N: [mid, -halfW + 0.03, mid, -0.025],
+    J: [mid, 0.025, mid, halfW - 0.03],
+    G: [mid + inset, 0, top - inset, 0],
+    L: [bot + inset, 0, mid - inset, 0],
+    P: [top - 0.09, -halfW + 0.09, mid + 0.05, -0.05],
+    H: [top - 0.09, halfW - 0.09, mid + 0.05, 0.05],
+    M: [bot + 0.09, -halfW + 0.09, mid - 0.05, -0.05],
+    K: [bot + 0.09, halfW - 0.09, mid - 0.05, 0.05],
   };
-  const build = (names, grow, z, color, normal) => {
+  const build = (names, th, grow, z, color, normal) => {
     const mesh = new Mesh();
     for (const name of names) {
-      const [sx, sy, horiz] = seg[name];
-      const len = (horiz ? halfW * 2 : halfH) - t + grow * 2, th = t + grow * 2;
-      // Pointed-end hexagon: length axis u, thickness axis v, mapped onto (x, y) per orientation.
-      const pts = [[-len / 2, 0], [-len / 2 + th / 2, th / 2], [len / 2 - th / 2, th / 2],
-        [len / 2, 0], [len / 2 - th / 2, -th / 2], [-len / 2 + th / 2, -th / 2]]
-        .map(([u, v]) => horiz ? [sx + v, sy + u] : [sx + u, sy + v]);
+      const [x0, y0, x1, y1] = seg[name];
+      const dx = x1 - x0, dy = y1 - y0, len = Math.hypot(dx, dy) + grow * 2, t = th + grow * 2;
+      const ux = dx / (len - grow * 2), uy = dy / (len - grow * 2); // length axis
+      const mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+      // Pointed-end hexagon along the segment, thickness axis perpendicular.
+      const pts = [[-len / 2, 0], [-len / 2 + t / 2, t / 2], [len / 2 - t / 2, t / 2],
+        [len / 2, 0], [len / 2 - t / 2, -t / 2], [-len / 2 + t / 2, -t / 2]]
+        .map(([u, v]) => [mx + u * ux - v * uy, my + u * uy + v * ux]);
       for (let i = 1; i + 1 < pts.length; i++)
         mesh.tri([pts[0][0], pts[0][1], z], [pts[i][0], pts[i][1], z], [pts[i + 1][0], pts[i + 1][1], z], normal, color);
     }
     return mesh;
   };
-  const lit = SEGMENTS[digit], unlit = 'abcdefg'.split('').filter((n) => !lit.includes(n)).join('');
+  const lit = ROOF_GLYPHS[glyph] || '';
+  const unlit = 'ABCDEFGHJKLMNP'.split('').filter((n) => !lit.includes(n)).join('');
+  const arrow = glyph.length > 1 || 'NSEW'.includes(glyph);
   hit = {
     // Cream detail top is roofZ + 0.02; ghost sits on it, outline and lit segments above the ghost.
-    ghost: build(unlit, 0, roofZ + 0.024, WHITE, [0, 0, 1]), // shaded, not emissive: unlit segments
-    outline: build(lit, outline, roofZ + 0.027, parseColor('#1c2126'), [0, 0, 1]),
-    segment: build(lit, 0, roofZ + 0.03, WHITE, [0, 0, 0]), // emissive: a lit display, readable in dark mode too
+    // Ghost segments are thinner than lit ones so the full ghost stays texture, not ornament.
+    ghost: build(unlit, 0.07, 0, roofZ + 0.024, WHITE, [0, 0, 1]), // shaded, not emissive
+    outline: build(lit, arrow ? 0.17 : 0.135, outline, roofZ + 0.027, parseColor('#1c2126'), [0, 0, 1]),
+    segment: build(lit, arrow ? 0.17 : 0.135, 0, roofZ + 0.03, WHITE, [0, 0, 0]), // emissive: readable in dark mode too
   };
-  digitMeshes.set(digit, hit);
+  glyphMeshes.set(glyph, hit);
   return hit;
 }
 
 function addRoofDisplay(m, g, dz) {
-  const digit = Math.min(MAX_LAYERS, roofDisplayHeight(g));
-  const { ghost, outline, segment } = digitMesh(digit);
+  const glyph = roofGlyph(g);
+  const { ghost, outline, segment } = glyphMesh(glyph);
   m.append(ghost, g.fl.x, g.fl.y, dz, g.fl.a, truckGhostColor(g.truck.color));
-  if (!digit) return;
+  if (glyph === 'off') return;
   m.append(outline, g.fl.x, g.fl.y, dz, g.fl.a);
   m.append(segment, g.fl.x, g.fl.y, dz, g.fl.a, truckSegmentColor(g.truck.color));
 }

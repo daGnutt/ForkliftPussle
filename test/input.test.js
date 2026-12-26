@@ -145,36 +145,40 @@ assert.equal(hasGameplayInput({ forkUp: true }), true, 'fork input resumes a sav
   }
 }
 
-// GPS checkboxes default on, persist independently, and restore their preferences.
+// The repair GPS checkbox defaults on and persists; the drop-zone GPS option is gone
+// (zone navigation is always on: roof arrow in overview/chase, dashboard arrow in cabin).
 {
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   const camera = html.split('<div class="page" data-page="camera" hidden>')[1].split('<div class="page"')[0];
-  for (const id of ['repairGpsOpt', 'zoneGpsOpt']) assert.match(camera, new RegExp(`<input type="checkbox" id="${id}">`));
+  assert.match(camera, /<input type="checkbox" id="repairGpsOpt">/);
+  assert.doesNotMatch(camera, /zoneGpsOpt/, 'no drop-zone GPS checkbox any more');
   const source = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /zoneGpsOpt/, 'main no longer wires a zone GPS option');
   const setup = source.slice(source.indexOf("const repairGpsOpt ="), source.indexOf("const chaseZoomSel ="));
-  const data = new Map(), boxes = {}, options = [];
+  const data = new Map([['forklift-zone-gps', '0']]), boxes = {}, options = [];
   const restore = () => {
-    for (const id of ['repairGpsOpt', 'zoneGpsOpt']) {
-      boxes[id] = { addEventListener(type, fn) { this[type] = fn; } };
-    }
+    boxes.repairGpsOpt = { addEventListener(type, fn) { this[type] = fn; } };
     runInNewContext(setup, {
       document: { getElementById: (id) => boxes[id] },
-      localStorage: { getItem: (key) => data.get(key) ?? null, setItem: (key, value) => data.set(key, value) },
-      setGpsOptions: (repair, zone) => options.push([repair, zone]),
+      localStorage: {
+        getItem: (key) => data.get(key) ?? null,
+        setItem: (key, value) => data.set(key, value),
+        removeItem: (key) => data.delete(key),
+      },
+      setRepairGpsOption: (repair) => options.push(repair),
     });
   };
   restore();
-  assert.deepEqual(options.at(-1), [true, true]);
+  assert.equal(options.at(-1), true, 'repair GPS defaults on');
+  assert.equal(data.has('forklift-zone-gps'), false, 'the old zone GPS key is dropped');
   boxes.repairGpsOpt.checked = false; boxes.repairGpsOpt.change();
   assert.equal(data.get('forklift-repair-gps'), '0');
-  assert.deepEqual(options.at(-1), [false, true]);
-  boxes.zoneGpsOpt.checked = false; boxes.zoneGpsOpt.change();
-  assert.equal(data.get('forklift-zone-gps'), '0');
+  assert.equal(options.at(-1), false);
   restore();
-  assert.deepEqual(options.at(-1), [false, false]);
+  assert.equal(options.at(-1), false, 'the repair preference is restored');
   boxes.repairGpsOpt.checked = true; boxes.repairGpsOpt.change();
   restore();
-  assert.deepEqual(options.at(-1), [true, false]);
+  assert.equal(options.at(-1), true);
 }
 
 // The repair tip and its highlight follow the visible banner, independently of the route.

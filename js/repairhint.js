@@ -1,7 +1,7 @@
 import { repairable } from './repair.js';
 import { COLORS } from './level.js';
-import { zoneDone, carriedDrawH, carriedWorldOffs } from './game.js';
-import { FL, toWorld } from './forklift.js';
+import { zoneDone, carriedDrawH, carriedWorldOffs, sensorStack } from './game.js';
+import { FL, MAX_LAYERS, toWorld } from './forklift.js';
 import { BOX_HALF_X, halfY, LEVEL_H } from './geom.js';
 import { pairedDoorDirections } from './doorways.js';
 
@@ -23,7 +23,12 @@ const roomDistance = (p, room) => Math.hypot(
 );
 const center = (r) => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
 
+// The door graph is static per level; cache it on the root so per-truck roof arrows stay cheap.
+const doorGraphCache = new WeakMap();
 function doorLinks(g) {
+  const root = g.root || g;
+  const hit = doorGraphCache.get(root);
+  if (hit && hit.rooms === g.rooms && hit.doors === g.doors) return hit.links;
   const links = g.rooms.map(() => []);
   const directions = pairedDoorDirections(g.rooms || [], g.doors || []);
   for (let door = 0; door < g.doors.length; door++) {
@@ -33,14 +38,15 @@ function doorLinks(g) {
     if (a < 0 || b < 0 || a === b) continue;
     const direction = directions.get(door);
     if (direction === undefined) {
-      links[a].push({ room: b, door }); links[b].push({ room: a, door });
+      links[a].push({ room: b, door: d }); links[b].push({ room: a, door: d });
       continue;
     }
     const ca = center(g.rooms[a]), cb = center(g.rooms[b]);
     const forward = vertical ? ca.x < cb.x : ca.y < cb.y;
-    if (direction === (forward ? 1 : -1)) links[a].push({ room: b, door });
-    else links[b].push({ room: a, door });
+    if (direction === (forward ? 1 : -1)) links[a].push({ room: b, door: d });
+    else links[b].push({ room: a, door: d });
   }
+  doorGraphCache.set(root, { rooms: g.rooms, doors: g.doors, links });
   return links;
 }
 
@@ -58,8 +64,8 @@ function doorRoute(g, links, starts, end, destination) {
       continue;
     }
     for (const link of links[step.room]) {
-      const point = center(g.doors[link.door]), distance = step.distance + dist(step.point, point);
-      const key = `${link.room}:${link.door}`;
+      const point = center(link.door), distance = step.distance + dist(step.point, point);
+      const key = `${link.room}:${link.door.x},${link.door.y}`;
       if (distance >= (costs.get(key) ?? Infinity)) continue;
       costs.set(key, distance);
       queue.push({ room: link.room, point, doors: [...step.doors, link.door], distance });
@@ -68,21 +74,21 @@ function doorRoute(g, links, starts, end, destination) {
   return best;
 }
 
-function routeInfo(g, destination) {
+function routeInfo(g, destination, links) {
   const direct = { doors: [], distance: dist(g.fl, destination) };
   if (!g.rooms?.length || !g.doors?.length) return direct;
   const goal = roomAt(g, destination), at = roomAt(g, g.fl);
   if (goal < 0) return direct;
   const starts = at >= 0 ? [at] : g.rooms.map((r, i) => ({ i, d: roomDistance(g.fl, r) }))
     .sort((a, b) => a.d - b.d).filter((r, _, all) => r.d <= all[0].d + 0.01).map((r) => r.i);
-  return doorRoute(g, doorLinks(g), starts, goal, destination) || direct;
+  return doorRoute(g, links || doorLinks(g), starts, goal, destination) || direct;
 }
 
 // Switch waypoints within three tiles along the shortest doorway-centre route.
 function routeTarget(g, destination, route) {
   if (!destination || dist(g.fl, destination) <= 3) return null;
-  const door = (route || routeInfo(g, destination)).doors.find((i) => dist(g.fl, center(g.doors[i])) > DOOR_SWITCH_DISTANCE);
-  return door === undefined ? destination : center(g.doors[door]);
+  const door = (route || routeInfo(g, destination)).doors.find((d) => dist(g.fl, center(d)) > DOOR_SWITCH_DISTANCE);
+  return door === undefined ? destination : center(door);
 }
 
 // Return the next doorway toward the repair station, or the station after the last doorway.
@@ -94,23 +100,24 @@ export function colorRouteTarget(g) {
   const color = g.carried[0];
   const zones = (g.zones || []).filter((zone) => zone.color === color && !zoneDone(g, zone));
   if (!zones.length) return null;
-  const routes = zones.map((zone) => ({ zone, route: routeInfo(g, zone) }));
+  const links = g.rooms?.length && g.doors?.length ? doorLinks(g) : null; // one door graph for every candidate zone
+  const routes = zones.map((zone) => ({ zone, route: routeInfo(g, zone, links) }));
   routes.sort((a, b) => a.route.distance - b.route.distance);
   return routeTarget(g, routes[0].zone, routes[0].route);
 }
 
-const hint = { on: false, force: false, sorter: null, tip: false, repairGps: true, zoneGps: true };
+const hint = { on: false, force: false, sorter: null, tip: false, repairGps: true };
 // `force` is the barrel tutorial: arrow even for uninspected damage in Normal.
 export const setRepairHint = (on, force = false) => { hint.on = on; hint.force = on && force; };
 export const setSorterHint = (pad) => { hint.sorter = pad || null; };
 export const repairHintOn = () => hint.on;
 export const setRepairTip = (on) => { hint.tip = on; };
 export const repairTipVisible = () => hint.tip;
-export const setGpsOptions = (repair, zone) => { hint.repairGps = repair; hint.zoneGps = zone; };
+export const setRepairGpsOption = (repair) => { hint.repairGps = repair; };
 export const gpsTargets = (g) => ({
   repair: hint.repairGps && hint.on && (hint.force || repairArrowWanted(g)) ? repairRouteTarget(g) : null,
   sorter: hint.sorter ? routeTarget(g, hint.sorter) : null,
-  zone: hint.zoneGps ? colorRouteTarget(g) : null,
+  zone: colorRouteTarget(g), // zone navigation is always on: roof arrow in overview/chase, dashboard in cabin
 });
 
 const arrowPoses = new WeakMap();
@@ -134,6 +141,44 @@ export function gpsArrowAngle(g, channel, target) {
     pose.clock = g.clock;
   }
   return pose.angle;
+}
+
+// Roof display glyph for one truck: the height digit while a stack is in the sensor zone (digit
+// first — close-quarters information beats guidance), else the zone-navigation arrow while carrying
+// single-colour cargo toward its drop zone, else off (full ghost). The arrow is one inner segment
+// of the 14-segment display, direction relative to the truck front in 45° sectors; the spring angle
+// smooths waypoint switches and sector hysteresis stops boundary flicker while turning. The digit
+// stays off in reverse (sensorStack is null there) but the arrow lives. No arrival glyph: inside
+// the arrival radius colorRouteTarget is null and the display ghosts. Computed from synced state
+// for every truck, so all players see the same roofs; spring/hysteresis poses are view state and
+// can differ for a frame or two near a sector boundary.
+const ROOF_DIRS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+const roofSectors = new WeakMap();
+const roofTargets = new WeakMap(); // per truck, one frame: dynamicMeshes runs several times per frame
+export function roofGlyph(g) {
+  const stack = sensorStack(g);
+  if (stack) return String(Math.min(MAX_LAYERS, stack.layers.length));
+  const owner = g.truck || g.fl;
+  const carriedKey = g.carried?.join(',');
+  let cached = roofTargets.get(owner);
+  if (!cached || cached.root !== (g.root || g) || cached.clock !== g.clock || cached.x !== g.fl.x || cached.y !== g.fl.y
+    || cached.carriedKey !== carriedKey || cached.zones !== g.zones || cached.stacksLen !== g.stacks?.length
+    || cached.status !== g.status) {
+    cached = {
+      root: g.root || g, clock: g.clock, x: g.fl.x, y: g.fl.y, carriedKey,
+      zones: g.zones, stacksLen: g.stacks?.length, status: g.status, target: colorRouteTarget(g),
+    };
+    roofTargets.set(owner, cached);
+  }
+  const target = cached.target;
+  if (!target) return 'off';
+  const bearing = Math.atan2(target.y - g.fl.y, target.x - g.fl.x);
+  const rel = angleDelta(gpsArrowAngle(g, 'roof-zone', bearing) - g.fl.a);
+  let sector = roofSectors.get(owner);
+  if (sector === undefined || Math.abs(angleDelta(rel - sector * Math.PI / 4)) > Math.PI / 8 + 5 * Math.PI / 180)
+    sector = ((Math.round(rel / (Math.PI / 4)) % 8) + 8) % 8;
+  roofSectors.set(owner, sector);
+  return ROOF_DIRS[sector];
 }
 
 const BLINK = 0.5; // seconds per phase of the blinking minimap marker

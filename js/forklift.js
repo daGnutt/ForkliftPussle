@@ -102,12 +102,13 @@ export function truckSegmentColor(i) {
   return (segmentColors[slot] = hslColor(hh, Math.max(s, 0.65), Math.max(l, 0.62)));
 }
 // Unlit (ghost) segments: a pale tint of the same segment hue, faint against the cream roof
-// detail but still tinted per truck, so the off display reads as an unlit 8, not a decal.
+// detail but still tinted per truck, so the off display reads as unlit segments, not a decal.
+// Paler than the old 7-segment ghost: all fourteen segments ghost now, so each must stay faint.
 export function truckGhostColor(i) {
   const slot = TRUCK_COLORS[i] ? i : 0;
   if (ghostColors[slot]) return ghostColors[slot];
   const [hh] = segmentHue(slot);
-  return (ghostColors[slot] = hslColor(hh, 0.5, 0.82));
+  return (ghostColors[slot] = hslColor(hh, 0.38, 0.87));
 }
 
 export function makeForklift(x, y, a) {
