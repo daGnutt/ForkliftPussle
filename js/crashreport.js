@@ -6,7 +6,7 @@ const API = 'https://gameapi.gnutt.se/api/games';
 const GAME = 'forklift';
 export const CONSENT_KEY = 'forklift-crash-reports';
 // Must match CACHE in sw.js (a test asserts it): reports carry it as `version`.
-export const VERSION = '20261226-14';
+export const VERSION = '20261226-15';
 export const MAX_STATE = 512 * 1024, MAX_DETAIL = 4 * 1024; // stay under proxy body limits
 const PER_MINUTE = 10; // server limit per IP
 
@@ -231,13 +231,14 @@ function reserveReport(now) {
 }
 
 // Fire-and-forget POST; returns false when skipped by the client-side rate limit.
-export function reportCrash(report, { fetchFn = globalThis.fetch, now = Date.now() } = {}) {
+export function reportCrash(report, { fetchFn = globalThis.fetch, now = Date.now(), onFailure = null } = {}) {
   if (!reserveReport(now)) return false;
   try {
     // Plain-text body: no CORS preflight. Browsers reject keepalive bodies over 64 KiB, so only small ones get it.
     const body = JSON.stringify(report);
-    fetchFn(`${API}/${GAME}/crashes`, { method: 'POST', body, keepalive: body.length < 60_000 })?.catch?.(() => {});
-  } catch { /* offline or blocked: drop it */ }
+    const pending = fetchFn(`${API}/${GAME}/crashes`, { method: 'POST', body, keepalive: body.length < 60_000 });
+    pending?.then?.((res) => { if (res && res.ok === false) onFailure?.(); }, () => onFailure?.());
+  } catch { onFailure?.(); /* offline or blocked */ }
   return true;
 }
 
@@ -247,20 +248,28 @@ export function reportCrash(report, { fetchFn = globalThis.fetch, now = Date.now
 // when the oldest reserved slot leaves the window, a few attempts at most.
 const statsQueue = [];
 let statsTimer = null;
-export function reportShiftStats(report, { fetchFn = globalThis.fetch, now = Date.now(),
-  setTimeoutFn = globalThis.setTimeout, attempts = 3 } = {}) {
-  if (reportCrash(report, { fetchFn, now })) return true;
-  if (attempts <= 0 || statsQueue.length >= 3) return false;
-  statsQueue.push({ report, fetchFn, setTimeoutFn, attempts: attempts - 1 });
+function queueShiftStats(item, wait) {
+  if (item.attempts <= 0 || statsQueue.length >= 3) return false;
+  statsQueue.push(item);
   if (!statsTimer) {
-    const wait = Math.max(0, (sent[0] ?? now) + 60_001 - now);
-    statsTimer = setTimeoutFn(() => {
+    statsTimer = item.setTimeoutFn(() => {
       statsTimer = null;
-      for (const item of statsQueue.splice(0)) reportShiftStats(item.report, item);
+      for (const queued of statsQueue.splice(0)) reportShiftStats(queued.report, queued);
     }, wait);
     statsTimer?.unref?.();
   }
-  return false;
+  return 'queued';
+}
+// Returns true when sent, 'queued' when a retry is scheduled (rate limit or
+// a failed fetch -- a summary silently lost to one network hiccup is exactly
+// the failure this guards), false when dropped for good.
+export function reportShiftStats(report, { fetchFn = globalThis.fetch, now = Date.now(),
+  setTimeoutFn = globalThis.setTimeout, attempts = 3 } = {}) {
+  const retry = () => queueShiftStats(
+    { report, fetchFn, setTimeoutFn, attempts: attempts - 1 }, 5_000);
+  if (reportCrash(report, { fetchFn, now, onFailure: retry })) return true;
+  return queueShiftStats({ report, fetchFn, setTimeoutFn, attempts: attempts - 1 },
+    Math.max(0, (sent[0] ?? now) + 60_001 - now));
 }
 
 export async function submitUserReport(report, { fetchFn = globalThis.fetch, now = Date.now() } = {}) {

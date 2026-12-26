@@ -344,12 +344,13 @@ function showCrashConsent() {
   const v = getConsent(localStorage);
   for (const b of crashOptButtons) b.setAttribute('aria-checked', String(b.dataset.consent === v));
 }
-for (const b of crashOptButtons) b.addEventListener('click', () => { setConsent(localStorage, b.dataset.consent); showCrashConsent(); });
+for (const b of crashOptButtons) b.addEventListener('click', () => { setConsent(localStorage, b.dataset.consent); showCrashConsent(); sendShiftStats(); });
 showCrashConsent();
 function closeCrashPrompt(answer) {
   const { send, consent } = resolveAnswer(answer, getConsent(localStorage));
   setConsent(localStorage, consent);
   showCrashConsent();
+  sendShiftStats(); // a prompt answered after the win still sends the summary
   for (const pending of crashQueue.splice(0)) if (send) pending.then((r) => { if (r) reportCrash(r); });
   crashOpen = false;
   crashPromptEl.classList.add('hide');
@@ -550,6 +551,7 @@ function continueAfterGallery() {
 }
 
 function beginGallery(action = continueAfterGallery, ending = false) {
+  sendShiftStats(); // second chance if consent arrived after the win
   gallerySeen = game;
   galleryPhase = { game, action, ending, until: performance.now() + 3000 };
   view.gallery = 'scores';
@@ -1030,6 +1032,7 @@ document.getElementById('recordForm').addEventListener('submit', (e) => {
       refreshDailyPositions();
     });
   }
+  sendShiftStats(); // second chance if consent arrived after the win
   closeRecord();
   if (action === 'end') {
     // Same rotating end photos as Continue; the first press afterwards ends.
@@ -1085,9 +1088,12 @@ function recordEndless(force = false) {
 // never per banked bay. Own latch so gallery reopening never resends.
 let statsSentGame = null;
 function sendShiftStats() {
-  if (statsSentGame === game) return;
-  statsSentGame = game;
-  if (getConsent(localStorage) !== 'yes') return;
+  if (statsSentGame === game || mp?.role === 'guest') return false;
+  if (game.status !== 'won' && !(game.endless && game.status === 'over')) return false;
+  // No latch before the consent gate: consent granted after the level was
+  // won (a prompt answered late, the menu ticked on the end screen) must
+  // still send, via the second chances in the submit/gallery/grant paths.
+  if (getConsent(localStorage) !== 'yes') return false;
   ensureShiftReport();
   const derived = derivedShift();
   if (mp || (localOpt.checked && local.players)) delete derived.camera; // camera time is solo-only
@@ -1097,7 +1103,9 @@ function sendShiftStats() {
     timeSecs: game.endless ? game.time : (game.scoreTime ?? game.time),
     hitches: { ...levelHitches }, botLevel: game.botLevel, lines: shiftReportLines,
   }, { level: game.level, seed: game.seed, mode: crashMode() });
-  reportShiftStats(report);
+  const sent = reportShiftStats(report); // true: sent, 'queued': retrying, false: dropped
+  if (sent) statsSentGame = game; // latch only once it is actually on its way
+  return sent;
 }
 
 function checkRecord() {

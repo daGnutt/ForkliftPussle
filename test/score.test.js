@@ -37,7 +37,7 @@ import { stackSig } from '../js/bot/inspector.js';
     const data = new Map([['forklift-level', '4'], ['forklift-state', 'old save']]);
     const localStorage = { getItem: (key) => data.get(key) ?? null, setItem: (key, value) => data.set(key, value), removeItem: (key) => data.delete(key) };
     const location = { href: 'https://example.test/?level=4&seed=abc&skip', reload() { this.reloaded = true; } };
-    let submitHandler, nextCalls = 0, galleries = 0, saves = 0, galleryAction = null, galleryEnding = null, closes = 0, fallback = null;
+    let submitHandler, nextCalls = 0, galleries = 0, saves = 0, galleryAction = null, galleryEnding = null, closes = 0, fallback = null, statsChances = 0;
     const context = {
       document: { getElementById: () => ({ addEventListener: (_, fn) => { submitHandler = fn; } }) },
       localStorage, location, URL,
@@ -47,13 +47,14 @@ import { stackSig } from '../js/bot/inspector.js';
       mp: null, gallerySeen: null, installedPwa: () => pwa,
       window: { close: () => { closes++; } }, setTimeout: (fn) => { fallback = fn; },
       savePlayerName() {}, addTop() {}, saveBest() { saves++; }, boardLevel: () => daily ? -1 : 4,
-      getBest() {}, getTop() {}, view: {}, closeRecord() {},
+      getBest() {}, getTop() {}, view: {}, closeRecord() {}, sendShiftStats() { statsChances++; },
       syncScores: () => Promise.resolve(), refreshGlobal() {}, refreshDailyPositions() {},
       nextLevel: () => { nextCalls++; },
       beginGallery: (action, ending) => { galleries++; galleryAction = action; galleryEnding = ending; },
     };
     runInNewContext(`${splash}\n${submit}`, context);
     submitHandler({ preventDefault() {}, submitter: { dataset: { afterSave: 'end' } } });
+    assert.equal(statsChances, 1, 'submit gives the statistics their second chance');
     assert.equal(galleries, 1, 'saving and ending enters the photo gallery first');
     assert.equal(galleryEnding, true);
     assert.ok(!location.reloaded && closes === 0, 'nothing closes before the dismissing press');
@@ -96,7 +97,7 @@ import { stackSig } from '../js/bot/inspector.js';
     document: { getElementById: () => ({ addEventListener: (_, fn) => { handler = fn; } }) },
     game: { status: 'won' }, mp: { role: 'guest', hostObserver: true }, pending: { needsName: false },
     roundDisplay: { eligible: true }, roundReadyButton: { click: () => ready++ }, galleryReadyGame: null,
-    closeRecord() {}, beginGallery: (action) => { gallery++; galleryAction = action; }, leaveParty: () => left++,
+    closeRecord() {}, sendShiftStats() {}, beginGallery: (action) => { gallery++; galleryAction = action; }, leaveParty: () => left++,
     recordSave: {}, recordSaveEnd: {}, recordSaveContinue: {}, recordNameLabel: {}, recordScores: {}, recordTitle: {},
   };
   runInNewContext(`${actions}\n${submit}`, context);
@@ -198,14 +199,37 @@ import { stackSig } from '../js/bot/inspector.js';
       levelHitches: { over25: 1, over50: 0, over100: 0, worst: 30, ticks: 5400 },
       shiftReportLines: [{ text: 'A quiet shift.', templateId: 'work.clean.0' }],
       buildShiftStats: (info, meta) => { built++; assert.equal(info.score, 500); assert.equal(meta.level, 5); return { category: 'shift_stats' }; },
-      reportShiftStats: () => { sentStats++; }, crashMode: () => 'solo-hard' };
+      reportShiftStats: () => { sentStats++; return true; }, crashMode: () => 'solo-hard' };
     runInNewContext(send, context);
     context.sendShiftStats(); context.sendShiftStats();
     assert.equal(sentStats, consent === 'yes' ? 1 : 0, `${consent}: statistics ${consent === 'yes' ? 'send once' : 'stay silent'}`);
     assert.equal(built, consent === 'yes' ? 1 : 0);
   }
+  // Consent granted after the win (prompt answered late, menu ticked on the
+  // end screen) still sends: no latch is burned before the consent gate.
+  {
+    const game = { status: 'won', level: 5, seed: 7, time: 100, scoreTime: 90, shift: {}, botLevel: 'normal' };
+    let consent = 'ask', sentStats = 0;
+    const context = { game, mp: null, localOpt: { checked: false }, local: { players: 0 },
+      getConsent: () => consent, localStorage: {}, ensureShiftReport() {},
+      derivedShift: () => ({ party: false }), endlessScore: () => 0,
+      finalScore: (points) => points, score: () => 500,
+      levelHitches: { over25: 0, over50: 0, over100: 0, worst: 0, ticks: 5400 },
+      shiftReportLines: [], buildShiftStats: () => ({ category: 'shift_stats' }),
+      reportShiftStats: () => { sentStats++; return true; }, crashMode: () => 'solo-hard' };
+    runInNewContext(send, context);
+    assert.equal(context.sendShiftStats(), false, 'ask at the win sends nothing');
+    consent = 'yes';
+    assert.equal(context.sendShiftStats(), true, 'consent granted after the win sends at the second chance');
+    context.sendShiftStats();
+    assert.equal(sentStats, 1, 'and only once');
+  }
   assert.match(source, /if \(mp\?\.role === 'guest'\) return;[^\n]*\n  sendShiftStats\(\);/,
     'guests never send statistics; the simulating client does');
+  assert.match(source, /sendShiftStats\(\); \/\/ second chance if consent arrived after the win\n  closeRecord\(\);/,
+    'record submit is a second chance');
+  assert.match(source, /function beginGallery[^}]*sendShiftStats\(\);/,
+    'gallery entry is a second chance');
   assert.match(source, /hitchGame !== game/, 'hitch totals reset on a new game');
   assert.doesNotMatch(source.match(/slowCounts\.over25 = slowCounts\.over50[^;]*;/)[0], /levelHitches/,
     'slowdown reports do not reset whole-level hitch totals');
@@ -824,11 +848,31 @@ console.log('score tests passed');
     const stats = buildShiftStats({ shift: {}, derived: {}, score: 1, timeSecs: 60,
       hitches: { over25: 0, ticks: 3600 } }, { level: 1, seed: 1, mode: 'solo' });
     assert.equal(reportShiftStats(stats, { fetchFn, now: 400_100,
-      setTimeoutFn: (fn, wait) => { timer = { fn, wait }; return { unref() {} }; } }), false,
+      setTimeoutFn: (fn, wait) => { timer = { fn, wait }; return { unref() {} }; } }), 'queued',
       'rate-limited statistics queue instead of dropping');
     assert.ok(timer && timer.wait > 59_000 && timer.wait <= 60_001, 'retry waits out the window');
     timer.fn();
     assert.equal(sentBodies.at(-1).category, 'shift_stats', 'queued statistics send on retry');
+  }
+  // A failed fetch retries instead of silently losing the summary.
+  {
+    const bodies = [];
+    let calls = 0;
+    const fetchFn = (url, opts) => {
+      calls++;
+      if (calls === 1) return Promise.reject(new Error('offline'));
+      bodies.push(JSON.parse(opts.body));
+      return Promise.resolve({ ok: true });
+    };
+    const stats = buildShiftStats({ shift: {}, derived: {}, score: 2, timeSecs: 61,
+      hitches: { over25: 0, ticks: 3660 } }, { level: 1, seed: 1, mode: 'solo' });
+    let timer = null;
+    assert.equal(reportShiftStats(stats, { fetchFn, now: 500_000,
+      setTimeoutFn: (fn, wait) => { timer = { fn, wait }; return { unref() {} }; } }), true);
+    await Promise.resolve(); await Promise.resolve();
+    assert.ok(timer, 'fetch failure schedules a retry');
+    timer.fn();
+    assert.equal(bodies.at(-1)?.category, 'shift_stats', 'summary lands on the retry');
   }
 }
 

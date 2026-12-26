@@ -41,7 +41,7 @@ assert.equal(hasGameplayInput({ forkUp: true }), true, 'fork input resumes a sav
     roundPanel: {}, roundReadyButton: { click: () => calls.push('ready') },
     input: { clear() {}, setPadBlocked: (blocked) => calls.push(blocked ? 'blocked' : 'unblocked') },
     standardPads: () => pads, nextLevel: () => calls.push('next'), setTimeout: (fn) => fn(),
-    performance: { now: () => 0 }, roundScoreMessage: {}, updateRoundDisplay() {},
+    performance: { now: () => 0 }, roundScoreMessage: {}, updateRoundDisplay() {}, sendShiftStats() {},
   };
   runInNewContext(setup, context);
   const event = (extra = {}) => ({ preventDefault() { this.prevented = true; }, stopImmediatePropagation() { this.stopped = true; }, ...extra });
