@@ -602,7 +602,7 @@ console.log('score tests passed');
 
 // Crash reports: consent answers, payload shape, 512 KB state limit and the client-side rate limit.
 {
-  const { getConsent, setConsent, resolveAnswer, buildBotCrash, buildUserReport, fitState, reportCrash, submitUserReport, CONSENT_KEY, MAX_STATE } = await import('../js/crashreport.js');
+  const { getConsent, setConsent, resolveAnswer, buildBotCrash, buildSlowTick, buildUserReport, fitState, reportCrash, submitUserReport, CONSENT_KEY, MAX_STATE } = await import('../js/crashreport.js');
   const store = new Map(), storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
   assert.equal(getConsent(storage), 'ask', '? is the default');
   setConsent(storage, 'yes'); assert.equal(getConsent(storage), 'yes');
@@ -688,6 +688,50 @@ console.log('score tests passed');
   const dropped = await buildBotCrash(info, { snapshot: uncompressible });
   assert.equal(dropped.state, undefined);
   assert.equal(dropped.detail.stateDropped, true);
+
+  // Photo scenes strip one at a time, oldest first, so a reported weird
+  // (newest) photo keeps its scene; recall copies go before photos copies.
+  {
+    const snap = serializeGame(g);
+    const scene = () => ({ blob: randomBytes(45 * 1024).toString('base64') });
+    snap.state.inspections = { seen: [], sigs: {}, photos: {}, areaPhotos: {}, recall: {} };
+    for (let i = 0; i < 7; i++) {
+      snap.state.inspections.photos[`z${i}`] = { n: i + 1, t: 100 + i * 10, ok: true, scene: scene() };
+      snap.state.inspections.recall[`z${i}`] = { key: `z${i}`, photo: { n: i + 1, t: 100 + i * 10, ok: true, scene: scene() } };
+    }
+    snap.state.inspections.areaPhotos.a0 = { n: 3, t: 125, ok: true, scene: scene() };
+    snap.state.photo = { n: 7, t: 160, ok: false, scene: scene() };
+    assert.ok(new TextEncoder().encode(JSON.stringify(snap)).length > MAX_STATE);
+    const fitted = await fitState(snap);
+    assert.equal(fitted.encoding, 'gzip');
+    assert.ok(new TextEncoder().encode(JSON.stringify(fitted)).length <= MAX_STATE);
+    const decoded = await decodeState(JSON.stringify(fitted));
+    const insp = decoded.state.inspections;
+    assert.equal(insp.recall.z0.photo.scene, undefined, 'the oldest recall copy strips first');
+    assert.ok(insp.photos.z6.scene && insp.recall.z6.photo.scene && decoded.state.photo.scene,
+      'the newest photo keeps every scene copy');
+    const stripped = [...Object.values(insp.photos), ...Object.values(insp.recall).map((e) => e.photo),
+      ...Object.values(insp.areaPhotos)].filter((photo) => !photo.scene);
+    assert.ok(stripped.length >= 1 && stripped.length < 15, 'only as many scenes strip as needed');
+    assert.ok(stripped.every((photo) => photo.t < 160), 'stripping stops before the newest photo');
+    assert.ok(snap.state.inspections.photos.z0.scene, 'the original snapshot is unchanged');
+    assert.ok(deserializeGame(decoded), 'the stripped state remains importable');
+  }
+
+  // A manual report whose state cannot fit still sends the message.
+  {
+    const huge = serializeGame(g);
+    huge.state.diagnostic = randomBytes(MAX_STATE).toString('base64');
+    const report = await buildUserReport({ category: 'feedback', message: 'Band through the red zone',
+      level: 22, seed: 7, mode: 'daily', snapshot: huge });
+    assert.equal(report.state, undefined);
+    assert.equal(report.detail.stateDropped, true);
+    assert.match(report.message, /Band through the red zone \(game state too large to attach\)/);
+    assert.equal(report.level, 22);
+    const slow = await buildSlowTick({ ms: 40, clock: 10 }, { level: 22, snapshot: huge });
+    assert.equal(slow.state, undefined);
+    assert.equal(slow.detail.stateDropped, true, 'slowdowns flag a dropped state like bot crashes');
+  }
 
   const posts = [];
   const fetchFn = (url, opts) => { posts.push({ url, opts }); return Promise.reject(new Error('offline')); };
