@@ -10,7 +10,7 @@ import { drive } from '../js/forklift.js';
 import { newGame, update, addTruck, removeTruck, truckView, forkUp, forkDown, zoneDone, zoneWonky, flaggedStacks, flagSymbol, endPhotos, score, OIL_DROP_AREA } from '../js/game.js';
 import { issues } from '../js/photo.js';
 import { buildGrid, plan, simplifyTapePath, fleePlan, pathLength, blockedAhead, routeDistance, routeDistances, reachableCells, moveBot, followPath, pushOut, watchStuck, STUCK_SECS, waitPlan, hatchExitPlan, pathDistance, BOT_TRAFFIC_SECS, beginRouteTick, endRouteTick, requestRouteTicket, goalPlan, hasPendingGoalPlan } from '../js/bot/nav.js';
-import { BOT_R, CLEAN_SECS, JOB_TRUCK_CLEARANCE, clearOfTrucks, truckGap, botDrawPos, TURN_RATE, scaleCleaners, stepBot, stepInspector, stepConeBot, stepFixBot, coneTargets, areaComplete, areaMarkKey, stackSig, stepConeCollisions, stepTapeBot, stepTapeCollisions, tapeCorners, tapeLines, tapeSegment, trailingTape, stepSeq, startSpawn, addTapeBotMeshes } from '../js/bot.js';
+import { BOT_R, CLEAN_SECS, JOB_TRUCK_CLEARANCE, clearOfTrucks, truckGap, botDrawPos, TURN_RATE, scaleCleaners, stepBot, stepInspector, stepConeBot, stepFixBot, coneTargets, areaComplete, areaMarkKey, stackSig, stepConeCollisions, stepTapeBot, stepTapeCollisions, tapeCorners, tapeLines, tapeSegment, tapeCrossesInterior, tapeDetourCrossesInterior, trailingTape, stepSeq, startSpawn, addTapeBotMeshes } from '../js/bot.js';
 import { serializeGame, deserializeGame } from '../js/savestate.js';
 import { BOX_HALF_X, halfY, zoneExt, rectPoly, sat } from '../js/geom.js';
 import { FL } from '../js/forklift.js';
@@ -6013,6 +6013,35 @@ for (const corner of [false, true]) {
   }
   assert.equal(g.tapes.length, 0, 'removing an invalid perimeter retrieves its turn posts too');
   assert.equal(g.tapeBreaks.length, 0, 'normal collection does not emit break effects');
+}
+
+
+// A finished detour cutting through the area interior is collected and redrawn
+// on the perimeter (daily 2026-12-26: band straight between the red stacks).
+{
+  const g = solo('tapeBot'), area = { x: 0.41, y: 3.69, w: 4.58, h: 1.38, color: 0 };
+  const z = { x: 2.7, y: 4.38, color: 0, count: 1 };
+  const stack = { x: z.x, y: z.y, layers: [0], rots: [0], offs: [{ x: 0, y: 0 }], pen: [{ crash: 0, sq: 0 }] };
+  g.zones = [z]; g.areas = [area]; g.stacks = [stack];
+  scanTapeZone(g, z, stack);
+  const bends = [{ x: 3.625, y: 3.625 }, { x: 3.625, y: 5.375 }]
+    .map((p) => ({ ...p, present: true, link: true }));
+  const tape = { ...area, key: areaMarkKey(area), sig: '', broken: false,
+    posts: [true, true, true, true], edges: [true, true, true, true],
+    detours: [null, { from: 1, points: bends, endLink: true }, null, null] };
+  g.tapes = [tape];
+  assert.ok(tapeCrossesInterior(tape, bends[0], bends[1]), 'the bend-to-bend segment cuts the interior');
+  assert.ok(tapeDetourCrossesInterior(tape, 1), 'the finished edge is recognised as interior');
+  const b = out(g.tapeBot, { x: 7, y: 4.4, state: 'loiter' });
+  for (let i = 0; i < 8000 && (tape.broken || bends.some((p) => p.present) || b.seq); i++) {
+    g.clock += 0.05;
+    stepTapeBot(g, 0.05, [z], () => stack, () => false, [rectPoly(stack.x, stack.y, 0.5, 0.5)]);
+  }
+  assert.ok(bends.every((p) => !p.present), 'interior bend posts are collected');
+  assert.ok(!tape.broken && tape.edges[1], 'the edge is redrawn and the tape completes');
+  assert.ok(tapeLines(g).every(([a, c]) => !tapeCrossesInterior(tape, a, c)),
+    'no installed segment crosses the area interior');
+  assert.equal(b.generation || 0, 0, 'healing the band does not destroy the bot');
 }
 
 // A previously relocated corner is reconsidered when its post is broken.

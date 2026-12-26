@@ -146,7 +146,25 @@ export function initTape(t, g) {
   for (let i = 0; i < 4; i++) if (t.wallSides[i] !== null) t.edges[i] = false;
 }
 
-export const tapeComplete = (t) => t.posts.every(Boolean) && t.edges.every((edge, i) => edge || t.wallSides[i] !== null);
+// The band must stay on the perimeter: a detour segment cutting through the
+// area interior (inset past wall-hugging edges, which sit at most 0.08 inside)
+// is never acceptable, however the bot happened to walk while drawing.
+const INTERIOR_INSET = 0.12;
+const interiorPoly = (t) => rectPoly(t.x + t.w / 2, t.y + t.h / 2,
+  Math.max(0.01, t.w / 2 - INTERIOR_INSET), Math.max(0.01, t.h / 2 - INTERIOR_INSET));
+export const tapeCrossesInterior = (t, a, b) => {
+  const poly = tapeSegment(a, b);
+  return !!poly && sat(poly, interiorPoly(t));
+};
+const pointInInterior = (t, p) => p.x > t.x + INTERIOR_INSET && p.x < t.x + t.w - INTERIOR_INSET
+  && p.y > t.y + INTERIOR_INSET && p.y < t.y + t.h - INTERIOR_INSET;
+export function tapeDetourCrossesInterior(t, edge) {
+  const route = t.detours?.[edge];
+  if (!route?.points?.some((p) => p.present)) return false;
+  return edgeSegments(t, edge).some((segment) => tapeCrossesInterior(t, segment.a, segment.b));
+}
+export const tapeComplete = (t) => t.posts.every(Boolean)
+  && t.edges.every((edge, i) => (edge && !tapeDetourCrossesInterior(t, i)) || t.wallSides[i] !== null);
 const postChanged = (t) => { t.postRevision = (t.postRevision || 0) + 1; };
 export const touching = (poly, shapes) => poly && shapes.some((shape) => sat(poly, shape));
 export const POST_R = 0.08;
@@ -303,9 +321,12 @@ function findTapeJobs(g, bot, doneZones, stackAt) {
     const point = { x: area.x + area.w / 2, y: area.y + area.h / 2 };
     if (!clearOfTrucks(point, trucks) && !(bot.tapeJob?.key === key && tapeDeploying(bot))) continue;
     const tape = g.tapes.find((item) => item.key === key);
+    // A finished edge whose detour cuts through the area is broken, not done:
+    // its bend posts are stale and the edge gets collected and redrawn.
+    if (tape && tape.detours?.some((route, edge) => tapeDetourCrossesInterior(tape, edge))) tape.broken = true;
     const action = tapeAction(g, area, tape, doneZones, stackAt);
     const stale = tape?.detours?.flatMap((route, edge) => {
-      if (!route || (action !== 'remove' && (tape.edges[edge]
+      if (!route || (action !== 'remove' && ((tape.edges[edge] && !tapeDetourCrossesInterior(tape, edge))
           || bot.tapeJob?.key === key && bot.tapeJob.edge === edge && bot.tapeJob.phase === 'draw'))) return [];
       return route.points.flatMap((p, index) => p.present ? [{ edge, index }] : []);
     }) || [];
@@ -344,7 +365,7 @@ function startTapeTask(g, bot, job) {
     let pending = false;
     for (let edge = 0; edge < 4; edge++) {
       const route = tape.detours[edge];
-      if (!route || (job.action !== 'remove' && (tape.edges[edge]
+      if (!route || (job.action !== 'remove' && ((tape.edges[edge] && !tapeDetourCrossesInterior(tape, edge))
           || bot.tapeJob?.key === job.key && bot.tapeJob.edge === edge && bot.tapeJob.phase === 'draw'))) continue;
       if (!route.points.some((p) => p.present)) { tape.detours[edge] = null; continue; }
       pending = true;
@@ -496,7 +517,8 @@ function stepTapeWork(g, bot, dt, doneZones, stackAt, shapes, grid) {
   const onTurn = task.type === 'draw' ? (p) => {
     const tape = g.tapes.find((t) => t.key === task.areaKey), job = bot.tapeJob;
     if (!tape || !job || Math.hypot(p.x - drawAnchor(tape, job).x, p.y - drawAnchor(tape, job).y) < 0.08) return false;
-    if (touching(postPoly(p), shapes) || obstructedTape(g, tapeSegment(drawAnchor(tape, job), p), shapes)) {
+    if (pointInInterior(tape, p) || tapeCrossesInterior(tape, drawAnchor(tape, job), p)
+        || touching(postPoly(p), shapes) || obstructedTape(g, tapeSegment(drawAnchor(tape, job), p), shapes)) {
       (bot.skip ||= {})[task.skipKey] = g.clock + SKIP_SECS;
       abortTapeJob(bot);
       bot.path = []; bot.planKey = null; bot.repath = 0;
@@ -569,7 +591,8 @@ function stepTapeWork(g, bot, dt, doneZones, stackAt, shapes, grid) {
   if (task.type === 'post') { bot.task = null; spawn('post'); }
   else if (task.type === 'start') { bot.task = null; if (task.exists) bot.tapeJob.phase = 'draw'; else spawn('start'); }
   else if (tape.posts[task.from]) {
-    if (obstructedTape(g, tapeSegment(drawAnchor(tape, bot.tapeJob), corner), shapes)) {
+    if (tapeCrossesInterior(tape, drawAnchor(tape, bot.tapeJob), corner)
+        || obstructedTape(g, tapeSegment(drawAnchor(tape, bot.tapeJob), corner), shapes)) {
       (bot.skip ||= {})[task.skipKey] = g.clock + SKIP_SECS;
       abortTapeJob(bot);
       return;
