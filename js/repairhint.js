@@ -149,22 +149,23 @@ export function gpsArrowAngle(g, channel, target) {
   return pose.angle;
 }
 
-// Roof display glyph for one truck: the height digit while a stack is in the sensor zone (digit
-// first — close-quarters information beats guidance), else the zone-navigation arrow while carrying
-// single-colour cargo toward its drop zone, else off (full ghost). The arrow is one inner segment
-// of the 14-segment display, direction relative to the truck front in 45° sectors; the spring angle
-// smooths waypoint switches and sector hysteresis stops boundary flicker while turning. The digit
-// stays off in reverse (sensorStack is null there) but the arrow lives. Inside the arrival radius
-// the arrow becomes an X (all four inner diagonals — X marks the spot; digits mean stack height,
-// so arrival gets its own glyph, not a 0). Computed from synced state
+// Roof display glyphs for one truck, as two simultaneous channels: the height digit while a stack
+// is in the sensor zone, and the zone-navigation arrow while carrying single-colour cargo toward
+// its drop zone. The digit renders at full strength and the arrow dimmed under it (models.js
+// blends; alone, the arrow is the primary channel at full strength). The arrow is one inner
+// segment of the 14-segment display, direction relative to the truck front in 45° sectors; the
+// spring angle smooths waypoint switches and sector hysteresis stops boundary flicker while
+// turning. The digit stays off in reverse (sensorStack is null there) but the arrow lives. Inside
+// the arrival radius the arrow becomes an X (all four inner diagonals — X marks the spot; digits
+// mean stack height, so arrival gets its own glyph, not a 0). Computed from synced state
 // for every truck, so all players see the same roofs; spring/hysteresis poses are view state and
 // can differ for a frame or two near a sector boundary.
 const ROOF_DIRS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 const roofSectors = new WeakMap();
 const roofTargets = new WeakMap(); // per truck, one frame: dynamicMeshes runs several times per frame
-export function roofGlyph(g) {
+export function roofGlyphs(g) {
   const stack = sensorStack(g);
-  if (stack) return String(Math.min(MAX_LAYERS, stack.layers.length));
+  const digit = stack ? String(Math.min(MAX_LAYERS, stack.layers.length)) : null;
   const owner = g.truck || g.fl;
   const carriedKey = g.carried?.join(',');
   let cached = roofTargets.get(owner);
@@ -177,17 +178,17 @@ export function roofGlyph(g) {
     };
     roofTargets.set(owner, cached);
   }
-  if (!cached.info) return 'off';
-  if (cached.info.arrived) return 'X';
+  if (!cached.info) return { digit, nav: null };
+  if (cached.info.arrived) return { digit, nav: 'X' };
   const target = cached.info.target;
-  if (!target) return 'off';
+  if (!target) return { digit, nav: null };
   const bearing = Math.atan2(target.y - g.fl.y, target.x - g.fl.x);
   const rel = angleDelta(gpsArrowAngle(g, 'roof-zone', bearing) - g.fl.a);
   let sector = roofSectors.get(owner);
   if (sector === undefined || Math.abs(angleDelta(rel - sector * Math.PI / 4)) > Math.PI / 8 + 5 * Math.PI / 180)
     sector = ((Math.round(rel / (Math.PI / 4)) % 8) + 8) % 8;
   roofSectors.set(owner, sector);
-  return ROOF_DIRS[sector];
+  return { digit, nav: ROOF_DIRS[sector] };
 }
 
 const BLINK = 0.5; // seconds per phase of the blinking minimap marker
