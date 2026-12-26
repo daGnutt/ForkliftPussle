@@ -668,6 +668,13 @@ function laserSight(g, bot, cone) {
     }));
 }
 
+// Can the bot's centre reach the cone's centre (static obstacles only; trucks and bots move)?
+function coneCentreReachable(g, cone) {
+  return cone.x >= BOT_R && cone.y >= BOT_R && cone.x <= g.w - BOT_R && cone.y <= g.h - BOT_R
+    && !g.walls.some((w) => rectDist(cone.x, cone.y, w) < BOT_R)
+    && !g.stacks.some((s) => nearBox(s, cone.x, cone.y, BOT_R));
+}
+
 // Nearest reachable clear floor point within laser range that sees the cone.
 function firingSpot(g, bot, cone) {
   const nav = coneGrid(g, bot, false), grid = nav.grid;
@@ -739,6 +746,12 @@ function abortConeJob(g, bot, skipSecs = 0, task = bot.task) {
 }
 
 function startConeJob(g, bot, selected, placement) {
+  // Unreachable centre (shoved against a wall/stack): go straight for a firing spot
+  // instead of approaching the cone and only then deciding to burn it.
+  if (selected.type === 'retrieve' && !coneCentreReachable(g, selected.item)) {
+    const spot = firingSpot(g, bot, selected.item);
+    if (spot) selected = { ...selected, type: 'laser', point: spot };
+  }
   const goal = placement?.goal || selected.point;
   bot.workKey = selected.key;
   bot.task = {
@@ -789,6 +802,15 @@ function stepConeWork(g, bot, doneZones, stackAt, task) {
       && !inDropPoint(g, target) && !firstGood;
   if (!valid) {
     abortConeJob(g, bot, 0, task);
+    return;
+  }
+
+  // A cone shoved against a wall or stack has a centre the bot's body can never reach:
+  // reversing onto it would only slide along the obstacle, so burn it even at close range.
+  if (task.type === 'retrieve' && cone && !coneCentreReachable(g, cone)) {
+    const spot = firingSpot(g, bot, cone);
+    if (!spot) { (bot.skip ||= {})[task.key] = g.clock + SKIP_SECS; abortConeJob(g, bot, 0, task); }
+    else { bot.task = { ...task, type: 'laser', goal: spot }; bot.path = []; bot.passing = null; bot.repath = 0; }
     return;
   }
 

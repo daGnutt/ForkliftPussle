@@ -91,7 +91,11 @@ export function stepSeq(g, bot, dt) {
     if (d >= TOUCH) {
       moveBot(g, bot, x - Math.cos(bot.a) * step, y - Math.sin(bot.a) * step);
       pushOut(g, bot);
-      s.stuck = Math.hypot(bot.x - x, bot.y - y) < step * 0.3 ? s.stuck + dt : 0;
+      // Stuck means no progress toward the object, not no movement: reversing onto an
+      // unreachable point can slide along a wall for a long time while the distance grows.
+      const d2 = Math.hypot(bot.x - s.at.x, bot.y - s.at.y);
+      if (d2 < (s.best ?? Infinity) - 0.01) { s.best = d2; s.stuck = 0; }
+      else s.stuck += dt;
     }
     if (d < TOUCH || Math.hypot(bot.x - s.at.x, bot.y - s.at.y) < TOUCH || s.stuck > STUCK_SECS) {
       COMMITS[s.commit]?.(g, bot, s, 'despawn');

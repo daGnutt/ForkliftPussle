@@ -10,7 +10,7 @@ import { drive } from '../js/forklift.js';
 import { newGame, update, addTruck, removeTruck, truckView, forkUp, forkDown, zoneDone, zoneWonky, flaggedStacks, flagSymbol, endPhotos, score, OIL_DROP_AREA } from '../js/game.js';
 import { issues } from '../js/photo.js';
 import { buildGrid, plan, simplifyTapePath, fleePlan, pathLength, blockedAhead, routeDistance, routeDistances, reachableCells, moveBot, followPath, pushOut, watchStuck, STUCK_SECS, waitPlan, hatchExitPlan, pathDistance, BOT_TRAFFIC_SECS, beginRouteTick, endRouteTick, requestRouteTicket, goalPlan, hasPendingGoalPlan } from '../js/bot/nav.js';
-import { BOT_R, CLEAN_SECS, JOB_TRUCK_CLEARANCE, clearOfTrucks, truckGap, botDrawPos, TURN_RATE, scaleCleaners, stepBot, stepInspector, stepConeBot, stepFixBot, coneTargets, areaComplete, areaMarkKey, stackSig, stepConeCollisions, stepTapeBot, stepTapeCollisions, tapeCorners, tapeLines, tapeSegment, tapeCrossesInterior, tapeDetourCrossesInterior, trailingTape, stepSeq, startSpawn, addTapeBotMeshes } from '../js/bot.js';
+import { BOT_R, CLEAN_SECS, JOB_TRUCK_CLEARANCE, clearOfTrucks, truckGap, botDrawPos, TURN_RATE, scaleCleaners, stepBot, stepInspector, stepConeBot, stepFixBot, coneTargets, areaComplete, areaMarkKey, stackSig, stepConeCollisions, stepTapeBot, stepTapeCollisions, tapeCorners, tapeLines, tapeSegment, tapeCrossesInterior, tapeDetourCrossesInterior, trailingTape, stepSeq, startSpawn, startDespawn, addTapeBotMeshes } from '../js/bot.js';
 import { serializeGame, deserializeGame } from '../js/savestate.js';
 import { BOX_HALF_X, halfY, zoneExt, rectPoly, sat } from '../js/geom.js';
 import { FL } from '../js/forklift.js';
@@ -5154,6 +5154,40 @@ for (const kind of ['wall', 'stack']) {
   assert.equal(g.fires.length, 1, 'a fire event is queued for smoke, flames and sound');
 }
 
+// A cone shoved into a wall (centre unreachable) is lasered even at close range instead of
+// reversing onto it and sliding along the wall; a despawn reverse that makes no progress
+// toward its object commits promptly instead of sliding to the corner.
+{
+  const g = newGame(1, 0);
+  flatWorld(g); g.stacks = []; g.areas = []; g.bot = null; g.inspector = null; g.oil = [];
+  g.cones = [{ id: 'wall', goalId: 'obsolete:wall', x: 0.13, y: 5.72, a: 0, tipped: true, squished: false }];
+  Object.assign(g.fl, { x: 14, y: 1, speed: 0 });
+  Object.assign(g.coneBot, { x: 0.375, y: 5.875, a: 0, show: 1, mode: 'out', path: [], repath: 0, state: 'loiter' });
+  let laser = false, despawn = false, minY = Infinity;
+  const t0 = g.clock;
+  for (let i = 0; i < 120 * 30 && g.cones.length; i++) {
+    g.clock += 1 / 120; stepConeBot(g, 1 / 120, []);
+    laser ||= !!g.coneBot.laser; despawn ||= g.coneBot.seq?.kind === 'despawn';
+    minY = Math.min(minY, g.coneBot.y);
+  }
+  assert.equal(g.cones.length, 0, 'the wall-shoved cone is removed');
+  assert.ok(laser && !despawn, 'an unreachable cone centre is lasered, not reversed onto');
+  assert.ok(g.clock - t0 < 5 && minY > 5, 'no long wall slide toward the corner');
+
+  g.cones = [{ id: 'wall2', goalId: 'obsolete:wall2', x: 0.13, y: 5.72, a: 0, tipped: true, squished: false }];
+  const b = g.coneBot;
+  Object.assign(b, { x: 0.375, y: 5.875, a: Math.atan2(5.875 - 5.72, 0.375 - 0.13), show: 1, mode: 'out', path: [], repath: 0, state: 'working', laser: null, task: null });
+  startDespawn(b, { commit: 'cone', data: { id: 'wall2' }, at: g.cones[0] });
+  minY = Infinity;
+  const t1 = g.clock;
+  for (let i = 0; i < 120 * 30 && g.cones.length; i++) {
+    g.clock += 1 / 120; stepSeq(g, b, 1 / 120);
+    minY = Math.min(minY, b.y);
+  }
+  assert.equal(g.cones.length, 0, 'the despawn commits despite the unreachable centre');
+  assert.ok(g.clock - t1 < 3 && minY > 3.5, 'no-progress reverse gives up promptly instead of sliding to the corner');
+}
+
 // The debug command makes the cone bot laser every existing cone, even useful ones.
 {
   const g = newGame(1, 0);
@@ -5244,14 +5278,16 @@ for (const corner of [false, true]) {
     placedX: 6, placedY: 6 };
   g.cones = [cone];
   Object.assign(b, { x: 6, y: at.y, a: 0, mode: 'out', show: 1, path: [], repath: 0 });
-  let reversing = false;
+  let reversing = false, lasering = false;
   for (let i = 0; i < 120 * 10 && g.cones.includes(cone); i++) {
     update(g, NONE, 1 / 120);
     reversing ||= b.seq?.kind === 'despawn' && b.seq.phase === 'reverse';
+    lasering ||= !!b.laser;
     assert.equal(cone.x, at.x, 'pickup leaves the cone at its original x');
     assert.equal(cone.y, at.y, 'pickup leaves the cone at its original y');
   }
-  assert.ok(reversing, 'the bot reverses onto the cone to collect it');
+  // Near a corner the centre is unreachable, so the cone is burned instead of reversed onto.
+  assert.ok(corner ? lasering && !reversing : reversing, 'the bot reverses onto the cone to collect it');
   assert.ok(!g.cones.includes(cone), 'the bot collects a displaced cone, including near a corner');
 }
 
