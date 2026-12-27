@@ -20,7 +20,7 @@ import { setThemeMode } from '../js/theme.js';
 import { setShadowQuality, shadowConfig } from '../js/gl/shadow.js';
 import { setVolume } from '../js/audio.js';
 import { draw, drawResults, drawForkGauge, observerLayout, placeObserverCard, observerObstacles } from '../js/render.js';
-import { drawHintArrow, drawGpsDashboard, carriedGpsBounds, drawGpsStackArrow, gpsTargets, gpsArrowAngle, setRepairGpsOption, setRepairHint, roofGlyphs, setRepairTip, setSorterHint, navOrigin, navRouteInfo, altRouteInfo } from '../js/repairhint.js';
+import { drawHintArrow, drawGpsDashboard, carriedGpsBounds, drawGpsStackArrow, gpsTargets, gpsArrowAngle, setRepairForce, roofGlyphs, setRepairTip, setSorterHint, navOrigin, navRouteInfo, altRouteInfo } from '../js/repairhint.js';
 import { createDemo } from '../js/demo.js';
 import { createHost } from '../js/net/host.js';
 import { createGuest } from '../js/net/guest.js';
@@ -1782,35 +1782,23 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     'the GPS origin follows the carried stack, not the truck');
   assert.ok(bounds.bottom < g.fl.y * 10, 'raised cargo moves the projected GPS bounds upward');
   const box = { left: 80, right: 120, top: 40, bottom: 60 }, target = [200, 50];
-  drawGpsStackArrow(ctx, box, target, 10, 0, '#f57c00', true);
-  drawGpsStackArrow(ctx, box, target, 10, 0, COLORS[1]);
-  assert.deepEqual(arrows, [[138.5, 50], [127.5, 50]], 'both arrows follow the same ray from the stack centre');
-  assert.deepEqual(labels, [{ text: '🔧', x: 126, y: 50 }], 'wrench sits just outside the stack, close behind the arrow');
-  assert.deepEqual(fills, ['#f57c00', COLORS[1]], 'repair and drop-zone arrows use orange and cargo colours');
+  drawGpsStackArrow(ctx, box, target, 10, 0, '#42a5f5');
+  assert.deepEqual(arrows, [[127.5, 50]], 'the sorter arrow follows the ray from the stack centre');
+  assert.deepEqual(labels, [], 'no wrench marker any more: the old repair arrow is gone');
+  assert.deepEqual(fills, ['#42a5f5'], 'the stack-edge arrow is the blue sorter guidance');
   arrows.length = labels.length = fills.length = 0;
-  setRepairHint(true);
+  // Damaged cargo no longer draws a dashboard repair arrow; repair guidance is the
+  // roof/cabin alternative arrow. Only the sorter tutorial arrow remains here.
   drawGpsDashboard(ctx, g, 0, 0, 300, 200);
-  setRepairHint(false);
-  assert.equal(arrows.length, 1, 'only the repair route arrow is drawn on the dashboard');
-  assert.deepEqual(fills, ['#f57c00'], 'the dashboard zone arrow is replaced by the cabin A-pillar box');
-  assert.equal(labels[0].text, '🔧', 'the repair route has a wrench marker');
-  assert.ok(Math.hypot(labels[0].x - arrows[0][0], labels[0].y - arrows[0][1]) < 20,
-    'the cabin wrench stays close to its arrow');
-
-  setRepairHint(true);
-  for (const [repair, expected] of [[true, ['#f57c00']], [false, []]]) {
-    setRepairGpsOption(repair);
-    const targets = gpsTargets(g);
-    assert.equal(!!targets.repair, repair, 'projected cargo uses the repair preference');
-    assert.equal('zone' in targets, false, 'zone navigation has no dashboard channel any more');
-    fills.length = 0;
-    drawGpsDashboard(ctx, g, 0, 0, 300, 200);
-    assert.deepEqual(fills, expected, 'dashboard draws repair guidance only, whatever the preference');
-  }
-  setRepairGpsOption(true);
-  setRepairHint(false);
-  assert.equal(gpsTargets(g).repair, null, 'repair guidance remains gated by its active state');
+  assert.equal(arrows.length, 0, 'no dashboard repair arrow for damaged cargo');
+  assert.equal('repair' in gpsTargets(g), false, 'repair navigation has no dashboard channel any more');
   assert.equal('zone' in gpsTargets(g), false, 'zone guidance lives on the roof/cabin displays, not the dashboard');
+  setSorterHint({ x: 10, y: 5 });
+  drawGpsDashboard(ctx, g, 0, 0, 300, 200);
+  setSorterHint(null);
+  assert.equal(arrows.length, 1, 'only the sorter route arrow is drawn on the dashboard');
+  assert.deepEqual(fills, ['#42a5f5'], 'the dashboard sorter arrow is blue, with no wrench');
+  assert.deepEqual(labels, [], 'no wrench on the dashboard either');
 }
 
 // GPS springs take the short angular arc, overshoot gently, and settle independently.
@@ -1856,14 +1844,14 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   const g = { clock: 0, status: 'play', fl: { x: 0, y: 0, a: 0 }, carried: [1], carriedPen: [{ crash: 1 }],
     repair: { x: 10, y: 0 }, zones: [{ x: 10, y: 0, color: 1, count: 1 }], stacks: [], rooms: [], doors: [] };
   const bounds = { left: 80, right: 120, top: 40, bottom: 60 };
-  setRepairHint(true);
-  drawGpsStackArrow(ctx, bounds, [200, 50], 10, g.clock, COLORS[1], false, g);
+  setSorterHint({ x: 10, y: 0 });
+  drawGpsStackArrow(ctx, bounds, [200, 50], 10, g.clock, COLORS[1], g);
   drawGpsDashboard(ctx, g, 0, 0, 300, 200);
   g.clock = 1 / 60;
-  g.repair = { x: 0, y: 10 };
-  drawGpsStackArrow(ctx, bounds, [100, 150], 10, g.clock, COLORS[1], false, g);
+  setSorterHint({ x: 0, y: 10 });
+  drawGpsStackArrow(ctx, bounds, [100, 150], 10, g.clock, COLORS[1], g);
   drawGpsDashboard(ctx, g, 0, 0, 300, 200);
-  setRepairHint(false);
+  setSorterHint(null);
   assert.ok(angles[2] > 0 && angles[2] < Math.PI / 2, 'the projected marker swings toward its new waypoint');
   assert.ok(positions[2][0] > bounds.right && positions[2][1] > 50, 'the marker position follows its sprung angle');
   assert.ok(angles[3] > -Math.PI / 2 && angles[3] < 0, 'the dashboard marker also swings gradually');
@@ -1880,21 +1868,21 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   const g = { clock: 0, status: 'play', fl: { x: 0, y: 0, a: 0 }, truck: {},
     repair: { x: 10, y: 0 }, carried: [1], carriedPen: [{ crash: 1 }],
     zones: [{ x: 0, y: 10, color: 1, count: 1 }], stacks: [] };
-  setRepairHint(true);
+  setSorterHint({ x: 10, y: 0 });
   const drawAt = (heading) => {
     angles.length = positions.length = labels.length = 0;
     g.fl.a = heading;
     drawGpsDashboard(ctx, g, 100, 50, 300, 200);
     return [...angles];
   };
-  assert.deepEqual(drawAt(0), [-Math.PI / 2], 'ahead points up; the zone arrow no longer shares the dashboard');
-  const fixed = positions.map((p) => [...p]), wrench = [...labels[0]];
+  assert.deepEqual(drawAt(0), [-Math.PI / 2], 'ahead points up; only the sorter arrow shares the dashboard');
+  const fixed = positions.map((p) => [...p]);
   g.clock = 1 / 60;
   // Bearings are measured from the body centre, so steering shifts them a hair off exact.
   assert.ok(Math.abs(drawAt(Math.PI / 2)[0] + Math.PI) < 0.01, 'steering is not delayed by the spring');
   assert.ok(Math.abs(drawAt(Math.PI)[0] + Math.PI * 1.5) < 0.01, 'a destination behind points down');
   assert.deepEqual(positions, fixed, 'steering never moves the dashboard slots');
-  assert.deepEqual(labels[0], wrench, 'the wrench stays fixed with the repair indicator');
+  assert.deepEqual(labels, [], 'no wrench label on the dashboard');
   g.hf = 5;
   g.carriedOffs = [{ x: 20, y: 20 }];
   g.look = { yaw: Math.PI, pitch: 1 };
@@ -1904,7 +1892,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   g.truck.gone = true;
   drawAt(0);
   assert.equal(angles.length, 0, 'removed trucks have no dashboard GPS');
-  setRepairHint(false);
+  setSorterHint(null);
 }
 
 // The repair station blinks on the minimap only while its explanatory tip is visible.
@@ -1923,13 +1911,11 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     draw(ctx, g, { width: 1200, height: 800, dpr: 1, mode: 'cabin' });
     return fills.find((f) => f.args.length === 4 && f.args.every((v, i) => Math.abs(v - rect[i]) < 0.001))?.color;
   };
-  setRepairHint(true);
   setRepairTip(false);
   assert.equal(stationColor(), '#42a5f5', 'the route alone does not highlight the station');
   setRepairTip(true);
   assert.equal(stationColor(), '#fff', 'the visible tip highlights the station');
   setRepairTip(false);
-  setRepairHint(false);
 }
 
 // Set-down dust is suppressed when its landing point is inside any drop zone.
@@ -3336,9 +3322,19 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.deepEqual(roofGlyphs(mk({ carriedPen: [{ crash: 0, sq: 0 }] })), { digit: null, nav: 'N', alt: null },
     'undamaged cargo has no alternative arrow');
   assert.deepEqual(roofGlyphs(mk({ hard: true })), { digit: null, nav: 'N', alt: null },
-    'Normal mode: unreported damage has no alternative arrow, same gate as the stack arrow');
+    'Normal mode: unreported damage has no alternative arrow');
   assert.deepEqual(roofGlyphs(mk({ hard: true, carriedPen: [{ crash: 10, sq: 0, reportedDamage: true }] })),
     { digit: null, nav: 'N', alt: 'E' }, 'reported damage guides to repair in Normal mode');
+  // Barrel tutorial force: the roof alternative arrow lights for uninspected damage,
+  // local truck only — another truck's view (root elsewhere) is unaffected.
+  setRepairForce(true);
+  assert.deepEqual(roofGlyphs(mk({ hard: true })), { digit: null, nav: 'N', alt: 'E' },
+    'barrel tutorial forces the roof repair arrow for uninspected damage');
+  const otherView = mk({ hard: true }); otherView.root = {};
+  assert.equal(altRouteInfo(otherView), null, 'the tutorial force does not light another truck');
+  setRepairForce(false);
+  assert.deepEqual(roofGlyphs(mk({ hard: true })), { digit: null, nav: 'N', alt: null },
+    'force off restores the reported-damage gate');
   // Sorter: a repaired part-empty barrel guides to the nearest sorter workplace, no tutorial state.
   const barrel = {
     carried: [6, 6],
@@ -3587,14 +3583,14 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   const otherOv = dynamicMeshes(g, 'ov', [8, 8]).opaque;
   assert.equal(near(otherOv, roofStrengthColor(truckSegmentColor(1), ROOF_NAV_STRENGTH), otherCentre).length, 12,
     'overview: another truck cabin box arrow shows on its model');
-  // Dashboard keeps repair and sorter arrows; the zone channel is gone.
+  // Dashboard keeps only the sorter arrow; repair and zone channels are gone.
   const fills = [], ctx = new Proxy({ fill: () => fills.push(ctx.fillStyle) },
     { get: (t, k) => k in t ? t[k] : () => {}, set: (t, k, v) => { t[k] = v; return true; } });
   g.carriedPen = [{ crash: 1 }]; g.repair = { x: 16, y: 8 }; g.stacks = [];
-  setRepairHint(true); setSorterHint({ x: 8, y: 16 });
+  setSorterHint({ x: 8, y: 16 });
   drawGpsDashboard(ctx, g, 0, 0, 300, 200);
-  setRepairHint(false); setSorterHint(null);
-  assert.deepEqual(fills, ['#f57c00', '#42a5f5'], 'dashboard draws repair and sorter arrows only, no zone arrow');
+  setSorterHint(null);
+  assert.deepEqual(fills, ['#42a5f5'], 'dashboard draws the sorter arrow only, no repair or zone arrow');
 }
 
 // Dark mode: headlights, reverse/brake lights; ceiling fixtures give no point light

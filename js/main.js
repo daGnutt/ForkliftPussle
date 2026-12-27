@@ -35,7 +35,7 @@ import { setBeaconLightsEnabled } from './beacon-lights.js';
 import { chaseDrift, chaseOrbit, lookYawDelta, toggleCabinView, enterRotatedChase, springRotatedChase, holdingRotatedChase, advanceRotatedChase, overviewRotation, CHASE_TILES, CHASE_DEFAULT, CHASE_TILT, chaseZoom as chaseZoomOf, chaseTiles as chaseTilesOf, cameraLook } from './gl/camera.js';
 import { initTestingBanner, isTesting } from './testing.js';
 import { startSplash3d } from './splash3d.js';
-import { repairArrowWanted, repairHintWanted, setRepairHint, setRepairTip, setSorterHint, setRepairGpsOption, REPAIRED_KEY } from './repairhint.js';
+import { repairArrowWanted, repairHintWanted, setRepairForce, setRepairTip, setSorterHint, REPAIRED_KEY } from './repairhint.js';
 import { BARREL_LEAK_KEY, BARREL_REFILL_KEY, BARREL_REFILL_WATCH_KEY, barrelTutorialStep, nearestSorterPad } from './barreltutorial.js';
 import { loadTutorialParts, partDone, tutorialCheckboxChecked, markTutorialPart, setExistingTutorialParts, hasDamagedBox, hasTumbledBox } from './tutorialparts.js';
 import { standardPads } from './gamepad.js';
@@ -1337,14 +1337,14 @@ function checkOpenTip() {
   if (!near) return;
   showTip('open-top', 'This is an <b>open-top box</b>: nothing can be stacked on top of it.');
 }
-// The route arrow stays active whenever the load qualifies; only its explanatory pop-up is one-time per device.
+// The roof route arrow stays active whenever the load qualifies; only its explanatory pop-up is one-time per device.
 let repairTipOn = false;
 function checkRepairTip() {
-  if (mp?.observer) { repairTipOn = false; setRepairHint(false); setRepairTip(false); return; }
+  if (mp?.observer) { repairTipOn = false; setRepairForce(false); setRepairTip(false); return; }
   if (game.repair?.on) markTutorialPartDone('repair');
-  const force = barrelTutStep === 1 && !!game.repair; // barrel tutorial: arrow + highlight regardless of inspection
+  const force = barrelTutStep === 1 && !!game.repair; // barrel tutorial: roof arrow + highlight regardless of inspection
   const active = !splashOn && !view.menuOpen && (force || repairArrowWanted(game));
-  setRepairHint(active, force);
+  setRepairForce(active && force);
   const on = active && !tipUntil && (force || (tutorialOn && repairHintWanted(game, partDone(tutorialParts, 'repair'))));
   setRepairTip(on);
   if (barrelTutStep) { repairTipOn = false; return; } // barrel box owns the banner
@@ -1369,7 +1369,7 @@ function nextTutorial() {
 }
 let tutStart = { x: game.fl.x, y: game.fl.y };
 function checkTutorial() {
-  if (mp?.observer) { tutorialEl.classList.add('hide'); repairTipOn = false; barrelTutStep = 0; setRepairHint(false); setRepairTip(false); setSorterHint(null); return; }
+  if (mp?.observer) { tutorialEl.classList.add('hide'); repairTipOn = false; barrelTutStep = 0; setRepairForce(false); setRepairTip(false); setSorterHint(null); return; }
   checkBarrelTutorial();
   checkEventTips();
   checkOpenTip();
@@ -1999,15 +1999,10 @@ function showRumbleSupport() {
   if (rumbleSupportEl.textContent !== text) rumbleSupportEl.textContent = text;
 }
 setInterval(() => { if (view.menuOpen && menuEl.dataset.page === 'rumble') showRumbleSupport(); }, 1000); // the game loop is paused in the menu
-const repairGpsOpt = document.getElementById('repairGpsOpt');
-repairGpsOpt.checked = localStorage.getItem('forklift-repair-gps') !== '0';
-repairGpsOpt.addEventListener('change', () => {
-  localStorage.setItem('forklift-repair-gps', repairGpsOpt.checked ? '1' : '0');
-  setRepairGpsOption(repairGpsOpt.checked);
-});
-setRepairGpsOption(repairGpsOpt.checked);
-// Zone navigation has no option any more (roof arrow + cabin A-pillar box, always on); drop the old key.
+// Navigation has no option any more (roof arrows + cabin A-pillar box, always on);
+// drop the old zone/repair GPS keys.
 localStorage.removeItem('forklift-zone-gps');
+localStorage.removeItem('forklift-repair-gps');
 const chaseZoomSel = document.getElementById('chaseZoom');
 const overviewRotationSel = document.getElementById('overviewRotation');
 const overviewRotationValue = document.getElementById('overviewRotationValue');

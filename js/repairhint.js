@@ -130,18 +130,23 @@ export function navRouteInfo(g) {
   return colorRouteInfo(g);
 }
 
+// Local view state: the barrel tutorial's repair force (step 1 lights the roof alternative
+// arrow even for uninspected damage in Normal, local truck only), the sorter tutorial pad
+// for the stack-edge/dashboard sorter arrow, and the repair tip highlight.
+const hint = { force: false, sorter: null, tip: false };
+
 // Alternative navigation: the repair station while carrying repairable damaged cargo, or the
 // nearest sorter workplace while carrying a repaired but part-empty barrel. Derived purely
 // from synced state (carried pens, station, sorter pads) for every truck — no local hint,
 // tutorial or option state — so other players see where a truck wants to navigate, exactly
-// like the ordinary arrow. The repair-GPS option and the barrel tutorial keep governing the
-// stack-edge/dashboard arrows; the roof/cabin display is the truck's own instrument and
-// always shows both channels. Repair wins over sorter when both somehow apply (repaired
-// barrel plus another damaged box in the same stack). Arrival uses the same radius and X.
+// like the ordinary arrow. The one local exception is the barrel tutorial force above.
+// Repair wins over sorter when both somehow apply (repaired barrel plus another damaged
+// box in the same stack). Arrival uses the same radius and X.
 export function altRouteInfo(g) {
   if (g.status !== 'play') return null;
   let destination = null, kind = null;
-  if (repairArrowWanted(g)) { destination = g.repair; kind = 'repair'; }
+  const forced = hint.force && g === (g.root || g) && g.repair && g.carried?.length;
+  if (repairArrowWanted(g) || forced) { destination = g.repair; kind = 'repair'; }
   else if (g.sorterPads?.length && carriedRefillBarrel(g)) {
     const origin = navOrigin(g);
     destination = g.sorterPads.reduce((best, pad) => (!best || dist(origin, pad) < dist(origin, best) ? pad : best), null);
@@ -166,19 +171,15 @@ function carriedRefillBarrel(g) {
   return false;
 }
 
-const hint = { on: false, force: false, sorter: null, tip: false, repairGps: true };
-// `force` is the barrel tutorial: arrow even for uninspected damage in Normal.
-export const setRepairHint = (on, force = false) => { hint.on = on; hint.force = on && force; };
+export const setRepairForce = (force) => { hint.force = !!force; };
+export const repairForceOn = () => hint.force;
 export const setSorterHint = (pad) => { hint.sorter = pad || null; };
-export const repairHintOn = () => hint.on;
 export const setRepairTip = (on) => { hint.tip = on; };
 export const repairTipVisible = () => hint.tip;
-export const setRepairGpsOption = (repair) => { hint.repairGps = repair; };
-// Stack-edge/dashboard guidance channels. Zone navigation is not one of them any more:
-// it lives on the roof display in overview/chase and the cabin A-pillar box in cabin view,
-// always on with no option. Repair and sorter guidance remain here.
+// The old stack-edge/dashboard guidance channels are down to one: the sorter tutorial
+// arrow. Zone/parking and repair navigation live on the roof display in overview/chase
+// and the cabin A-pillar box in cabin view, always on with no option.
 export const gpsTargets = (g) => ({
-  repair: hint.repairGps && hint.on && (hint.force || repairArrowWanted(g)) ? repairRouteTarget(g) : null,
   sorter: hint.sorter ? routeTarget(g, hint.sorter) : null,
 });
 
@@ -237,10 +238,10 @@ export function roofGlyphs(g) {
   // is frozen, and solving a level changes stacksLen, so a stale solved flag cannot survive.
   if (!cached || cached.root !== (g.root || g) || cached.clock !== g.clock || cached.x !== g.fl.x || cached.y !== g.fl.y
     || cached.carriedKey !== carriedKey || cached.penKey !== penKey || cached.zones !== g.zones
-    || cached.stacksLen !== g.stacks?.length || cached.status !== g.status) {
+    || cached.stacksLen !== g.stacks?.length || cached.status !== g.status || cached.force !== hint.force) {
     cached = {
       root: g.root || g, clock: g.clock, x: g.fl.x, y: g.fl.y, carriedKey, penKey,
-      zones: g.zones, stacksLen: g.stacks?.length, status: g.status,
+      zones: g.zones, stacksLen: g.stacks?.length, status: g.status, force: hint.force,
       solved: !g.endless && !!g.zones?.length && isSolved(g),
       info: navRouteInfo(g), altInfo: altRouteInfo(g),
     };
@@ -282,14 +283,6 @@ export function drawHintArrow(ctx, x, y, ang, size, clock, color = '#42a5f5') {
   ctx.restore();
 }
 
-export function drawHintWrench(ctx, x, y, size) {
-  ctx.save();
-  ctx.font = `${Math.max(12, size)}px sans-serif`;
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillText('🔧', x, y);
-  ctx.restore();
-}
-
 export function carriedGpsBounds(g, proj) {
   if (!g.carried?.length) return null;
   const base = toWorld(g.fl, FL.carryX, 0), offsets = carriedWorldOffs(g), points = [];
@@ -312,17 +305,16 @@ export function carriedGpsBounds(g, proj) {
   };
 }
 
-// Both virtual arrow tails start at the stack centre; only the markers outside its outline are drawn.
-export function drawGpsStackArrow(ctx, bounds, target, size, clock, color, wrench = false, g = null) {
+// The virtual arrow tail starts at the stack centre; only the marker outside its outline is drawn.
+export function drawGpsStackArrow(ctx, bounds, target, size, clock, color, g = null) {
   const cx = (bounds.left + bounds.right) / 2, cy = (bounds.top + bounds.bottom) / 2;
   const targetAngle = Math.atan2(target[1] - cy, target[0] - cx);
-  const angle = g ? gpsArrowAngle(g, wrench ? 'stack-repair' : 'stack-zone', targetAngle) : targetAngle;
+  const angle = g ? gpsArrowAngle(g, 'stack-sorter', targetAngle) : targetAngle;
   const dx = Math.cos(angle), dy = Math.sin(angle);
   const edge = Math.min((bounds.right - bounds.left) / 2 / (Math.abs(dx) || 1e-9),
     (bounds.bottom - bounds.top) / 2 / (Math.abs(dy) || 1e-9));
-  const distance = edge + size * (wrench ? 1.85 : 0.75);
+  const distance = edge + size * 0.75;
   drawHintArrow(ctx, cx + dx * distance, cy + dy * distance, angle, size, clock, color);
-  if (wrench) drawHintWrench(ctx, cx + dx * (distance - size * 1.25), cy + dy * (distance - size * 1.25), size);
 }
 
 // Pulsing blue halo of radius r around (x, y).
@@ -333,24 +325,16 @@ export function drawHintGlow(ctx, x, y, r, clock) {
   ctx.beginPath(); ctx.arc(x, y, r * k, 0, Math.PI * 2); ctx.fill();
 }
 
-// Dashboard directions stay truck-relative; only changes in world bearing are sprung.
-// Repair and sorter only: zone navigation moved to the cabin A-pillar display box.
+// Dashboard direction stays truck-relative; only changes in world bearing are sprung.
+// Sorter tutorial only: zone/parking and repair navigation live on the cabin A-pillar
+// display box, so the old dashboard repair arrow (and its wrench) are gone.
 export function drawGpsDashboard(ctx, g, x, y, w, h) {
-  const { repair, sorter } = gpsTargets(g);
-  if (g.truck?.gone || (!repair && !sorter)) return;
+  const { sorter } = gpsTargets(g);
+  if (g.truck?.gone || !sorter) return;
   const size = Math.max(14, Math.min(32, Math.min(w, h) * 0.055));
   const cx = x + w / 2, cy = y + h * 0.7;
   const origin = navOrigin(g);
-  const direction = (target, channel) => {
-    const bearing = Math.atan2(target.y - origin.y, target.x - origin.x);
-    return gpsArrowAngle(g, channel, bearing) - g.fl.a - Math.PI / 2;
-  };
-  if (repair) {
-    const rx = cx - size * 1.8;
-    drawHintArrow(ctx, rx, cy, direction(repair, 'dashboard-repair'), size, g.clock, '#f57c00');
-    drawHintWrench(ctx, rx, cy + size * 1.25, size);
-  }
-  if (sorter) {
-    drawHintArrow(ctx, cx, cy - size * 1.8, direction(sorter, 'dashboard-sorter'), size, g.clock, '#42a5f5');
-  }
+  const bearing = Math.atan2(sorter.y - origin.y, sorter.x - origin.x);
+  const angle = gpsArrowAngle(g, 'dashboard-sorter', bearing) - g.fl.a - Math.PI / 2;
+  drawHintArrow(ctx, cx, cy, angle, size, g.clock, '#42a5f5');
 }

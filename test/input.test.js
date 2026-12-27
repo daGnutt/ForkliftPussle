@@ -14,7 +14,7 @@ import { drive } from '../js/forklift.js';
 import { newGame, update, forkDown } from '../js/game.js';
 import { createLocal } from '../js/local.js';
 import { CHASE_TILT, CHASE_TILES, CHASE_DEFAULT, chaseTiles, chaseZoom, overviewRotation } from '../js/gl/camera.js';
-import { repairArrowWanted, repairHintWanted, setRepairHint, setRepairTip, setSorterHint, gpsTargets, repairHintOn, repairTipVisible } from '../js/repairhint.js';
+import { repairArrowWanted, repairHintWanted, setRepairForce, setRepairTip, setSorterHint, gpsTargets, repairForceOn, repairTipVisible } from '../js/repairhint.js';
 import { barrelTutorialStep, nearestSorterPad, BARREL_LEAK_KEY, BARREL_REFILL_KEY, BARREL_REFILL_WATCH_KEY } from '../js/barreltutorial.js';
 import { hitRows } from '../js/gl/overlay.js';
 import { TUTORIAL_PARTS, loadTutorialParts, partDone, allTutorialPartsDone, tutorialCheckboxChecked, markTutorialPart, setExistingTutorialParts, hasDamagedBox, hasTumbledBox } from '../js/tutorialparts.js';
@@ -145,40 +145,26 @@ assert.equal(hasGameplayInput({ forkUp: true }), true, 'fork input resumes a sav
   }
 }
 
-// The repair GPS checkbox defaults on and persists; the drop-zone GPS option is gone
-// (zone navigation is always on: roof arrow in overview/chase, A-pillar box in cabin).
+// The repair GPS checkbox is gone with the old repair arrow (roof alternative arrow,
+// always on); both old GPS keys are dropped at startup.
 {
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   const camera = html.split('<div class="page" data-page="camera" hidden>')[1].split('<div class="page"')[0];
-  assert.match(camera, /<input type="checkbox" id="repairGpsOpt">/);
+  assert.doesNotMatch(camera, /repairGpsOpt/, 'no repair GPS checkbox any more');
   assert.doesNotMatch(camera, /zoneGpsOpt/, 'no drop-zone GPS checkbox any more');
   const source = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
-  assert.doesNotMatch(source, /zoneGpsOpt/, 'main no longer wires a zone GPS option');
-  const setup = source.slice(source.indexOf("const repairGpsOpt ="), source.indexOf("const chaseZoomSel ="));
-  const data = new Map([['forklift-zone-gps', '0']]), boxes = {}, options = [];
-  const restore = () => {
-    boxes.repairGpsOpt = { addEventListener(type, fn) { this[type] = fn; } };
-    runInNewContext(setup, {
-      document: { getElementById: (id) => boxes[id] },
-      localStorage: {
-        getItem: (key) => data.get(key) ?? null,
-        setItem: (key, value) => data.set(key, value),
-        removeItem: (key) => data.delete(key),
-      },
-      setRepairGpsOption: (repair) => options.push(repair),
-    });
-  };
-  restore();
-  assert.equal(options.at(-1), true, 'repair GPS defaults on');
+  assert.doesNotMatch(source, /repairGpsOpt|zoneGpsOpt/, 'main no longer wires a GPS option');
+  const setup = source.slice(source.indexOf('// Navigation has no option'), source.indexOf('const chaseZoomSel ='));
+  const data = new Map([['forklift-zone-gps', '0'], ['forklift-repair-gps', '0']]);
+  runInNewContext(setup, {
+    localStorage: {
+      getItem: (key) => data.get(key) ?? null,
+      setItem: (key, value) => data.set(key, value),
+      removeItem: (key) => data.delete(key),
+    },
+  });
   assert.equal(data.has('forklift-zone-gps'), false, 'the old zone GPS key is dropped');
-  boxes.repairGpsOpt.checked = false; boxes.repairGpsOpt.change();
-  assert.equal(data.get('forklift-repair-gps'), '0');
-  assert.equal(options.at(-1), false);
-  restore();
-  assert.equal(options.at(-1), false, 'the repair preference is restored');
-  boxes.repairGpsOpt.checked = true; boxes.repairGpsOpt.change();
-  restore();
-  assert.equal(options.at(-1), true);
+  assert.equal(data.has('forklift-repair-gps'), false, 'the old repair GPS key is dropped');
 }
 
 // The repair tip and its highlight follow the visible banner, independently of the route.
@@ -190,41 +176,41 @@ assert.equal(hasGameplayInput({ forkUp: true }), true, 'fork input resumes a sav
     mp: null, game: { status: 'play', repair: {}, carried: [1], carriedPen: [{ crash: 1 }] },
     splashOn: false, view: { menuOpen: false }, tipUntil: 0, tutStep: 0, tutorialOn: true, barrelTutStep: 0,
     localStorage: { getItem: (key) => data.get(key), setItem: (key, value) => data.set(key, value) },
-    REPAIRED_KEY: 'repaired', repairArrowWanted, repairHintWanted, setRepairHint, setRepairTip,
+    REPAIRED_KEY: 'repaired', repairArrowWanted, repairHintWanted, setRepairForce, setRepairTip,
     tutorialParts: {}, partDone, markTutorialPartDone: (id) => { context.tutorialParts[id] = true; },
     tutorialEl: { classList: { remove: (c) => classes.delete(c) }, innerHTML: '' },
     showTutorial: () => classes.add('hide'),
   };
   runInNewContext(setup, context);
   context.checkRepairTip();
-  assert.equal(repairHintOn(), true);
+  assert.equal(repairForceOn(), false, 'no tutorial force outside the barrel sequence');
   assert.equal(repairTipVisible(), true);
   assert.equal(classes.has('hide'), false);
   context.tipUntil = 1;
   context.checkRepairTip();
   assert.equal(repairTipVisible(), false, 'another tip hides the station highlight');
-  assert.equal(repairHintOn(), true, 'the repair route remains active');
+  assert.equal(repairForceOn(), false, 'another tip does not force the roof arrow');
   context.tipUntil = 0;
   context.tutorialParts = { repair: true };
   context.checkRepairTip();
   assert.equal(repairTipVisible(), false, 'the station is not highlighted after the first repair');
-  assert.equal(repairHintOn(), true, 'guidance remains available after the first repair');
+  assert.equal(repairForceOn(), false, 'no force after the first repair either');
   context.mp = { observer: true };
   context.checkRepairTip();
-  assert.equal(repairHintOn(), false);
+  assert.equal(repairForceOn(), false);
   assert.equal(repairTipVisible(), false);
-  // Tips are locked behind the tutorial toggle; the route arrow is not a tip.
+  // Tips are locked behind the tutorial toggle; the roof route arrow is not a tip.
   context.mp = null; context.tutorialParts = {}; context.tutorialOn = false;
   context.checkRepairTip();
   assert.equal(repairTipVisible(), false, 'no repair tip or highlight with the tutorial off');
-  assert.equal(repairHintOn(), true, 'repair route arrow keeps its own gating');
-  // Barrel tutorial step 1 forces arrow + highlight even for uninspected
+  assert.equal(repairForceOn(), false, 'roof repair arrow keeps its own gating, tutorial off');
+  // Barrel tutorial step 1 forces roof arrow + highlight even for uninspected
   // damage in Normal, and owns the banner.
   context.game = { status: 'play', hard: true, repair: { x: 9, y: 9 }, carried: [6], carriedPen: [{ crash: 5, barrelPart: 'base' }] };
   context.barrelTutStep = 1;
   context.tutorialEl.innerHTML = 'barrel box';
   context.checkRepairTip();
-  assert.equal(repairHintOn(), true, 'barrel tutorial forces the repair arrow');
+  assert.equal(repairForceOn(), true, 'barrel tutorial forces the roof repair arrow');
   assert.equal(repairTipVisible(), true, 'barrel tutorial highlights the station');
   assert.equal(context.tutorialEl.innerHTML, 'barrel box', 'generic repair tip does not overwrite the barrel box');
   context.barrelTutStep = 0;
