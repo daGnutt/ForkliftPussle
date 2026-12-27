@@ -507,7 +507,7 @@ registerCommit('cone', (g, bot, s, phase) => {
   const d = s.data;
   if (phase === 'despawn') {
     const i = g.cones.findIndex((c) => c.id === d.id && Math.hypot(c.x - s.at.x, c.y - s.at.y) < 0.22);
-    if (i >= 0) { bot.lastJobTruck = d.sourceTruck ?? null; bot.lastJobType = 'retrieve'; g.cones.splice(i, 1); shiftBump(g, 'conesRetrieved'); }
+    if (i >= 0) { bot.lastJobTruck = d.sourceTruck ?? null; bot.lastJobType = 'retrieve'; g.cones.splice(i, 1); shiftBump(g, 'conesRetrieved'); if (bot.coneRouteFails) delete bot.coneRouteFails[d.id]; }
     return;
   }
   if (!clearConeSpot(g, s.at)) return;
@@ -670,12 +670,18 @@ function laserSight(g, bot, cone) {
     }));
 }
 
-// Can the bot's centre reach the cone's centre (static obstacles only; trucks and bots move)?
+// Can the bot's centre reach the cone's centre (walls and map edge only; trucks and bots
+// move, and stacks do not count: stack/barrel cones sit in corners near their stack by
+// design, and approach + reverse despawn retrieves them fine -- the progress-based stuck
+// commit in spawn.js is what protects against sliding, not this check).
 function coneCentreReachable(g, cone) {
   return cone.x >= BOT_R && cone.y >= BOT_R && cone.x <= g.w - BOT_R && cone.y <= g.h - BOT_R
-    && !g.walls.some((w) => rectDist(cone.x, cone.y, w) < BOT_R)
-    && !g.stacks.some((s) => nearBox(s, cone.x, cone.y, BOT_R));
+    && !g.walls.some((w) => rectDist(cone.x, cone.y, w) < BOT_R);
 }
+
+// A single failed route plan (congestion, a capped search) is not a death sentence for a
+// reachable cone: skip and retry, and only burn it after repeated failures.
+const LASER_ROUTE_FAILS = 3;
 
 // Nearest reachable clear floor point within laser range that sees the cone.
 function firingSpot(g, bot, cone) {
@@ -749,7 +755,7 @@ function abortConeJob(g, bot, skipSecs = 0, task = bot.task) {
 }
 
 function startConeJob(g, bot, selected, placement) {
-  // Unreachable centre (shoved against a wall/stack): go straight for a firing spot
+  // Unreachable centre (shoved against a wall): go straight for a firing spot
   // instead of approaching the cone and only then deciding to burn it.
   if (selected.type === 'retrieve' && !coneCentreReachable(g, selected.item)) {
     const spot = firingSpot(g, bot, selected.item);
@@ -781,9 +787,16 @@ function stepConeWork(g, bot, doneZones, stackAt, task) {
   if (distance >= (task.type === 'retrieve' ? 0.7 : task.type === 'laser' ? 0.3 : 0.2)) {
     if (task.type !== 'place' && bot.repath <= REPLAN) {
       const cone = task.type !== 'place' && g.cones.find((item) => item.id === task.id);
+      // Reachable centre + first route failures: skip and retry later instead of burning.
+      if (task.type === 'retrieve' && cone && coneCentreReachable(g, cone)) {
+        const fails = bot.coneRouteFails ||= {};
+        fails[cone.id] = (fails[cone.id] || 0) + 1;
+        if (fails[cone.id] < LASER_ROUTE_FAILS) { abortConeJob(g, bot, SKIP_SECS, task); return; }
+        delete fails[cone.id];
+      }
       const spot = cone && firingSpot(g, bot, cone);
       if (!spot) abortConeJob(g, bot, SKIP_SECS, task);
-      else { // unreachable: burn it from a distance instead
+      else { // unreachable, or repeatedly unroutable: burn it from a distance instead
         bot.task = { ...task, type: 'laser', goal: spot };
         bot.path = []; bot.passing = null; bot.repath = 0;
       }
@@ -808,7 +821,7 @@ function stepConeWork(g, bot, doneZones, stackAt, task) {
     return;
   }
 
-  // A cone shoved against a wall or stack has a centre the bot's body can never reach:
+  // A cone shoved against a wall has a centre the bot's body can never reach:
   // reversing onto it would only slide along the obstacle, so burn it even at close range.
   if (task.type === 'retrieve' && cone && !coneCentreReachable(g, cone)) {
     const spot = firingSpot(g, bot, cone);

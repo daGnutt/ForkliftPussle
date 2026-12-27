@@ -5322,6 +5322,45 @@ for (const kind of ['wall', 'stack']) {
   assert.ok(g.clock - t1 < 3 && minY > 3.5, 'no-progress reverse gives up promptly instead of sliding to the corner');
 }
 
+// A tipped stack cone in its corner is retrieved by approach + reverse, not lasered:
+// stacks no longer make the centre "unreachable" (only walls and the map edge do).
+{
+  const g = newGame(1, 0);
+  flatWorld(g); g.areas = []; g.bot = null; g.inspector = null; g.oil = []; g.zones = [];
+  g.stacks = [{ x: 8, y: 8, layers: [0], a: 0 }];
+  g.cones = [{ id: 'stack', goalId: 'obsolete:stack', x: 8.68, y: 8.68, a: 0, tipped: true, squished: false }];
+  Object.assign(g.fl, { x: 14, y: 1, speed: 0 });
+  Object.assign(g.coneBot, { x: 5, y: 8.68, a: 0, show: 1, mode: 'out', path: [], repath: 0, state: 'loiter' });
+  let laser = false, despawn = false;
+  for (let i = 0; i < 120 * 60 && g.cones.length; i++) {
+    g.clock += 1 / 120; stepConeBot(g, 1 / 120, []);
+    laser ||= !!g.coneBot.laser; despawn ||= g.coneBot.seq?.kind === 'despawn';
+  }
+  assert.equal(g.cones.length, 0, 'the stack cone is removed');
+  assert.ok(despawn && !laser, 'the stack cone is retrieved, not lasered');
+}
+
+// A reachable cone whose route fails once is skipped and retried, not burned; only
+// repeated route failures convert the retrieve into a laser job.
+{
+  const g = newGame(1, 0);
+  g.stacks = []; g.zones = []; g.areas = []; g.bot = null; g.inspector = null; g.oil = [];
+  const cx = g.w / 2, cy = g.h / 2, gap = 0.4, t = 0.2, h = 1.5;
+  g.walls.push({ x: cx - h, y: cy - h, w: 2 * h, h: t }, { x: cx - h, y: cy + h - t, w: 2 * h, h: t },
+    { x: cx - h, y: cy - h, w: t, h: 2 * h },
+    { x: cx + h - t, y: cy - h, w: t, h: h - gap / 2 }, { x: cx + h - t, y: cy + gap / 2, w: t, h: h - gap / 2 });
+  g.cones = [{ id: 'trapped', goalId: 'obsolete:1', x: cx, y: cy, a: 0, tipped: false, squished: false }];
+  Object.assign(g.fl, { x: 1, y: 1, speed: 0 });
+  Object.assign(g.coneBot, { x: cx + 6, y: cy + 6, show: 1, mode: 'out', path: [], repath: 0, state: 'loiter' });
+  let laserAt = null;
+  for (let i = 0; i < 120 * 180 && g.cones.length; i++) {
+    g.clock += 1 / 120; stepConeBot(g, 1 / 120, []);
+    if (g.coneBot.task?.type === 'laser' && laserAt == null) laserAt = g.clock;
+  }
+  assert.equal(g.cones.length, 0, 'the repeatedly unroutable cone is eventually burned');
+  assert.ok(laserAt > 15, 'the first route failures skip and retry instead of lasering at once');
+}
+
 // The debug command makes the cone bot laser every existing cone, even useful ones.
 {
   const g = newGame(1, 0);
