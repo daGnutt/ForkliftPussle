@@ -1177,6 +1177,37 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.equal(tm.tilt, null);
 }
 
+// A box's crumple pattern travels with the box: the same pen draws identical dent shapes on the
+// floor, on top of a stack, carried (a one-box stack at fork height) and in a photo snapshot,
+// instead of morphing when its stack index changes. Old pens without dentSeed fall back stably.
+{
+  const pen = { crash: 25, deco: 2, dentSeed: 1234, dent: { t: 1, c: [0, 0, 1, 0], s: [0, 1, 0, 0] } };
+  const dentXY = (layers, pens, level = 0) => {
+    const tm = new Mesh();
+    addGLStack(new Mesh(), tm, 0, 0, layers.map(() => 0), layers, level, [], 0, 0, pens);
+    const pts = [];
+    for (let i = 0; i < tm.n; i += 10)
+      if (Math.abs(tm.a[i + 9] - 0.6) < 1e-6 && Math.abs(tm.a[i + 6] - 43 / 255) < 1e-6)
+        pts.push([tm.a[i], tm.a[i + 1]]);
+    return pts;
+  };
+  setDecalsEnabled(false);
+  try {
+    const floor = dentXY([0], [pen]);
+    assert.ok(floor.length > 0, 'dent decals are drawn');
+    assert.deepEqual(dentXY([1, 0], [{}, pen]), floor, 'stacking a dented box does not redraw its crumples');
+    assert.deepEqual(dentXY([1, 1, 0], [{}, {}, pen]), floor, 'a higher stack index keeps the same crumples');
+    assert.deepEqual(dentXY([0], [pen], 3), floor, 'carried at fork height keeps the same crumples');
+    const photoPen = JSON.parse(JSON.stringify(pen)); // photo snapshots copy pens as plain data
+    assert.deepEqual(dentXY([1, 0], [{}, photoPen]), floor, 'the photo copy keeps the same crumples');
+    const legacy = { ...pen }; delete legacy.dentSeed;
+    assert.deepEqual(dentXY([1, 0], [{}, legacy]), dentXY([0], [legacy]),
+      'a pre-dentSeed pen still keeps its crumples across stack positions');
+    assert.notDeepEqual(dentXY([0], [{ ...pen, dentSeed: 987 }]), floor,
+      'a different dentSeed draws a different pattern');
+  } finally { setDecalsEnabled(true); }
+}
+
 // Carriage parts must not expose overlapping faces in the same plane at any fork height.
 {
   const g = newGame(1);

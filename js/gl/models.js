@@ -1,7 +1,7 @@
 import { COLORS } from '../level.js';
 import { theme } from '../theme.js';
 import { FL, MAX_LAYERS, toWorld, truckColor, truckSegmentColor, truckGhostColor } from '../forklift.js';
-import { topShapes, DENT_FILL } from '../dents.js';
+import { topShapes, dentSeedFor, DENT_FILL } from '../dents.js';
 import { tapeShapes, TAPE_FILL } from '../repair.js';
 import { decalsEnabled, boxDeco, boxDecalShapes, OPEN_BOX_DECAL_EDGES } from '../decals.js';
 import { carriedDrawH, carriedWorldOffs, carriedJoltZ, liftedHf, crashBlink } from '../game.js';
@@ -86,7 +86,10 @@ export function addPallet(m, x, y, r, z, pen, bottom, sink = 0) {
 // A box that tumbled lies on its side or upside down (`pen.tip`, `tipShow` while it rolls over) and may have lost its pallet
 // (`pen.loose`, the pallet's own floor pose; `loose.bare` draws only the box, e.g. while the righting bot carries it). A toppled box is built upright, rolled about its pallet axis (local x) and set on the floor again.
 // Upright boxes are rebuilt every frame; cache each distinct box (colour,
-// damage, tape, decals, level) as a template mesh and stamp it out.
+// damage, tape, decals, level) as a template mesh and stamp it out. The dent
+// pattern is seeded from the pen (dentSeed, inside the key's pen JSON), not
+// the level, so a box keeps its crumples wherever it sits; level stays in
+// the key only for the pallet/bottom faces that genuinely differ by height.
 const boxCache = new Map();
 function addBox(m, tm, x, y, r, z, col, pen, level) {
   const loose = pen?.loose, tilt = pen?.tipShow ?? [0, Math.PI / 2, Math.PI][pen?.tip || 0];
@@ -171,7 +174,7 @@ function addParts(m, tm, x, y, r, z, col, pen, level, withPallet) {
   const top = z1 + (pen?.open ? 0.03 : 0.02);
   const place = (u, v) => [x + (u * co - v * si) * scale, y + (u * si + v * co) * scale];
   if (pen?.tape && !pen.wide && !pen.barrelPart) addFilmWrap(tm, x, y, r, z0, hx, hy);
-  if (dented) for (const poly of topShapes(pen, level + Math.round(col * 7))) tm.poly(poly.map(([u, v]) => place(u, v)), top, [...parseColor(DENT_FILL).slice(0, 3), 0.6]);
+  if (dented) for (const poly of topShapes(pen, dentSeedFor(pen, col))) tm.poly(poly.map(([u, v]) => place(u, v)), top, [...parseColor(DENT_FILL).slice(0, 3), 0.6]);
   if (pen?.tape) for (const poly of tapeShapes(pen)) tm.poly(poly.map(([u, v]) => place(u, v)), top + 0.002, [...parseColor(TAPE_FILL).slice(0, 3), 0.9]);
   if (pen?.open && decalsEnabled()) {
     // The "do not stack" sign appears only on the two pallet-entry sides.

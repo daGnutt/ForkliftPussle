@@ -63,11 +63,12 @@ const PALLET_INERTIA = 0.17; // radius of gyration squared of a unit box
 const ALIGN_MIN_SPEED = 0.05;
 const ALIGN_RATE = 1.2; // rad/s a nudged stack turns square to the forklift
 
-// `deco` is the box's decal kind; it lives in the pen entry so it travels with the box.
+// `deco` is the box's decal kind and `dentSeed` seeds its crumple pattern; both live in the pen
+// entry so they travel with the box instead of being redrawn from its stack position.
 // `open` marks an open-top box: nothing can be stacked on it, so it only ever sits on top of a stack.
 // `wide` marks a wide box (1×2 tiles, long side across the forks): only forks that have both tines under it can lift it, and it only
 // stacks on (and under) other wide boxes.
-const newPen = (col = 0, seed = 0, open = false, wide = false) => ({ crash: 0, sq: 0, deco: open ? 4 : boxDecalKind(col, seed), ...(open && { open: true }), ...(wide && { wide: true }) });
+const newPen = (col = 0, seed = 0, open = false, wide = false) => ({ crash: 0, sq: 0, deco: open ? 4 : boxDecalKind(col, seed), dentSeed: seed * 17 + col * 7, ...(open && { open: true }), ...(wide && { wide: true }) });
 export const topOpen = (pens) => !!pens?.[pens.length - 1]?.open;
 const blocksStacking = (pens) => topOpen(pens) || pens?.[pens.length - 1]?.barrelPart === 'top' || isToppled(pens?.[pens.length - 1]) || isToppled(pens?.[0]);
 // A box that toppled lies on its side (`pen.tip` 1) or upside down (2): it cannot be stacked on, lifted or count for a drop point.

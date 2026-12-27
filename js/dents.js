@@ -34,6 +34,12 @@ export function toLocalDir(dx, dy, a) {
 }
 
 const jit = (seed, k) => hash(seed, k, 91) - 0.5;
+
+// The dent pattern's seed lives in the pen so it travels with the box (like `deco`): stacking,
+// carrying or photographing a box must never redraw its crumples. Pens from older saves have no
+// dentSeed; fall back to colour + decal kind, which also travel with the box.
+export const dentSeedFor = (pen, col = 0) =>
+  Number.isFinite(pen?.dentSeed) ? pen.dentSeed : Math.round(col * 7 + (pen?.deco ?? 0) * 13);
 const CORNERS = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
 
 // Jagged blob around (cx, cy) with half sizes rx, ry.
@@ -47,7 +53,7 @@ function blob(cx, cy, rx, ry, seed) {
 }
 
 // Crumpled patches on the lid, in box-local tile units (the box spans -0.5..0.5).
-export function topShapes(pen, seed = 0) {
+export function topShapes(pen, seed = dentSeedFor(pen)) {
   const d = severity(pen), out = [];
   if (d.t > 0) out.push(blob(jit(seed, 50) * 0.2, jit(seed, 51) * 0.2, 0.12 + 0.3 * d.t, 0.12 + 0.3 * d.t, seed));
   d.c.forEach((v, i) => {
