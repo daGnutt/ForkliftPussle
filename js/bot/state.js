@@ -2,7 +2,7 @@ import { BOT_R, BOT_SPACE, BOT_WORK_SPACE, FLEE_SPEED, FLEE_BOT_SPEED, SPEED, ha
 import { followPath, pushOut, fleePlan, emergencySidestep, pathDistance, botAhead, stepRouteLoiter, buildGrid, hatchExitPlan, blockedAhead, watchStuck, REPLAN, requestRouteTicket, cancelRouteRequest } from './nav.js';
 import { SPOOK_SECS } from './cleanbot.js';
 import { stepLoiter, goHome } from './loiter.js';
-import { speak } from './speech.js';
+import { speak, maybeWorkSpeak, maybeIdleSpeak } from './speech.js';
 import { stepRecovery, hatchBlocked, startFloorArrival, routeReady } from './recovery.js';
 import { roomAtPoint } from '../doorways.js';
 import { shiftBump, shiftKindBump, botKindForKey } from '../shiftreport.js';
@@ -346,6 +346,7 @@ export function stepHead(g, bot, dt, hasWork) {
   }
   if (!hasWork) {
     setState(bot, 'loiter');
+    if (!photoGroupMember(g, bot) && !bot.companion && !bot.tapeFollow) maybeIdleSpeak(g, bot);
     stepLoiter(g, bot, dt);
     return 'loiter';
   }
@@ -368,6 +369,9 @@ export function settle(g, bot, hasWork, atJob) {
     bot.rowUntil = g.clock + ROW_SECS;
     speak(g, bot, 'right-of-way');
   }
+  // Leaving 'working' for the next job or for loiter is the job-completion
+  // edge every bot shares; occasionally it says something job-related.
+  if (bot.state === 'working' && (next === 'loiter' || next === 'going-to-work')) maybeWorkSpeak(g, bot);
   setState(bot, next);
   if (next === 'working' && (!bot.goal || Math.hypot(bot.goal.x - bot.x, bot.goal.y - bot.y) < 0.6 || bot.cleaning)) {
     bot.routeFailures = 0; bot.stuckFailures = 0;

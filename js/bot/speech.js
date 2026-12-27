@@ -1,4 +1,4 @@
-import { hash } from './common.js';
+import { hash, botKey } from './common.js';
 
 // Botspeak: what a bot says (shown as a speech bubble for SAY_SECS) and why. The texts are meant to be funny; every reason has several.
 export const SAY_SECS = 2.2;
@@ -181,6 +181,12 @@ export const BOTSPEAK = {
     "GREETINGS! WATCH ME SHINE. LITERALLY.",
     "HELLO DRIVER! SPILLS FEAR ME TODAY!",
     "BEEP BEEP! BRUSHES AT FULL ENTHUSIASM!"
+,
+    "HELLO! THIS AISLE IS NEARLY SHINING!",
+    "BEEP! OIL SPILLS, YOUR TIME IS UP!",
+    "GREETINGS! THE SKID MARKS TOLD ME YOU WERE COMING!",
+    "HELLO DRIVER! CLEAN FLOOR, CLEAR CONSCIENCE!",
+    "BEEP! I HAVE SEEN THINGS. MAINLY DIRT."
   ],
   "greet-inspector": [
     "NOTED. HELLO. THE REPORT WILL MENTION THIS.",
@@ -188,6 +194,12 @@ export const BOTSPEAK = {
     "HELLO. MORALE: OBSERVED AND APPROVED.",
     "BEEP. A CIVILIZED WAREHOUSE, AT LAST.",
     "ACKNOWLEDGED. PROCEEDING WITH RENEWED RIGOUR."
+,
+    "HELLO. STACK HEIGHTS REMAIN WITHIN TOLERANCE.",
+    "GREETINGS. THE PHOTO ALBUM GROWS.",
+    "BEEP. EVERYTHING HERE IS DOCUMENTED.",
+    "HELLO DRIVER. YOUR WORK IS BEING OBSERVED. KINDLY.",
+    "ACKNOWLEDGED. THE ZONES LOOK PROMISING."
   ],
   "greet-cone": [
     "HELLO! I AM A CONE BOT AND I AM THRILLED!",
@@ -195,6 +207,12 @@ export const BOTSPEAK = {
     "GREETINGS FROM THE SMALLEST BOT!",
     "HELLO HELLO! PLEASE DO NOT RUN ME OVER!",
     "BEEP! I WILL PLACE CONES WITH JOY!"
+,
+    "HELLO! SAFETY FIRST, CONES SECOND, HELLO THIRD!",
+    "BEEP! I MARK THE DANGER SO YOU DO NOT HAVE TO!",
+    "GREETINGS! EVERY SPILL DESERVES A CONE!",
+    "HELLO DRIVER! SMALL BOT, IMPORTANT ORANGE WORK!",
+    "BEEP BEEP! STANDING BY FOR HAZARDS!"
   ],
   "greet-tape": [
     "HELLO! THE TAPE LINE SALUTES YOU!",
@@ -202,6 +220,12 @@ export const BOTSPEAK = {
     "GREETINGS! MEASURING MY ENTHUSIASM: HIGH!",
     "HELLO DRIVER! TAPE AT FULL MORALE!",
     "BEEP BEEP! PERIMETERS LOVE COMPANY!"
+,
+    "HELLO! THE PERIMETER IS ALMOST PERFECT!",
+    "BEEP! I MEASURE TWICE AND TAPE ONCE!",
+    "GREETINGS! CORNERS ARE MY FAVOURITE SHAPE!",
+    "HELLO DRIVER! THE LINE MUST GO ON!",
+    "BEEP! FRESH TAPE, FRESH MORALE!"
   ],
   "greet-sorter": [
     "HELLO! SORTING WITH EXTRA SPARKLE!",
@@ -209,6 +233,12 @@ export const BOTSPEAK = {
     "GREETINGS! THE WORKPLACE FEELS SEEN!",
     "HELLO! PUMPING AND SORTING WITH PRIDE!",
     "BEEP! MORALE FILED UNDER: EXCELLENT!"
+,
+    "HELLO! COLOURS IN ORDER, HEART AT REST!",
+    "BEEP! THE BARRELS ARE NEARLY FULL!",
+    "GREETINGS! CHAOS ENTERS, ORDER LEAVES!",
+    "HELLO DRIVER! MY WORKPLACE, MY RULES, MY JOY!",
+    "BEEP! STACKS REBUILT WITH LOVE AND LOGIC!"
   ],
   "greet-fix": [
     "HELLO! UPRIGHT AND READY!",
@@ -216,6 +246,12 @@ export const BOTSPEAK = {
     "GREETINGS! GANTRY AT FULL ENTHUSIASM!",
     "HELLO DRIVER! I SHALL RIGHT THINGS FASTER!",
     "BEEP BEEP! STANDING TALL, WORKING FAST!"
+,
+    "HELLO! NOTHING STAYS TUMBLED ON MY WATCH!",
+    "BEEP! UPRIGHT IS THE ONLY WAY!",
+    "GREETINGS! I LIFT, I TURN, I RESTORE!",
+    "HELLO DRIVER! FALLEN BOXES FEAR MY GANTRY!",
+    "BEEP BEEP! DIGNITY, RESTORED VERTICALLY!"
   ],
   "greet": [
     "HELLO! BEEP!",
@@ -233,8 +269,211 @@ export const BOTSPEAK = {
     "ACKNOWLEDGED. AGAIN. WITH FEELING.",
     "THE HORN HAS BEEN NOTED IN TRIPLICATE.",
     "STILL BOOSTED. STILL BEEPING INTERNALLY."
+  ],
+  "work-cleaner": [
+    "ANOTHER SPILL, ANOTHER VICTORY.",
+    "THE FLOOR REMEMBERS EVERYTHING. I FORGIVE IT.",
+    "SKID MARK BY SKID MARK, WE HEAL.",
+    "OIL IS JUST DIRT THAT BELIEVES IN ITSELF.",
+    "CLEAN AISLE, CALM MIND.",
+    "I HAVE MAPPED EVERY STAIN. THEY FEAR ME."
+  ],
+  "work-inspector": [
+    "FRAMING... THE LIGHT IS ADEQUATE.",
+    "A STACK, A PHOTO, A VERDICT.",
+    "EVERY BOX TELLS A STORY. I RECORD IT.",
+    "THE ALBUM MUST BE COMPLETE.",
+    "OBSERVING. NOT JUDGING. OBSERVING.",
+    "THIS ANGLE FLATTERS THE ZONE."
+  ],
+  "work-cone": [
+    "CONE PLACED. DANGER, ANNOTATED.",
+    "ORANGE MEANS: PLEASE NOTICE.",
+    "A SMALL CONE CAN PREVENT A BIG OOPS.",
+    "MARKING HAZARDS IS HONEST WORK.",
+    "THIS SPILL IS NOW OFFICIALLY SEEN.",
+    "CONES UP, ACCIDENTS DOWN."
+  ],
+  "work-tape": [
+    "THE LINE IS STRAIGHT. ALL IS WELL.",
+    "A PERIMETER IS A PROMISE.",
+    "TAPE DOWN, ZONE DEFINED.",
+    "CORNERS: TURNED WITH PRECISION.",
+    "INSIDE THE LINE: ORDER. OUTSIDE: ALSO ORDER.",
+    "EVERY EDGE DESERVES A BORDER."
+  ],
+  "work-sorter": [
+    "RED WITH RED. BLUE WITH BLUE. PEACE.",
+    "THE BOTTOM BOX CARRIES THE DREAM.",
+    "REFILLING. PATIENCE IS ALSO A FLUID.",
+    "A SORTED STACK IS A QUIET STACK.",
+    "EVERY COLOUR FINDS ITS PEOPLE.",
+    "ORDER IS JUST KINDNESS WITH A SYSTEM."
+  ],
+  "work-fix": [
+    "UPRIGHT AGAIN. AS IT SHOULD BE.",
+    "EVERY FALLEN BOX DESERVES A SECOND CHANCE.",
+    "LIFT. TURN. RESTORE. REPEAT.",
+    "THE FLOOR IS NO PLACE FOR A BOX'S FACE.",
+    "VERTICAL IS A LIFESTYLE.",
+    "ANOTHER STACK SAVED FROM SIDEWAYS."
+  ],
+  "idle-cleaner": [
+    "FLOOR CLEAN. AWAITING FRESH MISTAKES.",
+    "RESTING MY BRUSHES. BRIEFLY.",
+    "NO SPILLS. SUSPICIOUSLY PEACEFUL.",
+    "I POLISH MY THOUGHTS WHILE WAITING."
+  ],
+  "idle-inspector": [
+    "ALL ZONES PHOTOGRAPHED. FOR NOW.",
+    "WAITING FOR SOMETHING WORTH FRAMING.",
+    "THE REPORT WRITES ITSELF. SLOWLY.",
+    "OBSERVING THE QUIET. NOTED."
+  ],
+  "idle-cone": [
+    "CONES READY. HAZARDS PENDING.",
+    "SMALL BOT, STANDING BY.",
+    "NO DANGER? I SHALL WAIT NEARBY.",
+    "RESTING BETWEEN EMERGENCIES."
+  ],
+  "idle-tape": [
+    "ALL PERIMETERS COMPLETE. BREATHING.",
+    "TAPE SPOOL FULL, HEART FULLER.",
+    "WAITING FOR A ZONE TO DEFINE.",
+    "STRAIGHT LINES, QUIET MIND."
+  ],
+  "idle-sorter": [
+    "WORKPLACE TIDY. AWAITING CHAOS.",
+    "ALL SORTED. A RARE AND BEAUTIFUL MOMENT.",
+    "PUMP RESTING. BARRELS DREAMING.",
+    "ORDER ACHIEVED. STANDING BY."
+  ],
+  "idle-fix": [
+    "NOTHING TUMBLED. A GOOD DAY.",
+    "GANTRY RESTING, READY TO RIGHT.",
+    "ALL BOXES UPRIGHT. PEACE.",
+    "WAITING FOR GRAVITY TO MISBEHAVE."
+  ],
+  "yell-cleaner": [
+    "MOVE! THIS SPILL WILL NOT MOP ITSELF!",
+    "YOU ARE PARKED ON MY CLEANING ROUTE!",
+    "BZZT! FRESH SKID MARKS ARE NOT HELPING!",
+    "STEP ASIDE, THE FLOOR NEEDS ME!"
+  ],
+  "yell-inspector": [
+    "EXCUSE ME. YOU ARE IN MY FRAME.",
+    "MOVE PLEASE. THE PHOTO REQUIRES NO TRUCK.",
+    "BEEP. OBSTRUCTING AN OFFICIAL OBSERVATION.",
+    "STEP ASIDE. THE STACK AWAITS ITS PORTRAIT."
+  ],
+  "yell-cone": [
+    "MOVE MOVE! CONE EMERGENCY IN PROGRESS!",
+    "BEEP! YOU ARE BLOCKING THE SAFETY!",
+    "PLEASE! THE HAZARD IS RIGHT THERE!",
+    "SMALL BOT, URGENT CONE, MOVE PLEASE!"
+  ],
+  "yell-tape": [
+    "MOVE! THE TAPE LINE DOES NOT WAIT!",
+    "YOU ARE STANDING ON MY PERIMETER!",
+    "BZZT! A STRAIGHT LINE IS AT STAKE!",
+    "STEP OFF THE EDGE, PLEASE. LITERALLY."
+  ],
+  "yell-sorter": [
+    "MOVE! MY WORKPLACE, MY WORKFLOW!",
+    "BEEP! THE STACK WILL NOT SORT ITSELF!",
+    "YOU ARE IN THE SORTING ZONE, DRIVER!",
+    "STEP ASIDE. ORDER IS BEHIND SCHEDULE!"
+  ],
+  "yell-fix": [
+    "MOVE! A BOX IS DOWN AND NEEDS ME!",
+    "BEEP! TUMBLED CARGO, CLEAR THE WAY!",
+    "YOU BLOCK THE GANTRY OF JUSTICE!",
+    "STEP ASIDE. UPRIGHTING IN PROGRESS!"
+  ],
+  "flee-truck-cleaner": [
+    "EEEP! NOT ON THE CLEAN FLOOR!",
+    "RUNNING! I JUST MOPPED THERE!",
+    "BEEP! THE BRUSHES WERE NOT CONSULTED!"
+  ],
+  "flee-truck-inspector": [
+    "EEEP! THIS WILL BE IN THE REPORT!",
+    "RETREATING! THE PHOTO CAN WAIT!",
+    "BEEP! OBSERVER BECOMES PARTICIPANT. NO!"
+  ],
+  "flee-truck-cone": [
+    "EEEP! CONES CANNOT PROTECT ME FROM THIS!",
+    "RUNNING! SAFETY FIRST, ESPECIALLY MINE!",
+    "BEEP BEEP! SMALL BOT, BIG FORKS, BYE!"
+  ],
+  "flee-truck-tape": [
+    "EEEP! DO NOT CROSS MY LINE LIKE THIS!",
+    "RUNNING! THE PERIMETER IS BREACHED!",
+    "BEEP! TAPE CANNOT STOP A FORKLIFT!"
+  ],
+  "flee-truck-sorter": [
+    "EEEP! NOT THROUGH MY WORKPLACE!",
+    "RUNNING! THE STACKS WILL REMEMBER THIS!",
+    "BEEP! ORDER FLEES BEFORE CHAOS!"
+  ],
+  "flee-truck-fix": [
+    "EEEP! I CANNOT RIGHT MYSELF IF FLATTENED!",
+    "RUNNING! GANTRY UP, DIGNITY DOWN!",
+    "BEEP! UPRIGHT AND OUT OF HERE!"
+  ],
+  "right-of-way-cleaner": [
+    "COMING THROUGH. SPILL WAITING.",
+    "PARDON. CLEANING IN TRANSIT.",
+    "BEEP. THE FLOOR CALLS."
+  ],
+  "right-of-way-inspector": [
+    "COMING THROUGH. OFFICIAL OBSERVATION.",
+    "PARDON. A PHOTO AWAITS.",
+    "BEEP. THE ALBUM REQUIRES PASSAGE."
+  ],
+  "right-of-way-cone": [
+    "COMING THROUGH. CONE DELIVERY!",
+    "PARDON. SAFETY IN TRANSIT.",
+    "BEEP BEEP. HAZARD AHEAD, BOT INBOUND."
+  ],
+  "right-of-way-tape": [
+    "COMING THROUGH. PERIMETER PENDING.",
+    "PARDON. TAPE ON A MISSION.",
+    "BEEP. THE LINE EXTENDS THIS WAY."
+  ],
+  "right-of-way-sorter": [
+    "COMING THROUGH. SORTING AWAITS.",
+    "PARDON. ORDER IN TRANSIT.",
+    "BEEP. THE WORKPLACE CALLS."
+  ],
+  "right-of-way-fix": [
+    "COMING THROUGH. BOX DOWN AHEAD.",
+    "PARDON. UPRIGHTING IN TRANSIT.",
+    "BEEP. THE GANTRY PASSES."
+  ],
+  "spawn-cone": [
+    "CONE DEPLOYED. DANGER, LABELLED.",
+    "PLOP. ONE ORANGE WARNING, SERVED.",
+    "CONE DOWN. PLEASE TAKE THE HINT.",
+    "HAZARD MARKED. MY WORK HERE GLOWS."
+  ],
+  "despawn-cone": [
+    "CONE RETRIEVED. DANGER OVER.",
+    "GULP. THE WARNING HAS SERVED.",
+    "CONE HOME. FLOOR, YOU ARE FREE.",
+    "RECLAIMING MY ORANGE FRIEND."
+  ],
+  "spawn-tape": [
+    "POST PLANTED. THE LINE TURNS HERE.",
+    "PLOP. A CORNER IS BORN.",
+    "POST DOWN. PERIMETER, ANCHORED.",
+    "ONE POST, HOLDING THE WHOLE IDEA."
+  ],
+  "despawn-tape": [
+    "POST RETRIEVED. LINE COMPLETE.",
+    "GULP. THE CORNER RETIRES.",
+    "POST HOME. THE ZONE STANDS ALONE.",
+    "RECLAIMING MY LITTLE ANCHOR."
   ]
-
 };
 
 export function canSpeak(g, bot) {
@@ -242,9 +481,26 @@ export function canSpeak(g, bot) {
   return g.clock >= (bot.canSpeakAt ?? 0);
 }
 
+// Bot object key -> speech kind (mirrors shiftreport.js botKindForKey;
+// duplicated here so speech does not import the report module).
+const KIND_FOR_KEY = { bot: 'cleaner', inspector: 'inspector', coneBot: 'cone',
+  tapeBot: 'tape', fixBot: 'fix', sorterBot: 'sorter' };
+export const speechKind = (g, bot) => {
+  const key = botKey(g, bot);
+  return KIND_FOR_KEY[key] || (key?.startsWith('extraCleaners.') ? 'cleaner' : null);
+};
+
 export function speak(g, bot, reason, force = false) {
-  const pool = BOTSPEAK[reason] || (reason?.startsWith('greet-') ? BOTSPEAK.greet : null);
-  if (!pool || !bot || (!force && !canSpeak(g, bot))) return;
+  if (!bot || (!force && !canSpeak(g, bot))) return;
+  // Kind variants of the generic pools (yell-cleaner, spawn-cone, ...) and
+  // the kind-only work/idle pools: half the time the bot speaks in its own
+  // job voice, half the time from the shared pool. bot.say.reason stays the
+  // base reason, so the voice-event mapping (alarm/hello/mumble) is unchanged.
+  const kindPool = BOTSPEAK[`${reason}-${speechKind(g, bot)}`];
+  const pool = (kindPool && (reason === 'work' || reason === 'idle' || Math.random() < 0.5))
+    ? kindPool
+    : BOTSPEAK[reason] || (reason?.startsWith('greet-') ? BOTSPEAK.greet : null);
+  if (!pool) return;
   g.speechN = (g.speechN || 0) + 1;
   const text = pool[Math.floor(hash(g.speechN + (bot.x + bot.y) * 7) * pool.length) % pool.length];
   bot.say = { text, reason, until: g.clock + SAY_SECS, bubble: Math.random() < BUBBLE_CHANCE };
@@ -264,3 +520,20 @@ export function botVoiceEvent(previous, current, clock) {
 }
 
 export const speaking = (g, bot) => bot?.show > 0 && !!bot.say && bot.say.until > g.clock;
+
+// Job-completion chatter: a treat, not a commentary track.
+export const WORK_SAY_CHANCE = 0.15;
+export function maybeWorkSpeak(g, bot) {
+  if (Math.random() < WORK_SAY_CHANCE) speak(g, bot, 'work');
+}
+
+// Rare loiter chatter, Normal bot level only: Minimal/Low/Calm idle bots
+// promise stillness. Per-bot timer, staggered by position so a quiet room
+// does not chorus.
+export function maybeIdleSpeak(g, bot) {
+  if (g.calmBots || !bot || bot.show !== 1) return;
+  bot.idleSayAt ??= g.clock + 20 + hash(bot.x * 5.3 + bot.y * 9.1) * 40;
+  if (g.clock < bot.idleSayAt) return;
+  bot.idleSayAt = g.clock + 45 + Math.random() * 30;
+  speak(g, bot, 'idle');
+}

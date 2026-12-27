@@ -3839,7 +3839,7 @@ console.log('render tests passed');
       g.clock = g.bot.canSpeakAt ?? 0;
       speak(g, g.bot, 'yell');
       assert.equal(g.bot.say.bubble, roll < 0.2, `20% bubble threshold at ${roll}`);
-      assert.ok(BOTSPEAK.yell.includes(g.bot.say.text), 'every utterance retains its audio event');
+      assert.ok([...BOTSPEAK.yell, ...BOTSPEAK['yell-cleaner']].includes(g.bot.say.text), 'every utterance retains its audio event');
       assert.equal(g.bot.canSpeakAt, g.clock + COOLDOWN_SECS, 'non-bubble speech still respects cooldown');
       texts.length = 0;
       drawBotSpeech(ctx, g, proj, 400);
@@ -3854,7 +3854,7 @@ console.log('render tests passed');
   }
   texts.length = 0;
   drawBotSpeech(ctx, g, proj, 400);
-  assert.ok(texts.length === 1 && BOTSPEAK.yell.includes(texts[0]), 'a yelling bot shows a botspeak bubble');
+  assert.ok(texts.length === 1 && [...BOTSPEAK.yell, ...BOTSPEAK['yell-cleaner']].includes(texts[0]), 'a yelling bot shows a botspeak bubble');
   const previousStorage = globalThis.localStorage;
   globalThis.localStorage = { setItem() {} };
   const original = g.bot.say.text;

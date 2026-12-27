@@ -28,7 +28,7 @@ import { BOX_SECS, AREA_SECS, LAMP_MAX_SPEED, PHOTO_OBSCURED_MAX_ATTEMPTS, inspe
 import { snapshot, applySnapshot } from '../js/net/protocol.js';
 import { SPEED, boostFactor, BOOST_SECS, BOOST_COOLDOWN_SECS } from '../js/bot/common.js';
 import { hornGreeting } from '../js/bot/state.js';
-import { BOTSPEAK } from '../js/bot/speech.js';
+import { BOTSPEAK, speak, maybeWorkSpeak, maybeIdleSpeak } from '../js/bot/speech.js';
 
 const hasBarrel = (g) => g.stacks.some((s) => s.layers.includes(6));
 const botGame = () => {
@@ -7851,6 +7851,77 @@ for (const hard of [false, true]) {
   assert.ok(calm.coneBot.boostUntil > calm.clock, 'calm idle bot still boosted');
   assert.equal(calm.coneBot.loiterAfterFleeFrom, undefined, 'no evacuation in Calm');
   assert.equal(calm.shift.idleEvacuated || 0, 0);
+}
+
+// Bot-specific job-related speech lines: pool sizes, format, kind selection.
+{
+  const kinds = ['cleaner', 'inspector', 'cone', 'tape', 'sorter', 'fix'];
+  for (const kind of kinds) {
+    assert.equal(BOTSPEAK[`greet-${kind}`].length, 10, `greet-${kind} 10 lines`);
+    assert.equal(BOTSPEAK[`work-${kind}`].length, 6, `work-${kind} 6 lines`);
+    assert.equal(BOTSPEAK[`idle-${kind}`].length, 4, `idle-${kind} 4 lines`);
+    assert.equal(BOTSPEAK[`yell-${kind}`].length, 4, `yell-${kind} 4 lines`);
+    assert.equal(BOTSPEAK[`flee-truck-${kind}`].length, 3, `flee-truck-${kind} 3 lines`);
+    assert.equal(BOTSPEAK[`right-of-way-${kind}`].length, 3, `right-of-way-${kind} 3 lines`);
+  }
+  for (const kind of ['cone', 'tape']) {
+    assert.equal(BOTSPEAK[`spawn-${kind}`].length, 4, `spawn-${kind} 4 lines`);
+    assert.equal(BOTSPEAK[`despawn-${kind}`].length, 4, `despawn-${kind} 4 lines`);
+  }
+  const all = Object.values(BOTSPEAK).flat();
+  assert.equal(new Set(all).size, all.length, 'no duplicate speech lines anywhere');
+  const fresh = Object.entries(BOTSPEAK)
+    .filter(([name]) => /^(work|idle|yell|flee-truck|right-of-way|spawn|despawn)-/.test(name)
+      || (name.startsWith('greet-') && kinds.includes(name.slice(6))))
+    .flatMap(([, lines]) => lines);
+  for (const line of fresh) {
+    assert.ok(line.length <= 55, `line fits a bubble: ${line}`);
+    assert.equal(line, line.toUpperCase(), `all caps: ${line}`);
+  }
+  // Kind selection: 50% kind pool, else generic; reason stays the base.
+  const g = newGame(4, 0);
+  Object.assign(g.bot, { x: 2, y: 2, show: 1, state: 'working', canSpeakAt: 0 });
+  const realRandom = Math.random;
+  try {
+    Math.random = () => 0.1;
+    speak(g, g.bot, 'yell');
+    assert.ok(BOTSPEAK['yell-cleaner'].includes(g.bot.say.text), 'kind pool below 50%');
+    assert.equal(g.bot.say.reason, 'yell', 'base reason kept for voice mapping');
+    g.bot.canSpeakAt = 0;
+    Math.random = () => 0.9;
+    speak(g, g.bot, 'yell');
+    assert.ok(BOTSPEAK.yell.includes(g.bot.say.text), 'generic pool above 50%');
+    // Work/idle always resolve to the kind pool.
+    g.bot.canSpeakAt = 0;
+    speak(g, g.bot, 'work');
+    assert.ok(BOTSPEAK['work-cleaner'].includes(g.bot.say.text), 'work line is kind-specific');
+    assert.equal(g.bot.say.reason, 'work');
+    // Work trigger chance gate.
+    g.bot.say = null; g.bot.canSpeakAt = 0;
+    Math.random = () => 0.99;
+    maybeWorkSpeak(g, g.bot);
+    assert.equal(g.bot.say, null, 'work chatter usually silent');
+    Math.random = () => 0.01;
+    maybeWorkSpeak(g, g.bot);
+    assert.ok(BOTSPEAK['work-cleaner'].includes(g.bot.say.text), 'work chatter fires under chance');
+    // Idle trigger: timer-gated, never in calm levels.
+    g.bot.say = null; g.bot.canSpeakAt = 0; g.bot.idleSayAt = g.clock;
+    maybeIdleSpeak(g, g.bot);
+    assert.ok(BOTSPEAK['idle-cleaner'].includes(g.bot.say.text), 'idle line when timer due');
+    assert.ok(g.bot.idleSayAt > g.clock + 40, 'idle timer rescheduled far out');
+    g.calmBots = true; g.bot.say = null; g.bot.canSpeakAt = 0; g.bot.idleSayAt = g.clock;
+    maybeIdleSpeak(g, g.bot);
+    assert.equal(g.bot.say, null, 'no idle chatter in Minimal/Low/Calm');
+  } finally { Math.random = realRandom; }
+  // Job-completion edge: settle working -> loiter can speak, working -> working cannot.
+  const g2 = newGame(4, 0);
+  Object.assign(g2.bot, { x: 2, y: 2, show: 1, state: 'working', path: [], canSpeakAt: 0, say: null });
+  try {
+    Math.random = () => 0.01;
+    settle(g2, g2.bot, false, false);
+    assert.equal(g2.bot.state, 'loiter');
+    assert.ok(BOTSPEAK['work-cleaner'].includes(g2.bot.say?.text), 'work line on job completion');
+  } finally { Math.random = realRandom; }
 }
 // Greeting pause and idle evacuation through the real update loop; boosted
 // transport speed measured on a straight path.
