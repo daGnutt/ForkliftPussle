@@ -26,7 +26,9 @@ import { stepWorker } from '../js/bot/worker.js';
 import { stepCompanions, roomAt, markPlayerPens, playerOf } from '../js/bot/companion.js';
 import { BOX_SECS, AREA_SECS, LAMP_MAX_SPEED, PHOTO_OBSCURED_MAX_ATTEMPTS, inspectorFlashlight, inspectorLampPose, scanBeam, pendingZones } from '../js/bot/inspector.js';
 import { snapshot, applySnapshot } from '../js/net/protocol.js';
-import { SPEED } from '../js/bot/common.js';
+import { SPEED, boostFactor, BOOST_SECS, BOOST_COOLDOWN_SECS } from '../js/bot/common.js';
+import { hornGreeting } from '../js/bot/state.js';
+import { BOTSPEAK } from '../js/bot/speech.js';
 
 const hasBarrel = (g) => g.stacks.some((s) => s.layers.includes(6));
 const botGame = () => {
@@ -7788,6 +7790,94 @@ for (const hard of [false, true]) {
   for (let i = 0; i < 120 * 60 && g.skidMarks.length; i++) update(g, NONE, 1 / 120);
   assert.equal(g.skidMarks.length, 0, 'cleaner scrubs the mark against the stack');
   assert.equal(g.bot.routeFailures || 0, 0, 'no route failures reaching it');
+}
+
+
+// Horn greeting: bots in the truck's room answer, pause/evacuate by state,
+// and work +50% for a minute (non-stackable, cooldown after it ends).
+{
+  for (const kind of ['cleaner', 'inspector', 'cone', 'tape', 'sorter', 'fix']) {
+    assert.ok(BOTSPEAK[`greet-${kind}`]?.length >= 5, `several greeting lines for ${kind}`);
+  }
+  assert.ok(BOTSPEAK['greet-first'].length >= 5 && BOTSPEAK['greet-irritated'].length >= 5,
+    'first-greeting and irritated pools');
+  const g = newGame(4, 0);
+  Object.assign(g.fl, { x: 4, y: 6, a: 0, speed: 0 });
+  const place = (b, x, y, state) => Object.assign(b,
+    { x, y, a: 0, show: 1, mode: 'out', state, path: [], passing: null });
+  place(g.bot, 2, 2, 'working');
+  place(g.inspector, 2, 4, 'working');
+  place(g.coneBot, 2, 8, 'loiter');
+  place(g.tapeBot, 6, 2, 'working'); g.tapeBot.tapeJob = { phase: 'draw' };
+  place(g.fixBot, 6, 10, 'going-to-work');
+  place(g.sorterBot, 12, 6, 'working'); // other room
+  assert.equal(hornGreeting(g, g.trucks[0]), 5, 'five bots in the room greeted');
+  for (const b of [g.bot, g.inspector, g.coneBot, g.tapeBot, g.fixBot]) {
+    assert.equal(b.boostUntil, g.clock + BOOST_SECS, 'boost lasts 60 s');
+    assert.equal(b.boostCooldownUntil, b.boostUntil + BOOST_COOLDOWN_SECS, 'cooldown after boost ends');
+    assert.equal(boostFactor(g, b), 1.5);
+    assert.ok(b.say?.reason === 'greet-first', 'first greeting line');
+    assert.equal(beaconState(b, undefined, g.clock).mode, 'greet', 'double-blink beacon');
+  }
+  assert.equal(g.sorterBot.boostUntil, undefined, 'other room not greeted');
+  const pause = g.bot.greetPauseUntil - g.clock;
+  assert.ok(pause >= 1 && pause <= 3, `working pause 1-3 s, got ${pause}`);
+  assert.equal(g.inspector.greetPauseUntil, undefined, 'inspector mid-scan does not pause');
+  assert.equal(g.tapeBot.greetPauseUntil, undefined, 'tape mid-draw does not pause');
+  assert.equal(g.fixBot.greetPauseUntil, undefined, 'going-to-work does not pause');
+  assert.equal(g.coneBot.loiterAfterFleeFrom, 1, 'idle bot leaves the room');
+  assert.deepEqual([g.shift.greetings, g.shift.firstGreetings, g.shift.boostsGiven,
+    g.shift.botsBoosted, g.shift.idleEvacuated], [5, 5, 1, 5, 1], 'greeting stats');
+  // Honk during boost: irritated, no refresh, no new greeting counted.
+  const until = g.bot.boostUntil;
+  g.bot.canSpeakAt = 0;
+  assert.equal(hornGreeting(g, g.trucks[0]), 0);
+  assert.equal(g.bot.boostUntil, until, 'boost does not refresh or stack');
+  assert.equal(g.bot.say.reason, 'greet-irritated');
+  assert.equal(g.shift.greetings, 5);
+  // After boost + cooldown the bot can be greeted again, kind line this time.
+  g.clock = g.bot.boostCooldownUntil + 0.1;
+  g.bot.canSpeakAt = 0;
+  assert.ok(hornGreeting(g, g.trucks[0]) >= 1, 'greeted again after cooldown');
+  assert.equal(g.bot.say.reason, 'greet-cleaner');
+  assert.equal(g.shift.botsBoosted, 5, 'botsBoosted counts distinct bots');
+  // Calm levels: idle bots are greeted/boosted but do not evacuate.
+  const calm = newGame(4, 0);
+  calm.calmBots = true; calm.botLevel = 'calm';
+  Object.assign(calm.fl, { x: 4, y: 6, a: 0, speed: 0 });
+  place(calm.coneBot, 2, 8, 'loiter');
+  for (const k of ['bot', 'inspector', 'tapeBot', 'fixBot', 'sorterBot']) calm[k].show = 0;
+  hornGreeting(calm, calm.trucks[0]);
+  assert.ok(calm.coneBot.boostUntil > calm.clock, 'calm idle bot still boosted');
+  assert.equal(calm.coneBot.loiterAfterFleeFrom, undefined, 'no evacuation in Calm');
+  assert.equal(calm.shift.idleEvacuated || 0, 0);
+}
+// Greeting pause and idle evacuation through the real update loop; boosted
+// transport speed measured on a straight path.
+{
+  const g = newGame(4, 0);
+  Object.assign(g.fl, { x: 4, y: 6, a: 0, speed: 0 });
+  for (const k of ['inspector', 'tapeBot', 'fixBot', 'sorterBot']) g[k].show = 0;
+  Object.assign(g.bot, { x: 2, y: 2, a: 0, show: 1, mode: 'out', state: 'working', path: [], passing: null });
+  Object.assign(g.coneBot, { x: 2, y: 8, a: 0, show: 1, mode: 'out', state: 'loiter', path: [], passing: null });
+  update(g, { horn: true }, 1 / 120);
+  const bx = g.bot.x, by = g.bot.y;
+  for (let i = 0; i < 60; i++) update(g, NONE, 1 / 120);
+  assert.equal(g.bot.x, bx, 'working cleaner pauses for the greeting');
+  assert.equal(g.bot.y, by);
+  assert.ok(g.coneBot.hopZ >= 0, 'hop field maintained');
+  for (let i = 0; i < 120 * 30 && g.coneBot.x <= 9; i++) update(g, NONE, 1 / 120);
+  assert.ok(g.coneBot.x > 9, `idle cone bot evacuated to the next room, x=${g.coneBot.x}`);
+  const measure = (boosted) => {
+    const gg = newGame(4, 0), b = gg.bot;
+    Object.assign(b, { x: 1, y: 6, a: 0, show: 1, mode: 'out', state: 'loiter',
+      path: [{ x: 18, y: 6 }], passing: null, motionSpeed: SPEED, travelSpeed: SPEED });
+    if (boosted) b.boostUntil = gg.clock + BOOST_SECS;
+    for (let i = 0; i < 120; i++) { b.path = [{ x: 18, y: 6 }]; followPath(gg, b, SPEED * boostFactor(gg, b) / 120, 1 / 120); }
+    return b.x - 1;
+  };
+  const plain = measure(false), boosted = measure(true);
+  assert.ok(boosted > plain * 1.4, `boosted transport ${boosted.toFixed(2)} vs plain ${plain.toFixed(2)} tiles/s`);
 }
 
 console.log('bot tests passed');

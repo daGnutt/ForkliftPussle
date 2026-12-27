@@ -1,4 +1,4 @@
-import { BOT_R, BOT_SPACE, BOT_WORK_SPACE, FLEE_SPEED, FLEE_BOT_SPEED, SPEED, hatchExitPending, botLane, requestHatch, truckCircles, circlesOf, botHeight, approachingTrucks, truckScareDistance, truckCalmDistance, inTruckLane, bots, botKey, botByKey, outranks, emerge, retract, tapeDeploying, photoGroupMember } from './common.js';
+import { BOT_R, BOT_SPACE, BOT_WORK_SPACE, FLEE_SPEED, FLEE_BOT_SPEED, SPEED, hatchExitPending, botLane, requestHatch, truckCircles, circlesOf, botHeight, approachingTrucks, truckScareDistance, truckCalmDistance, inTruckLane, bots, botKey, botByKey, outranks, emerge, retract, turnTo, tapeDeploying, photoGroupMember, BOOST_SECS, BOOST_COOLDOWN_SECS, hash, boostFactor } from './common.js';
 import { followPath, pushOut, fleePlan, emergencySidestep, pathDistance, botAhead, stepRouteLoiter, buildGrid, hatchExitPlan, blockedAhead, watchStuck, REPLAN, requestRouteTicket, cancelRouteRequest } from './nav.js';
 import { SPOOK_SECS } from './cleanbot.js';
 import { stepLoiter, goHome } from './loiter.js';
@@ -6,6 +6,7 @@ import { speak } from './speech.js';
 import { stepRecovery, hatchBlocked, startFloorArrival, routeReady } from './recovery.js';
 import { roomAtPoint } from '../doorways.js';
 import { shiftBump, shiftKindBump, botKindForKey } from '../shiftreport.js';
+import { FL, toWorld } from '../forklift.js';
 
 export { bots, botKey, outranks };
 
@@ -55,6 +56,56 @@ export function setState(bot, next) {
     bot.path = []; bot.repath = 0; bot.planKey = null; bot.passing = null; bot.loiter = null; bot.blockWait = 0;
     bot.photoPoseGoal = null;
   }
+}
+
+// Horn greeting: a honk is a hello to every bot in the truck's room. Bots
+// answer (double-blink, hop, a line in their own voice), working bots pause
+// 1-3 s staggered to look up, idle bots politely leave the room, and every
+// greeted bot works +50% for BOOST_SECS (non-stackable; BOOST_COOLDOWN_SECS
+// after it ends before the next greeting). Tape mid-draw and the inspector
+// mid-photo/scan acknowledge without pausing; going-to-work bots beep en
+// route (never pause in a doorway); fleeing/hatch bots ignore it. Idle
+// evacuation is off in Minimal/Low/Calm, whose idle bots stand still or go
+// home. Returns how many bots were greeted (0 = nobody new to greet).
+export function hornGreeting(g, truck) {
+  if (!truck || truck.gone || !g.rooms?.length) return 0;
+  let room = roomAtPoint(g.rooms, truck.fl);
+  if (room < 0) room = roomAtPoint(g.rooms, toWorld(truck.fl, (FL.back + FL.front) / 2, 0)); // doorway: body centre decides
+  if (room < 0) return 0;
+  let greeted = 0;
+  for (const bot of bots(g)) {
+    if (!bot || bot.show !== 1 || bot.floorTile || bot.state === 'flee') continue;
+    if (roomAtPoint(g.rooms, bot) !== room) continue;
+    if (bot.boostUntil > g.clock || bot.boostCooldownUntil > g.clock) {
+      bot.greetAt = g.clock; bot.greetBlinkUntil = g.clock + 0.36;
+      speak(g, bot, 'greet-irritated');
+      continue;
+    }
+    const first = !bot.greetedShift;
+    bot.greetedShift = true;
+    bot.boostUntil = g.clock + BOOST_SECS;
+    bot.boostCooldownUntil = bot.boostUntil + BOOST_COOLDOWN_SECS;
+    bot.greetAt = g.clock; bot.greetBlinkUntil = g.clock + 0.72;
+    greeted++;
+    shiftBump(g, 'greetings');
+    if (first) shiftBump(g, 'firstGreetings');
+    if (!bot.boostedShift) { bot.boostedShift = true; shiftBump(g, 'botsBoosted'); }
+    const kind = botKindForKey(botKey(g, bot));
+    speak(g, bot, first ? 'greet-first' : `greet-${kind || 'cleaner'}`, true);
+    const midTape = bot === g.tapeBot && tapeDeploying(bot);
+    if (bot.state === 'working' && !midTape && bot !== g.inspector) {
+      bot.greetPauseUntil = g.clock + 1 + hash(bot.x * 3.1 + bot.y * 7.7 + g.clock) * 2; // 1-3 s, staggered
+      bot.greetFace = Math.atan2(truck.fl.y - bot.y, truck.fl.x - bot.x);
+    } else if (bot.state === 'loiter' && !g.calmBots && !photoGroupMember(g, bot)
+        && !bot.companion && !bot.companionRoute && !bot.tapeFollow) {
+      bot.loiterAfterFleeFrom = room;
+      delete bot.loiterTargetRoom;
+      bot.path = []; bot.passing = null; bot.repath = 0; bot.loiter = null;
+      shiftBump(g, 'idleEvacuated');
+    }
+  }
+  if (greeted) shiftBump(g, 'boostsGiven');
+  return greeted;
 }
 
 function enterFlee(g, bot, threatKind = null) {
@@ -149,6 +200,22 @@ export function threatOf(g, bot, preview = false) {
     out.speed = FLEE_BOT_SPEED; out.kind = 'bot'; out.keys = bot.fleeKeys || [];
   }
   return out;
+}
+
+
+// Greeting pause for a working bot: look up at the truck for 1-3 s, job
+// untouched. A real threat cancels it instantly -- fleeing always wins.
+// Bot step entries call this before their job phases (which run ahead of
+// stepWorker/stepHead for sorter/fix/cone/tape); stepHead calls it too.
+export function stepGreetPause(g, bot, dt) {
+  if (!bot || bot.state !== 'working' || !(bot.greetPauseUntil > g.clock)) {
+    if (bot?.greetPauseUntil && bot.greetPauseUntil <= g.clock) { delete bot.greetPauseUntil; bot.waiting = false; }
+    return false;
+  }
+  if (threatOf(g, bot, true).kind) { delete bot.greetPauseUntil; bot.waiting = false; return false; }
+  if (bot.greetFace != null) turnTo(bot, bot.greetFace, dt);
+  bot.waiting = true;
+  return true;
 }
 
 // The part of a bot's step that every bot shares: hatch emerging/retracting, fleeing and loitering. Returns 'hatch', 'flee' or 'loiter'
@@ -264,11 +331,12 @@ export function stepHead(g, bot, dt, hasWork) {
     }
     const start = { x: bot.x, y: bot.y };
     bot.goal = bot.path.at(-1) || null;
-    followPath(g, bot, SPEED * dt, dt);
+    followPath(g, bot, SPEED * boostFactor(g, bot) * dt, dt);
     pushOut(g, bot);
     watchStuck(g, bot, dt, start, (bot.motionSpeed || 0) * dt);
     return 'hatch';
   }
+  if (stepGreetPause(g, bot, dt)) return 'loiter';
   if (bot.routeLoiter) {
     if (hasWork || bot.planKey === 'home' || bot.routeLoiter.truckWait) {
       stepRouteLoiter(g, bot, dt);

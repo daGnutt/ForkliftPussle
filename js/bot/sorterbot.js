@@ -1,8 +1,8 @@
-import { BOT_R, SPEED, SCARE, CALM, botHome, turnTo, angDiff, clearOfTrucks, truckCircles, beaconState, rectDist, bots, botKey, outranks } from './common.js';
+import { BOT_R, SPEED, SCARE, CALM, botHome, turnTo, angDiff, clearOfTrucks, truckCircles, beaconState, rectDist, bots, botKey, outranks, boostFactor } from './common.js';
 import { stepWorker } from './worker.js';
 import { playerOf } from './companion.js';
 import { nearBox } from './nav.js';
-import { beaconPulse, threatOf, YELL_SECS } from './state.js';
+import { beaconPulse, threatOf, YELL_SECS, stepGreetPause } from './state.js';
 import { speak } from './speech.js';
 import { addBotShape, addLightbar } from './mesh.js';
 import { BOX_HALF_X, LEVEL_H, halfY, rectPoly, sat } from '../geom.js';
@@ -766,6 +766,7 @@ function stepFleeCarry(g, bot, job, dt, holdBlocked = false) {
 function sorterStep(g, dt) {
   const bot = g.sorterBot;
   if (!bot) return;
+  if (stepGreetPause(g, bot, dt)) return;
   bot.jobs ||= [];
   for (const job of [...bot.jobs]) if (!validJob(g, bot, job)) abortSorterJob(g, bot, job);
   for (const pad of g.sorterPads || []) {
@@ -1104,7 +1105,7 @@ function sorterStep(g, dt) {
       // Empty to full in SORTER_REFILL_SECS; oilDropped/oilFraction together
       // are the exact dropped amount, so refill just runs it backwards at a
       // steady rate while the pump arm holds still over the barrel.
-      const dropped = Math.max(0, barrelDropped(base) - 50 * dt / SORTER_REFILL_SECS);
+      const dropped = Math.max(0, barrelDropped(base) - 50 * dt * boostFactor(g, bot) / SORTER_REFILL_SECS);
       base.oilDropped = Math.floor(dropped);
       base.oilFraction = dropped - base.oilDropped;
       if (dropped <= 0) { base.oilDropped = 0; base.oilFraction = 0; finishJob(g, bot, job); }

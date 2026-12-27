@@ -1,4 +1,4 @@
-import { BOT_R, CELL, FL_SPEED, SPEED, WORK_SPEED, TURN_FIRST, turnAfterPath, botKey, tapeDeploying, truckCircles } from './common.js';
+import { BOT_R, CELL, FL_SPEED, SPEED, WORK_SPEED, TURN_FIRST, turnAfterPath, botKey, tapeDeploying, truckCircles, boostFactor } from './common.js';
 import { buildGrid, plan, roomWaypoint, routeMaxCost, simplifyTapePath, REPLAN, KEEP_ROUTE, blockedAhead, moveBot, followPath, pushOut, watchStuck, reachableWithoutTrucks, startTruckWait, yieldToBots, requestRouteTicket, cancelRouteRequest } from './nav.js';
 import { stepHead, settle, yellIfBlocked } from './state.js';
 import { routeReady, routeResult } from './recovery.js';
@@ -47,6 +47,7 @@ export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, at
   const layingTape = bot === g.tapeBot && tapeDeploying(bot);
   if (bot === g.tapeBot) speed = layingTape ? WORK_SPEED : SPEED;
   if (bot.state === 'right-of-way' && !layingTape) speed = FL_SPEED;
+  else speed *= boostFactor(g, bot); // horn morale: transport + tape draw; right-of-way exempt
   if (!goal) {
     if (!hasWork) cancelRouteRequest(g, bot);
     if (layingTape) {

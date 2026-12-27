@@ -30,3 +30,5 @@ Damage is recorded in `pen.crash` and affects both score and visual dents. Some 
 ## Horn jolt
 
 Holding the horn emits a sound and bounded warehouse impulse. It makes nearby and carried boxes hop/wiggle for presentation and mild displacement, while stack/layer ownership remains stable.
+
+A honk is also a greeting to every bot in the truck's room: bots answer with a beacon double-blink, a hop and a speech line, working bots pause 1-3 s to look up (tape mid-draw and the inspector mid-photo only acknowledge), idle bots politely leave the room (not in Minimal/Low/Calm), and greeted bots transport and work 50% faster for 60 s, non-stackable with a 15 s cooldown afterwards. Flee and right-of-way speeds are never boosted; boosted speech is higher and faster.

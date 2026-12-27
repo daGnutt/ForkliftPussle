@@ -1,7 +1,7 @@
 import { toWorld } from '../forklift.js';
 import { zoneDone } from '../game.js';
 import { BOX_HALF_X, halfY } from '../geom.js';
-import { BOT_R, FL_SPEED, SPEED, FLEE_SPEED, CELL, TURN_FIRST, turnTo, turnAfterPath, truckGap, rectDist, STACK_R, BOT_SPACE, bots, botLane, retract, requestHatch, areaMarkKey, zoneMarkKey, zonesInArea, tapeDeploying } from './common.js';
+import { BOT_R, FL_SPEED, SPEED, FLEE_SPEED, CELL, TURN_FIRST, turnTo, turnAfterPath, truckGap, rectDist, STACK_R, BOT_SPACE, bots, botLane, retract, requestHatch, areaMarkKey, zoneMarkKey, zonesInArea, tapeDeploying, boostFactor } from './common.js';
 import { buildGrid, plan, routeMaxCost, pathLength, pathDistance, botAhead, REPLAN, KEEP_ROUTE, blockedAhead, clearBotSpot, followPath, pushOut, moveBot, watchStuck, reachableWithoutTrucks, startTruckWait, waitPlan, waitingPenalty, yieldToBots, requestRouteTicket } from './nav.js';
 import { roomAt, reserveCompanionAttempt } from './companion.js';
 import { adjacentRoomIndices, doorwayConnections } from '../doorways.js';
@@ -318,7 +318,7 @@ export function stepLoiter(g, bot, dt) {
     }
     if (bot.planKey === 'photo-yield') {
       if (photoArea && bot.repath > 0 && bot.path.length && !blockedAhead(g, bot)) {
-        followPath(g, bot, SPEED * dt, dt);
+        followPath(g, bot, SPEED * boostFactor(g, bot) * dt, dt);
         pushOut(g, bot);
         return;
       }
@@ -334,7 +334,7 @@ export function stepLoiter(g, bot, dt) {
       if (path.length) {
         bot.path = path; bot.passing = null; bot.planKey = 'photo-yield'; bot.repath = 2;
         bot.photoPoseArea = null; bot.photoPoseView = null; bot.photoPoseGoal = null;
-        followPath(g, bot, SPEED * dt, dt);
+        followPath(g, bot, SPEED * boostFactor(g, bot) * dt, dt);
         pushOut(g, bot);
         return;
       }
@@ -360,7 +360,7 @@ export function stepLoiter(g, bot, dt) {
           bot.path = []; bot.passing = null; bot.waiting = true;
         }
       }
-      if (bot.path.length || bot.passing) followPath(g, bot, FL_SPEED * dt, dt);
+      if (bot.path.length || bot.passing) followPath(g, bot, FL_SPEED * boostFactor(g, bot) * dt, dt);
       pushOut(g, bot);
       return;
     }
@@ -385,7 +385,7 @@ export function stepLoiter(g, bot, dt) {
     if (bot.path.length || bot.passing) {
       const photoTransit = g.inspector?.task?.type === 'zone-photo'
         && g.inspector.task.key === bot.tapeFollowArea && bot.photoPoseArea === bot.tapeFollowArea;
-      followPath(g, bot, (photoTransit ? FL_SPEED : SPEED) * dt, dt);
+      followPath(g, bot, (photoTransit ? FL_SPEED : SPEED) * boostFactor(g, bot) * dt, dt);
     }
     else {
       const angle = photoPoseAngle(g, bot, bot.tapeFollowArea);
@@ -474,7 +474,7 @@ export function stepLoiter(g, bot, dt) {
           const target = postFleeParkingOption(g, bot, origin, bot.loiterTargetRoom);
           bot.path = target?.path || []; bot.passing = null; bot.loiter = true; bot.repath = LOITER_RETRY;
         }
-        if (bot.path.length || bot.passing) followPath(g, bot, SPEED * dt, dt);
+        if (bot.path.length || bot.passing) followPath(g, bot, SPEED * boostFactor(g, bot) * dt, dt);
         pushOut(g, bot);
         return;
       }
@@ -538,7 +538,7 @@ export function stepLoiter(g, bot, dt) {
     }
     if (bot.companionRoute && bot.path.length) bot.goal = bot.path.at(-1);
   }
-  if (bot.path.length || bot.passing) { followPath(g, bot, SPEED * dt, dt); pushOut(g, bot); }
+  if (bot.path.length || bot.passing) { followPath(g, bot, SPEED * boostFactor(g, bot) * dt, dt); pushOut(g, bot); }
   else if (trucks.length) {
     const truck = trucks.reduce((best, t) => Math.hypot(t.fl.x - bot.x, t.fl.y - bot.y) < Math.hypot(best.fl.x - bot.x, best.fl.y - bot.y) ? t : best);
     const aim = toWorld(truck.fl, -0.7, 0);
@@ -547,6 +547,7 @@ export function stepLoiter(g, bot, dt) {
 }
 
 export function goHome(g, bot, dt, speed = SPEED) {
+  if (speed <= SPEED) speed *= boostFactor(g, bot); // calm-home flee speed exempt
   const lane = botLane(g.hatch);
   bot.goal = { x: lane.x, y: lane.y };
   if (bot.planKey !== 'home') { bot.planKey = 'home'; bot.repath = 0; }

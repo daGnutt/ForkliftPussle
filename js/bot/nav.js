@@ -1,5 +1,5 @@
 import { BOX_HALF_X, halfY } from '../geom.js';
-import { BOT_R, CELL, SPEED, FLEE_SPEED, BOT_DECELERATION, TURN_RATE, TURN_FIRST, FLEE_TURN_RATE, truckCalmDistance, approachingTrucks, botHeight, circlesOf, angDiff, turnTo, motionDistance, BOT_SPACE, BOT_WORK_SPACE, HATCH_CLEARANCE, hatchGap, rectDist, truckCircles, truckGap, STACK_R, bots, botKey, botsCollide, outranks, tapeDeploying } from './common.js';
+import { BOT_R, CELL, SPEED, FLEE_SPEED, BOT_DECELERATION, TURN_RATE, TURN_FIRST, FLEE_TURN_RATE, truckCalmDistance, approachingTrucks, botHeight, circlesOf, angDiff, turnTo, motionDistance, BOT_SPACE, BOT_WORK_SPACE, HATCH_CLEARANCE, hatchGap, rectDist, truckCircles, truckGap, STACK_R, bots, botKey, botsCollide, outranks, tapeDeploying, boostFactor } from './common.js';
 import { routeResult, MAX_ROUTE_FAILURES } from './recovery.js';
 import { inHallway, hallwayParkingCost, preferHallwayClear } from '../hallways.js';
 import { DOOR_APPROACH, adjacentRoomIndices, doorwayConnections, doorwayFrame, doorwayLane, pairedDoorDirections, roomAtPoint } from '../doorways.js';
@@ -908,7 +908,7 @@ export function stepRouteLoiter(g, bot, dt) {
         || aside.length && betterHallwayWait(g, bot, bot.path, aside)) { bot.path = aside; bot.passing = null; }
     }
     if (bot.path.length && blockedAhead(g, bot)) bot.path = [];
-    if (bot.path.length || bot.passing) followPath(g, bot, SPEED * dt, dt);
+    if (bot.path.length || bot.passing) followPath(g, bot, SPEED * boostFactor(g, bot) * dt, dt);
     pushOut(g, bot);
     // Face the truck once parked at the wait point; turning toward it while
     // still driving there fights followPath's own turning and can stall
@@ -919,7 +919,7 @@ export function stepRouteLoiter(g, bot, dt) {
   }
   loiter.time += dt; loiter.elapsed += dt;
   if (bot.path.length && blockedAhead(g, bot)) bot.path = [];
-  if (bot.path.length || bot.passing) followPath(g, bot, SPEED * dt, dt);
+  if (bot.path.length || bot.passing) followPath(g, bot, SPEED * boostFactor(g, bot) * dt, dt);
   pushOut(g, bot);
   if (loiter.time >= STUCK_SECS && Math.hypot(bot.x - loiter.x, bot.y - loiter.y) >= 0.3) {
     loiter.x = bot.x; loiter.y = bot.y; loiter.time = 0;

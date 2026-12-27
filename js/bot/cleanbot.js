@@ -1,4 +1,4 @@
-import { CELL, FL_SPEED, SPEED, WORK_SPEED, TURN_FIRST, turnAfterPath, motionDistance, botHome, truckCircles, truckGap, clearOfTrucks, REACH, underStack, beaconState, updateTracks } from './common.js';
+import { CELL, FL_SPEED, SPEED, WORK_SPEED, TURN_FIRST, turnAfterPath, motionDistance, botHome, truckCircles, truckGap, clearOfTrucks, REACH, underStack, beaconState, updateTracks, boostFactor } from './common.js';
 import { REPLAN, KEEP_ROUTE, preferLive, blockedAhead, goalPlan, hasPendingGoalPlan, moveBot, followPath, pushOut, buildGrid, routeDistances, reachableCells, watchStuck, outsideSorterZones, clearBotSpot, requestRouteTicket, cancelRouteRequest } from './nav.js';
 import { stepHead, settle, beaconPulse } from './state.js';
 import { addBotShape, addLightbar, addTrackTreads } from './mesh.js';
@@ -69,7 +69,7 @@ function orbitSpill(g, bot, task, dt) {
   const goal = task.goal, dx = bot.x - goal.x, dy = bot.y - goal.y;
   const radius = Math.hypot(dx, dy);
   if (radius < 1e-6) return;
-  const distance = Math.min(motionDistance(bot, WORK_SPEED, dt), radius * 0.25);
+  const distance = Math.min(motionDistance(bot, WORK_SPEED * boostFactor(g, bot), dt), radius * 0.25);
   const direction = task.orbitDirection === -1 ? -1 : 1;
   const attempt = (dir) => {
     const radial = Math.max(-distance * 0.5, Math.min(distance * 0.5, goal.r - radius));
@@ -109,7 +109,7 @@ function sweepSpill(g, bot, task, dt) {
   const limit = -BRUSH_OFFSET + direction * Math.max(MIN_SWEEP_HALF_LENGTH, goal.r - BRUSH_RADIUS);
   const remaining = Math.max(0, (limit - position) * direction);
   // Ease into the pass ends so reversals have some weight.
-  const speed = WORK_SPEED * Math.max(0.35, Math.min(1, remaining / 0.25));
+  const speed = WORK_SPEED * boostFactor(g, bot) * Math.max(0.35, Math.min(1, remaining / 0.25));
   const distance = Math.min(motionDistance(bot, speed, dt, remaining), remaining);
   // Steer toward the pass endpoint on the line through the spill centre, so a
   // pass started off-centre (e.g. after an axis change) recentres instead of
@@ -360,7 +360,7 @@ function cleanBotStep(g, bot, dt, dropArea) {
   bot.goal = null;
   if (stepHead(g, bot, dt, !!task)) return;
   if (!task) return;
-  const speed = bot.state === 'right-of-way' ? FL_SPEED : SPEED;
+  const speed = bot.state === 'right-of-way' ? FL_SPEED : SPEED * boostFactor(g, bot);
   const key = task.key;
   if (bot.planKey !== key) { bot.planKey = key; bot.repath = 0; }
   const goal = task.goal;
@@ -450,13 +450,13 @@ function cleanBotStep(g, bot, dt, dropArea) {
     if (reaching) turnAfterPath(bot, Math.atan2(goal.y - bot.y, goal.x - bot.x), dt);
     if (task.type === 'spill') {
       const before = spillDrops(target, dropArea);
-      const drops = before - dt * (g.solvedCleanBoost ? SOLVED_CLEAN_MULT : 1) / CLEAN_SECS;
+      const drops = before - dt * boostFactor(g, bot) * (g.solvedCleanBoost ? SOLVED_CLEAN_MULT : 1) / CLEAN_SECS;
       shiftBump(g, 'oilDropsCleaned', Math.min(before, Math.max(0, before - drops)));
       if (drops <= 1e-9) { bot.lastJobTruck = target.sourceTruck ?? null; g.oil.splice(g.oil.indexOf(target), 1); bot.task = null; shiftBump(g, 'oilCleaned'); }
       else { target.drops = drops; target.r = Math.sqrt(drops * dropArea); }
     } else {
       const marksBefore = g.skidMarks.length;
-      for (const m of g.skidMarks) if (safeMark(m) && Math.hypot(m.x - goal.x, m.y - goal.y) < 0.5) m.left -= dt / SKID_CLEAN_SECS;
+      for (const m of g.skidMarks) if (safeMark(m) && Math.hypot(m.x - goal.x, m.y - goal.y) < 0.5) m.left -= dt * boostFactor(g, bot) / SKID_CLEAN_SECS;
       g.skidMarks = g.skidMarks.filter((m) => m.left > 1e-9);
       if (g.skidMarks.length < marksBefore) shiftBump(g, 'skidCleaned', marksBefore - g.skidMarks.length);
       if (!g.skidMarks.includes(target)) { bot.lastJobTruck = target.sourceTruck ?? null; bot.task = null; }

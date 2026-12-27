@@ -1,10 +1,10 @@
-import { BOT_R, SPEED, angDiff, turnTo, turnAfterPath, motionDistance, rectDist, truckCircles, clearOfTrucks, beaconState, botDrawPos, botHome, updateTracks } from './common.js';
+import { BOT_R, SPEED, angDiff, turnTo, turnAfterPath, motionDistance, rectDist, truckCircles, clearOfTrucks, beaconState, botDrawPos, botHome, updateTracks, boostFactor } from './common.js';
 import { buildGrid, plan, routeDistance, nearBox, moveBot, SKIP_SECS, skipped, requestRouteTicket } from './nav.js';
 import { stepWorker } from './worker.js';
 import { playerOf } from './companion.js';
 import { BOX_H, BOX_HALF_X, halfY, PAL } from '../geom.js';
 import { addBotShape, addLightbar, addTrackTreads } from './mesh.js';
-import { beaconPulse } from './state.js';
+import { beaconPulse, stepGreetPause } from './state.js';
 import { shiftBump } from '../shiftreport.js';
 
 export const FIX_HOVER = 0.4, FIX_H_FOLDED = 0.5, FIX_H_OPEN = 2.2;
@@ -254,6 +254,7 @@ export function stepFixBot(g, dt) {
 function fixBotStep(g, dt) {
   const bot = g.fixBot;
   if (!bot) return;
+  if (stepGreetPause(g, bot, dt)) return;
   bot.beam = null;
   if (bot.fixLeave) { stepFixLeave(g, bot, dt); return; }
   let job = bot.fix;
@@ -316,7 +317,7 @@ function fixBotStep(g, dt) {
       bot.carry = s; job.ox = s.x; job.oy = s.y; job.oa = s.a || 0;
     } else { const l = s.pen[0].loose; job.ox = l.x; job.oy = l.y; job.oa = l.a; }
   } else if (job.phase === 'up') {
-    if (bot.state !== 'flee' && bot.unfold >= 1) job.t += dt;
+    if (bot.state !== 'flee' && bot.unfold >= 1) job.t += dt * boostFactor(g, bot); // beam lift/lower rate
     const p = Math.min(1, job.t / FIX_BEAM_SECS), e = smooth(p), c = bot.carry || s;
     if (c) {
       // A wide box turns across the gantry before it is pulled in between the
@@ -350,7 +351,7 @@ function fixBotStep(g, dt) {
       job.spot.x = bot.x; job.spot.y = bot.y; bot.task = null;
     }
   } else if (job.phase === 'down') {
-    if (bot.state !== 'flee' && bot.unfold >= 1) job.t += dt;
+    if (bot.state !== 'flee' && bot.unfold >= 1) job.t += dt * boostFactor(g, bot); // beam lift/lower rate
     const p = Math.min(1, job.t / FIX_BEAM_SECS), e = smooth(p), sp = job.spot;
     move(lerp(job.dx, sp.x, e), lerp(job.dy, sp.y, e), job.da + angDiff(job.da, sp.a) * e, FIX_HOVER * (1 - e));
     // A box's lost pallet slides in beneath the bot without turning.

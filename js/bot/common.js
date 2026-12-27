@@ -7,6 +7,11 @@ export const BOT_R = 0.3; // about a quarter of a forklift's footprint
 // every bot's speed is a fraction of the forklift's top speed
 export const FL_SPEED = topSpeed(0), SPEED = FL_SPEED * 0.75, WORK_SPEED = FL_SPEED * 0.25;
 export const FLEE_SPEED = FL_SPEED * 1.2, FLEE_BOT_SPEED = FL_SPEED * 1.25; // fleeing a moving forklift / a bot in right-of-way or a yelling worker
+// Horn greeting morale boost: +50% transport and work rates for a minute,
+// then a short cooldown before the bot can be greeted again. Flee and
+// right-of-way speeds are never boosted (see the explicit call sites).
+export const BOOST_FACTOR = 1.5, BOOST_SECS = 60, BOOST_COOLDOWN_SECS = 15;
+export const boostFactor = (g, bot) => (bot?.boostUntil > (g?.clock ?? 0) ? BOOST_FACTOR : 1);
 export const BOT_ACCELERATION = FL_SPEED * 4, BOT_DECELERATION = FL_SPEED * 6;
 export function motionDistance(bot, speed, dt, stopDistance = Infinity) {
   if (dt <= 0) return 0;
@@ -119,7 +124,8 @@ export const BOT_SLIDE = BOT_R + 0.1 + 0.5; // from home to fully inside the wal
 export function botDrawPos(b, h) {
   if (b.floorTile) return { x: b.x, y: b.y, z: -1.6 * (1 - b.show) };
   const s = (1 - b.show) * BOT_SLIDE;
-  return h ? { x: b.x - h.nx * s, y: b.y - h.ny * s } : { x: b.x, y: b.y };
+  const hop = b.hopZ || 0; // greeting hop, host-updated plain field (syncs/saves)
+  return h ? { x: b.x - h.nx * s, y: b.y - h.ny * s, z: hop } : { x: b.x, y: b.y, z: hop };
 }
 
 export function addBotHatch(mesh, g) {
@@ -403,6 +409,13 @@ export function beaconState(bot, hasWork = bot?.state === 'working' || bot?.stat
   }
   if (bot.state === 'right-of-way') {
     return { mode: 'right-of-way', color: BEACON_COLORS.rightOfWay, flash: true, emissive: true };
+  }
+  if (clock !== null && bot.greetBlinkUntil > clock) {
+    // Greeting double-blink: two short bursts, both lenses (mesh.js), in the
+    // work amber so it reads as acknowledgement, not alarm.
+    const phase = (clock - (bot.greetAt ?? clock)) % 0.36;
+    return { mode: 'greet', color: BEACON_COLORS.work, flash: false, emissive: true,
+      intensity: phase < 0.12 || (phase >= 0.18 && phase < 0.3) ? 1 : 0.08 };
   }
   if (hasWork) {
     return { mode: 'work', color: BEACON_COLORS.work, flash: true, emissive: true };

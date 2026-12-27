@@ -6,7 +6,7 @@ import { addDent, dentIndex, toLocalDir } from './dents.js';
 import { BARREL_COLOR, OIL_DRAIN_SIZE, generateLevel } from './level.js';
 import { makeStation, stepRepair, repairable, recordDropAngle, REPAIR_MAST_H } from './repair.js';
 import { clearReportedWonky } from './inspection-findings.js';
-import { BOT_R, botDrawPos, botHeight, bots, botKey, circlesOf, makeHatch, makeBot, makeInspector, makeConeBot, makeTapeBot, makeFixBot, makeSorterBot, makeSorterPads, scaleCleaners, stepBot, stepInspector, stepConeBot, stepTapeBot, stepFixBot, stepSorterBot, stepConeCollisions, stepTapeCollisions, stackSig, makePhoto, currentInspection, currentAreaPhoto } from './bot.js';
+import { BOT_R, botDrawPos, botHeight, bots, botKey, circlesOf, makeHatch, makeBot, makeInspector, makeConeBot, makeTapeBot, makeFixBot, makeSorterBot, makeSorterPads, scaleCleaners, stepBot, stepInspector, stepConeBot, stepTapeBot, stepFixBot, stepSorterBot, hornGreeting, stepConeCollisions, stepTapeCollisions, stackSig, makePhoto, currentInspection, currentAreaPhoto } from './bot.js';
 import { newShiftStats, ensureShift, shiftBump, shiftTruckBump, shiftKindBump, botKindForKey, noteShiftContact, noteWrongWay } from './shiftreport.js';
 import { closingSpeed, contactCorrection, palletSupported, solveContacts, tinesInPallet, supported } from './hard-physics.js';
 import { capturePhotoScene } from './photo-scene.js';
@@ -2178,6 +2178,8 @@ function updateStep(g, input, dt) {
     shiftBump(root, 'inspectorTiles', Math.hypot(root.inspector.x - start.x, root.inspector.y - start.y));
   }
   for (const b of bots(root)) {
+    const hopAge = root.clock - (b.greetAt ?? -1e9);
+    b.hopZ = hopAge >= 0 && hopAge < 0.35 ? 0.09 * Math.sin(Math.PI * hopAge / 0.35) : 0;
     const start = botStarts.get(b);
     const speed = dt > 0 && start?.show === 1 && b.show === 1 ? Math.hypot(b.x - start.x, b.y - start.y) / dt : 0;
     updateMotionSpeed(b, speed, dt);
@@ -2391,6 +2393,7 @@ export function stepDrawForks(g, dt) {
 function stepTruck(g, input, dt) {
   const f = g.fl;
   const hornOn = !!input.horn;
+  if (hornOn && !g.horn) hornGreeting(g.root, g.truck); // bots in the room answer; per-bot cooldown inside
   if (hornOn && !g.horn && g.root.clock - (g.truck.waveAt ?? -1e9) >= WAVE_COOLDOWN) { g.truck.waveAt = g.root.clock; hornWave(g.root, g.truck); }
   if (hornOn) {
     const i = g.root.trucks.indexOf(g.truck);

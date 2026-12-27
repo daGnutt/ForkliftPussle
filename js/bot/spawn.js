@@ -1,4 +1,4 @@
-import { BOT_R, BOT_SPACE, STACK_R, SPEED, TURN_RATE, turnTo, motionDistance, rectDist, truckCircles, bots, botsCollide, tapeDeploying } from './common.js';
+import { BOT_R, BOT_SPACE, STACK_R, SPEED, TURN_RATE, turnTo, motionDistance, rectDist, truckCircles, bots, botsCollide, tapeDeploying, boostFactor } from './common.js';
 import { moveBot, nearBox, pushOut } from './nav.js';
 import { stepWorker } from './worker.js';
 import { speak } from './speech.js';
@@ -48,6 +48,7 @@ function drop(bot) { bot.seq = null; bot.ghost = null; }
 export function stepSeq(g, bot, dt) {
   const s = bot.seq;
   if (!s) return false;
+  if (bot.greetPauseUntil > g.clock && bot.state === 'working') return true; // greeting pause (state.js stepGreetPause owns threat override via bot entries)
   stepWorker(g, bot, dt, true, null, null, SPEED, true);
   if (!bot.seq) return true;
   if (bot === g.tapeBot && tapeDeploying(bot) && bot.waiting) return true;
@@ -65,7 +66,7 @@ export function stepSeq(g, bot, dt) {
     if (s.phase === 'wait' && !clearHeading(g, bot, bot.a, s.size, [s.size + 0.1])) {
       s.phase = 'aim'; delete s.heading; s.aimT = 0; return true;
     }
-    s.t -= dt;
+    s.t -= dt * boostFactor(g, bot);
     if (s.t > 0) return true;
     COMMITS[s.commit]?.(g, bot, s, 'spawn');
     speak(g, bot, 'spawn');
@@ -74,7 +75,7 @@ export function stepSeq(g, bot, dt) {
   } else if (s.phase === 'leave') {
     const x = bot.x, y = bot.y;
     const remaining = Math.max(0, Math.max(s.size, LEAVE_MIN) - Math.hypot(x - s.from.x, y - s.from.y));
-    const step = Math.min(motionDistance(bot, s.speed, dt, remaining), remaining);
+    const step = Math.min(motionDistance(bot, s.speed * boostFactor(g, bot), dt, remaining), remaining);
     moveBot(g, bot, x + Math.cos(bot.a) * step, y + Math.sin(bot.a) * step);
     pushOut(g, bot);
     s.stuck = Math.hypot(bot.x - x, bot.y - y) < step * 0.3 ? s.stuck + dt : 0;
@@ -87,7 +88,7 @@ export function stepSeq(g, bot, dt) {
   } else if (s.phase === 'reverse') {
     bot.ghost = { x: s.at.x, y: s.at.y };
     const x = bot.x, y = bot.y, d = Math.hypot(x - s.at.x, y - s.at.y);
-    const step = Math.min(motionDistance(bot, s.speed * 0.6, dt, d), d);
+    const step = Math.min(motionDistance(bot, s.speed * 0.6 * boostFactor(g, bot), dt, d), d);
     if (d >= TOUCH) {
       moveBot(g, bot, x - Math.cos(bot.a) * step, y - Math.sin(bot.a) * step);
       pushOut(g, bot);
@@ -103,7 +104,7 @@ export function stepSeq(g, bot, dt) {
       bot.ghost = null; s.phase = 'rest'; s.t = SPAWN_WAIT;
     }
   } else if (s.phase === 'rest') {
-    s.t -= dt;
+    s.t -= dt * boostFactor(g, bot);
     if (s.t <= 0) drop(bot);
   }
   return true;

@@ -7,7 +7,7 @@ import { startSpawn, startDespawn, stepSeq, registerCommit } from './spawn.js';
 import { buildGrid, routeDistance, plan, cellOf, skipped, SKIP_SECS, requestRouteTicket } from './nav.js';
 import { LEVEL_H } from '../geom.js';
 import { addBotShape, addLightbar, addTrackTreads } from './mesh.js';
-import { beaconColor, beaconPulse, proximityBeaconOn } from './state.js';
+import { beaconColor, beaconPulse, proximityBeaconOn, stepGreetPause } from './state.js';
 import { playerOf } from './companion.js';
 import { shiftBump } from '../shiftreport.js';
 
@@ -627,6 +627,7 @@ export function stepTapeBot(g, dt, doneZones, stackAt, wonky, shapes = []) {
 function tapeBotStep(g, dt, doneZones, stackAt, wonky, shapes) {
   const bot = g.tapeBot;
   if (!bot) return;
+  if (stepGreetPause(g, bot, dt)) return;
   if (stepSeq(g, bot, dt)) {
     if (bot.state === 'flee') abortTapeJob(bot);
     return;

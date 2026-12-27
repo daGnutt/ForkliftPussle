@@ -639,6 +639,7 @@ const DROID_VOICES = {
   cone: { pitch: 0.65, type: 'square', tempo: 1.35, rhythm: [0.6, 0.6, 1.8], notes: [1, 1.5, 1], vibrato: 12, depth: 0.055 },
   fix: { pitch: 0.9, type: 'sine', tempo: 1.0, rhythm: [1, 0.5, 1, 1.5], notes: [1, 1.33, 1.5, 1.2], vibrato: 22, depth: 0.03 },
   tape: { pitch: 1.05, type: 'sawtooth', tempo: 0.7, rhythm: [0.5, 1.5, 0.5, 1.5], notes: [1, 1.12, 0.89, 1.33], vibrato: 38, depth: 0.015 },
+  sorter: { pitch: 0.95, type: 'triangle', tempo: 0.85, rhythm: [1, 0.5, 0.5, 1], notes: [1, 1.2, 1, 1.33], vibrato: 20, depth: 0.03 },
 };
 const rand = (a, b) => a + Math.random() * (b - a);
 function droidChirp(t, dur, f0, f1, gain, wobble, voice) {
@@ -653,9 +654,11 @@ function droidChirp(t, dur, f0, f1, gain, wobble, voice) {
   lfo.connect(depth); depth.connect(o.frequency);
   lfo.start(t); lfo.stop(t + dur + 0.05);
 }
-export function playDroid(mood = 'hello', vol = 1, name = 'inspector') {
+export function playDroid(mood = 'hello', vol = 1, name = 'inspector', boosted = false) {
   if (!ctx || ctx.state !== 'running' || silenced || vol <= 0) return;
-  const voice = typeof name === 'number' ? { ...DROID_VOICES.inspector, pitch: name } : DROID_VOICES[name] || DROID_VOICES.inspector;
+  const baseVoice = typeof name === 'number' ? { ...DROID_VOICES.inspector, pitch: name } : DROID_VOICES[name] || DROID_VOICES.inspector;
+  // Horn morale boost: pitch x1.3, tempo x1.5 (durations scale with tempo, so divide).
+  const voice = boosted ? { ...baseVoice, pitch: baseVoice.pitch * 1.3, tempo: baseVoice.tempo / 1.5 } : baseVoice;
   const pitch = voice.pitch;
   let t = ctx.currentTime;
   const gain = 0.1 * vol;

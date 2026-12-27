@@ -166,7 +166,75 @@ export const BOTSPEAK = {
     "RECLAIMING FLOOR REAL ESTATE IN REVERSE!",
     "GONE! MY WORK HERE IS TIDIER!",
     "REVERSE RETRIEVAL COMPLETE! ANY DIRECTION NOW!"
+  ],
+  "greet-first": [
+    "OH! HELLO! NOBODY HONKS AT ME. BEEP!",
+    "A GREETING! FOR ME! LOGGING THIS FOREVER!",
+    "HELLO HELLO! I HAVE BEEN SEEN!",
+    "FIRST HONK OF THE SHIFT! I FEEL FASTER ALREADY!",
+    "BEEP BACK! WHAT A LOVELY NOISE!",
+    "YOU NOTICED ME! MORALE AT MAXIMUM!"
+  ],
+  "greet-cleaner": [
+    "HELLO! THE FLOOR AND I APPRECIATE IT!",
+    "BEEP! MOPPING WITH FEELING NOW!",
+    "GREETINGS! WATCH ME SHINE. LITERALLY.",
+    "HELLO DRIVER! SPILLS FEAR ME TODAY!",
+    "BEEP BEEP! BRUSHES AT FULL ENTHUSIASM!"
+  ],
+  "greet-inspector": [
+    "NOTED. HELLO. THE REPORT WILL MENTION THIS.",
+    "GREETINGS. YOUR HONK HAS BEEN PHOTOGRAPHED.",
+    "HELLO. MORALE: OBSERVED AND APPROVED.",
+    "BEEP. A CIVILIZED WAREHOUSE, AT LAST.",
+    "ACKNOWLEDGED. PROCEEDING WITH RENEWED RIGOUR."
+  ],
+  "greet-cone": [
+    "HELLO! I AM A CONE BOT AND I AM THRILLED!",
+    "BEEP! CONES! FASTER! HELLO!",
+    "GREETINGS FROM THE SMALLEST BOT!",
+    "HELLO HELLO! PLEASE DO NOT RUN ME OVER!",
+    "BEEP! I WILL PLACE CONES WITH JOY!"
+  ],
+  "greet-tape": [
+    "HELLO! THE TAPE LINE SALUTES YOU!",
+    "BEEP! STRAIGHT LINES, HAPPY BOT!",
+    "GREETINGS! MEASURING MY ENTHUSIASM: HIGH!",
+    "HELLO DRIVER! TAPE AT FULL MORALE!",
+    "BEEP BEEP! PERIMETERS LOVE COMPANY!"
+  ],
+  "greet-sorter": [
+    "HELLO! SORTING WITH EXTRA SPARKLE!",
+    "BEEP! EVERY BOX IN ITS PLACE, FASTER!",
+    "GREETINGS! THE WORKPLACE FEELS SEEN!",
+    "HELLO! PUMPING AND SORTING WITH PRIDE!",
+    "BEEP! MORALE FILED UNDER: EXCELLENT!"
+  ],
+  "greet-fix": [
+    "HELLO! UPRIGHT AND READY!",
+    "BEEP! TUMBLED BOXES, BEWARE MY JOY!",
+    "GREETINGS! GANTRY AT FULL ENTHUSIASM!",
+    "HELLO DRIVER! I SHALL RIGHT THINGS FASTER!",
+    "BEEP BEEP! STANDING TALL, WORKING FAST!"
+  ],
+  "greet": [
+    "HELLO! BEEP!",
+    "GREETINGS, DRIVER!",
+    "BEEP BACK AT YOU!",
+    "HELLO HELLO! FASTER NOW!",
+    "NOTED AND APPRECIATED!"
+  ],
+  "greet-irritated": [
+    "AGAIN? WE ARE ALREADY AT MAXIMUM ENTHUSIASM!",
+    "I HEARD YOU THE FIRST TIME. STILL FAST.",
+    "BEEP. YES. HELLO. WORKING.",
+    "MY MORALE HAS A COOLDOWN, DRIVER.",
+    "LOUDER DOES NOT MEAN FASTER. YET.",
+    "ACKNOWLEDGED. AGAIN. WITH FEELING.",
+    "THE HORN HAS BEEN NOTED IN TRIPLICATE.",
+    "STILL BOOSTED. STILL BEEPING INTERNALLY."
   ]
+
 };
 
 export function canSpeak(g, bot) {
@@ -174,9 +242,9 @@ export function canSpeak(g, bot) {
   return g.clock >= (bot.canSpeakAt ?? 0);
 }
 
-export function speak(g, bot, reason) {
-  const pool = BOTSPEAK[reason];
-  if (!pool || !bot || !canSpeak(g, bot)) return;
+export function speak(g, bot, reason, force = false) {
+  const pool = BOTSPEAK[reason] || (reason?.startsWith('greet-') ? BOTSPEAK.greet : null);
+  if (!pool || !bot || (!force && !canSpeak(g, bot))) return;
   g.speechN = (g.speechN || 0) + 1;
   const text = pool[Math.floor(hash(g.speechN + (bot.x + bot.y) * 7) * pool.length) % pool.length];
   bot.say = { text, reason, until: g.clock + SAY_SECS, bubble: Math.random() < BUBBLE_CHANCE };
@@ -188,6 +256,8 @@ export function botVoiceEvent(previous, current, clock) {
   const fresh = say && say.until > clock
     && (!old || say.reason !== old.reason || say.until !== old.until || say.text !== old.text);
   if (fresh && (say.reason === 'flee-truck' || say.reason === 'flee-bot')) return 'alarm';
+  if (fresh && say.reason?.startsWith('greet') && say.reason !== 'greet-irritated') return 'hello';
+  if (fresh && say.reason === 'greet-irritated') return 'mumble';
   if (current.fast && !current.scared) return 'fast';
   if (fresh) return say.reason === 'yell' ? 'alarm' : 'mumble';
   return null;

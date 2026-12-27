@@ -20,7 +20,7 @@ export function addLightbar(parts, { u, hl, hw, midHw, z0, z1, body }, beacon, p
     parts.push([u + hl + 0.001, 0, 0.001, midHw * 0.7, z - 0.002, z + 0.002, '#43494a', false, 'beacon-grille']);
   }
   for (const side of [-1, 1]) {
-    const [color, emissive] = beaconPartStyle(side === (phase ? -1 : 1) ? beacon : null);
+    const [color, emissive] = beaconPartStyle(beacon?.mode === 'greet' || side === (phase ? -1 : 1) ? beacon : null);
     parts.push([u, side * sideOff, hl * 0.45, sideHw * 0.45,
       z0 + (z1 - z0) * 0.25, z0 + (z1 - z0) * 0.75, color, emissive, 'beacon-emitter']);
     lenses.push([u, side * sideOff, hl, sideHw, z0, z1, `${color}99`, emissive, 'beacon-lens']);

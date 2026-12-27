@@ -275,11 +275,12 @@ function watchBots() {
     botPrev.set(key, now);
     if (!p) continue;
     const voice = key.startsWith('cleaner-') ? 'cleaner' : key;
-    const say = (mood) => { playDroid(mood, vol, voice); now.nextTalk = game.clock + 4 + Math.random() * 4; };
+    const boosted = b.boostUntil > game.clock;
+    const say = (mood) => { playDroid(mood, vol, voice, boosted); now.nextTalk = game.clock + 4 + Math.random() * 4; };
     const event = botVoiceEvent(p, now, game.clock);
     if (event === 'fast') {
       if (game.clock >= now.nextFastTalk) {
-        playDroid('alarm', vol, voice);
+        playDroid('alarm', vol, voice, boosted);
         now.nextFastTalk = game.clock + 1.5;
       }
     } else if (event) say(event);

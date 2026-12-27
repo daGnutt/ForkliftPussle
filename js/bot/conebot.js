@@ -1,6 +1,6 @@
 import { repairable } from '../repair.js';
 import { BOX_HALF_X, halfY, zoneExt } from '../geom.js';
-import { BOT_R, CELL, hash, turnTo, botHome, place, rectDist, circlesOf, truckCircles, clearOfTrucks, JOB_TRUCK_CLEARANCE, STACK_R, zoneMarkKey, areaMarkKey, zonesInArea, bots, botKey, beaconState } from './common.js';
+import { BOT_R, CELL, hash, turnTo, botHome, place, rectDist, circlesOf, truckCircles, clearOfTrucks, JOB_TRUCK_CLEARANCE, STACK_R, zoneMarkKey, areaMarkKey, zonesInArea, bots, botKey, beaconState, boostFactor } from './common.js';
 import { nearBox, buildGrid, plan, routeMaxCost, reachableCells, waitPlan, SKIP_SECS, REPLAN, preferLive, clearWorkingSpot, requestRouteTicket } from './nav.js';
 import { sightHits } from './loiter.js';
 import { playerOf } from './companion.js';
@@ -8,7 +8,7 @@ import { tapeCorners } from './tapebot.js';
 import { stepWorker } from './worker.js';
 import { startSpawn, startDespawn, stepSeq, registerCommit } from './spawn.js';
 import { addBotShape, addLightbar } from './mesh.js';
-import { beaconColor, beaconPulse, proximityBeaconOn } from './state.js';
+import { beaconColor, beaconPulse, proximityBeaconOn, stepGreetPause } from './state.js';
 import { shiftBump } from '../shiftreport.js';
 
 // ============================================================================
@@ -704,7 +704,7 @@ function stepLaser(g, bot, dt) {
     if (Math.abs(turnTo(bot, Math.atan2(cone.y - bot.y, cone.x - bot.x) + Math.PI, dt)) < 0.05) { L.phase = 'open'; L.t = 0; }
     return;
   }
-  L.t += dt;
+  L.t += dt * boostFactor(g, bot); // laser open/burn/close rate
   if (L.phase === 'open' && L.t >= LASER_OPEN) {
     L.phase = 'burn'; L.t = 0;
     const fires = g.fires = (g.fires || []).filter((f) => g.clock - f.t < 4);
@@ -879,6 +879,7 @@ function updateSpillConeRadii(g, bot) {
 export function stepConeBot(g, dt, doneZones, stackAt) {
   const bot = g.coneBot;
   if (!bot) return;
+  if (stepGreetPause(g, bot, dt)) return;
   updateSpillConeRadii(g, bot);
   if (bot.carried) bot.carried = null;
   const tapingArea = activeTapeArea(g);

@@ -40,6 +40,7 @@ export function newShiftStats() {
     conesPlaced: 0, conesLasered: 0, conesRetrieved: 0,
     sorterJobs: 0, sorterChases: 0, fixRights: 0, fixBarrelRights: 0,
     inspectorTiles: 0, splits: 0, boxesCarried: 0,
+    greetings: 0, firstGreetings: 0, boostsGiven: 0, botsBoosted: 0, idleEvacuated: 0,
   };
 }
 
@@ -303,9 +304,9 @@ export const POOL = {
     {"t": "The horn sounded {n} times. Each time, the warehouse listened.", "nFrom": "hornCount", "when": "hornCount>0", "one": "The horn sounded once. The warehouse listened.", "id": "horn.1"},
     {"t": "The horn was not used. The bots worked in peace.", "when": "hornCount==0", "id": "horn.2"},
     {"t": "One long honk was recorded. Its meaning remains with the driver.", "when": "hornCount==1&hornSecs>=2", "id": "horn.3"},
-    {"t": "The horn cleared the aisle {n} times. Effective, if loud.", "nFrom": "hornCount", "when": "hornCount>0", "one": "The horn cleared the aisle once. Effective, if loud.", "id": "horn.4"},
+    {"t": "The horn sounded {n} times. The bots worked faster each time.", "nFrom": "boostsGiven", "when": "boostsGiven>0", "one": "The horn sounded once. The bots worked faster.", "id": "horn.4"},
     {"t": "Horn usage was extensive. The report makes no judgement, only notes.", "when": "hornSecs>=10", "id": "horn.5"},
-    {"t": "The bots now move at the first note. Training, of a sort.", "when": "hornCount>=5", "id": "horn.6"},
+    {"t": "{n} bots were greeted. Morale, presumably.", "nFrom": "greetings", "when": "greetings>=3", "one": "One bot was greeted. Morale, presumably.", "id": "horn.6"},
     {"t": "A short honk, once. Restraint has been recorded.", "when": "hornCount==1&hornSecs<2", "id": "horn.7"},
   ],
   "skid": [
@@ -492,6 +493,8 @@ export function buildShiftContext(shift, derived = {}) {
     conesRetrieved: s.conesRetrieved, conesPresent: num(d.conesPresent),
     exploded, fleesTotal, fleesFromTruck: s.fleesFromTruck,
     fleeKinds: BOT_KINDS.filter((k) => s.flees[k] > 0).length,
+    greetings: s.greetings, firstGreetings: s.firstGreetings, boostsGiven: s.boostsGiven,
+    botsBoosted: s.botsBoosted, idleEvacuated: s.idleEvacuated,
     hornCount, hornSecs, hornTotal: (s.hornCount || []).reduce((n, v) => n + num(v), 0),
     reverseShare, reverseThird: reverseShare >= 0.25 && reverseShare <= 0.45 ? 1 : 0,
     reverseKm: per(s.reverseTiles) * TILE_KM, driveSecs,
