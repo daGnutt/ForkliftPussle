@@ -1,7 +1,7 @@
 import { repairable } from '../repair.js';
 import { recordBoxFindings } from '../inspection-findings.js';
 import { BOT_R, CELL, FL_SPEED, SPEED, turnTo, botHome, botDrawPos, bots, truckCircles, clearOfTrucks, beaconState, areaMarkKey, zonesInArea, boostFactor } from './common.js';
-import { buildGrid, plan, pathLength, roomWaypoint, REPLAN, KEEP_ROUTE, blockedAhead, followPath, pushOut, watchStuck, skipped, reachableWithoutTrucks, startTruckWait, reachableWithoutBots, yieldToBots, clearBotSpot, requestRouteTicket, cancelRouteRequest } from './nav.js';
+import { buildGrid, plan, pathLength, roomWaypoint, REPLAN, KEEP_ROUTE, blockedAhead, followPath, pushOut, watchStuck, skipped, reachableWithoutTrucks, startTruckWait, yieldToBots, clearBotSpot, requestRouteTicket, cancelRouteRequest, reachableCells, cellOf } from './nav.js';
 import { stepHead, settle, beaconPulse, threatOf, stepGreetPause } from './state.js';
 import { capturePhotoScene } from '../photo-scene.js';
 import { BOX_HALF_X, BOX_H, PAL, halfY, pointRectDist } from '../geom.js';
@@ -540,9 +540,36 @@ function cameraClearance(stack, p) {
   return best;
 }
 
+// Any reachable free cell centre within `radius` of `centre` in a BFS
+// result. The BFS is heap-free, so proving a disc sealed costs one sweep
+// instead of a capped A* plus an uncapped fallback per zone (level 134:
+// truck in the doorway sealed an edge room, three zones in a cluster each
+// ran the full chain, 105141 heap nodes in one tick).
+function discReachable(grid, seen, centre, radius) {
+  const i0 = Math.max(0, Math.floor((centre.x - radius) / CELL)), i1 = Math.min(grid.nx - 1, Math.floor((centre.x + radius) / CELL));
+  const j0 = Math.max(0, Math.floor((centre.y - radius) / CELL)), j1 = Math.min(grid.ny - 1, Math.floor((centre.y + radius) / CELL));
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+    const id = j * grid.nx + i;
+    if (seen[id] && !grid.blocked[id]
+      && Math.hypot((i + 0.5) * CELL - centre.x, (j + 0.5) * CELL - centre.y) < radius) return true;
+  }
+  return false;
+}
+
 function pickInspectorJob(g, bot, jobs) {
   if (!jobs.length) return { best: null, truckBlocked: false };
   const grid = buildGrid(g, 0.45, false, bot);
+  // One BFS decides disc reachability for every zone in this pick; the
+  // viewpoint is chosen among reachable disc cells only, so a sealed disc
+  // runs no A* and no fallback at all. Truck/bot diagnostics are the same
+  // BFS on the corresponding grid, computed once on first need instead of
+  // a Dijkstra per failed zone.
+  const reachable = reachableCells(grid, bot);
+  let noTrucks = null, noBots = null;
+  const diag = (kind) => {
+    if (kind === 'trucks') return noTrucks ??= (() => { const dg = buildGrid(g, 0.45, false, bot, true); return { grid: dg, seen: reachableCells(dg, bot) }; })();
+    return noBots ??= (() => { const dg = buildGrid(g, 0.45, false, bot, false, true); return { grid: dg, seen: reachableCells(dg, bot) }; })();
+  };
   let best = null, truckBlocked = null, botBlocked = null;
   // Nearest first, so a job whose zone is farther than the best route found
   // (minus the photo disc it can end in) cannot win and is not planned at all.
@@ -609,19 +636,39 @@ function pickInspectorJob(g, bot, jobs) {
     const j0 = Math.max(0, Math.floor((zone.y - PHOTO_MAX_DIST) / CELL)), j1 = Math.min(grid.ny - 1, Math.floor((zone.y + PHOTO_MAX_DIST) / CELL));
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
       const x = (i + 0.5) * CELL, y = (j + 0.5) * CELL;
-      if (!reached({ x, y }) || grid.blocked[j * grid.nx + i]) continue;
+      if (!reached({ x, y }) || grid.blocked[j * grid.nx + i] || !reachable[j * grid.nx + i]) continue;
       const rank = quality(x, y) + Math.hypot(x - bot.x, y - bot.y) * 0.02;
       if (rank < viewpointRank) { viewpointRank = rank; viewpoint = { x, y }; }
     }
     let path = viewpoint ? plan(grid, bot, 80, (x, y) => Math.hypot(x - viewpoint.x, y - viewpoint.y),
       { ...viewpoint, radius: 0.01 }, null, { maxNodes: 6000 }) : [];
     const attemptEnd = path.at(-1) || bot;
-    if (!reached(attemptEnd) || Math.hypot(attemptEnd.x - viewpoint.x, attemptEnd.y - viewpoint.y) > 0.5)
+    // No reachable viewpoint means the BFS proved the disc sealed: the
+    // fallback would only re-prove it at full-map cost, per zone.
+    if (viewpoint && (!reached(attemptEnd) || Math.hypot(attemptEnd.x - viewpoint.x, attemptEnd.y - viewpoint.y) > 0.5))
       path = plan(grid, bot, 80, score, null, null, { scoreBound });
     const end = path.at(-1) || bot;
     if (!reached(end)) {
-      if (!truckBlocked && reachableWithoutTrucks(g, bot, score, reached, false, null, scoreBound)) truckBlocked = { score, reached, scoreBound };
-      if (!botBlocked && reachableWithoutBots(g, bot, score, reached, false, scoreBound)) botBlocked = { score, reached, scoreBound };
+      if (!truckBlocked) {
+        const d = diag('trucks');
+        if (discReachable(d.grid, d.seen, zone, PHOTO_MAX_DIST)) {
+          // Hand startTruckWait the open route as well: left to itself it
+          // re-plans it with the score-only Dijkstra, which is the same
+          // full-map search this pick just avoided. A* to the best
+          // no-trucks disc cell is capped and reaches by construction.
+          let openView = null, openRank = Infinity;
+          for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+            const x = (i + 0.5) * CELL, y = (j + 0.5) * CELL, id = j * d.grid.nx + i;
+            if (!reached({ x, y }) || d.grid.blocked[id] || !d.seen[id]) continue;
+            const rank = quality(x, y) + Math.hypot(x - bot.x, y - bot.y) * 0.02;
+            if (rank < openRank) { openRank = rank; openView = { x, y }; }
+          }
+          const openPath = openView ? plan(d.grid, bot, 80, (x, y) => Math.hypot(x - openView.x, y - openView.y),
+            { ...openView, radius: 0.01 }, null, { maxNodes: 6000 }) : [];
+          truckBlocked = { score, reached, scoreBound, openPath: reached(openPath.at(-1) || bot) ? openPath : null };
+        }
+      }
+      if (!botBlocked) { const d = diag('bots'); if (discReachable(d.grid, d.seen, zone, PHOTO_MAX_DIST)) botBlocked = { score, reached, scoreBound }; }
       continue;
     }
     const length = pathLength(bot, path);
@@ -916,7 +963,7 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
       if (!bot.task && !jobs.length) cancelRouteRequest(g, bot);
       bot.target = bot.task.key; bot.planKey = bot.task.key; bot.path = best.path; bot.shooting = 0;
     } else if (truckBlocked) {
-      startTruckWait(g, bot, grid, truckBlocked.score);
+      startTruckWait(g, bot, grid, truckBlocked.score, false, null, truckBlocked.scoreBound, truckBlocked.openPath);
       bot.repath = REPLAN;
       return;
     }
@@ -932,6 +979,18 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
   if (bot.repath <= 0 && routeReady(g, bot)) {
     if (requestRouteTicket(g, bot)) {
       const grid = buildGrid(g, 0.45, false, bot);
+      // Dead-goal validation: the goal froze at pick time, and a stack
+      // placed since can seal the exact cell (level 133: viewpoint in the
+      // strip between stack row and wall, replan aimed at the dead cell
+      // five times, 57904 nodes each, then explosion). A fixed-blocked
+      // goal, or one no BFS cell near it can reach, aborts the task for a
+      // fresh viewpoint pick instead of counting a route failure; the
+      // pick's own BFS then chooses a reachable viewpoint or truck-waits.
+      const goalCell = cellOf(grid, task.goal);
+      if (grid.fixed[goalCell.j * grid.nx + goalCell.i]
+        && Math.hypot(bot.x - task.goal.x, bot.y - task.goal.y) >= AT_JOB) {
+        abortInspectorJob(g, bot); bot.repath = 0; settle(g, bot, false, false); return;
+      }
       const score = (x, y, c) => Math.hypot(x - task.goal.x, y - task.goal.y) * 10 + c * 0.02;
       const scoreBound = (cost) => cost * 0.02;
       // A* straight to the goal first: the score-only plan is a full-map
@@ -941,8 +1000,15 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
       bot.path = plan(grid, bot, 80, (x, y) => Math.hypot(x - task.goal.x, y - task.goal.y),
         { ...task.goal, radius: AT_JOB }, null, { maxNodes: 6000 });
       const attemptEnd = bot.path.at(-1) || bot;
-      if (Math.hypot(attemptEnd.x - task.goal.x, attemptEnd.y - task.goal.y) >= AT_JOB)
+      if (Math.hypot(attemptEnd.x - task.goal.x, attemptEnd.y - task.goal.y) >= AT_JOB) {
+        // A* could not reach the goal: if no cell near it is BFS-reachable
+        // either, the goal is dead (sealed room, truck on it), not a route
+        // failure. Abort for a re-pick instead of the fallback chain.
+        if (!discReachable(grid, reachableCells(grid, bot), task.goal, AT_JOB)) {
+          abortInspectorJob(g, bot); bot.repath = 0; settle(g, bot, false, false); return;
+        }
         bot.path = plan(grid, bot, 80, score, null, null, { scoreBound });
+      }
       const end = bot.path.at(-1) || bot;
       const reached = Math.hypot(end.x - task.goal.x, end.y - task.goal.y) < AT_JOB;
       if (!reached && yieldToBots(g, bot, score,

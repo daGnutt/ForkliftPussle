@@ -1653,6 +1653,46 @@ for (const kind of [...botKinds, 'fixBot', 'sorterBot']) {
   assert.equal(b.routeFailures, 0);
 }
 
+// Sealed edge-room cluster (level 134): the truck in the doorway seals three
+// zones at once. One BFS proves every disc sealed, so the pick truck-waits
+// without a heap search per zone and without counting route failures.
+{
+  const g = solo('inspector'), mx = g.w / 2, cy = g.h / 2;
+  const b = out(g.inspector, { x: mx - 4.5, y: cy, state: 'going-to-work', repath: 0 });
+  g.walls.push({ x: mx - 0.1, y: 0, w: 0.2, h: cy - 0.8 });
+  g.walls.push({ x: mx - 0.1, y: cy + 0.8, w: 0.2, h: g.h - cy - 0.8 });
+  Object.assign(g.fl, { x: mx - 1, y: cy, a: 0, speed: 0 });
+  const zones = [-1.6, 0, 1.6].map((dy) => ({ x: mx + 5, y: cy + dy, color: 0, count: 1 }));
+  const stacks = zones.map((z) => ({ x: z.x, y: z.y, layers: [0], rots: [0], pen: [{ crash: 0, sq: 0 }] }));
+  g.zones = zones; g.stacks = stacks;
+  const stackAt = (z) => stacks.find((st) => st.x === z.x && st.y === z.y);
+  const t0 = performance.now();
+  for (let i = 0; i < 120; i++) { g.clock += 1 / 120; stepInspector(g, 1 / 120, zones, stackAt, () => false); }
+  assert.ok(performance.now() - t0 < 2000, 'sealed cluster pick stays cheap');
+  assert.equal(b.routeFailures || 0, 0, 'sealed cluster counts no route failure');
+  assert.ok(b.routeLoiter?.truckWait, 'sealed cluster truck-waits');
+}
+
+// Dead goal (level 133): a stack placed after the pick seals the exact
+// viewpoint cell. Travel replan aborts for a fresh pick instead of counting
+// route failures toward explosion.
+{
+  const g = solo('inspector'), mx = g.w / 2, cy = g.h / 2;
+  const zone = { x: mx + 5, y: cy, color: 0, count: 1 };
+  const stack = { x: zone.x, y: zone.y, layers: [0], rots: [0], pen: [{ crash: 0, sq: 0 }] };
+  g.zones = [zone]; g.stacks = [stack, { x: mx + 2, y: cy, layers: [1], rots: [0], pen: [{ crash: 0, sq: 0 }] }];
+  Object.assign(g.fl, { x: 2, y: 2, a: 0, speed: 0 });
+  const key = `${zone.x},${zone.y},0`;
+  const b = out(g.inspector, { x: mx - 4.5, y: cy, state: 'going-to-work', repath: 0, routeFailures: 4,
+    job: { key, zone, phase: 'inspect' },
+    task: { type: 'inspect', key, id: key, target: { x: zone.x, y: zone.y, color: 0 }, goal: { x: mx + 2, y: cy } } });
+  for (let i = 0; i < 240 && !g.inspections.seen.length; i++) { g.clock += 1 / 120; stepInspector(g, 1 / 120, [zone], () => stack, () => false); }
+  assert.ok(b.routeFailures < 5, 'dead goal re-picks without counting toward explosion');
+  assert.equal(b.routeFailed, undefined, 'dead goal does not explode the inspector');
+  assert.ok(b.task?.goal && Math.hypot(b.task.goal.x - (mx + 2), b.task.goal.y - cy) > 0.35,
+    're-pick chooses a live viewpoint');
+}
+
 // Blocked arrivals open a safe random floor tile, preferably visible to a forklift, then close it.
 {
   for (const kind of [...botKinds, 'fixBot']) {
