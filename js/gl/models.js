@@ -1,6 +1,6 @@
 import { COLORS } from '../level.js';
 import { theme } from '../theme.js';
-import { FL, MAX_LAYERS, toWorld, truckColor, truckSegmentColor, truckGhostColor } from '../forklift.js';
+import { FL, MAX_LAYERS, toWorld, truckColor, truckSegmentColor, truckAltSegmentColor, truckGhostColor } from '../forklift.js';
 import { topShapes, dentSeedFor, DENT_FILL } from '../dents.js';
 import { tapeShapes, TAPE_FILL } from '../repair.js';
 import { decalsEnabled, boxDeco, boxDecalShapes, OPEN_BOX_DECAL_EDGES } from '../decals.js';
@@ -358,20 +358,22 @@ function rigidForklift() {
   return parts;
 }
 
-// Roof display: 14-segment glyphs on the cream roof detail, two channels at once — the height
-// digit (1-5, tallest stack in the sensor zone) at full strength, and under it the zone-navigation
-// arrow (one lit inner segment pointing the way, or an X inside the arrival radius) dimmed to
-// ROOF_NAV_STRENGTH, so close-quarters height reads first and guidance stays present as a pale
-// layer in the digit's cavities. Each segment is one lamp: navigation always drives it to
-// ROOF_NAV_STRENGTH (40%), with or without a digit, the height digit drives it to full, and
-// a segment lit by both shows the stronger of the two — never above full — so navigation is
-// visible only where the digit does not light, and less visible while the height warning is on.
-// roofGlyphs in repairhint.js decides both channels. Lit segments use the truck's
+// Roof display: 14-segment glyphs on the cream roof detail, three channels at once — the height
+// digit (1-5, tallest stack in the sensor zone) at full strength, and under it two navigation
+// arrows (one lit inner segment each pointing the way, or an X inside the arrival radius)
+// dimmed to ROOF_NAV_STRENGTH: the ordinary zone/parking arrow in the truck's shifted segment
+// hue, and the alternative repair/sorter arrow in the mirrored hue. Close-quarters height
+// reads first and guidance stays present as a pale layer in the digit's cavities. Each segment
+// is one lamp: navigation always drives it to ROOF_NAV_STRENGTH (40%), with or without a digit,
+// the height digit drives it to full, and a segment lit by several channels shows the
+// strongest — never above full — so navigation is visible only where the digit does not light,
+// and less visible while the height warning is on. Where both arrows want one segment the
+// alternative channel carries the colour. roofGlyphs in repairhint.js decides all channels. Lit segments use the truck's
 // shifted segment hue (see forklift.js), each with a thin dark outline so the form reads even
 // where segment/cream luminance contrast is weak (cyan on cream); the navigation outline is
 // the same full dark — outline carries form, fill carries strength. All fourteen segments ghost when unlit,
 // paler and thinner than the lit ones, so off reads as an unlit 14-segment display. Glyph top
-// points at the truck front, glyph right is the truck's right; templates cached per digit/nav
+// points at the truck front, glyph right is the truck's right; templates cached per digit/nav/alt
 // combination as submeshes per strength level, white and tinted per truck at append.
 // Segment names follow the 14-segment diagram: A top, B/C right outer, D bottom, E/F left outer,
 // N/J middle split, G/L centre verticals, P/H/M/K diagonals (upper-left, upper-right, lower-left,
@@ -422,7 +424,7 @@ function segmentLines(halfH, halfW, inset) {
 // coords plus an out-of-plane offset to a truck-local point; `normal` is the display's
 // outward face normal (ghost/outline shading; lit segments are emissive). Thicknesses are
 // in glyph units. Submeshes are white, tinted per truck and strength level at append.
-function glyphLayers(digit, nav, seg, place, normal, th, outline, w) {
+function glyphLayers(digit, nav, alt, seg, place, normal, th, outline, w) {
   const build = (names, thick, grow, off, shaded) => {
     const mesh = new Mesh();
     for (const name of names) {
@@ -442,8 +444,10 @@ function glyphLayers(digit, nav, seg, place, normal, th, outline, w) {
   };
   const digitSegs = digit ? ROOF_GLYPHS[digit] : '';
   const navSegs = nav ? ROOF_GLYPHS[nav] : '';
+  const altSegs = alt ? ROOF_GLYPHS[alt] : '';
   const only = (names, other) => names.split('').filter((n) => !other.includes(n)).join('');
-  const unlit = 'ABCDEFGHJKLMNP'.split('').filter((n) => !digitSegs.includes(n) && !navSegs.includes(n)).join('');
+  const unlit = 'ABCDEFGHJKLMNP'.split('')
+    .filter((n) => !digitSegs.includes(n) && !navSegs.includes(n) && !altSegs.includes(n)).join('');
   // Ghost sits on the cream, outlines and lit segments above the ghost, the navigation layer
   // a hair below the digit layer where their geometry crosses. Ghost segments are thinner
   // than lit ones so the full ghost stays texture, not ornament; navigation segments are
@@ -457,18 +461,21 @@ function glyphLayers(digit, nav, seg, place, normal, th, outline, w) {
     // A segment lit by both channels is the digit's lamp at full strength, geometry included:
     // it belongs to the digit layer, and navigation shows only in the segments left over.
     digit: layer(digitSegs, th.digit, w.digitOutline, w.digit),
-    nav: layer(only(navSegs, digitSegs), th.nav, w.navOutline, w.nav),
+    // On a segment both arrows want, the alternative channel carries the colour (same
+    // direction, the exception is the information); the ordinary arrow shows elsewhere.
+    alt: layer(only(altSegs, digitSegs), th.nav, w.navOutline, w.nav),
+    nav: layer(only(navSegs, digitSegs + altSegs), th.nav, w.navOutline, w.nav),
   };
 }
 
 const glyphMeshes = new Map();
-function glyphMesh(digit, nav) {
-  const key = `${digit || ''}|${nav || ''}`;
+function glyphMesh(digit, nav, alt) {
+  const key = `${digit || ''}|${nav || ''}|${alt || ''}`;
   let hit = glyphMeshes.get(key);
   if (hit) return hit;
   const cx = -0.575, roofZ = 1.25 + CAB_RAISE;
   // Cream detail top is roofZ + 0.02; the glyph layers sit just above it.
-  hit = glyphLayers(digit, nav, segmentLines(0.52, 0.36, 0.07),
+  hit = glyphLayers(digit, nav, alt, segmentLines(0.52, 0.36, 0.07),
     (t, s, w) => [cx + s, t, roofZ + w], [0, 0, 1],
     { ghost: 0.07, digit: 0.135, nav: 0.17 }, 0.022,
     { ghost: 0.024, navOutline: 0.0265, nav: 0.029, digitOutline: 0.027, digit: 0.03 });
@@ -476,10 +483,10 @@ function glyphMesh(digit, nav) {
   return hit;
 }
 
-function appendGlyph(m, g, dz, mesh, digit, nav) {
+function appendGlyph(m, g, dz, mesh, digit, nav, alt) {
   const at = (sub, color) => m.append(sub, g.fl.x, g.fl.y, dz, g.fl.a, color);
   at(mesh.ghost, truckGhostColor(g.truck.color));
-  if (!digit && !nav) return;
+  if (!digit && !nav && !alt) return;
   const seg = truckSegmentColor(g.truck.color);
   // Navigation always lights its lamp to ROOF_NAV_STRENGTH, digit or not; its outline stays
   // full dark like the digit's — the outline carries the form, the fill carries the strength,
@@ -488,13 +495,16 @@ function appendGlyph(m, g, dz, mesh, digit, nav) {
   // in the digit layer at full strength — one lamp, capped at 100%.
   at(mesh.nav.outline, ROOF_OUTLINE);
   at(mesh.nav.segment, roofStrengthColor(seg, ROOF_NAV_STRENGTH));
+  // The alternative arrow lights its lamp to the same 40%, in the mirrored segment hue.
+  at(mesh.alt.outline, ROOF_OUTLINE);
+  at(mesh.alt.segment, roofStrengthColor(truckAltSegmentColor(g.truck.color), ROOF_NAV_STRENGTH));
   at(mesh.digit.outline, ROOF_OUTLINE);
   at(mesh.digit.segment, seg);
 }
 
 function addRoofDisplay(m, g, dz) {
-  const { digit, nav } = roofGlyphs(g);
-  appendGlyph(m, g, dz, glyphMesh(digit, nav), digit, nav);
+  const { digit, nav, alt } = roofGlyphs(g);
+  appendGlyph(m, g, dz, glyphMesh(digit, nav, alt), digit, nav, alt);
 }
 
 // Cabin display: the same 14-segment glyphs and lamp model in a small box on the inside of
@@ -524,14 +534,14 @@ export const CAB_DISPLAY = (() => {
 })();
 const cabGlyphMeshes = new Map();
 let cabHousingMesh = null;
-function cabGlyphMesh(digit, nav) {
-  const key = `${digit || ''}|${nav || ''}`;
+function cabGlyphMesh(digit, nav, alt) {
+  const key = `${digit || ''}|${nav || ''}|${alt || ''}`;
   let hit = cabGlyphMeshes.get(key);
   if (hit) return hit;
   const { center, normal, right } = CAB_DISPLAY;
   const scale = CAB_DISPLAY.glyphHalfH / 0.52;
   const place = (t, s, w) => [0, 1, 2].map((i) => center[i] + right[i] * t + (i === 2 ? s : 0) + normal[i] * w);
-  hit = glyphLayers(digit, nav,
+  hit = glyphLayers(digit, nav, alt,
     segmentLines(CAB_DISPLAY.glyphHalfH, CAB_DISPLAY.glyphHalfW, 0.07 * scale),
     place, normal,
     { ghost: 0.07 * scale, digit: 0.135 * scale, nav: 0.17 * scale }, 0.022 * scale,
@@ -575,8 +585,8 @@ export function addCabDisplay(m, g, bracket = true) {
     const world = ([x, y, z]) => { const p = toWorld(g.fl, x, y); return [p.x, p.y, z + dz]; };
     driverLimb(m, world(pillar), world(back), 0.018, '#46525a', null, true);
   }
-  const { digit, nav } = roofGlyphs(g);
-  appendGlyph(m, g, dz, cabGlyphMesh(digit, nav), digit, nav);
+  const { digit, nav, alt } = roofGlyphs(g);
+  appendGlyph(m, g, dz, cabGlyphMesh(digit, nav, alt), digit, nav, alt);
 }
 
 export function addForklift(m, g, driverCamera = null, hideDriverHead = false, roofDisplay = false) {

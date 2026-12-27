@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { BARREL_COLOR, COLORS, ZONE_COLORS, generateLevel, parseSeed, isReachable } from '../js/level.js';
 import { pointRectDist, FORK_CLEARANCE, LEVEL_H, TINE_H, PALLET_DECK_H } from '../js/geom.js';
-import { FL, toLocal, toWorld, maxSteerFor, truckColor, truckSegmentColor, truckGhostColor } from '../js/forklift.js';
+import { FL, toLocal, toWorld, maxSteerFor, truckColor, truckSegmentColor, truckAltSegmentColor, truckGhostColor } from '../js/forklift.js';
 import { reverseLight, REV_RADIUS } from '../js/revlight.js';
 import { serializeGame, deserializeGame, encodeState, decodeState, serializeEndless, deserializeEndless } from '../js/savestate.js';
 import { chaseOrbit, lookYawDelta, toggleCabinView, cameraLook } from '../js/gl/camera.js';
@@ -20,7 +20,7 @@ import { setThemeMode } from '../js/theme.js';
 import { setShadowQuality, shadowConfig } from '../js/gl/shadow.js';
 import { setVolume } from '../js/audio.js';
 import { draw, drawResults, drawForkGauge, observerLayout, placeObserverCard, observerObstacles } from '../js/render.js';
-import { drawHintArrow, drawGpsDashboard, carriedGpsBounds, drawGpsStackArrow, gpsTargets, gpsArrowAngle, setRepairGpsOption, setRepairHint, roofGlyphs, setRepairTip, setSorterHint, navOrigin, navRouteInfo } from '../js/repairhint.js';
+import { drawHintArrow, drawGpsDashboard, carriedGpsBounds, drawGpsStackArrow, gpsTargets, gpsArrowAngle, setRepairGpsOption, setRepairHint, roofGlyphs, setRepairTip, setSorterHint, navOrigin, navRouteInfo, altRouteInfo } from '../js/repairhint.js';
 import { createDemo } from '../js/demo.js';
 import { createHost } from '../js/net/host.js';
 import { createGuest } from '../js/net/guest.js';
@@ -3240,38 +3240,38 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   // Heading +x is the glyph top (N); +y is the glyph right (E).
   for (const [dir, dx, dy] of [['N', 8, 0], ['NE', 8, 8], ['E', 0, 8], ['SE', -8, 8],
     ['S', -8, 0], ['SW', -8, -8], ['W', 0, -8], ['NW', 8, -8]])
-    assert.deepEqual(roofGlyphs(mk({ x: 10 + dx, y: 10 + dy, color: 1, count: 1 })), { digit: null, nav: dir }, `zone ${dir} of the truck lights the ${dir} segment`);
+    assert.deepEqual(roofGlyphs(mk({ x: 10 + dx, y: 10 + dy, color: 1, count: 1 })), { digit: null, nav: dir, alt: null }, `zone ${dir} of the truck lights the ${dir} segment`);
   const g = mk({ x: 18, y: 10, color: 1, count: 1 });
-  assert.deepEqual(roofGlyphs(g), { digit: null, nav: 'N' }, 'single-colour cargo guides toward its zone');
+  assert.deepEqual(roofGlyphs(g), { digit: null, nav: 'N', alt: null }, 'single-colour cargo guides toward its zone');
   g.stacks = [{ x: 12.2, y: 10, layers: [1, 2, 3], rots: [0, 0, 0], pen: [{}, {}, {}], a: 0, offs: [{ x: 0, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 0 }] }];
-  assert.deepEqual(roofGlyphs(g), { digit: '3', nav: 'N' }, 'a stack in the sensor zone shows digit and arrow together');
+  assert.deepEqual(roofGlyphs(g), { digit: '3', nav: 'N', alt: null }, 'a stack in the sensor zone shows digit and arrow together');
   g.fl.gear = 'R';
-  assert.deepEqual(roofGlyphs(g), { digit: null, nav: 'N' }, 'in reverse the digit is off but the arrow lives');
+  assert.deepEqual(roofGlyphs(g), { digit: null, nav: 'N', alt: null }, 'in reverse the digit is off but the arrow lives');
   g.fl.gear = 'D'; g.stacks = [];
   g.zones = [{ x: 13.3, y: 10, color: 1, count: 1 }];
-  assert.deepEqual(roofGlyphs(g), { digit: null, nav: 'N' }, 'just beyond the arrival radius the arrow still guides');
+  assert.deepEqual(roofGlyphs(g), { digit: null, nav: 'N', alt: null }, 'just beyond the arrival radius the arrow still guides');
   assert.equal('zone' in gpsTargets(g), false, 'no dashboard zone channel beyond the arrival radius either');
   g.zones = [{ x: 13.225, y: 10, color: 1, count: 1 }];
-  assert.deepEqual(roofGlyphs(g), { digit: null, nav: 'X' }, 'exactly four tiles from the body centre is arrival: X marks the spot');
+  assert.deepEqual(roofGlyphs(g), { digit: null, nav: 'X', alt: null }, 'exactly four tiles from the body centre is arrival: X marks the spot');
   assert.equal('zone' in gpsTargets(g), false, 'arrival shows as the X on the displays, not a dashboard arrow');
   g.zones = [{ x: 12, y: 10, color: 1, count: 1 }];
-  assert.deepEqual(roofGlyphs(g), { digit: null, nav: 'X' }, 'inside the arrival radius the X shows, not ghost');
+  assert.deepEqual(roofGlyphs(g), { digit: null, nav: 'X', alt: null }, 'inside the arrival radius the X shows, not ghost');
   g.stacks = [{ x: 12.2, y: 10, layers: [1, 2, 3], rots: [0, 0, 0], pen: [{}, {}, {}], a: 0, offs: [{ x: 0, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 0 }] }];
-  assert.deepEqual(roofGlyphs(g), { digit: '3', nav: 'X' }, 'a stack in the sensor zone shows digit and arrival X together');
+  assert.deepEqual(roofGlyphs(g), { digit: '3', nav: 'X', alt: null }, 'a stack in the sensor zone shows digit and arrival X together');
   g.fl.gear = 'R';
-  assert.deepEqual(roofGlyphs(g), { digit: null, nav: 'X' }, 'in reverse the digit is off but the arrival X lives');
+  assert.deepEqual(roofGlyphs(g), { digit: null, nav: 'X', alt: null }, 'in reverse the digit is off but the arrival X lives');
   g.fl.gear = 'D'; g.stacks = [];
   g.zones = [{ x: 12, y: 10, color: 2, count: 1 }];
-  assert.deepEqual(roofGlyphs(g), { digit: null, nav: null }, 'no matching destination nearby: ghost, not X');
+  assert.deepEqual(roofGlyphs(g), { digit: null, nav: null, alt: null }, 'no matching destination nearby: ghost, not X');
   g.zones = [{ x: 12, y: 10, color: 1, count: 1 }];
   g.carried = [1, 2];
-  assert.deepEqual(roofGlyphs(g), { digit: null, nav: null }, 'mixed-colour cargo has no arrow, even at the zone');
+  assert.deepEqual(roofGlyphs(g), { digit: null, nav: null, alt: null }, 'mixed-colour cargo has no arrow, even at the zone');
   g.carried = [6, 6]; g.zones = [{ x: 18, y: 10, color: 6, count: 1 }];
-  assert.deepEqual(roofGlyphs(g), { digit: null, nav: 'N' }, 'a barrel is single-colour cargo and guides too');
+  assert.deepEqual(roofGlyphs(g), { digit: null, nav: 'N', alt: null }, 'a barrel is single-colour cargo and guides too');
   g.zones = [{ x: 12, y: 10, color: 6, count: 1 }];
-  assert.deepEqual(roofGlyphs(g), { digit: null, nav: 'X' }, 'a barrel at its zone shows the arrival X too');
+  assert.deepEqual(roofGlyphs(g), { digit: null, nav: 'X', alt: null }, 'a barrel at its zone shows the arrival X too');
   g.carried = null; g.zones = [{ x: 12, y: 10, color: 1, count: 1 }];
-  assert.deepEqual(roofGlyphs(g), { digit: null, nav: null }, 'empty forks at a zone: ghost, no X without cargo');
+  assert.deepEqual(roofGlyphs(g), { digit: null, nav: null, alt: null }, 'empty forks at a zone: ghost, no X without cargo');
   // Sector hysteresis: settle north, drift just past the 22.5° boundary, then well past it.
   const h = mk({ x: 18, y: 10, color: 1, count: 1 });
   const settle = (deg) => {
@@ -3297,12 +3297,12 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     rooms: [], doors: [], parking: { x: 18, y: 10, a: 0 }, ...over,
   });
   assert.deepEqual(navOrigin(solved()), { x: 9.225, y: 10 }, 'navigation origin is the body centre, not the front axle');
-  assert.deepEqual(roofGlyphs(solved()), { digit: null, nav: 'N' }, 'solved with empty forks: arrow points to parking');
-  assert.deepEqual(roofGlyphs(solved({ parking: { x: 13.225, y: 10, a: 0 } })), { digit: null, nav: 'X' },
+  assert.deepEqual(roofGlyphs(solved()), { digit: null, nav: 'N', alt: null }, 'solved with empty forks: arrow points to parking');
+  assert.deepEqual(roofGlyphs(solved({ parking: { x: 13.225, y: 10, a: 0 } })), { digit: null, nav: 'X', alt: null },
     'parking arrival uses the same four-tile radius as drop zones');
-  assert.deepEqual(roofGlyphs(solved({ endless: true })), { digit: null, nav: null }, 'endless never guides to parking');
-  assert.deepEqual(roofGlyphs(solved({ stacks: [] })), { digit: null, nav: null }, 'unsolved with empty forks: ghost');
-  assert.deepEqual(roofGlyphs(solved({ status: 'won' })), { digit: null, nav: null }, 'won: navigation off');
+  assert.deepEqual(roofGlyphs(solved({ endless: true })), { digit: null, nav: null, alt: null }, 'endless never guides to parking');
+  assert.deepEqual(roofGlyphs(solved({ stacks: [] })), { digit: null, nav: null, alt: null }, 'unsolved with empty forks: ghost');
+  assert.deepEqual(roofGlyphs(solved({ status: 'won' })), { digit: null, nav: null, alt: null }, 'won: navigation off');
   // Door routing to parking, waypoint switches inside 3.8 tiles of the doorway centre.
   const rooms = [{ x: 0, y: 0, w: 10, h: 10 }, { x: 10, y: 0, w: 10, h: 10 }];
   const doors = [{ x: 9.75, y: 4.5, w: 0.5, h: 1 }];
@@ -3310,6 +3310,79 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.deepEqual(navRouteInfo(far).target, { x: 10, y: 5 }, 'parking route goes through the doorway first');
   const near = solved({ rooms, doors, parking: { x: 15, y: 5, a: 0 }, fl: { x: 7.075, y: 5, a: 0, speed: 0, steer: 0, gear: 'D' } });
   assert.deepEqual(navRouteInfo(near).target, { x: 15, y: 5, a: 0 }, 'inside the door-switch distance the target is parking itself');
+}
+
+// Alternative navigation arrow: repair/sorter guidance as a second roof arrow in the mirrored
+// segment hue, simultaneous with the ordinary arrow, derived from synced state for every truck.
+{
+  const altExpected = ['#cefa42', '#e9b353', '#5e51eb', '#5fddb2'];
+  for (let slot = 0; slot < 4; slot++) {
+    const hex = '#' + truckAltSegmentColor(slot).slice(0, 3).map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('');
+    assert.equal(hex, altExpected[slot], `truck ${slot} alternative segment colour is body hue + 37.1 degrees`);
+  }
+  const mk = (over = {}) => ({
+    status: 'play', clock: 0, truck: {},
+    fl: { x: 10, y: 10, a: 0, speed: 0, steer: 0, gear: 'D' },
+    carried: [1], carriedPen: [{ crash: 10, sq: 0 }], carriedOffs: [{ x: 0, y: 0 }], carriedRel: 0,
+    stacks: [], zones: [{ x: 18, y: 10, color: 1, count: 1 }], rooms: [], doors: [],
+    repair: { x: 9.225, y: 18 }, sorterPads: [], ...over,
+  });
+  // Body centre is (9.225, 10): zone ahead (+x) is ordinary N, repair to the right (+y) is alt E.
+  assert.deepEqual(roofGlyphs(mk()), { digit: null, nav: 'N', alt: 'E' },
+    'damaged single-colour cargo shows both arrows at once');
+  assert.equal(altRouteInfo(mk()).kind, 'repair', 'the alternative channel is the repair station');
+  assert.deepEqual(roofGlyphs(mk({ repair: { x: 12, y: 10 } })), { digit: null, nav: 'N', alt: 'X' },
+    'inside the repair arrival radius the alternative arrow is an X, ordinary arrow unaffected');
+  assert.deepEqual(roofGlyphs(mk({ carriedPen: [{ crash: 0, sq: 0 }] })), { digit: null, nav: 'N', alt: null },
+    'undamaged cargo has no alternative arrow');
+  assert.deepEqual(roofGlyphs(mk({ hard: true })), { digit: null, nav: 'N', alt: null },
+    'Normal mode: unreported damage has no alternative arrow, same gate as the stack arrow');
+  assert.deepEqual(roofGlyphs(mk({ hard: true, carriedPen: [{ crash: 10, sq: 0, reportedDamage: true }] })),
+    { digit: null, nav: 'N', alt: 'E' }, 'reported damage guides to repair in Normal mode');
+  // Sorter: a repaired part-empty barrel guides to the nearest sorter workplace, no tutorial state.
+  const barrel = {
+    carried: [6, 6],
+    carriedPen: [
+      { crash: 0, sq: 0, barrelPart: 'base', tape: 1, oilDropped: 10 },
+      { crash: 0, sq: 0, barrelPart: 'top', tape: 1 },
+    ],
+    zones: [{ x: 18, y: 10, color: 6, count: 1 }],
+    sorterPads: [{ x: 9.225, y: 2, id: 'pad' }],
+  };
+  assert.deepEqual(roofGlyphs(mk(barrel)), { digit: null, nav: 'N', alt: 'W' },
+    'repaired part-empty barrel shows the sorter arrow beside the zone arrow');
+  assert.equal(altRouteInfo(mk(barrel)).kind, 'sorter', 'the alternative channel is the sorter workplace');
+  assert.deepEqual(roofGlyphs(mk({ ...barrel, carriedPen: barrel.carriedPen.map((pen) => ({ ...pen, oilDropped: 0 })) })),
+    { digit: null, nav: 'N', alt: null }, 'a full barrel has no sorter arrow');
+  // Both alternatives at once (repaired barrel plus a damaged box): repair wins.
+  const both = mk({
+    ...barrel, carried: [6, 6, 1],
+    carriedPen: [...barrel.carriedPen, { crash: 10, sq: 0 }],
+  });
+  assert.equal(altRouteInfo(both).kind, 'repair', 'repair wins over sorter when both apply');
+  // Mesh: both arrows at 40% in their own hues; on a shared segment the alternative colour wins.
+  const g = newGame(1);
+  g.fl.x = 8; g.fl.y = 8; g.fl.a = 0; g.fl.speed = 0; g.fl.gear = 'D';
+  g.carried = [1]; g.carriedPen = [{ crash: 10, sq: 0 }]; g.carriedOffs = [{ x: 0, y: 0 }]; g.carriedRel = 0;
+  g.stacks = []; g.ghostPairs = []; g.zones = [{ x: 16, y: 8, color: 1, count: 1 }];
+  const count = (mesh, c) => {
+    let n = 0;
+    for (let i = 0; i < mesh.n; i += 10)
+      if (mesh.a[i + 2] > 1.44 && c.slice(0, 3).every((v, j) => Math.abs(mesh.a[i + 6 + j] - v) < 1e-6)) n++;
+    return n;
+  };
+  const dimNav = roofStrengthColor(truckSegmentColor(0), ROOF_NAV_STRENGTH);
+  const dimAlt = roofStrengthColor(truckAltSegmentColor(0), ROOF_NAV_STRENGTH);
+  g.repair = { x: 7.225, y: 16 }; // to the truck's right: alt E beside ordinary N
+  let ov = dynamicMeshes(g, 'ov', [8, 8]).opaque;
+  assert.equal(count(ov, dimNav), 12, 'ordinary arrow at 40% in the shifted hue');
+  assert.equal(count(ov, dimAlt), 12, 'alternative arrow at 40% in the mirrored hue, simultaneous');
+  assert.equal(count(ov, truckGhostColor(0)), 12 * 12, 'the other twelve segments ghost');
+  g.repair = { x: 20, y: 8 }; g.clock += 5; // same direction as the zone: one shared segment
+  ov = dynamicMeshes(g, 'ov', [8, 8]).opaque;
+  assert.equal(count(ov, dimAlt), 12, 'shared segment shows the alternative colour');
+  assert.equal(count(ov, dimNav), 0, 'ordinary colour yields on the shared segment');
+  assert.equal(count(ov, truckGhostColor(0)), 13 * 12, 'one lit segment, thirteen ghost');
 }
 
 // Multiplayer: every truck's roof shows its own glyph, computed from the same synced state.
@@ -3340,6 +3413,18 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     'the other truck at its zone shows the arrival X at 40% (four diagonals)');
   assert.equal(segVerts(arrived, 1, truckGhostColor), 10 * 12, 'its other ten segments ghost');
   assert.equal(segVerts(arrived, 0), 0, 'the local truck still shows no lit segment');
+  // The alternative arrow is derived from synced state too: the other truck carrying damaged
+  // cargo shows where it wants to navigate (repair, to its right) beside its zone arrow.
+  other.carriedPen = [{ crash: 10, sq: 0 }];
+  g.repair = { x: 19.225, y: 16 };
+  g.zones = [{ x: 28, y: 8, color: 1, count: 1 }];
+  g.clock += 5;
+  const both = dynamicMeshes(g, 'ov', [8, 8]).opaque;
+  assert.equal(segVerts(both, 1, (slot) => roofStrengthColor(truckSegmentColor(slot), ROOF_NAV_STRENGTH)), 12,
+    'the other truck ordinary arrow still shows');
+  assert.equal(segVerts(both, 1, (slot) => roofStrengthColor(truckAltSegmentColor(slot), ROOF_NAV_STRENGTH)), 12,
+    'the other truck alternative arrow shows in the mirrored hue');
+  assert.equal(segVerts(both, 1, truckGhostColor), 12 * 12, 'its other twelve segments ghost');
 }
 
 // Roof blend: one lamp per segment — navigation always lights it to 40%, the height digit to

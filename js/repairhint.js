@@ -130,6 +130,42 @@ export function navRouteInfo(g) {
   return colorRouteInfo(g);
 }
 
+// Alternative navigation: the repair station while carrying repairable damaged cargo, or the
+// nearest sorter workplace while carrying a repaired but part-empty barrel. Derived purely
+// from synced state (carried pens, station, sorter pads) for every truck — no local hint,
+// tutorial or option state — so other players see where a truck wants to navigate, exactly
+// like the ordinary arrow. The repair-GPS option and the barrel tutorial keep governing the
+// stack-edge/dashboard arrows; the roof/cabin display is the truck's own instrument and
+// always shows both channels. Repair wins over sorter when both somehow apply (repaired
+// barrel plus another damaged box in the same stack). Arrival uses the same radius and X.
+export function altRouteInfo(g) {
+  if (g.status !== 'play') return null;
+  let destination = null, kind = null;
+  if (repairArrowWanted(g)) { destination = g.repair; kind = 'repair'; }
+  else if (g.sorterPads?.length && carriedRefillBarrel(g)) {
+    const origin = navOrigin(g);
+    destination = g.sorterPads.reduce((best, pad) => (!best || dist(origin, pad) < dist(origin, best) ? pad : best), null);
+    kind = 'sorter';
+  }
+  if (!destination) return null;
+  if (dist(navOrigin(g), destination) <= ARRIVAL_DISTANCE) return { target: null, arrived: true, kind };
+  return { target: routeTarget(g, destination), arrived: false, kind };
+}
+// A repaired (taped/fixed, undamaged) barrel that is not full again yet: the sorter refill
+// candidate the barrel tutorial points at, recognised from the carried pens alone.
+function carriedRefillBarrel(g) {
+  const pens = g.carriedPen || [];
+  for (let i = 0; i + 1 < pens.length; i++) {
+    const base = pens[i], top = pens[i + 1];
+    if (base?.barrelPart !== 'base' || top?.barrelPart !== 'top') continue;
+    const damage = (base.crash || 0) + (top.crash || 0);
+    const repaired = damage <= 0 && ((base.tape || 0) > 0 || (base.fix || 0) > 0 || (top.tape || 0) > 0 || (top.fix || 0) > 0);
+    if (repaired && (base.oilDropped || 0) + (base.oilFraction || 0) > 0.001) return true;
+    i++;
+  }
+  return false;
+}
+
 const hint = { on: false, force: false, sorter: null, tip: false, repairGps: true };
 // `force` is the barrel tutorial: arrow even for uninspected damage in Normal.
 export const setRepairHint = (on, force = false) => { hint.on = on; hint.force = on && force; };
@@ -169,50 +205,65 @@ export function gpsArrowAngle(g, channel, target) {
   return pose.angle;
 }
 
-// Roof display glyphs for one truck, as two simultaneous channels: the height digit while a stack
-// is in the sensor zone, and the navigation arrow while carrying single-colour cargo toward
-// its drop zone (or toward parking once the level is solved). The digit renders at full strength and the arrow at 40% (models.js blends
-// one lamp per segment, capped at full). The arrow is one inner
-// segment of the 14-segment display, direction relative to the truck front in 45° sectors; the
-// spring angle smooths waypoint switches and sector hysteresis stops boundary flicker while
-// turning. The digit stays off in reverse (sensorStack is null there) but the arrow lives. Inside
-// the arrival radius the arrow becomes an X (all four inner diagonals — X marks the spot; digits
-// mean stack height, so arrival gets its own glyph, not a 0). Computed from synced state
-// for every truck, so all players see the same roofs; spring/hysteresis poses are view state and
+// Roof display glyphs for one truck, as three simultaneous channels: the height digit while a
+// stack is in the sensor zone, the ordinary navigation arrow (zone/parking), and the
+// alternative navigation arrow (repair/sorter, altRouteInfo) in the mirrored segment hue.
+// The digit renders at full strength and both arrows at 40% (models.js blends one lamp per
+// segment, capped at full; on a shared segment the digit wins, then the alternative arrow
+// over the ordinary one — same direction, the exception channel carries the colour). Each
+// arrow is one inner segment of the 14-segment display, direction relative to the truck
+// front in 45° sectors; the spring angle smooths waypoint switches and sector hysteresis
+// stops boundary flicker while turning. The digit stays off in reverse (sensorStack is null
+// there) but the arrows live. Inside the arrival radius an arrow becomes an X (all four
+// inner diagonals — X marks the spot; digits mean stack height, so arrival gets its own
+// glyph, not a 0). Computed from synced state for every truck, so all players see the same
+// roofs and where each truck wants to navigate; spring/hysteresis poses are view state and
 // can differ for a frame or two near a sector boundary.
 const ROOF_DIRS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
-const roofSectors = new WeakMap();
+const roofSectors = new WeakMap(); // owner -> { nav, alt } sector indices
 const roofTargets = new WeakMap(); // per truck, one frame: dynamicMeshes runs several times per frame
 export function roofGlyphs(g) {
   const stack = sensorStack(g);
   const digit = stack ? String(Math.min(MAX_LAYERS, stack.layers.length)) : null;
   const owner = g.truck || g.fl;
   const carriedKey = g.carried?.join(',');
+  // The alternative channel reads carried-pen damage/tape/oil, so the cache key carries a
+  // pen signature beside the colour key.
+  const penKey = (g.carriedPen || []).map((pen) => pen
+    ? `${pen.crash || 0}/${pen.reportedDamage ? 1 : 0}/${pen.tape || 0}/${pen.fix || 0}/${pen.oilDropped || 0}`
+    : '').join(',');
   let cached = roofTargets.get(owner);
   // `solved` is part of the cached key, computed only on a miss: within one clock the state
   // is frozen, and solving a level changes stacksLen, so a stale solved flag cannot survive.
   if (!cached || cached.root !== (g.root || g) || cached.clock !== g.clock || cached.x !== g.fl.x || cached.y !== g.fl.y
-    || cached.carriedKey !== carriedKey || cached.zones !== g.zones || cached.stacksLen !== g.stacks?.length
-    || cached.status !== g.status) {
+    || cached.carriedKey !== carriedKey || cached.penKey !== penKey || cached.zones !== g.zones
+    || cached.stacksLen !== g.stacks?.length || cached.status !== g.status) {
     cached = {
-      root: g.root || g, clock: g.clock, x: g.fl.x, y: g.fl.y, carriedKey,
+      root: g.root || g, clock: g.clock, x: g.fl.x, y: g.fl.y, carriedKey, penKey,
       zones: g.zones, stacksLen: g.stacks?.length, status: g.status,
-      solved: !g.endless && !!g.zones?.length && isSolved(g), info: navRouteInfo(g),
+      solved: !g.endless && !!g.zones?.length && isSolved(g),
+      info: navRouteInfo(g), altInfo: altRouteInfo(g),
     };
     roofTargets.set(owner, cached);
   }
-  if (!cached.info) return { digit, nav: null };
-  if (cached.info.arrived) return { digit, nav: 'X' };
-  const target = cached.info.target;
-  if (!target) return { digit, nav: null };
-  const origin = navOrigin(g);
-  const bearing = Math.atan2(target.y - origin.y, target.x - origin.x);
-  const rel = angleDelta(gpsArrowAngle(g, 'roof-zone', bearing) - g.fl.a);
-  let sector = roofSectors.get(owner);
-  if (sector === undefined || Math.abs(angleDelta(rel - sector * Math.PI / 4)) > Math.PI / 8 + 5 * Math.PI / 180)
-    sector = ((Math.round(rel / (Math.PI / 4)) % 8) + 8) % 8;
-  roofSectors.set(owner, sector);
-  return { digit, nav: ROOF_DIRS[sector] };
+  const sectors = roofSectors.get(owner) || {};
+  const glyphFor = (info, channel, key) => {
+    if (!info) return null;
+    if (info.arrived) return 'X';
+    if (!info.target) return null;
+    const origin = navOrigin(g);
+    const bearing = Math.atan2(info.target.y - origin.y, info.target.x - origin.x);
+    const rel = angleDelta(gpsArrowAngle(g, channel, bearing) - g.fl.a);
+    let sector = sectors[key];
+    if (sector === undefined || Math.abs(angleDelta(rel - sector * Math.PI / 4)) > Math.PI / 8 + 5 * Math.PI / 180)
+      sector = ((Math.round(rel / (Math.PI / 4)) % 8) + 8) % 8;
+    sectors[key] = sector;
+    return ROOF_DIRS[sector];
+  };
+  const nav = glyphFor(cached.info, 'roof-zone', 'nav');
+  const alt = glyphFor(cached.altInfo, 'roof-alt', 'alt');
+  roofSectors.set(owner, sectors);
+  return { digit, nav, alt };
 }
 
 const BLINK = 0.5; // seconds per phase of the blinking minimap marker
