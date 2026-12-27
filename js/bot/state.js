@@ -72,8 +72,9 @@ export function setState(bot, next) {
 // works +50% for BOOST_SECS once it resumes (non-stackable;
 // BOOST_COOLDOWN_SECS after it ends before the next greeting; a honk during
 // boost/cooldown only gets the irritated blink, no second pause). Only
-// fleeing/hatch bots ignore it: safety wins over manners, and a real threat
-// cancels a pause instantly. Idle evacuation is off in Minimal/Low/Calm,
+// actively fleeing/hatch bots ignore it: safety wins over manners, and a
+// real threat cancels a pause instantly. A bot sitting out its post-flee
+// cooldown (threat gone, calm timer running) answers like anyone else. Idle evacuation is off in Minimal/Low/Calm,
 // whose idle bots stand still or go home after their pause. Returns how
 // many bots were greeted (0 = nobody new to greet).
 export function hornGreeting(g, truck) {
@@ -84,7 +85,10 @@ export function hornGreeting(g, truck) {
   if (room < 0) room = roomAtPoint(rooms, centre); // doorway: body centre decides
   let greeted = 0;
   for (const bot of bots(g)) {
-    if (!bot || bot.show !== 1 || bot.floorTile || bot.state === 'flee') continue;
+    if (!bot || bot.show !== 1 || bot.floorTile) continue;
+    // Active flee ignores the honk; the post-flee cooldown does not.
+    // Threat, not state, is the discriminator (preview: no side effects).
+    if (bot.state === 'flee' && threatOf(g, bot, true).kind) continue;
     const sameRoom = room >= 0 && roomAtPoint(rooms, bot) === room;
     const near = !sameRoom && Math.hypot(bot.x - centre.x, bot.y - centre.y) <= 6
       && !(g.walls || []).some((w) => sightHits(centre, bot, w.x + w.w / 2, w.y + w.h / 2, w.w / 2, w.h / 2));
@@ -226,7 +230,7 @@ export function stepGreetPause(g, bot, dt) {
     if (bot?.greetPauseUntil && bot.greetPauseUntil <= g.clock) { delete bot.greetPauseUntil; bot.waiting = false; }
     return false;
   }
-  if (threatOf(g, bot, true).kind) { delete bot.greetPauseUntil; bot.waiting = false; return false; }
+  if (threatOf(g, bot, true).kind) { delete bot.greetPauseUntil; delete bot.greetBlinkUntil; bot.waiting = false; return false; }
   if (bot.greetFace != null) turnTo(bot, bot.greetFace, dt);
   bot.waiting = true;
   return true;
@@ -284,6 +288,12 @@ export function stepHead(g, bot, dt, hasWork) {
   trackLaneEscape(g, bot);
   const threat = threatOf(g, bot);
   if (threat.kind) {
+    // A returning threat cancels any greeting pause/blink outright, so a
+    // bot greeted in its flee cooldown does not pause after the fact
+    // once it reaches loiter, seconds later and out of context.
+    if (bot.greetPauseUntil || bot.greetBlinkUntil) {
+      delete bot.greetPauseUntil; delete bot.greetBlinkUntil; bot.waiting = false;
+    }
     if (bot.state !== 'flee') {
       cancelRouteRequest(g, bot);
       if (g.calmBots && g.botLevel !== 'calm' && !hasWork) bot.calmHome = true;

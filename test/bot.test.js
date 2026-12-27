@@ -7939,6 +7939,68 @@ for (const hard of [false, true]) {
   assert.equal(g.bot.boostUntil, undefined, 'far bot not greeted without a room');
 }
 
+// Horn greeting in the post-flee cooldown: threat, not state, is the
+// gate. Active flee ignores the honk; a recovering bot answers, and a
+// returning threat cancels the pause instead of deferring it.
+{
+  const setup = () => {
+    const g = newGame(4, 0);
+    g.rooms = [{ x: 0, y: 0, w: 20, h: 20 }];
+    Object.assign(g.fl, { x: 4, y: 6, a: 0, speed: 0 });
+    for (const k of ['inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot']) g[k].show = 0;
+    Object.assign(g.bot, { x: 2, y: 2, a: 0, show: 1, mode: 'out', state: 'flee',
+      path: [], passing: null, fleePath: false, fleeKind: 'truck',
+      fleeCalmAt: g.clock + 0.5, task: null });
+    return g;
+  };
+  // Cooldown (threat gone, calm timer running): greeted like anyone.
+  let g = setup();
+  assert.equal(hornGreeting(g, g.trucks[0]), 1, 'cooldown bot greeted');
+  assert.ok(g.bot.greetPauseUntil > g.clock + 1, 'cooldown bot pauses past the cooldown');
+  assert.ok(g.bot.boostUntil > g.clock, 'cooldown bot boosted');
+  assert.equal(g.bot.say.bubble, true, 'cooldown greeting bubble shown');
+  assert.equal(beaconState(g.bot, undefined, g.clock).color, BEACON_COLORS.greet,
+    'purple over the fading recovering red');
+  // Irritated answer in the cooldown follows the same rule.
+  g.bot.canSpeakAt = 0;
+  assert.equal(hornGreeting(g, g.trucks[0]), 0, 'second honk greets nobody new');
+  assert.equal(g.bot.say.reason, 'greet-irritated', 'cooldown bot answers irritated');
+  assert.equal(beaconState(g.bot, undefined, g.clock).color, BEACON_COLORS.greet,
+    'irritated purple over recovering red');
+  // The pause holds once the cooldown lapses into loiter.
+  g.clock = g.bot.fleeCalmAt + 0.1;
+  update(g, NONE, 1 / 60);
+  assert.equal(g.bot.state, 'loiter', 'cooldown lapses into loiter');
+  assert.ok(g.bot.greetPauseUntil > g.clock, 'greeting pause survives into loiter');
+  assert.equal(stepGreetPause(g, g.bot, 1 / 60), true, 'pause holds in loiter');
+  // Active flee (threat present) ignores the honk entirely.
+  g = setup();
+  g.hard = true;
+  g.bot.fleeKind = 'bot'; g.bot.fleeUntil = g.clock + 2; // bot-flee hold = live threat
+  assert.equal(hornGreeting(g, g.trucks[0]), 0, 'actively fleeing bot ignores the honk');
+  assert.equal(g.bot.boostUntil, undefined, 'actively fleeing bot not boosted');
+  assert.equal(g.bot.greetPauseUntil, undefined, 'actively fleeing bot does not pause');
+  // Threat returning during a cooldown greeting cancels pause and blink.
+  g = setup();
+  hornGreeting(g, g.trucks[0]);
+  assert.ok(g.bot.greetPauseUntil > g.clock, 'greeted in cooldown before the threat returns');
+  g.hard = true;
+  g.bot.fleeKind = 'bot'; g.bot.fleeUntil = g.clock + 2;
+  update(g, NONE, 1 / 60);
+  assert.equal(g.bot.greetPauseUntil, undefined, 'returning threat clears the greeting pause');
+  assert.equal(g.bot.greetBlinkUntil, undefined, 'returning threat clears the greeting blink');
+  // Beacon priority: purple over recovering, red over greet while fleeing.
+  assert.equal(beaconState({ state: 'flee', fleePath: false, fleeCalmAt: 1,
+    greetAt: 0, greetBlinkUntil: 2 }, undefined, 0).color, BEACON_COLORS.greet,
+    'greet over recovering');
+  assert.equal(beaconState({ state: 'flee', fleePath: true, fleeCalmAt: 1,
+    greetAt: 0, greetBlinkUntil: 2 }, undefined, 0).color, BEACON_COLORS.flee,
+    'active flee over greet');
+  const recovering = beaconState({ state: 'flee', fleePath: false, fleeCalmAt: 0.375 }, undefined, 0);
+  assert.equal(recovering.color, BEACON_COLORS.flee, 'recovering without greeting stays red');
+  assert.equal(recovering.intensity, 0.5, 'recovering red fades');
+}
+
 // Bot-specific job-related speech lines: pool sizes, format, kind selection.
 {
   const kinds = ['cleaner', 'inspector', 'cone', 'tape', 'sorter', 'fix'];

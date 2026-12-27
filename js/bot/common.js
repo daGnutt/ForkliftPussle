@@ -401,21 +401,27 @@ export const BEACON_COLORS = {
 
 export function beaconState(bot, hasWork = bot?.state === 'working' || bot?.state === 'going-to-work', clock = null) {
   if (!bot) return { mode: 'off', color: BEACON_COLORS.off, flash: false, emissive: false };
-  if (bot.state === 'flee' || bot.calmHome) { // calm-home drive keeps the red flee blink
-    // Sitting out the post-flee cooldown: same blink, fading intensity, so
-    // the player can see the bot recovering rather than stuck.
-    const recovering = clock !== null && !bot.fleePath && bot.fleeCalmAt > clock;
-    const intensity = recovering ? Math.max(0.1, Math.min(1, (bot.fleeCalmAt - clock) / 0.75)) : 1;
-    return { mode: 'flee', color: BEACON_COLORS.flee, flash: true, emissive: true, intensity };
+  // Sitting out the post-flee cooldown: red blink, fading intensity, so
+  // the player can see the bot recovering rather than stuck. The calm-home
+  // drive is not recovering; it keeps the full red flee blink.
+  const recovering = bot.state === 'flee' && !bot.calmHome
+    && clock !== null && !bot.fleePath && bot.fleeCalmAt > clock;
+  if ((bot.state === 'flee' || bot.calmHome) && !recovering) {
+    return { mode: 'flee', color: BEACON_COLORS.flee, flash: true, emissive: true, intensity: 1 };
   }
   if (clock !== null && bot.greetBlinkUntil > clock) {
     // Greeting double-blink: two short bursts, both lenses (mesh.js),
     // repeating for the whole greeting pause, in purple so it cannot be
-    // mistaken for the amber work blink. Flee (above) still wins; it
-    // outranks the blue right-of-way blink while the bot is paused.
+    // mistaken for the amber work blink. Active flee (above) still wins,
+    // so red always means "fleeing now"; purple outranks the fading
+    // recovering blink and the blue right-of-way blink.
     const phase = (clock - (bot.greetAt ?? clock)) % 0.36;
     return { mode: 'greet', color: BEACON_COLORS.greet, flash: false, emissive: true,
       intensity: phase < 0.12 || (phase >= 0.18 && phase < 0.3) ? 1 : 0.08 };
+  }
+  if (recovering) {
+    const intensity = Math.max(0.1, Math.min(1, (bot.fleeCalmAt - clock) / 0.75));
+    return { mode: 'flee', color: BEACON_COLORS.flee, flash: true, emissive: true, intensity };
   }
   if (bot.state === 'right-of-way') {
     return { mode: 'right-of-way', color: BEACON_COLORS.rightOfWay, flash: true, emissive: true };
