@@ -58,15 +58,19 @@ export function setState(bot, next) {
   }
 }
 
-// Horn greeting: a honk is a hello to every bot in the truck's room. Bots
-// answer (double-blink, hop, a line in their own voice), working bots pause
-// 1-3 s staggered to look up, idle bots politely leave the room, and every
-// greeted bot works +50% for BOOST_SECS (non-stackable; BOOST_COOLDOWN_SECS
-// after it ends before the next greeting). Tape mid-draw and the inspector
-// mid-photo/scan acknowledge without pausing; going-to-work bots beep en
-// route (never pause in a doorway); fleeing/hatch bots ignore it. Idle
-// evacuation is off in Minimal/Low/Calm, whose idle bots stand still or go
-// home. Returns how many bots were greeted (0 = nobody new to greet).
+// Horn greeting: a honk is a hello to every bot in the truck's room. Every
+// greeted bot answers (purple double-blink, hop, a line in their own voice
+// with its bubble shown) and pauses 1-3 s staggered to look up at the
+// truck, whatever it was doing -- working (tape mid-draw and the inspector
+// mid-photo/scan included), going to work, holding right-of-way, loitering
+// or posing. Idle bots then politely leave the room. Every greeted bot
+// works +50% for BOOST_SECS once it resumes (non-stackable;
+// BOOST_COOLDOWN_SECS after it ends before the next greeting; a honk during
+// boost/cooldown only gets the irritated blink, no second pause). Only
+// fleeing/hatch bots ignore it: safety wins over manners, and a real threat
+// cancels a pause instantly. Idle evacuation is off in Minimal/Low/Calm,
+// whose idle bots stand still or go home after their pause. Returns how
+// many bots were greeted (0 = nobody new to greet).
 export function hornGreeting(g, truck) {
   if (!truck || truck.gone || !g.rooms?.length) return 0;
   let room = roomAtPoint(g.rooms, truck.fl);
@@ -78,7 +82,7 @@ export function hornGreeting(g, truck) {
     if (roomAtPoint(g.rooms, bot) !== room) continue;
     if (bot.boostUntil > g.clock || bot.boostCooldownUntil > g.clock) {
       bot.greetAt = g.clock; bot.greetBlinkUntil = g.clock + 0.36;
-      speak(g, bot, 'greet-irritated');
+      speak(g, bot, 'greet-irritated', true);
       continue;
     }
     const first = !bot.greetedShift;
@@ -92,11 +96,10 @@ export function hornGreeting(g, truck) {
     if (!bot.boostedShift) { bot.boostedShift = true; shiftBump(g, 'botsBoosted'); }
     const kind = botKindForKey(botKey(g, bot));
     speak(g, bot, first ? 'greet-first' : `greet-${kind || 'cleaner'}`, true);
-    const midTape = bot === g.tapeBot && tapeDeploying(bot);
-    if (bot.state === 'working' && !midTape && bot !== g.inspector) {
-      bot.greetPauseUntil = g.clock + 1 + hash(bot.x * 3.1 + bot.y * 7.7 + g.clock) * 2; // 1-3 s, staggered
-      bot.greetFace = Math.atan2(truck.fl.y - bot.y, truck.fl.x - bot.x);
-    } else if (bot.state === 'loiter' && !g.calmBots && !photoGroupMember(g, bot)
+    bot.greetPauseUntil = g.clock + 1 + hash(bot.x * 3.1 + bot.y * 7.7 + g.clock) * 2; // 1-3 s, staggered
+    bot.greetFace = Math.atan2(truck.fl.y - bot.y, truck.fl.x - bot.x);
+    bot.greetBlinkUntil = bot.greetPauseUntil; // purple blink for the whole pause
+    if (bot.state === 'loiter' && !g.calmBots && !photoGroupMember(g, bot)
         && !bot.companion && !bot.companionRoute && !bot.tapeFollow) {
       bot.loiterAfterFleeFrom = room;
       delete bot.loiterTargetRoom;
@@ -203,12 +206,14 @@ export function threatOf(g, bot, preview = false) {
 }
 
 
-// Greeting pause for a working bot: look up at the truck for 1-3 s, job
-// untouched. A real threat cancels it instantly -- fleeing always wins.
-// Bot step entries call this before their job phases (which run ahead of
-// stepWorker/stepHead for sorter/fix/cone/tape); stepHead calls it too.
+// Greeting pause for any greeted bot: look up at the truck for 1-3 s, job
+// and state untouched (a loitering bot evacuates only once it resumes).
+// A real threat cancels it instantly -- fleeing always wins. Bot step
+// entries call this before their job phases (which run ahead of
+// stepWorker/stepHead for sorter/fix/cone/tape); stepHead calls it too,
+// which covers cleaner/inspector and every loiter/going-to-work path.
 export function stepGreetPause(g, bot, dt) {
-  if (!bot || bot.state !== 'working' || !(bot.greetPauseUntil > g.clock)) {
+  if (!bot || bot.state === 'flee' || !(bot.greetPauseUntil > g.clock)) {
     if (bot?.greetPauseUntil && bot.greetPauseUntil <= g.clock) { delete bot.greetPauseUntil; bot.waiting = false; }
     return false;
   }
@@ -225,6 +230,7 @@ export function stepHead(g, bot, dt, hasWork) {
   delete bot.replacement;
   if (bot.state === 'right-of-way') {
     bot.rowUntil ??= g.clock + ROW_SECS;
+    if (bot.greetPauseUntil > g.clock) bot.rowUntil += dt; // greeting pause does not spend the ROW window
     if (g.clock >= bot.rowUntil) {
       bot.rowRetryAt = g.clock + ROW_COOLDOWN;
       setState(bot, 'going-to-work');

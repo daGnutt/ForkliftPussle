@@ -394,6 +394,7 @@ export const zonesInArea = (g, a) => g.zones.filter((z) => z.color === a.color
 export const BEACON_COLORS = {
   work: '#f5ab18',       // amber: going to work or actively working
   rightOfWay: '#3f42ff', // blue: requesting / holding right-of-way
+  greet: '#b04dff',      // purple: answering a honk (greeting pause)
   flee: '#ff0d00',       // red: fleeing
   off: '#3a4044',        // unlit housing when no work
 };
@@ -407,15 +408,17 @@ export function beaconState(bot, hasWork = bot?.state === 'working' || bot?.stat
     const intensity = recovering ? Math.max(0.1, Math.min(1, (bot.fleeCalmAt - clock) / 0.75)) : 1;
     return { mode: 'flee', color: BEACON_COLORS.flee, flash: true, emissive: true, intensity };
   }
+  if (clock !== null && bot.greetBlinkUntil > clock) {
+    // Greeting double-blink: two short bursts, both lenses (mesh.js),
+    // repeating for the whole greeting pause, in purple so it cannot be
+    // mistaken for the amber work blink. Flee (above) still wins; it
+    // outranks the blue right-of-way blink while the bot is paused.
+    const phase = (clock - (bot.greetAt ?? clock)) % 0.36;
+    return { mode: 'greet', color: BEACON_COLORS.greet, flash: false, emissive: true,
+      intensity: phase < 0.12 || (phase >= 0.18 && phase < 0.3) ? 1 : 0.08 };
+  }
   if (bot.state === 'right-of-way') {
     return { mode: 'right-of-way', color: BEACON_COLORS.rightOfWay, flash: true, emissive: true };
-  }
-  if (clock !== null && bot.greetBlinkUntil > clock) {
-    // Greeting double-blink: two short bursts, both lenses (mesh.js), in the
-    // work amber so it reads as acknowledgement, not alarm.
-    const phase = (clock - (bot.greetAt ?? clock)) % 0.36;
-    return { mode: 'greet', color: BEACON_COLORS.work, flash: false, emissive: true,
-      intensity: phase < 0.12 || (phase >= 0.18 && phase < 0.3) ? 1 : 0.08 };
   }
   if (hasWork) {
     return { mode: 'work', color: BEACON_COLORS.work, flash: true, emissive: true };

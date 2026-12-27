@@ -48,7 +48,7 @@ function drop(bot) { bot.seq = null; bot.ghost = null; }
 export function stepSeq(g, bot, dt) {
   const s = bot.seq;
   if (!s) return false;
-  if (bot.greetPauseUntil > g.clock && bot.state === 'working') return true; // greeting pause (state.js stepGreetPause owns threat override via bot entries)
+  if (bot.greetPauseUntil > g.clock && bot.state !== 'flee') return true; // greeting pause (state.js stepGreetPause owns threat override via bot entries)
   stepWorker(g, bot, dt, true, null, null, SPEED, true);
   if (!bot.seq) return true;
   if (bot === g.tapeBot && tapeDeploying(bot) && bot.waiting) return true;

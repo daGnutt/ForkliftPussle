@@ -2,7 +2,7 @@ import { repairable } from '../repair.js';
 import { recordBoxFindings } from '../inspection-findings.js';
 import { BOT_R, CELL, FL_SPEED, SPEED, turnTo, botHome, botDrawPos, bots, truckCircles, clearOfTrucks, beaconState, areaMarkKey, zonesInArea, boostFactor } from './common.js';
 import { buildGrid, plan, pathLength, roomWaypoint, REPLAN, KEEP_ROUTE, blockedAhead, followPath, pushOut, watchStuck, skipped, reachableWithoutTrucks, startTruckWait, reachableWithoutBots, yieldToBots, clearBotSpot, requestRouteTicket, cancelRouteRequest } from './nav.js';
-import { stepHead, settle, beaconPulse, threatOf } from './state.js';
+import { stepHead, settle, beaconPulse, threatOf, stepGreetPause } from './state.js';
 import { capturePhotoScene } from '../photo-scene.js';
 import { BOX_HALF_X, BOX_H, PAL, halfY, pointRectDist } from '../geom.js';
 import { addBotShape, addLightbar } from './mesh.js';
@@ -860,6 +860,7 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
   const stackJobs = bot.task || bot.state === 'flee' ? [] : findInspectorJobs(g, bot, done, stackAt);
   const areaJobs = bot.task || bot.state === 'flee' ? [] : findAreaPhotoJobs(g, done, stackAt);
   const jobs = areaJobs.length ? areaJobs : stackJobs;
+  if (stepGreetPause(g, bot, dt)) return;
   if (bot.task?.type === 'zone-photo' && areaScanTimedOut(g, bot.task) && bot.show === 1
     && bot.state !== 'flee' && !threatOf(g, bot, true).kind) {
     stepAreaPhotoWork(g, bot, dt, bot.task, done, stackAt);

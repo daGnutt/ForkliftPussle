@@ -626,7 +626,7 @@ export function speak(g, bot, reason, force = false) {
   if (!pool) return;
   g.speechN = (g.speechN || 0) + 1;
   const text = pool[Math.floor(hash(g.speechN + (bot.x + bot.y) * 7) * pool.length) % pool.length];
-  bot.say = { text, reason, until: g.clock + SAY_SECS, bubble: Math.random() < BUBBLE_CHANCE };
+  bot.say = { text, reason, until: g.clock + SAY_SECS, bubble: force || reason?.startsWith('greet') || Math.random() < BUBBLE_CHANCE };
   bot.canSpeakAt = g.clock + COOLDOWN_SECS;
 }
 

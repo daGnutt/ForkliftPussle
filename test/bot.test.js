@@ -27,7 +27,7 @@ import { stepCompanions, roomAt, markPlayerPens, playerOf } from '../js/bot/comp
 import { BOX_SECS, AREA_SECS, LAMP_MAX_SPEED, PHOTO_OBSCURED_MAX_ATTEMPTS, inspectorFlashlight, inspectorLampPose, scanBeam, pendingZones } from '../js/bot/inspector.js';
 import { snapshot, applySnapshot } from '../js/net/protocol.js';
 import { SPEED, boostFactor, BOOST_SECS, BOOST_COOLDOWN_SECS } from '../js/bot/common.js';
-import { hornGreeting } from '../js/bot/state.js';
+import { hornGreeting, stepGreetPause } from '../js/bot/state.js';
 import { BOTSPEAK, speak, maybeWorkSpeak, maybeIdleSpeak } from '../js/bot/speech.js';
 
 const hasBarrel = (g) => g.stacks.some((s) => s.layers.includes(6));
@@ -7837,23 +7837,42 @@ for (const hard of [false, true]) {
     assert.equal(b.boostCooldownUntil, b.boostUntil + BOOST_COOLDOWN_SECS, 'cooldown after boost ends');
     assert.equal(boostFactor(g, b), 1.5);
     assert.ok(b.say?.reason === 'greet-first', 'first greeting line');
-    assert.equal(beaconState(b, undefined, g.clock).mode, 'greet', 'double-blink beacon');
+    assert.equal(b.say.bubble, true, 'greeting bubble always shown');
+    const beacon = beaconState(b, undefined, g.clock);
+    assert.equal(beacon.mode, 'greet', 'double-blink beacon');
+    assert.equal(beacon.color, BEACON_COLORS.greet, 'greeting blink is purple, not work amber');
+    const pauseSecs = b.greetPauseUntil - g.clock;
+    assert.ok(pauseSecs >= 1 && pauseSecs <= 3, `every greeted bot pauses 1-3 s, got ${pauseSecs}`);
+    assert.equal(b.greetBlinkUntil, b.greetPauseUntil, 'purple blink lasts the whole pause');
   }
   assert.equal(g.sorterBot.boostUntil, undefined, 'other room not greeted');
-  const pause = g.bot.greetPauseUntil - g.clock;
-  assert.ok(pause >= 1 && pause <= 3, `working pause 1-3 s, got ${pause}`);
-  assert.equal(g.inspector.greetPauseUntil, undefined, 'inspector mid-scan does not pause');
-  assert.equal(g.tapeBot.greetPauseUntil, undefined, 'tape mid-draw does not pause');
-  assert.equal(g.fixBot.greetPauseUntil, undefined, 'going-to-work does not pause');
-  assert.equal(g.coneBot.loiterAfterFleeFrom, 1, 'idle bot leaves the room');
+  assert.ok(g.inspector.greetPauseUntil > g.clock, 'inspector mid-scan pauses too');
+  assert.ok(g.tapeBot.greetPauseUntil > g.clock, 'tape mid-draw pauses too');
+  assert.ok(g.fixBot.greetPauseUntil > g.clock, 'going-to-work pauses too');
+  assert.ok(g.coneBot.greetPauseUntil > g.clock, 'loitering bot pauses before evacuating');
+  assert.equal(g.coneBot.loiterAfterFleeFrom, 1, 'idle bot leaves the room after its pause');
+  // Purple greet blink outranks blue right-of-way, red flee still wins.
+  assert.equal(beaconState({ state: 'right-of-way', greetAt: 0, greetBlinkUntil: 2 }, undefined, 0).color,
+    BEACON_COLORS.greet, 'greet blink over right-of-way');
+  assert.equal(beaconState({ state: 'flee', greetAt: 0, greetBlinkUntil: 2 }, undefined, 0).color,
+    BEACON_COLORS.flee, 'flee blink over greet');
+  for (const state of ['working', 'going-to-work', 'right-of-way', 'loiter']) {
+    const b = { x: 2, y: 2, a: 0, show: 1, state, greetPauseUntil: g.clock + 2, greetFace: 0 };
+    assert.equal(stepGreetPause(g, b, 1 / 60), true, `greeting pause holds in ${state}`);
+    assert.equal(b.state, state, 'pause leaves the state untouched');
+  }
+  assert.equal(stepGreetPause(g, { x: 2, y: 2, a: 0, show: 1, state: 'flee', greetPauseUntil: g.clock + 2 }, 1 / 60),
+    false, 'fleeing bot never pauses');
   assert.deepEqual([g.shift.greetings, g.shift.firstGreetings, g.shift.boostsGiven,
     g.shift.botsBoosted, g.shift.idleEvacuated], [5, 5, 1, 5, 1], 'greeting stats');
   // Honk during boost: irritated, no refresh, no new greeting counted.
-  const until = g.bot.boostUntil;
+  const until = g.bot.boostUntil, pauseUntil = g.bot.greetPauseUntil;
   g.bot.canSpeakAt = 0;
   assert.equal(hornGreeting(g, g.trucks[0]), 0);
   assert.equal(g.bot.boostUntil, until, 'boost does not refresh or stack');
+  assert.equal(g.bot.greetPauseUntil, pauseUntil, 'irritated honk does not re-pause');
   assert.equal(g.bot.say.reason, 'greet-irritated');
+  assert.equal(g.bot.say.bubble, true, 'irritated bubble always shown');
   assert.equal(g.shift.greetings, 5);
   // After boost + cooldown the bot can be greeted again, kind line this time.
   g.clock = g.bot.boostCooldownUntil + 0.1;
@@ -7869,6 +7888,7 @@ for (const hard of [false, true]) {
   for (const k of ['bot', 'inspector', 'tapeBot', 'fixBot', 'sorterBot']) calm[k].show = 0;
   hornGreeting(calm, calm.trucks[0]);
   assert.ok(calm.coneBot.boostUntil > calm.clock, 'calm idle bot still boosted');
+  assert.ok(calm.coneBot.greetPauseUntil > calm.clock, 'calm idle bot pauses for the greeting');
   assert.equal(calm.coneBot.loiterAfterFleeFrom, undefined, 'no evacuation in Calm');
   assert.equal(calm.shift.idleEvacuated || 0, 0);
 }
