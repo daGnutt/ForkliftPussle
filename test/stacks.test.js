@@ -1446,7 +1446,7 @@ console.log('stacks tests passed');
   assert.equal(repairHintWanted(g, false), false, 'no station on this level');
 }
 
-// Route guidance switches to the next doorway within three tiles, then targets the station.
+// Route guidance switches to the next doorway within 3.8 tiles of the body centre, then targets the station.
 {
   const g = {
     rooms: [
@@ -1459,29 +1459,29 @@ console.log('stacks tests passed');
       { x: 7.8, y: 3.1, w: 3.4, h: 3.8 },
     ],
     repair: { x: 12, y: 5 },
-    fl: { x: 1.4, y: 5 },
+    fl: { x: 1.4, y: 5, a: 0 },
   };
-  assert.deepEqual(repairRouteTarget(g), { x: 4.5, y: 5 }, 'the first doorway stays the target more than three tiles out');
+  assert.deepEqual(repairRouteTarget(g), { x: 4.5, y: 5 }, 'the first doorway stays the target more than 3.8 tiles out');
   g.fl.x = 1.5;
-  assert.deepEqual(repairRouteTarget(g), { x: 9.5, y: 5 }, 'within three tiles, the next doorway becomes the target');
-  g.fl.x = 8.99;
+  assert.deepEqual(repairRouteTarget(g), { x: 9.5, y: 5 }, 'within 3.8 tiles, the next doorway becomes the target');
+  g.fl.x = 7.99;
   assert.deepEqual(repairRouteTarget(g), g.repair, 'after the last doorway the station is the target');
-  g.fl.x = 9;
-  assert.equal(repairRouteTarget(g), null, 'repair guidance hides exactly three tiles from the final destination');
+  g.fl.x = 8.775;
+  assert.equal(repairRouteTarget(g), null, 'repair guidance hides exactly four tiles from the body centre');
   g.fl.x = 9.5;
   assert.equal(repairRouteTarget(g), null, 'repair guidance stays hidden nearer the station');
   g.fl.x = 4.5;
   assert.deepEqual(repairRouteTarget(g), { x: 9.5, y: 5 }, 'passing the first doorway keeps the next one targeted');
   Object.assign(g, {
-    status: 'play', fl: { x: 1.4, y: 5 }, carried: [2, 2],
+    status: 'play', fl: { x: 1.4, y: 5, a: 0 }, carried: [2, 2],
     zones: [{ x: 2, y: 5, color: 2, count: 1 }, { x: 12, y: 5, color: 2, count: 1 }],
     stacks: [{ x: 2, y: 5, layers: [2], pen: [] }],
   });
   assert.deepEqual(colorRouteTarget(g), { x: 4.5, y: 5 }, 'uniform cargo routes through the doorway to its unfinished matching zone');
-  g.fl.x = 8.99;
-  assert.deepEqual(colorRouteTarget(g), g.zones[1], 'colour guidance stays visible just beyond three tiles');
-  g.fl.x = 9;
-  assert.equal(colorRouteTarget(g), null, 'colour guidance hides exactly three tiles from its zone');
+  g.fl.x = 7.99;
+  assert.deepEqual(colorRouteTarget(g), g.zones[1], 'colour guidance stays visible just beyond four tiles');
+  g.fl.x = 8.775;
+  assert.equal(colorRouteTarget(g), null, 'colour guidance hides exactly four tiles from its zone');
   g.fl.x = 12;
   assert.equal(colorRouteTarget(g), null, 'colour guidance stays hidden at its zone');
   g.carried = [2, 3];
@@ -1493,7 +1493,7 @@ console.log('stacks tests passed');
   const g = {
     rooms: [{ x: 0, y: 0, w: 10, h: 24 }, { x: 11, y: 0, w: 10, h: 24 }],
     doors: [{ x: 10, y: 2, w: 1, h: 4 }, { x: 10, y: 16, w: 1, h: 4 }],
-    fl: { x: 2, y: 18 }, repair: { x: 19, y: 18 },
+    fl: { x: 2, y: 18, a: 0 }, repair: { x: 19, y: 18 },
     status: 'play', carried: [2], stacks: [], zones: [{ x: 19, y: 18, color: 2, count: 1 }],
   };
   assert.deepEqual(repairRouteTarget(g), { x: 10.5, y: 18 }, 'repair takes the nearby second door');
@@ -1507,7 +1507,7 @@ console.log('stacks tests passed');
   assert.deepEqual(repairRouteTarget(g), { x: 10.5, y: 18 }, 'a changed destination keeps eastbound traffic on the assigned south doorway');
   g.zones = [{ x: 19, y: 18, color: 2, count: 1 }, { x: 12, y: 4, color: 2, count: 1 }];
   assert.deepEqual(colorRouteTarget(g), { x: 10.5, y: 18 }, 'matching zones keep eastbound traffic on the assigned south doorway');
-  g.fl = { x: 10.5, y: 4 };
+  g.fl = { x: 11.3, y: 4, a: 0 }; // body centre inside the doorway
   assert.deepEqual(repairRouteTarget(g), g.repair, 'inside the selected doorway, guidance advances to the destination');
 }
 
@@ -1516,12 +1516,12 @@ console.log('stacks tests passed');
   const g = {
     rooms: [{ x: 0, y: 0, w: 10, h: 24 }, { x: 11, y: 0, w: 10, h: 24 }],
     doors: [{ x: 10, y: 2, w: 1, h: 4 }, { x: 10, y: 16, w: 1, h: 4 }],
-    fl: { x: 19, y: 18 }, repair: { x: 2, y: 18 },
+    fl: { x: 19, y: 18, a: 0 }, repair: { x: 2, y: 18 },
     status: 'play', carried: [2], stacks: [], zones: [{ x: 2, y: 18, color: 2, count: 1 }],
   };
   assert.deepEqual(repairRouteTarget(g), { x: 10.5, y: 4 }, 'westbound repair guidance uses the north doorway');
   assert.deepEqual(colorRouteTarget(g), { x: 10.5, y: 4 }, 'westbound drop-zone guidance uses the north doorway');
-  g.fl = { x: 2, y: 18 }; g.repair = { x: 19, y: 18 };
+  g.fl = { x: 2, y: 18, a: 0 }; g.repair = { x: 19, y: 18 };
   g.zones = [{ x: 19, y: 18, color: 2, count: 1 }];
   assert.deepEqual(repairRouteTarget(g), { x: 10.5, y: 18 }, 'eastbound repair guidance uses the south doorway');
   assert.deepEqual(colorRouteTarget(g), { x: 10.5, y: 18 }, 'eastbound drop-zone guidance uses the south doorway');
@@ -1529,8 +1529,8 @@ console.log('stacks tests passed');
 
 // Destination proximity also hides direct routes without a room graph.
 {
-  const g = { fl: { x: 0, y: 0 }, repair: { x: 3, y: 0 }, status: 'play',
-    carried: [0], zones: [{ x: 3, y: 0, color: 0, count: 1 }], stacks: [] };
+  const g = { fl: { x: 0, y: 0, a: 0 }, repair: { x: 3.225, y: 0 }, status: 'play',
+    carried: [0], zones: [{ x: 3.225, y: 0, color: 0, count: 1 }], stacks: [] };
   assert.equal(repairRouteTarget(g), null);
   assert.equal(colorRouteTarget(g), null);
   g.fl.x = -0.01;

@@ -1,5 +1,5 @@
 import { repairable } from './repair.js';
-import { zoneDone, carriedDrawH, carriedWorldOffs, sensorStack } from './game.js';
+import { zoneDone, carriedDrawH, carriedWorldOffs, sensorStack, isSolved } from './game.js';
 import { FL, MAX_LAYERS, toWorld } from './forklift.js';
 import { BOX_HALF_X, halfY, LEVEL_H } from './geom.js';
 import { pairedDoorDirections } from './doorways.js';
@@ -15,7 +15,11 @@ export const repairHintWanted = (g, repaired) => !repaired && repairArrowWanted(
 const inside = (p, r) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
 const roomAt = (g, p) => (g.rooms || []).findIndex((room) => inside(p, room));
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-const DOOR_SWITCH_DISTANCE = 3;
+const DOOR_SWITCH_DISTANCE = 3.8;
+const ARRIVAL_DISTANCE = 4;
+// Navigation is measured from the truck's body centre — the same point the parking spot is
+// defined against — not the front axle (g.fl), so bearings start where the roof display sits.
+export const navOrigin = (g) => toWorld(g.fl, (FL.back + FL.front) / 2, 0);
 const roomDistance = (p, room) => Math.hypot(
   Math.max(room.x - p.x, 0, p.x - room.x - room.w),
   Math.max(room.y - p.y, 0, p.y - room.y - room.h),
@@ -50,7 +54,7 @@ function doorLinks(g) {
 }
 
 function doorRoute(g, links, starts, end, destination) {
-  const queue = starts.map((room) => ({ room, point: g.fl, doors: [], distance: 0 }));
+  const queue = starts.map((room) => ({ room, point: navOrigin(g), doors: [], distance: 0 }));
   const costs = new Map();
   let best = null;
   while (queue.length) {
@@ -74,19 +78,22 @@ function doorRoute(g, links, starts, end, destination) {
 }
 
 function routeInfo(g, destination, links) {
-  const direct = { doors: [], distance: dist(g.fl, destination) };
+  const origin = navOrigin(g);
+  const direct = { doors: [], distance: dist(origin, destination) };
   if (!g.rooms?.length || !g.doors?.length) return direct;
-  const goal = roomAt(g, destination), at = roomAt(g, g.fl);
+  const goal = roomAt(g, destination), at = roomAt(g, origin);
   if (goal < 0) return direct;
-  const starts = at >= 0 ? [at] : g.rooms.map((r, i) => ({ i, d: roomDistance(g.fl, r) }))
+  const starts = at >= 0 ? [at] : g.rooms.map((r, i) => ({ i, d: roomDistance(origin, r) }))
     .sort((a, b) => a.d - b.d).filter((r, _, all) => r.d <= all[0].d + 0.01).map((r) => r.i);
   return doorRoute(g, links || doorLinks(g), starts, goal, destination) || direct;
 }
 
-// Switch waypoints within three tiles along the shortest doorway-centre route.
+// Switch waypoints near each doorway along the shortest doorway-centre route; inside the
+// arrival radius of the destination there is no target (the roof shows X, arrows hide).
 function routeTarget(g, destination, route) {
-  if (!destination || dist(g.fl, destination) <= 3) return null;
-  const door = (route || routeInfo(g, destination)).doors.find((d) => dist(g.fl, center(d)) > DOOR_SWITCH_DISTANCE);
+  const origin = navOrigin(g);
+  if (!destination || dist(origin, destination) <= ARRIVAL_DISTANCE) return null;
+  const door = (route || routeInfo(g, destination)).doors.find((d) => dist(origin, center(d)) > DOOR_SWITCH_DISTANCE);
   return door === undefined ? destination : center(door);
 }
 
@@ -106,10 +113,22 @@ export function colorRouteInfo(g) {
   const routes = zones.map((zone) => ({ zone, route: routeInfo(g, zone, links) }));
   routes.sort((a, b) => a.route.distance - b.route.distance);
   const { zone, route } = routes[0];
-  if (dist(g.fl, zone) <= 3) return { target: null, arrived: true, zone };
+  if (dist(navOrigin(g), zone) <= ARRIVAL_DISTANCE) return { target: null, arrived: true, zone };
   return { target: routeTarget(g, zone, route), arrived: false, zone };
 }
 export const colorRouteTarget = (g) => colorRouteInfo(g)?.target ?? null;
+
+// Roof/cabin navigation: colour guidance while carrying, and once every zone is filled the
+// parking spot becomes the destination (same arrival radius, X included). Endless is exempt:
+// there parking is only the spawn and the goal is banking bays. A solved level cannot have
+// cargo on the forks, so no load gate is needed.
+export function navRouteInfo(g) {
+  if (g.status === 'play' && !g.endless && g.parking && g.zones?.length && isSolved(g)) {
+    if (dist(navOrigin(g), g.parking) <= ARRIVAL_DISTANCE) return { target: null, arrived: true, zone: null };
+    return { target: routeTarget(g, g.parking), arrived: false, zone: null };
+  }
+  return colorRouteInfo(g);
+}
 
 const hint = { on: false, force: false, sorter: null, tip: false, repairGps: true };
 // `force` is the barrel tutorial: arrow even for uninspected damage in Normal.
@@ -151,8 +170,8 @@ export function gpsArrowAngle(g, channel, target) {
 }
 
 // Roof display glyphs for one truck, as two simultaneous channels: the height digit while a stack
-// is in the sensor zone, and the zone-navigation arrow while carrying single-colour cargo toward
-// its drop zone. The digit renders at full strength and the arrow at 40% (models.js blends
+// is in the sensor zone, and the navigation arrow while carrying single-colour cargo toward
+// its drop zone (or toward parking once the level is solved). The digit renders at full strength and the arrow at 40% (models.js blends
 // one lamp per segment, capped at full). The arrow is one inner
 // segment of the 14-segment display, direction relative to the truck front in 45° sectors; the
 // spring angle smooths waypoint switches and sector hysteresis stops boundary flicker while
@@ -170,12 +189,15 @@ export function roofGlyphs(g) {
   const owner = g.truck || g.fl;
   const carriedKey = g.carried?.join(',');
   let cached = roofTargets.get(owner);
+  // `solved` is part of the cached key, computed only on a miss: within one clock the state
+  // is frozen, and solving a level changes stacksLen, so a stale solved flag cannot survive.
   if (!cached || cached.root !== (g.root || g) || cached.clock !== g.clock || cached.x !== g.fl.x || cached.y !== g.fl.y
     || cached.carriedKey !== carriedKey || cached.zones !== g.zones || cached.stacksLen !== g.stacks?.length
     || cached.status !== g.status) {
     cached = {
       root: g.root || g, clock: g.clock, x: g.fl.x, y: g.fl.y, carriedKey,
-      zones: g.zones, stacksLen: g.stacks?.length, status: g.status, info: colorRouteInfo(g),
+      zones: g.zones, stacksLen: g.stacks?.length, status: g.status,
+      solved: !g.endless && !!g.zones?.length && isSolved(g), info: navRouteInfo(g),
     };
     roofTargets.set(owner, cached);
   }
@@ -183,7 +205,8 @@ export function roofGlyphs(g) {
   if (cached.info.arrived) return { digit, nav: 'X' };
   const target = cached.info.target;
   if (!target) return { digit, nav: null };
-  const bearing = Math.atan2(target.y - g.fl.y, target.x - g.fl.x);
+  const origin = navOrigin(g);
+  const bearing = Math.atan2(target.y - origin.y, target.x - origin.x);
   const rel = angleDelta(gpsArrowAngle(g, 'roof-zone', bearing) - g.fl.a);
   let sector = roofSectors.get(owner);
   if (sector === undefined || Math.abs(angleDelta(rel - sector * Math.PI / 4)) > Math.PI / 8 + 5 * Math.PI / 180)
@@ -266,8 +289,9 @@ export function drawGpsDashboard(ctx, g, x, y, w, h) {
   if (g.truck?.gone || (!repair && !sorter)) return;
   const size = Math.max(14, Math.min(32, Math.min(w, h) * 0.055));
   const cx = x + w / 2, cy = y + h * 0.7;
+  const origin = navOrigin(g);
   const direction = (target, channel) => {
-    const bearing = Math.atan2(target.y - g.fl.y, target.x - g.fl.x);
+    const bearing = Math.atan2(target.y - origin.y, target.x - origin.x);
     return gpsArrowAngle(g, channel, bearing) - g.fl.a - Math.PI / 2;
   };
   if (repair) {

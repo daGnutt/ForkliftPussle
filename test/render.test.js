@@ -20,7 +20,7 @@ import { setThemeMode } from '../js/theme.js';
 import { setShadowQuality, shadowConfig } from '../js/gl/shadow.js';
 import { setVolume } from '../js/audio.js';
 import { draw, drawResults, drawForkGauge, observerLayout, placeObserverCard, observerObstacles } from '../js/render.js';
-import { drawHintArrow, drawGpsDashboard, carriedGpsBounds, drawGpsStackArrow, gpsTargets, gpsArrowAngle, setRepairGpsOption, setRepairHint, roofGlyphs, setRepairTip, setSorterHint } from '../js/repairhint.js';
+import { drawHintArrow, drawGpsDashboard, carriedGpsBounds, drawGpsStackArrow, gpsTargets, gpsArrowAngle, setRepairGpsOption, setRepairHint, roofGlyphs, setRepairTip, setSorterHint, navOrigin, navRouteInfo } from '../js/repairhint.js';
 import { createDemo } from '../js/demo.js';
 import { createHost } from '../js/net/host.js';
 import { createGuest } from '../js/net/guest.js';
@@ -1859,14 +1859,15 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.deepEqual(drawAt(0), [-Math.PI / 2], 'ahead points up; the zone arrow no longer shares the dashboard');
   const fixed = positions.map((p) => [...p]), wrench = [...labels[0]];
   g.clock = 1 / 60;
-  assert.deepEqual(drawAt(Math.PI / 2), [-Math.PI], 'steering is not delayed by the spring');
-  assert.deepEqual(drawAt(Math.PI), [-Math.PI * 1.5], 'a destination behind points down');
+  // Bearings are measured from the body centre, so steering shifts them a hair off exact.
+  assert.ok(Math.abs(drawAt(Math.PI / 2)[0] + Math.PI) < 0.01, 'steering is not delayed by the spring');
+  assert.ok(Math.abs(drawAt(Math.PI)[0] + Math.PI * 1.5) < 0.01, 'a destination behind points down');
   assert.deepEqual(positions, fixed, 'steering never moves the dashboard slots');
   assert.deepEqual(labels[0], wrench, 'the wrench stays fixed with the repair indicator');
   g.hf = 5;
   g.carriedOffs = [{ x: 20, y: 20 }];
   g.look = { yaw: Math.PI, pitch: 1 };
-  assert.deepEqual(drawAt(0), [-Math.PI / 2], 'looking around and raised or off-screen cargo do not affect the compass');
+  assert.ok(Math.abs(drawAt(0)[0] + Math.PI / 2) < 0.01, 'looking around and raised or off-screen cargo do not affect the compass');
   assert.deepEqual(positions, fixed, 'slots remain inside the local viewport');
   assert.ok(positions.every(([x, y]) => x > 100 && x < 400 && y > 50 && y < 250));
   g.truck.gone = true;
@@ -3216,11 +3217,11 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   g.fl.gear = 'R';
   assert.deepEqual(roofGlyphs(g), { digit: null, nav: 'N' }, 'in reverse the digit is off but the arrow lives');
   g.fl.gear = 'D'; g.stacks = [];
-  g.zones = [{ x: 13.1, y: 10, color: 1, count: 1 }];
+  g.zones = [{ x: 13.3, y: 10, color: 1, count: 1 }];
   assert.deepEqual(roofGlyphs(g), { digit: null, nav: 'N' }, 'just beyond the arrival radius the arrow still guides');
   assert.equal('zone' in gpsTargets(g), false, 'no dashboard zone channel beyond the arrival radius either');
-  g.zones = [{ x: 13, y: 10, color: 1, count: 1 }];
-  assert.deepEqual(roofGlyphs(g), { digit: null, nav: 'X' }, 'exactly three tiles from the destination is arrival: X marks the spot');
+  g.zones = [{ x: 13.225, y: 10, color: 1, count: 1 }];
+  assert.deepEqual(roofGlyphs(g), { digit: null, nav: 'X' }, 'exactly four tiles from the body centre is arrival: X marks the spot');
   assert.equal('zone' in gpsTargets(g), false, 'arrival shows as the X on the displays, not a dashboard arrow');
   g.zones = [{ x: 12, y: 10, color: 1, count: 1 }];
   assert.deepEqual(roofGlyphs(g), { digit: null, nav: 'X' }, 'inside the arrival radius the X shows, not ghost');
@@ -3244,7 +3245,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   const h = mk({ x: 18, y: 10, color: 1, count: 1 });
   const settle = (deg) => {
     const r = deg * Math.PI / 180;
-    h.zones = [{ x: 10 + 8 * Math.cos(r), y: 10 + 8 * Math.sin(r), color: 1, count: 1 }];
+    h.zones = [{ x: 9.225 + 8 * Math.cos(r), y: 10 + 8 * Math.sin(r), color: 1, count: 1 }]; // around the body centre
     let glyph;
     for (let i = 0; i < 180; i++) { h.clock += 1 / 60; glyph = roofGlyphs(h).nav; }
     return glyph;
@@ -3253,6 +3254,31 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.equal(settle(24), 'N', 'just past the sector boundary the arrow holds (hysteresis)');
   assert.equal(settle(29), 'NE', 'well past the boundary it switches');
   assert.equal(settle(20), 'NE', 'and holds coming back');
+}
+
+// Parking navigation: solved level guides to the parking spot, same arrival radius as zones.
+{
+  const solved = (over = {}) => ({
+    status: 'play', clock: 0, truck: {}, carried: null,
+    fl: { x: 10, y: 10, a: 0, speed: 0, steer: 0, gear: 'D' },
+    stacks: [{ x: 20, y: 20, layers: [1], pen: [{}], a: 0 }],
+    zones: [{ x: 20, y: 20, color: 1, count: 1 }],
+    rooms: [], doors: [], parking: { x: 18, y: 10, a: 0 }, ...over,
+  });
+  assert.deepEqual(navOrigin(solved()), { x: 9.225, y: 10 }, 'navigation origin is the body centre, not the front axle');
+  assert.deepEqual(roofGlyphs(solved()), { digit: null, nav: 'N' }, 'solved with empty forks: arrow points to parking');
+  assert.deepEqual(roofGlyphs(solved({ parking: { x: 13.225, y: 10, a: 0 } })), { digit: null, nav: 'X' },
+    'parking arrival uses the same four-tile radius as drop zones');
+  assert.deepEqual(roofGlyphs(solved({ endless: true })), { digit: null, nav: null }, 'endless never guides to parking');
+  assert.deepEqual(roofGlyphs(solved({ stacks: [] })), { digit: null, nav: null }, 'unsolved with empty forks: ghost');
+  assert.deepEqual(roofGlyphs(solved({ status: 'won' })), { digit: null, nav: null }, 'won: navigation off');
+  // Door routing to parking, waypoint switches inside 3.8 tiles of the doorway centre.
+  const rooms = [{ x: 0, y: 0, w: 10, h: 10 }, { x: 10, y: 0, w: 10, h: 10 }];
+  const doors = [{ x: 9.75, y: 4.5, w: 0.5, h: 1 }];
+  const far = solved({ rooms, doors, parking: { x: 15, y: 5, a: 0 }, fl: { x: 5.775, y: 5, a: 0, speed: 0, steer: 0, gear: 'D' } });
+  assert.deepEqual(navRouteInfo(far).target, { x: 10, y: 5 }, 'parking route goes through the doorway first');
+  const near = solved({ rooms, doors, parking: { x: 15, y: 5, a: 0 }, fl: { x: 7.075, y: 5, a: 0, speed: 0, steer: 0, gear: 'D' } });
+  assert.deepEqual(navRouteInfo(near).target, { x: 15, y: 5, a: 0 }, 'inside the door-switch distance the target is parking itself');
 }
 
 // Multiplayer: every truck's roof shows its own glyph, computed from the same synced state.
