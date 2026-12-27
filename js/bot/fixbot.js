@@ -366,7 +366,7 @@ function fixBotStep(g, dt) {
       if (bot.carry) { placeBox(g, bot.carry, sp); bot.carry = null; }
       else if (s) { setLoose(s, { x: sp.x, y: sp.y, a: sp.a, set: true }); for (const q of s.pen) delete q.loose.lift; }
       bot.fixLeave = { x: sp.x, y: sp.y, a: bot.a, kind: job.kind, halfWidth };
-      bot.lastJobTruck = job.sourceTruck ?? null;
+      bot.lastJobTruck = job.sourceTruck ?? null; bot.lastJobType = 'right';
       bot.carryZ = 0; bot.fix = null; bot.task = null; bot.beam = null;
     }
   }

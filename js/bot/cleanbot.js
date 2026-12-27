@@ -452,14 +452,14 @@ function cleanBotStep(g, bot, dt, dropArea) {
       const before = spillDrops(target, dropArea);
       const drops = before - dt * boostFactor(g, bot) * (g.solvedCleanBoost ? SOLVED_CLEAN_MULT : 1) / CLEAN_SECS;
       shiftBump(g, 'oilDropsCleaned', Math.min(before, Math.max(0, before - drops)));
-      if (drops <= 1e-9) { bot.lastJobTruck = target.sourceTruck ?? null; g.oil.splice(g.oil.indexOf(target), 1); bot.task = null; shiftBump(g, 'oilCleaned'); }
+      if (drops <= 1e-9) { bot.lastJobTruck = target.sourceTruck ?? null; bot.lastJobType = 'spill'; g.oil.splice(g.oil.indexOf(target), 1); bot.task = null; shiftBump(g, 'oilCleaned'); }
       else { target.drops = drops; target.r = Math.sqrt(drops * dropArea); }
     } else {
       const marksBefore = g.skidMarks.length;
       for (const m of g.skidMarks) if (safeMark(m) && Math.hypot(m.x - goal.x, m.y - goal.y) < 0.5) m.left -= dt * boostFactor(g, bot) / SKID_CLEAN_SECS;
       g.skidMarks = g.skidMarks.filter((m) => m.left > 1e-9);
       if (g.skidMarks.length < marksBefore) shiftBump(g, 'skidCleaned', marksBefore - g.skidMarks.length);
-      if (!g.skidMarks.includes(target)) { bot.lastJobTruck = target.sourceTruck ?? null; bot.task = null; }
+      if (!g.skidMarks.includes(target)) { bot.lastJobTruck = target.sourceTruck ?? null; bot.lastJobType = 'skid'; bot.task = null; }
     }
   }
   settle(g, bot, true, atJob);

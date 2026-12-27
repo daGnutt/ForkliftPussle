@@ -7817,7 +7817,7 @@ for (const hard of [false, true]) {
 // and work +50% for a minute (non-stackable, cooldown after it ends).
 {
   for (const kind of ['cleaner', 'inspector', 'cone', 'tape', 'sorter', 'fix']) {
-    assert.ok(BOTSPEAK[`greet-${kind}`]?.length >= 5, `several greeting lines for ${kind}`);
+    assert.ok(Object.entries(BOTSPEAK).filter(([n]) => n === `greet-${kind}` || n.startsWith(`greet-${kind}-`)).flatMap(([,l]) => l).length >= 5, `several greeting lines for ${kind}`);
   }
   assert.ok(BOTSPEAK['greet-first'].length >= 5 && BOTSPEAK['greet-irritated'].length >= 5,
     'first-greeting and irritated pools');
@@ -7877,13 +7877,27 @@ for (const hard of [false, true]) {
 {
   const kinds = ['cleaner', 'inspector', 'cone', 'tape', 'sorter', 'fix'];
   for (const kind of kinds) {
-    assert.equal(BOTSPEAK[`greet-${kind}`].length, 10, `greet-${kind} 10 lines`);
-    assert.equal(BOTSPEAK[`work-${kind}`].length, 6, `work-${kind} 6 lines`);
+    assert.ok(BOTSPEAK[`greet-${kind}`].length >= 3, `greet-${kind} neutral lines`);
+    assert.ok(BOTSPEAK[`work-${kind}`].length >= 1, `work-${kind} neutral lines`);
     assert.equal(BOTSPEAK[`idle-${kind}`].length, 4, `idle-${kind} 4 lines`);
-    assert.equal(BOTSPEAK[`yell-${kind}`].length, 4, `yell-${kind} 4 lines`);
+    assert.ok(BOTSPEAK[`yell-${kind}`].length >= 2, `yell-${kind} neutral lines`);
     assert.equal(BOTSPEAK[`flee-truck-${kind}`].length, 3, `flee-truck-${kind} 3 lines`);
-    assert.equal(BOTSPEAK[`right-of-way-${kind}`].length, 3, `right-of-way-${kind} 3 lines`);
+    assert.ok(BOTSPEAK[`right-of-way-${kind}`].length >= 1, `right-of-way-${kind} neutral lines`);
   }
+  // Context pools: job-specific lines live apart from the neutral kind
+  // pool, so they can only be picked for the job they describe.
+  for (const name of ['work-cleaner-spill', 'work-cleaner-skid', 'greet-cleaner-spill',
+    'greet-cleaner-skid', 'yell-cleaner-spill', 'yell-cleaner-skid',
+    'right-of-way-cleaner-spill', 'right-of-way-cleaner-skid',
+    'work-sorter-sort', 'work-sorter-refill', 'greet-sorter-sort', 'greet-sorter-refill',
+    'work-inspector-stack', 'work-inspector-area', 'work-cone-place',
+    'work-cone-retrieve', 'work-cone-laser', 'work-tape-draw', 'work-tape-remove']) {
+    assert.ok(BOTSPEAK[name]?.length >= 1, `${name} context pool exists`);
+  }
+  assert.ok(!BOTSPEAK['work-cleaner'].some((line) => /SPILL|OIL/.test(line)),
+    'neutral cleaner work pool has no spill lines');
+  assert.ok(!BOTSPEAK['work-cleaner-skid'].some((line) => /SPILL|OIL/.test(line)),
+    'skid pool has no spill lines');
   for (const kind of ['cone', 'tape']) {
     assert.equal(BOTSPEAK[`spawn-${kind}`].length, 4, `spawn-${kind} 4 lines`);
     assert.equal(BOTSPEAK[`despawn-${kind}`].length, 4, `despawn-${kind} 4 lines`);
@@ -7900,7 +7914,7 @@ for (const hard of [false, true]) {
   }
   // Kind selection: 50% kind pool, else generic; reason stays the base.
   const g = newGame(4, 0);
-  Object.assign(g.bot, { x: 2, y: 2, show: 1, state: 'working', canSpeakAt: 0 });
+  Object.assign(g.bot, { x: 2, y: 2, show: 1, state: 'working', canSpeakAt: 0, lastJobType: 'skid' });
   const realRandom = Math.random;
   try {
     Math.random = () => 0.1;
@@ -7914,7 +7928,7 @@ for (const hard of [false, true]) {
     // Work/idle always resolve to the kind pool.
     g.bot.canSpeakAt = 0;
     speak(g, g.bot, 'work');
-    assert.ok(BOTSPEAK['work-cleaner'].includes(g.bot.say.text), 'work line is kind-specific');
+    assert.ok([...BOTSPEAK['work-cleaner'], ...BOTSPEAK['work-cleaner-skid']].includes(g.bot.say.text), 'work line is kind-specific');
     assert.equal(g.bot.say.reason, 'work');
     // Work trigger chance gate.
     g.bot.say = null; g.bot.canSpeakAt = 0;
@@ -7923,7 +7937,7 @@ for (const hard of [false, true]) {
     assert.equal(g.bot.say, null, 'work chatter usually silent');
     Math.random = () => 0.01;
     maybeWorkSpeak(g, g.bot);
-    assert.ok(BOTSPEAK['work-cleaner'].includes(g.bot.say.text), 'work chatter fires under chance');
+    assert.ok([...BOTSPEAK['work-cleaner'], ...BOTSPEAK['work-cleaner-skid']].includes(g.bot.say.text), 'work chatter fires under chance');
     // Idle trigger: timer-gated, never in calm levels.
     g.bot.say = null; g.bot.canSpeakAt = 0; g.bot.idleSayAt = g.clock;
     maybeIdleSpeak(g, g.bot);
@@ -7935,13 +7949,38 @@ for (const hard of [false, true]) {
   } finally { Math.random = realRandom; }
   // Job-completion edge: settle working -> loiter can speak, working -> working cannot.
   const g2 = newGame(4, 0);
-  Object.assign(g2.bot, { x: 2, y: 2, show: 1, state: 'working', path: [], canSpeakAt: 0, say: null });
+  Object.assign(g2.bot, { x: 2, y: 2, show: 1, state: 'working', path: [], canSpeakAt: 0, say: null, lastJobType: 'skid' });
   try {
     Math.random = () => 0.01;
     settle(g2, g2.bot, false, false);
     assert.equal(g2.bot.state, 'loiter');
-    assert.ok(BOTSPEAK['work-cleaner'].includes(g2.bot.say?.text), 'work line on job completion');
+    assert.ok([...BOTSPEAK['work-cleaner'], ...BOTSPEAK['work-cleaner-skid']].includes(g2.bot.say?.text), 'work line on job completion');
   } finally { Math.random = realRandom; }
+  // Context selection: many draws, never a line for the wrong job.
+  {
+    const cases = [
+      ['bot', 'work', { lastJobType: 'skid' }, ['work-cleaner', 'work-cleaner-skid']],
+      ['bot', 'work', { lastJobType: 'spill' }, ['work-cleaner', 'work-cleaner-spill']],
+      ['bot', 'greet-cleaner', { task: { type: 'skid' } }, ['greet-cleaner', 'greet-cleaner-skid']],
+      ['sorterBot', 'work', { lastJobType: 'refill' }, ['work-sorter', 'work-sorter-refill']],
+      ['sorterBot', 'work', { lastJobType: 'sort' }, ['work-sorter', 'work-sorter-sort']],
+      ['inspector', 'work', { lastJobType: 'area' }, ['work-inspector', 'work-inspector-area']],
+      ['inspector', 'work', { lastJobType: 'stack' }, ['work-inspector', 'work-inspector-stack']],
+      ['coneBot', 'work', { lastJobType: 'laser' }, ['work-cone', 'work-cone-laser']],
+      ['coneBot', 'work', { lastJobType: 'retrieve' }, ['work-cone', 'work-cone-retrieve']],
+      ['tapeBot', 'work', { lastJobType: 'remove' }, ['work-tape', 'work-tape-remove']],
+      ['tapeBot', 'work', { lastJobType: 'draw' }, ['work-tape', 'work-tape-draw']],
+    ];
+    for (const [key, reason, fields, pools] of cases) {
+      const gg = newGame(4, 0), bot = gg[key];
+      Object.assign(bot, { x: 2, y: 2, show: 1, canSpeakAt: 0, task: null, ...fields });
+      const allowed = new Set(pools.flatMap((name) => BOTSPEAK[name]));
+      for (let i = 0; i < 200; i++) {
+        bot.canSpeakAt = 0; speak(gg, bot, reason, true);
+        assert.ok(allowed.has(bot.say.text), `${key} ${reason} ${JSON.stringify(fields)}: ${bot.say.text}`);
+      }
+    }
+  }
 }
 // Greeting pause and idle evacuation through the real update loop; boosted
 // transport speed measured on a straight path.

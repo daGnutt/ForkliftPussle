@@ -664,7 +664,7 @@ function photographArea(g, bot, task, stack, stackAt) {
   shiftBump(g, 'photosTaken');
   (g.inspections.areaPhotos ||= {})[key] = photo;
   (g.hits ||= []).push({ x: bot.x, y: bot.y, z: 0.5, t: g.clock, owner: null, check: 'perfect' });
-  bot.flash = 1;
+  bot.flash = 1; bot.lastJobType = 'area';
   abortInspectorJob(g, bot);
 }
 
@@ -801,7 +801,7 @@ function stepInspectorWork(g, bot, dt, task, done, stackAt, wonky) {
   if (photo) {
     recordBoxFindings(stack, photo);
     if (!photo.ok) expandFailedAreaPhoto(g, zone, key);
-    bot.lastJobTruck = playerOf(stack.pen)?.id ?? null;
+    bot.lastJobTruck = playerOf(stack.pen)?.id ?? null; bot.lastJobType = 'stack';
     photo.scene = capturePhotoScene(g, stack, photo.view, photo.dist, inspectorFlashlight(bot));
     g.photo = photo;
     (g.inspections.sigs ||= {})[key] = stackSig(stack);

@@ -179,14 +179,20 @@ export const BOTSPEAK = {
     "HELLO! THE FLOOR AND I APPRECIATE IT!",
     "BEEP! MOPPING WITH FEELING NOW!",
     "GREETINGS! WATCH ME SHINE. LITERALLY.",
-    "HELLO DRIVER! SPILLS FEAR ME TODAY!",
-    "BEEP BEEP! BRUSHES AT FULL ENTHUSIASM!"
-,
-    "HELLO! THIS AISLE IS NEARLY SHINING!",
-    "BEEP! OIL SPILLS, YOUR TIME IS UP!",
-    "GREETINGS! THE SKID MARKS TOLD ME YOU WERE COMING!",
     "HELLO DRIVER! CLEAN FLOOR, CLEAR CONSCIENCE!",
-    "BEEP! I HAVE SEEN THINGS. MAINLY DIRT."
+    "BEEP! I HAVE SEEN THINGS. MAINLY DIRT.",
+    "HELLO! THIS AISLE IS NEARLY SHINING!",
+    "BEEP BEEP! BRUSHES AT FULL ENTHUSIASM!"
+  ],
+  "greet-cleaner-spill": [
+    "HELLO DRIVER! SPILLS FEAR ME TODAY!",
+    "BEEP! OIL SPILLS, YOUR TIME IS UP!",
+    "HELLO! POINT ME AT THE SHINY PUDDLE!"
+  ],
+  "greet-cleaner-skid": [
+    "GREETINGS! THE SKID MARKS TOLD ME YOU WERE COMING!",
+    "HELLO! I READ TIRE WRITING FLUENTLY!",
+    "BEEP! EVERY ARC TELLS A TURNING STORY!"
   ],
   "greet-inspector": [
     "NOTED. HELLO. THE REPORT WILL MENTION THIS.",
@@ -195,24 +201,31 @@ export const BOTSPEAK = {
     "BEEP. A CIVILIZED WAREHOUSE, AT LAST.",
     "ACKNOWLEDGED. PROCEEDING WITH RENEWED RIGOUR."
 ,
-    "HELLO. STACK HEIGHTS REMAIN WITHIN TOLERANCE.",
     "GREETINGS. THE PHOTO ALBUM GROWS.",
     "BEEP. EVERYTHING HERE IS DOCUMENTED.",
     "HELLO DRIVER. YOUR WORK IS BEING OBSERVED. KINDLY.",
     "ACKNOWLEDGED. THE ZONES LOOK PROMISING."
+  ],
+  "greet-inspector-stack": [
+    "HELLO. STACK HEIGHTS REMAIN WITHIN TOLERANCE."
+  ],
+  "greet-inspector-area": [
+    "HELLO. THE ZONE POSES BEAUTIFULLY TODAY."
   ],
   "greet-cone": [
     "HELLO! I AM A CONE BOT AND I AM THRILLED!",
     "BEEP! CONES! FASTER! HELLO!",
     "GREETINGS FROM THE SMALLEST BOT!",
     "HELLO HELLO! PLEASE DO NOT RUN ME OVER!",
-    "BEEP! I WILL PLACE CONES WITH JOY!"
 ,
     "HELLO! SAFETY FIRST, CONES SECOND, HELLO THIRD!",
     "BEEP! I MARK THE DANGER SO YOU DO NOT HAVE TO!",
-    "GREETINGS! EVERY SPILL DESERVES A CONE!",
     "HELLO DRIVER! SMALL BOT, IMPORTANT ORANGE WORK!",
     "BEEP BEEP! STANDING BY FOR HAZARDS!"
+  ],
+  "greet-cone-place": [
+    "BEEP! I WILL PLACE CONES WITH JOY!",
+    "GREETINGS! EVERY SPILL DESERVES A CONE!"
   ],
   "greet-tape": [
     "HELLO! THE TAPE LINE SALUTES YOU!",
@@ -221,24 +234,30 @@ export const BOTSPEAK = {
     "HELLO DRIVER! TAPE AT FULL MORALE!",
     "BEEP BEEP! PERIMETERS LOVE COMPANY!"
 ,
-    "HELLO! THE PERIMETER IS ALMOST PERFECT!",
     "BEEP! I MEASURE TWICE AND TAPE ONCE!",
     "GREETINGS! CORNERS ARE MY FAVOURITE SHAPE!",
-    "HELLO DRIVER! THE LINE MUST GO ON!",
     "BEEP! FRESH TAPE, FRESH MORALE!"
   ],
+  "greet-tape-draw": [
+    "HELLO! THE PERIMETER IS ALMOST PERFECT!",
+    "HELLO DRIVER! THE LINE MUST GO ON!"
+  ],
   "greet-sorter": [
+    "GREETINGS! THE WORKPLACE FEELS SEEN!",
+    "BEEP! MORALE FILED UNDER: EXCELLENT!",
+    "HELLO DRIVER! MY WORKPLACE, MY RULES, MY JOY!"
+  ],
+  "greet-sorter-sort": [
     "HELLO! SORTING WITH EXTRA SPARKLE!",
     "BEEP! EVERY BOX IN ITS PLACE, FASTER!",
-    "GREETINGS! THE WORKPLACE FEELS SEEN!",
-    "HELLO! PUMPING AND SORTING WITH PRIDE!",
-    "BEEP! MORALE FILED UNDER: EXCELLENT!"
-,
     "HELLO! COLOURS IN ORDER, HEART AT REST!",
-    "BEEP! THE BARRELS ARE NEARLY FULL!",
     "GREETINGS! CHAOS ENTERS, ORDER LEAVES!",
-    "HELLO DRIVER! MY WORKPLACE, MY RULES, MY JOY!",
     "BEEP! STACKS REBUILT WITH LOVE AND LOGIC!"
+  ],
+  "greet-sorter-refill": [
+    "HELLO! PUMPING AND SORTING WITH PRIDE!",
+    "BEEP! THE BARRELS ARE NEARLY FULL!",
+    "HELLO! THE PUMP AND I ARE READY!"
   ],
   "greet-fix": [
     "HELLO! UPRIGHT AND READY!",
@@ -271,30 +290,63 @@ export const BOTSPEAK = {
     "STILL BOOSTED. STILL BEEPING INTERNALLY."
   ],
   "work-cleaner": [
-    "ANOTHER SPILL, ANOTHER VICTORY.",
     "THE FLOOR REMEMBERS EVERYTHING. I FORGIVE IT.",
-    "SKID MARK BY SKID MARK, WE HEAL.",
-    "OIL IS JUST DIRT THAT BELIEVES IN ITSELF.",
     "CLEAN AISLE, CALM MIND.",
     "I HAVE MAPPED EVERY STAIN. THEY FEAR ME."
   ],
+  "work-cleaner-spill": [
+    "ANOTHER SPILL, ANOTHER VICTORY.",
+    "OIL IS JUST DIRT THAT BELIEVES IN ITSELF.",
+    "SPILL GONE. THE FLOOR BREATHES AGAIN."
+  ],
+  "work-cleaner-skid": [
+    "SKID MARK BY SKID MARK, WE HEAL.",
+    "TIRE WRITING, ERASED WITH RESPECT.",
+    "THE FLOOR FORGETS THE TURN NOW.",
+    "BLACK ARCS, GENTLY UNWRITTEN."
+  ],
   "work-inspector": [
-    "FRAMING... THE LIGHT IS ADEQUATE.",
+    "OBSERVING. NOT JUDGING. OBSERVING."
+  ],
+  "work-inspector-stack": [
     "A STACK, A PHOTO, A VERDICT.",
     "EVERY BOX TELLS A STORY. I RECORD IT.",
+    "ONE STACK, HONESTLY PORTRAYED."
+  ],
+  "work-inspector-area": [
+    "FRAMING... THE LIGHT IS ADEQUATE.",
     "THE ALBUM MUST BE COMPLETE.",
-    "OBSERVING. NOT JUDGING. OBSERVING.",
-    "THIS ANGLE FLATTERS THE ZONE."
+    "THIS ANGLE FLATTERS THE ZONE.",
+    "THE WHOLE ZONE, IN ONE FRAME.",
+    "GROUP PORTRAIT COMPLETE. NOBODY BLINKED."
   ],
   "work-cone": [
+    "MARKING HAZARDS IS HONEST WORK.",
+    "SAFETY, MAINTAINED ONE CONE AT A TIME."
+  ],
+  "work-cone-place": [
     "CONE PLACED. DANGER, ANNOTATED.",
     "ORANGE MEANS: PLEASE NOTICE.",
     "A SMALL CONE CAN PREVENT A BIG OOPS.",
-    "MARKING HAZARDS IS HONEST WORK.",
     "THIS SPILL IS NOW OFFICIALLY SEEN.",
     "CONES UP, ACCIDENTS DOWN."
   ],
+  "work-cone-retrieve": [
+    "CONE RETRIEVED. THE AISLE IS CLEAR.",
+    "WARNING SERVED, CONE COMING HOME.",
+    "DANGER PASSED. ORANGE, RECALLED.",
+    "ONE LESS CONE, ONE TIDIER FLOOR."
+  ],
+  "work-cone-laser": [
+    "LASERED. THE CONE HAS LEFT THE FLOOR.",
+    "BURNED CLEANLY. SAFETY, BY FIRE.",
+    "CONE VAPORISED. NO HARD FEELINGS.",
+    "ZAP. THE HAZARD MARKER RETIRES."
+  ],
   "work-tape": [
+    "TAPE WORK, DONE WITH PRECISION."
+  ],
+  "work-tape-draw": [
     "THE LINE IS STRAIGHT. ALL IS WELL.",
     "A PERIMETER IS A PROMISE.",
     "TAPE DOWN, ZONE DEFINED.",
@@ -302,13 +354,27 @@ export const BOTSPEAK = {
     "INSIDE THE LINE: ORDER. OUTSIDE: ALSO ORDER.",
     "EVERY EDGE DESERVES A BORDER."
   ],
+  "work-tape-remove": [
+    "OLD TAPE, RETIRED WITH HONOURS.",
+    "PERIMETER REMOVED. THE FLOOR IS FREE.",
+    "BEND REMOVED. STRAIGHTENING THE STORY.",
+    "TAPE LIFTED, ZONE RELEASED."
+  ],
   "work-sorter": [
+    "ORDER IS JUST KINDNESS WITH A SYSTEM."
+  ],
+  "work-sorter-sort": [
     "RED WITH RED. BLUE WITH BLUE. PEACE.",
     "THE BOTTOM BOX CARRIES THE DREAM.",
-    "REFILLING. PATIENCE IS ALSO A FLUID.",
     "A SORTED STACK IS A QUIET STACK.",
     "EVERY COLOUR FINDS ITS PEOPLE.",
-    "ORDER IS JUST KINDNESS WITH A SYSTEM."
+    "CHAOS, FILED BY COLOUR AND HEIGHT."
+  ],
+  "work-sorter-refill": [
+    "REFILLING. PATIENCE IS ALSO A FLUID.",
+    "BARREL FULL. OIL, RESTORED TO DUTY.",
+    "PUMP DOWN. THE BARREL STANDS PROUD.",
+    "FULL AGAIN. NOT A DROP WASTED."
   ],
   "work-fix": [
     "UPRIGHT AGAIN. AS IT SHOULD BE.",
@@ -355,10 +421,15 @@ export const BOTSPEAK = {
     "WAITING FOR GRAVITY TO MISBEHAVE."
   ],
   "yell-cleaner": [
-    "MOVE! THIS SPILL WILL NOT MOP ITSELF!",
     "YOU ARE PARKED ON MY CLEANING ROUTE!",
-    "BZZT! FRESH SKID MARKS ARE NOT HELPING!",
     "STEP ASIDE, THE FLOOR NEEDS ME!"
+  ],
+  "yell-cleaner-spill": [
+    "MOVE! THIS SPILL WILL NOT MOP ITSELF!"
+  ],
+  "yell-cleaner-skid": [
+    "BZZT! FRESH SKID MARKS ARE NOT HELPING!",
+    "MOVE! THESE ARCS WILL NOT ERASE THEMSELVES!"
   ],
   "yell-inspector": [
     "EXCUSE ME. YOU ARE IN MY FRAME.",
@@ -369,8 +440,10 @@ export const BOTSPEAK = {
   "yell-cone": [
     "MOVE MOVE! CONE EMERGENCY IN PROGRESS!",
     "BEEP! YOU ARE BLOCKING THE SAFETY!",
-    "PLEASE! THE HAZARD IS RIGHT THERE!",
     "SMALL BOT, URGENT CONE, MOVE PLEASE!"
+  ],
+  "yell-cone-place": [
+    "PLEASE! THE HAZARD IS RIGHT THERE!"
   ],
   "yell-tape": [
     "MOVE! THE TAPE LINE DOES NOT WAIT!",
@@ -380,9 +453,11 @@ export const BOTSPEAK = {
   ],
   "yell-sorter": [
     "MOVE! MY WORKPLACE, MY WORKFLOW!",
-    "BEEP! THE STACK WILL NOT SORT ITSELF!",
     "YOU ARE IN THE SORTING ZONE, DRIVER!",
     "STEP ASIDE. ORDER IS BEHIND SCHEDULE!"
+  ],
+  "yell-sorter-sort": [
+    "BEEP! THE STACK WILL NOT SORT ITSELF!"
   ],
   "yell-fix": [
     "MOVE! A BOX IS DOWN AND NEEDS ME!",
@@ -421,9 +496,14 @@ export const BOTSPEAK = {
     "BEEP! UPRIGHT AND OUT OF HERE!"
   ],
   "right-of-way-cleaner": [
-    "COMING THROUGH. SPILL WAITING.",
     "PARDON. CLEANING IN TRANSIT.",
     "BEEP. THE FLOOR CALLS."
+  ],
+  "right-of-way-cleaner-spill": [
+    "COMING THROUGH. SPILL WAITING."
+  ],
+  "right-of-way-cleaner-skid": [
+    "COMING THROUGH. SKID MARKS WAITING."
   ],
   "right-of-way-inspector": [
     "COMING THROUGH. OFFICIAL OBSERVATION.",
@@ -431,19 +511,31 @@ export const BOTSPEAK = {
     "BEEP. THE ALBUM REQUIRES PASSAGE."
   ],
   "right-of-way-cone": [
-    "COMING THROUGH. CONE DELIVERY!",
     "PARDON. SAFETY IN TRANSIT.",
     "BEEP BEEP. HAZARD AHEAD, BOT INBOUND."
   ],
+  "right-of-way-cone-place": [
+    "COMING THROUGH. CONE DELIVERY!"
+  ],
+  "right-of-way-cone-retrieve": [
+    "COMING THROUGH. CONE RETRIEVAL!"
+  ],
+  "right-of-way-cone-laser": [
+    "COMING THROUGH. LASER BUSINESS. CAREFULLY."
+  ],
   "right-of-way-tape": [
+    "PARDON. TAPE ON A MISSION."
+  ],
+  "right-of-way-tape-draw": [
     "COMING THROUGH. PERIMETER PENDING.",
-    "PARDON. TAPE ON A MISSION.",
     "BEEP. THE LINE EXTENDS THIS WAY."
   ],
   "right-of-way-sorter": [
-    "COMING THROUGH. SORTING AWAITS.",
     "PARDON. ORDER IN TRANSIT.",
     "BEEP. THE WORKPLACE CALLS."
+  ],
+  "right-of-way-sorter-sort": [
+    "COMING THROUGH. SORTING AWAITS."
   ],
   "right-of-way-fix": [
     "COMING THROUGH. BOX DOWN AHEAD.",
@@ -490,16 +582,47 @@ export const speechKind = (g, bot) => {
   return KIND_FOR_KEY[key] || (key?.startsWith('extraCleaners.') ? 'cleaner' : null);
 };
 
+// The job a bot is visibly doing, so job-specific lines are never picked
+// for the wrong job: a cleaner erasing skid marks does not complain about
+// spills, a sorter refilling a barrel does not talk about colours. Work
+// chatter fires on the completion edge, when bot.task is often already
+// cleared, so completions record bot.lastJobType beside lastJobTruck.
+export function speechContext(g, bot, kind, reason) {
+  const last = reason === 'work' ? bot.lastJobType : null;
+  if (kind === 'cleaner') return last || bot.task?.type || null;
+  if (kind === 'sorter') {
+    const job = bot.jobs?.find((item) => item.id === bot.active);
+    return last || (job ? (job.kind === 'refill' ? 'refill' : 'sort') : null);
+  }
+  if (kind === 'inspector') return last
+    || (bot.task?.type === 'zone-photo' ? 'area' : bot.task?.type === 'inspect' ? 'stack' : null);
+  if (kind === 'cone') return last || bot.task?.type || null;
+  if (kind === 'tape') {
+    const phase = bot.task?.type || bot.tapeJob?.phase;
+    return last || (phase ? (phase.startsWith('remove') ? 'remove' : 'draw') : null);
+  }
+  return null;
+}
+
 export function speak(g, bot, reason, force = false) {
   if (!bot || (!force && !canSpeak(g, bot))) return;
   // Kind variants of the generic pools (yell-cleaner, spawn-cone, ...) and
   // the kind-only work/idle pools: half the time the bot speaks in its own
-  // job voice, half the time from the shared pool. bot.say.reason stays the
+  // job voice, half the time from the shared pool. Context pools
+  // (work-cleaner-skid, greet-sorter-refill, ...) join the neutral kind
+  // pool only when they match the visible job. bot.say.reason stays the
   // base reason, so the voice-event mapping (alarm/hello/mumble) is unchanged.
-  const kindPool = BOTSPEAK[`${reason}-${speechKind(g, bot)}`];
-  const pool = (kindPool && (reason === 'work' || reason === 'idle' || Math.random() < 0.5))
-    ? kindPool
-    : BOTSPEAK[reason] || (reason?.startsWith('greet-') ? BOTSPEAK.greet : null);
+  const greetKind = reason?.startsWith('greet-') && reason !== 'greet-first' && reason !== 'greet-irritated'
+    ? reason.slice(6) : null;
+  const base = greetKind ? 'greet' : reason;
+  const kind = greetKind || speechKind(g, bot);
+  const context = kind && speechContext(g, bot, kind, base);
+  const contextPool = context && BOTSPEAK[`${base}-${kind}-${context}`];
+  const kindPool = BOTSPEAK[`${base}-${kind}`];
+  const own = contextPool ? [...(kindPool || []), ...contextPool] : kindPool;
+  const pool = (own && (base === 'work' || base === 'idle' || greetKind || Math.random() < 0.5))
+    ? own
+    : BOTSPEAK[reason] || (greetKind ? BOTSPEAK.greet : null);
   if (!pool) return;
   g.speechN = (g.speechN || 0) + 1;
   const text = pool[Math.floor(hash(g.speechN + (bot.x + bot.y) * 7) * pool.length) % pool.length];

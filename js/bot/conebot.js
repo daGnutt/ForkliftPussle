@@ -507,11 +507,11 @@ registerCommit('cone', (g, bot, s, phase) => {
   const d = s.data;
   if (phase === 'despawn') {
     const i = g.cones.findIndex((c) => c.id === d.id && Math.hypot(c.x - s.at.x, c.y - s.at.y) < 0.22);
-    if (i >= 0) { bot.lastJobTruck = d.sourceTruck ?? null; g.cones.splice(i, 1); shiftBump(g, 'conesRetrieved'); }
+    if (i >= 0) { bot.lastJobTruck = d.sourceTruck ?? null; bot.lastJobType = 'retrieve'; g.cones.splice(i, 1); shiftBump(g, 'conesRetrieved'); }
     return;
   }
   if (!clearConeSpot(g, s.at)) return;
-  bot.lastJobTruck = d.sourceTruck ?? null;
+  bot.lastJobTruck = d.sourceTruck ?? null; bot.lastJobType = 'place';
   if (d.goalId?.startsWith('crash:')) bot.crashLap = { key: coneWorkKey({ id: d.goalId }), id: d.goalId };
   const old = d.old && g.cones.find((c) => c.id === d.old);
   if (old) old.retire = true;
@@ -712,7 +712,7 @@ function stepLaser(g, bot, dt) {
   } else if (L.phase === 'burn' && L.t >= LASER_BURN) {
     g.cones.splice(g.cones.indexOf(cone), 1);
     shiftBump(g, 'conesLasered');
-    bot.lastJobTruck = L.sourceTruck ?? null;
+    bot.lastJobTruck = L.sourceTruck ?? null; bot.lastJobType = 'laser';
     L.phase = 'close'; L.t = 0;
   } else if (L.phase === 'close' && L.t >= LASER_CLOSE) {
     bot.laser = null; bot.workKey = null; bot.debugTask = null;

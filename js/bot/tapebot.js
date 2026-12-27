@@ -449,6 +449,7 @@ registerCommit('post', (g, bot, s, phase) => {
   const d = s.data, tape = g.tapes.find((t) => t.key === d.key);
   if (!tape) return;
   bot.lastJobTruck = d.sourceTruck ?? null;
+  bot.lastJobType = d.mode?.startsWith('remove') || phase === 'despawn' ? 'remove' : 'draw';
   if (d.mode === 'bend') {
     const routes = tape.detours ||= [null, null, null, null];
     const route = routes[d.edge] ||= { from: d.from, points: [], endLink: false };
@@ -603,7 +604,7 @@ function stepTapeWork(g, bot, dt, doneZones, stackAt, shapes, grid) {
     bot.task = null;
     if (!task.exists) spawn('end');
     else {
-      bot.lastJobTruck = task.sourceTruck ?? null;
+      bot.lastJobTruck = task.sourceTruck ?? null; bot.lastJobType = 'draw';
       tape.edges[task.edge] = true;
       if (tape.detours?.[task.edge]) tape.detours[task.edge].endLink = true;
       tape.broken = !tapeComplete(tape);

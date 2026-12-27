@@ -576,6 +576,7 @@ function pickUpTransport(g, bot, job, target, kind) {
 
 function finishJob(g, bot, job) {
   bot.lastJobTruck = job.sourceTruck ?? null;
+  bot.lastJobType = job.kind === 'refill' ? 'refill' : 'sort';
   const assembled = tagged(g, job.assembled);
   if (assembled) assembled.sorterSorted = signature(assembled);
   const damageSlot = job.slots.find((slot) => slot.damageBuffer && slot.token);
