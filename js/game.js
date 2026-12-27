@@ -2395,7 +2395,7 @@ export function stepDrawForks(g, dt) {
 function stepTruck(g, input, dt) {
   const f = g.fl;
   const hornOn = !!input.horn;
-  if (hornOn && !g.horn) hornGreeting(g.root, g.truck); // bots in the room answer; per-bot cooldown inside
+  if (hornOn && !g.horn) hornGreeting(g.root, g.truck); // same room, or near with sight; per-bot cooldown inside
   if (hornOn && !g.horn && g.root.clock - (g.truck.waveAt ?? -1e9) >= WAVE_COOLDOWN) { g.truck.waveAt = g.root.clock; hornWave(g.root, g.truck); }
   if (hornOn) {
     const i = g.root.trucks.indexOf(g.truck);

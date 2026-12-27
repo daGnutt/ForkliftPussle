@@ -7893,6 +7893,52 @@ for (const hard of [false, true]) {
   assert.equal(calm.shift.idleEvacuated || 0, 0);
 }
 
+// Horn greeting range is a union: same room at any distance, plus within
+// 6 tiles of the body centre with a wall-free line of sight.
+{
+  const setup = (botX, botY, state = 'loiter') => {
+    const g = newGame(4, 0);
+    g.rooms = [{ x: 0, y: 0, w: 9, h: 20 }, { x: 11, y: 0, w: 12, h: 20 }];
+    g.walls = [{ x: 9, y: 0, w: 2, h: 8 }, { x: 9, y: 12, w: 2, h: 8 }]; // doorway gap y 8-12
+    Object.assign(g.fl, { x: 5.775, y: 10, a: 0, speed: 0 }); // body centre (5, 10), room 0
+    for (const k of ['bot', 'inspector', 'tapeBot', 'fixBot', 'sorterBot']) g[k].show = 0;
+    Object.assign(g.coneBot, { x: botX, y: botY, a: 0, show: 1, mode: 'out', state, path: [], passing: null });
+    return g;
+  };
+  // Same room, far beyond 6 tiles: greeted, and idle evacuation applies.
+  let g = setup(1, 19);
+  assert.equal(hornGreeting(g, g.trucks[0]), 1, 'same room greeted at any distance');
+  assert.equal(g.coneBot.loiterAfterFleeFrom, 0, 'same-room idle bot evacuates');
+  // Through the doorway at exactly 6 tiles from the body centre: greeted,
+  // pauses and boosts, but does not evacuate its own room.
+  g = setup(11, 10);
+  assert.equal(hornGreeting(g, g.trucks[0]), 1, 'through-door bot at exactly 6 tiles greeted');
+  assert.ok(g.coneBot.greetPauseUntil > g.clock, 'through-door bot pauses');
+  assert.ok(g.coneBot.boostUntil > g.clock, 'through-door bot boosted');
+  assert.equal(g.coneBot.loiterAfterFleeFrom, undefined, 'through-door idle bot stays');
+  assert.equal(g.shift.idleEvacuated || 0, 0, 'no evacuation through the door');
+  // The irritated blink follows the same union set.
+  g.coneBot.canSpeakAt = 0;
+  assert.equal(hornGreeting(g, g.trucks[0]), 0, 'second honk greets nobody new');
+  assert.equal(g.coneBot.say.reason, 'greet-irritated', 'through-door bot answers irritated');
+  // A wall across the sight line blocks the near part.
+  g = setup(11, 10);
+  g.walls.push({ x: 7.5, y: 9, w: 1, h: 2 });
+  assert.equal(hornGreeting(g, g.trucks[0]), 0, 'wall blocks the near greeting');
+  assert.equal(g.coneBot.boostUntil, undefined, 'blocked bot not boosted');
+  // Just beyond 6 tiles through the door: not greeted.
+  g = setup(11.1, 10);
+  assert.equal(hornGreeting(g, g.trucks[0]), 0, '6.1 tiles through the door not greeted');
+  // Truck standing in the doorway, no room decidable: the near part still
+  // greets through sight, the far bot gets nothing.
+  g = setup(15, 10);
+  Object.assign(g.fl, { x: 10.775, y: 10, a: 0, speed: 0 }); // body centre (10, 10), in the gap
+  Object.assign(g.bot, { x: 1, y: 10, a: 0, show: 1, mode: 'out', state: 'working', path: [], passing: null });
+  assert.equal(hornGreeting(g, g.trucks[0]), 1, 'doorway truck greets by sight alone');
+  assert.ok(g.coneBot.boostUntil > g.clock, 'near bot greeted from the doorway');
+  assert.equal(g.bot.boostUntil, undefined, 'far bot not greeted without a room');
+}
+
 // Bot-specific job-related speech lines: pool sizes, format, kind selection.
 {
   const kinds = ['cleaner', 'inspector', 'cone', 'tape', 'sorter', 'fix'];

@@ -1,7 +1,7 @@
 import { BOT_R, BOT_SPACE, BOT_WORK_SPACE, FLEE_SPEED, FLEE_BOT_SPEED, SPEED, hatchExitPending, botLane, requestHatch, truckCircles, circlesOf, botHeight, approachingTrucks, truckScareDistance, truckCalmDistance, inTruckLane, bots, botKey, botByKey, outranks, emerge, retract, turnTo, tapeDeploying, photoGroupMember, BOOST_SECS, BOOST_COOLDOWN_SECS, hash, boostFactor } from './common.js';
 import { followPath, pushOut, fleePlan, emergencySidestep, pathDistance, botAhead, stepRouteLoiter, buildGrid, hatchExitPlan, blockedAhead, watchStuck, REPLAN, requestRouteTicket, cancelRouteRequest } from './nav.js';
 import { SPOOK_SECS } from './cleanbot.js';
-import { stepLoiter, goHome } from './loiter.js';
+import { stepLoiter, goHome, sightHits } from './loiter.js';
 import { speak, maybeWorkSpeak, maybeIdleSpeak } from './speech.js';
 import { stepRecovery, hatchBlocked, startFloorArrival, routeReady } from './recovery.js';
 import { roomAtPoint } from '../doorways.js';
@@ -58,12 +58,17 @@ export function setState(bot, next) {
   }
 }
 
-// Horn greeting: a honk is a hello to every bot in the truck's room. Every
-// greeted bot answers (purple double-blink, hop, a line in their own voice
-// with its bubble shown) and pauses 1-3 s staggered to look up at the
-// truck, whatever it was doing -- working (tape mid-draw and the inspector
+// Horn greeting: a honk is a hello to every bot in the truck's room, at
+// any distance, plus every bot within 6 tiles of the truck's body centre
+// with a wall-free line of sight (through a doorway, say; only walls
+// block, stacks and bots do not). The near part works even with the truck
+// standing in a doorway where no room can be decided. Every greeted bot
+// answers (purple double-blink, hop, a line in their own voice with its
+// bubble shown) and pauses 1-3 s staggered to look up at the truck,
+// whatever it was doing -- working (tape mid-draw and the inspector
 // mid-photo/scan included), going to work, holding right-of-way, loitering
-// or posing. Idle bots then politely leave the room. Every greeted bot
+// or posing. Idle bots greeted in the same room then politely leave it;
+// one greeted through a doorway stays where it is. Every greeted bot
 // works +50% for BOOST_SECS once it resumes (non-stackable;
 // BOOST_COOLDOWN_SECS after it ends before the next greeting; a honk during
 // boost/cooldown only gets the irritated blink, no second pause). Only
@@ -72,14 +77,18 @@ export function setState(bot, next) {
 // whose idle bots stand still or go home after their pause. Returns how
 // many bots were greeted (0 = nobody new to greet).
 export function hornGreeting(g, truck) {
-  if (!truck || truck.gone || !g.rooms?.length) return 0;
-  let room = roomAtPoint(g.rooms, truck.fl);
-  if (room < 0) room = roomAtPoint(g.rooms, toWorld(truck.fl, (FL.back + FL.front) / 2, 0)); // doorway: body centre decides
-  if (room < 0) return 0;
+  if (!truck || truck.gone) return 0;
+  const rooms = g.rooms || [];
+  const centre = toWorld(truck.fl, (FL.back + FL.front) / 2, 0); // body centre
+  let room = roomAtPoint(rooms, truck.fl);
+  if (room < 0) room = roomAtPoint(rooms, centre); // doorway: body centre decides
   let greeted = 0;
   for (const bot of bots(g)) {
     if (!bot || bot.show !== 1 || bot.floorTile || bot.state === 'flee') continue;
-    if (roomAtPoint(g.rooms, bot) !== room) continue;
+    const sameRoom = room >= 0 && roomAtPoint(rooms, bot) === room;
+    const near = !sameRoom && Math.hypot(bot.x - centre.x, bot.y - centre.y) <= 6
+      && !(g.walls || []).some((w) => sightHits(centre, bot, w.x + w.w / 2, w.y + w.h / 2, w.w / 2, w.h / 2));
+    if (!sameRoom && !near) continue;
     if (bot.boostUntil > g.clock || bot.boostCooldownUntil > g.clock) {
       bot.greetAt = g.clock; bot.greetBlinkUntil = g.clock + 0.36;
       speak(g, bot, 'greet-irritated', true);
@@ -97,9 +106,9 @@ export function hornGreeting(g, truck) {
     const kind = botKindForKey(botKey(g, bot));
     speak(g, bot, first ? 'greet-first' : `greet-${kind || 'cleaner'}`, true);
     bot.greetPauseUntil = g.clock + 1 + hash(bot.x * 3.1 + bot.y * 7.7 + g.clock) * 2; // 1-3 s, staggered
-    bot.greetFace = Math.atan2(truck.fl.y - bot.y, truck.fl.x - bot.x);
+    bot.greetFace = Math.atan2(centre.y - bot.y, centre.x - bot.x);
     bot.greetBlinkUntil = bot.greetPauseUntil; // purple blink for the whole pause
-    if (bot.state === 'loiter' && !g.calmBots && !photoGroupMember(g, bot)
+    if (sameRoom && bot.state === 'loiter' && !g.calmBots && !photoGroupMember(g, bot)
         && !bot.companion && !bot.companionRoute && !bot.tapeFollow) {
       bot.loiterAfterFleeFrom = room;
       delete bot.loiterTargetRoom;
