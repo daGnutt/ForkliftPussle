@@ -4516,6 +4516,26 @@ for (const height of [1, 3, 5]) {
   }
 }
 
+
+// A perfect stack photo is shown first, then forgotten: g.photo keeps its
+// scene for the card, the retained record is a scene-less verdict stub, and
+// no recall memory is created for it.
+{
+  const g = solo('inspector'), zone = { x: 12, y: 6, color: 0, count: 1 };
+  const stack = { x: 12, y: 6, layers: [0], rots: [0], offs: [{ x: 0, y: 0 }], pen: [{ crash: 0, sq: 0, shift: 0 }] };
+  g.zones = [zone]; g.stacks = [stack];
+  const key = '12,6,0', b = out(g.inspector, { x: 10.6, y: 6, state: 'working' });
+  b.task = { type: 'inspect', key, id: key, target: { x: 12, y: 6 }, goal: { x: b.x, y: b.y } };
+  g.clock += BOX_SECS + 0.01;
+  stepInspector(g, BOX_SECS + 0.01, [zone], () => stack, () => false);
+  assert.equal(g.photo.ok, true, 'the stack is perfect');
+  assert.ok(g.photo.scene, 'the shown card keeps its scene');
+  assert.equal(g.inspections.photos[key].ok, true, 'the verdict stub is retained');
+  assert.equal(g.inspections.photos[key].scene, undefined, 'the retained stub has no scene');
+  assert.equal(g.inspections.photos[key].pens[0].shift, 0, 'the stub keeps the shift finding');
+  assert.ok(g.inspections.seen.includes(key), 'the inspection still counts as done');
+}
+
 // Inspect from at least one tile beyond the box footprint when a clear viewpoint is reachable.
 for (const [label, pen, rotation, off] of [
   ['ordinary', {}, 0, { x: 0, y: 0 }],

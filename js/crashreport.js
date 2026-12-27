@@ -1,12 +1,12 @@
 // Crash reports to the game API (https://gameapi.gnutt.se): fire-and-forget, never throws, consent stored in localStorage.
-import { encodeState } from './savestate.js';
+import { encodeState, photoSceneSlots } from './savestate.js';
 import { normalizeShift } from './shiftreport.js';
 
 const API = 'https://gameapi.gnutt.se/api/games';
 const GAME = 'forklift';
 export const CONSENT_KEY = 'forklift-crash-reports';
 // Must match CACHE in sw.js (a test asserts it): reports carry it as `version`.
-export const VERSION = '20261227-2';
+export const VERSION = '20261227-3';
 export const MAX_STATE = 512 * 1024, MAX_DETAIL = 4 * 1024; // stay under proxy body limits
 const PER_MINUTE = 10; // server limit per IP
 
@@ -41,20 +41,6 @@ const bytes = (v) => new TextEncoder().encode(JSON.stringify(v)).length;
 // (usually the one being reported) keeps its scene longest. A recall copy of
 // a photo goes before the photos copy of the same age, and the latest
 // picture (state.photo) goes last of all.
-function photoSceneSlots(st) {
-  const insp = st.inspections || {}, slots = [];
-  let order = 0;
-  const add = (photo, rank) => {
-    if (photo && typeof photo === 'object' && 'scene' in photo)
-      slots.push({ photo, rank, order: order++, t: Number.isFinite(photo.t) ? photo.t : -Infinity,
-        n: Number.isFinite(photo.n) ? photo.n : 0 });
-  };
-  for (const entry of Object.values(insp.recall || {})) add(entry?.photo, 0);
-  for (const photo of Object.values(insp.photos || {})) add(photo, 1);
-  for (const photo of Object.values(insp.areaPhotos || {})) add(photo, 1);
-  add(st.photo, 2);
-  return slots.sort((a, b) => a.t - b.t || a.n - b.n || a.rank - b.rank || a.order - b.order);
-}
 
 // Preserve oversized snapshots with gzip before falling back to trimming; null when still too big.
 export async function fitState(snapshot) {

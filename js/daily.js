@@ -1,5 +1,5 @@
 import { newGame } from './game.js';
-import { serializeGame, deserializeGame } from './savestate.js';
+import { serializeGame, deserializeGame, slimSaveForStorage, stripPhotoScenes, stripSaveExtras } from './savestate.js';
 
 export const DAILY_LEVEL = 22;
 export const DAILY_BOARD = -1;
@@ -87,22 +87,45 @@ function readDailySaves(store, date) {
   return { records, allRecords, oldKeys, changed, hadSavedList: saved !== null };
 }
 
-function persistDailySaves(store, dailySaves) {
+// Write the daily list, degrading instead of throwing on quota: records are
+// budget-slimmed first (photo scenes oldest-first), then other dates lose
+// every scene, then today's record too, then cosmetic extras, and only as a
+// last resort are other dates dropped. Today's attempt is never sacrificed
+// for yesterday's picture. Throws only when even that cannot be stored.
+function writeDailyRecords(store, records, today) {
+  const entries = () => [...records].map(([date, save]) => ({ date, save }));
+  const attempts = [
+    () => entries().map(({ date, save }) => ({ date, save: slimSaveForStorage(save) })),
+    () => entries().map(({ date, save }) => ({ date, save: date === today ? slimSaveForStorage(save) : stripPhotoScenes(slimSaveForStorage(save)) })),
+    () => entries().map(({ date, save }) => ({ date, save: stripPhotoScenes(slimSaveForStorage(save)) })),
+    () => entries().map(({ date, save }) => ({ date, save: stripSaveExtras(stripPhotoScenes(slimSaveForStorage(save))) })),
+    () => entries().filter(({ date }) => date === today)
+      .map(({ date, save }) => ({ date, save: stripSaveExtras(stripPhotoScenes(slimSaveForStorage(save))) })),
+  ];
+  let lastError;
+  for (const attempt of attempts) {
+    try { store.setItem(STORAGE_KEY, JSON.stringify(attempt())); return; }
+    catch (err) { lastError = err; }
+  }
+  throw lastError;
+}
+
+function persistDailySaves(store, dailySaves, date) {
   const { records, oldKeys } = dailySaves;
   if (dailySaves.changed) {
+    for (const key of oldKeys) store.removeItem(key); // free quota before writing
     if (dailySaves.hadSavedList || records.size) {
-      store.setItem(STORAGE_KEY, JSON.stringify([...records].map(([date, save]) => ({ date, save }))));
+      writeDailyRecords(store, records, date);
     } else {
       store.removeItem(STORAGE_KEY);
     }
-    for (const key of oldKeys) store.removeItem(key);
   }
 }
 
 export function dailyAttempt(store, date) {
   const dailySaves = readDailySaves(store, date);
   reconcileStreak(store, dailySaves.allRecords, date);
-  persistDailySaves(store, dailySaves);
+  persistDailySaves(store, dailySaves, date);
   const data = dailySaves.records.get(date);
   if (!data) return null;
   if (data.level !== DAILY_LEVEL || data.seed !== dailySeed(date) || data.hard !== true) throw new Error('Invalid daily challenge save');
@@ -151,12 +174,12 @@ export function saveDaily(store, game) {
   const dailySaves = readDailySaves(store, game.daily);
   const streak = reconcileStreak(store, dailySaves.allRecords, game.daily);
   dailySaves.records.set(game.daily, serializeGame(game, game.daily));
-  store.setItem(STORAGE_KEY, JSON.stringify([...dailySaves.records].map(([date, save]) => ({ date, save }))));
+  for (const key of dailySaves.oldKeys) store.removeItem(key); // free quota before writing
+  writeDailyRecords(store, dailySaves.records, game.daily);
   if (game.status === 'won') {
     const updated = recordCompletion(streak, game.daily);
     if (updated !== streak) store.setItem(STREAK_KEY, JSON.stringify(updated));
   }
-  for (const key of dailySaves.oldKeys) store.removeItem(key);
 }
 
 export function startDaily(store, date) {

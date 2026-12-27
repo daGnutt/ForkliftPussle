@@ -809,7 +809,13 @@ function stepInspectorWork(g, bot, dt, task, done, stackAt, wonky) {
     g.photo.at = { x: stack.x, y: stack.y };
     g.photo.sig = stackSig(stack);
     shiftBump(g, 'photosTaken');
-    (g.inspections.photos ||= {})[key] = g.photo;
+    // A perfect stack photo is shown (g.photo keeps its scene for the card)
+    // and then forgotten: only the verdict stub is retained, so scenes do
+    // not accumulate for stacks with no improvement potential. The stub
+    // still proves the inspection for area photos, tape and deduction
+    // reveal; the end gallery re-synthesises its picture from the stack.
+    (g.inspections.photos ||= {})[key] = photo.ok ? { ...photo, scene: undefined } : g.photo;
+    if (photo.ok) delete g.inspections.photos[key].scene;
     g.inspections.seen.push(key);
     (g.hits ||= []).push({
       x: bot.x, y: bot.y, z: 0.5, t: g.clock, owner: null,

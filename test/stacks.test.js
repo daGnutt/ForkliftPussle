@@ -1221,7 +1221,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     g.areas = [{ x: 9, y: 4, w: 4, h: 3, color: 0 }];
     const pen = [{ crash: 0, sq: 0 }, { crash: 0, sq: 0 }];
     g.stacks = [{ x: 10, y: 5, layers: [0, 0], rots: [0, 0], a: 0, pen, offs: [{ x: 0, y: 0 }, { x: 0, y: 0 }] }];
-    const photo = { n: 1, t: 10, ok: true, layers: [0, 0], pens: pen.map((p) => ({ ...p })), at: { x: 10, y: 5 }, sig: 's1', scene: { fake: 1 } };
+    const photo = { n: 1, t: 10, ok: false, layers: [0, 0], pens: pen.map((p) => ({ ...p })), at: { x: 10, y: 5 }, sig: 's1', scene: { fake: 1 } }; // imperfect: perfect photos are shown, then forgotten, never recalled
     Object.assign(g.inspections, { seen: ['10,5,0'], sigs: { '10,5,0': stackSig(g.stacks[0]) }, photos: { '10,5,0': photo } });
     const approach = () => { g.fl.x = 7.8; g.fl.y = 5; g.fl.a = 0; g.fl.speed = 0; g.fl.gear = 'D'; };
     const away = () => { g.fl.x = 3; g.fl.y = 5; g.fl.a = 0; g.fl.speed = 0; };
@@ -1229,6 +1229,13 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     run(g, NONE, 0.05); // the host remembers the picture
     return { g, photo, pen, approach, away };
   };
+  {
+    const perfect = setup();
+    perfect.photo.ok = true;
+    run(perfect.g, NONE, 0.05);
+    perfect.approach();
+    assert.equal(recallPhotoFor(perfect.g), null, 'a perfect stack photo is forgotten after showing: no recall');
+  }
   let { g, photo, approach, away } = setup();
   assert.equal(recallPhotoFor(g), null, 'stack outside the sensor zone: no card');
   approach();

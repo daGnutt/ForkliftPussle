@@ -83,6 +83,21 @@ function restoreInspections(g, data) {
     };
   }
   if (g.inspections) g.inspections.areaPhotos ||= {};
+  // Perfect stack photos are forgotten after showing: prune scenes/recall
+  // from saves written before that rule (the verdict stub stays).
+  if (g.inspections?.photos) for (const photo of Object.values(g.inspections.photos)) if (photo?.ok) delete photo.scene;
+  if (g.inspections?.recall) for (const [key, entry] of Object.entries(g.inspections.recall)) if (entry?.photo?.ok) delete g.inspections.recall[key];
+  // Storage saves strip recall scenes (they duplicate the photos copy);
+  // reattach by photo number when that copy kept its scene.
+  if (g.inspections?.recall) {
+    const scenes = new Map();
+    for (const photo of [...Object.values(g.inspections.photos || {}), ...Object.values(g.inspections.areaPhotos || {}), g.photo]) {
+      if (photo?.scene && Number.isFinite(photo.n)) scenes.set(photo.n, photo.scene);
+    }
+    for (const entry of Object.values(g.inspections.recall)) {
+      if (entry?.photo && !entry.photo.scene && scenes.has(entry.photo.n)) entry.photo.scene = scenes.get(entry.photo.n);
+    }
+  }
   if (g.inspector) {
     delete g.inspector.seen;
     delete g.inspector.sigs;
@@ -214,6 +229,102 @@ export function deserializeGame(data) {
   if (!num(g.bonks)) g.bonks = 0;
   g.started = !!g.started;
   return g;
+}
+
+
+// --- localStorage-sized saves -------------------------------------------------
+// Photo scenes are render snapshots duplicated across photos/recall/areaPhotos;
+// a finished level's save can pass a megabyte, and normal + endless + two
+// daily records together exceed the localStorage quota (the daily save then
+// fails and the game pauses to protect the attempt). Storage writes therefore
+// slim proactively: recall scenes always go (duplicates, reattached on load
+// from the photos copy), then oldest photo scenes until the save fits a
+// budget, newest kept longest. A stripped photo still renders (synthetic
+// room) with its verdict text; only the frozen warehouse backdrop is lost.
+// Report snapshots keep using serializeGame untouched: fitState slims those.
+export const SAVE_STORAGE_BUDGET = 384 * 1024;
+
+// Scene slots oldest first: recall copies before photos copies of the same
+// age, the latest picture (state.photo) last of all. Shared with crashreport.
+export function photoSceneSlots(st) {
+  const insp = st?.inspections || {}, slots = [];
+  let order = 0;
+  const add = (photo, rank, kind) => {
+    if (photo && typeof photo === 'object' && 'scene' in photo)
+      slots.push({ photo, rank, kind, order: order++, t: Number.isFinite(photo.t) ? photo.t : -Infinity,
+        n: Number.isFinite(photo.n) ? photo.n : 0 });
+  };
+  for (const entry of Object.values(insp.recall || {})) add(entry?.photo, 0, 'recall');
+  for (const photo of Object.values(insp.photos || {})) add(photo, 1, 'stack');
+  for (const photo of Object.values(insp.areaPhotos || {})) add(photo, 1, 'area');
+  add(st?.photo, 2, 'latest');
+  return slots.sort((a, b) => a.t - b.t || a.n - b.n || a.rank - b.rank || a.order - b.order);
+}
+
+export function stripPhotoScenes(save) {
+  for (const slot of photoSceneSlots(save?.state)) delete slot.photo.scene;
+  return save;
+}
+
+// Last-resort trims that cost cosmetics/navigation, never progress.
+export function stripSaveExtras(save) {
+  const st = save?.state;
+  if (!st) return save;
+  delete st.skidMarks;
+  for (const k of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot']) if (st[k]) st[k].path = [];
+  for (const bot of st.extraCleaners || []) bot.path = [];
+  return save;
+}
+
+// A storage-bound copy of `save` within `budget` JSON chars when scenes alone
+// can get it there. The input is not mutated.
+export function slimSaveForStorage(save, budget = SAVE_STORAGE_BUDGET) {
+  const slim = clone(save), st = slim?.state;
+  if (!st) return slim;
+  const slots = photoSceneSlots(st);
+  for (const slot of slots) {
+    // Recall duplicates, and perfect stack photos (no improvement potential:
+    // shown at the shoot, then forgotten) never reach storage with a scene.
+    if (slot.rank === 0 || (slot.kind === 'stack' && slot.photo.ok)) delete slot.photo.scene;
+  }
+  let size = JSON.stringify(slim).length;
+  for (const slot of slots) {
+    if (size <= budget) break;
+    if (!slot.photo.scene) continue;
+    size -= JSON.stringify(slot.photo.scene).length + 9; // ,"scene": overhead, near enough
+    delete slot.photo.scene;
+  }
+  return slim;
+}
+
+// Write one save, degrading instead of throwing: budget-slimmed, then all
+// scenes stripped, then cosmetic extras too. Returns false only when even
+// the fully degraded save cannot be stored.
+export function writeSaveToStorage(store, key, save) {
+  const attempts = [() => slimSaveForStorage(save),
+    () => stripPhotoScenes(clone(save)),
+    () => stripSaveExtras(stripPhotoScenes(clone(save)))];
+  for (const attempt of attempts) {
+    try { store.setItem(key, JSON.stringify(attempt())); return true; }
+    catch { /* quota: degrade further */ }
+  }
+  return false;
+}
+
+// Shrink already-stored saves in place (scenes stripped, progress untouched)
+// to free quota for the save that matters now. Handles the daily list shape.
+export function slimStoredSaves(store, keys) {
+  for (const key of keys) {
+    try {
+      const text = store.getItem(key);
+      if (!text || text.length <= SAVE_STORAGE_BUDGET) continue;
+      const data = JSON.parse(text);
+      if (Array.isArray(data)) { for (const entry of data) if (entry?.save) stripPhotoScenes(entry.save); }
+      else stripPhotoScenes(data);
+      const slimmed = JSON.stringify(data);
+      if (slimmed.length < text.length) store.setItem(key, slimmed);
+    } catch { /* leave unreadable saves to their normal handling */ }
+  }
 }
 
 async function pipe(bytes, stream) {

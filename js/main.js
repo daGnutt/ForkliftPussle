@@ -12,7 +12,7 @@ import { createVote } from './net/vote.js';
 import { applySnapshot } from './net/protocol.js';
 import { truckColor, FL, toWorld } from './forklift.js';
 import { getBest, getTop, addTop, lowestUnscored, beats, saveBest, finalScore, timePenalty, formatTime } from './highscores.js';
-import { serializeGame, deserializeGame, serializeEndless, deserializeEndless, encodeState, decodeState, HardPhysicsVersionError } from './savestate.js';
+import { serializeGame, deserializeGame, serializeEndless, deserializeEndless, encodeState, decodeState, HardPhysicsVersionError, writeSaveToStorage, slimStoredSaves } from './savestate.js';
 import { createStateHistory } from './state-history.js';
 import { parseSeed } from './level.js';
 import { DAILY_BOARD, dailyDate, dailySeed, dailyAttempt, dailyStreak, startDaily, saveDaily } from './daily.js';
@@ -196,6 +196,14 @@ function saveState() {
     if (dailySaveFailed) return false;
     try { saveDaily(localStorage, game); return true; }
     catch (err) {
+      // Quota is shared: legacy normal/endless saves may be hogging it with
+      // photo scenes. Slim those in place (progress untouched) and retry
+      // before giving up on the attempt.
+      try {
+        slimStoredSaves(localStorage, ['forklift-state', ENDLESS_KEY]);
+        saveDaily(localStorage, game);
+        return true;
+      } catch { /* fall through to the protective pause */ }
       dailySaveFailed = true;
       view.paused = true;
       window.alert(`Could not save the daily challenge: ${err.message}. The game is paused to protect your attempt.`);
@@ -208,10 +216,16 @@ function saveState() {
   }
   if (game.endless) {
     if (game.status === 'over') localStorage.removeItem(ENDLESS_KEY);
-    else localStorage.setItem(ENDLESS_KEY, JSON.stringify(serializeEndless(game)));
+    else if (!writeSaveToStorage(localStorage, ENDLESS_KEY, serializeEndless(game))) {
+      slimStoredSaves(localStorage, ['forklift-state', 'forklift-daily']);
+      writeSaveToStorage(localStorage, ENDLESS_KEY, serializeEndless(game));
+    }
     return;
   }
-  localStorage.setItem('forklift-state', JSON.stringify(serializeGame(game, seedText)));
+  if (!writeSaveToStorage(localStorage, 'forklift-state', serializeGame(game, seedText))) {
+    slimStoredSaves(localStorage, [ENDLESS_KEY, 'forklift-daily']);
+    writeSaveToStorage(localStorage, 'forklift-state', serializeGame(game, seedText));
+  }
 }
 const countDone = () => game.zones.filter((z) => zoneDone(game, z)).length;
 const doneSet = () => new Set(game.zones.filter((z) => zoneDone(game, z)));

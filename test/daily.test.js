@@ -396,4 +396,37 @@ assert.deepEqual(await fetchDailyPositions('  Alice   Smith  ', boards, async ()
   { status: 'ranked', rank: 1, points: 1, time: 0 }, { status: 'ranked', rank: 1, points: 1, time: 0 },
 ]);
 assert.deepEqual(await fetchDailyPositions('  ', boards), []);
+// Quota: a daily save full of photo scenes, beside a hogging legacy save,
+// must degrade and write instead of failing the attempt.
+{
+  const quotaStore = (limit) => ({
+    data: new Map(),
+    getItem(k) { return this.data.get(k) ?? null; },
+    setItem(k, v) {
+      let total = v.length;
+      for (const [key, value] of this.data) if (key !== k) total += value.length;
+      if (total > limit) throw new Error('quota exceeded');
+      this.data.set(k, v);
+    },
+    removeItem(k) { this.data.delete(k); },
+    key(i) { return [...this.data.keys()][i] ?? null; },
+    get length() { return this.data.size; },
+  });
+  const store = quotaStore(900000);
+  store.data.set('forklift-state', 'x'.repeat(600000)); // legacy hog
+  const attempt = startDaily(store, '2026-12-27');
+  const scene = () => ({ blob: 'x'.repeat(30000) });
+  attempt.inspections = { seen: [], sigs: {}, photos: {}, areaPhotos: {}, recall: {}, checkedAreas: [] };
+  for (let i = 0; i < 17; i++) {
+    const photo = { n: i + 1, t: i * 60, ok: i < 12, layers: [1], pens: [{ shift: 0 }],
+      rots: [0], offs: [{ x: 0, y: 0 }], at: { x: 1, y: 1 }, view: 0, dist: 3, scene: scene() };
+    attempt.inspections.photos[`z${i}`] = photo;
+    attempt.inspections.recall[`z${i}`] = { key: `z${i}`, photo: { ...photo, scene: scene() }, layers: [1], x: 1, y: 1, area: { x: 0, y: 0, w: 2, h: 2 } };
+  }
+  attempt.time = 1200;
+  saveDaily(store, attempt); // must not throw
+  assert.equal(dailyAttempt(store, '2026-12-27').time, 1200, 'the degraded daily attempt loads');
+  assert.ok(store.data.get('forklift-daily').length < 400000, 'the stored daily list is slim');
+}
+
 console.log('daily challenge ok');

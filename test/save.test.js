@@ -5,7 +5,7 @@ import { generateLevel, parseSeed, isReachable } from '../js/level.js';
 import { pointRectDist } from '../js/geom.js';
 import { FL, toLocal, toWorld, maxSteerFor } from '../js/forklift.js';
 import { reverseLight, REV_RADIUS } from '../js/revlight.js';
-import { serializeGame, deserializeGame, encodeState, decodeState, serializeEndless, deserializeEndless } from '../js/savestate.js';
+import { serializeGame, deserializeGame, encodeState, decodeState, serializeEndless, deserializeEndless, slimSaveForStorage, writeSaveToStorage, slimStoredSaves, SAVE_STORAGE_BUDGET } from '../js/savestate.js';
 import { createStateHistory } from '../js/state-history.js';
 import { chaseOrbit } from '../js/gl/camera.js';
 import { chaseDrift, povCamera, overviewCamera, chaseCamera, chaseRig, chaseTiles, chaseZoom, clearChaseTilt, groundFootprint, CHASE_TILT } from '../js/gl/camera.js';
@@ -37,7 +37,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     const context = {
       game, mp: null, seedText: '', ENDLESS_KEY: 'forklift-endless-state',
       localStorage: { setItem: (k, v) => data.set(k, v), removeItem: (k) => data.delete(k) },
-      serializeGame, serializeEndless,
+      serializeGame, serializeEndless, writeSaveToStorage, slimStoredSaves,
     };
     runInNewContext(`${minTime}\n${save}`, context);
     game.time = 9.99;
@@ -483,6 +483,60 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.equal(back.bot.state, 'loiter');
   for (const f of ['activity', 'scared', 'curiosity', 'yieldFor']) assert.ok(!(f in back.bot), f);
   console.log('old bot save ok');
+}
+
+// Storage quota: photo scenes must not make a save unwritable. Perfect stack
+// photos are forgotten after showing (verdict stub only, no recall), recall
+// scenes are duplicates, and the rest strip oldest-first to a budget; a quota
+// throw degrades further instead of losing the save.
+{
+  const g = newGame(22, 20261227, true);
+  const scene = () => ({ blob: 'x'.repeat(30000) });
+  g.inspections = { seen: [], sigs: {}, photos: {}, areaPhotos: {}, recall: {}, checkedAreas: [] };
+  for (let i = 0; i < 17; i++) {
+    const photo = { n: i + 1, t: i * 60, ok: i < 12, layers: [1], pens: [{ shift: 0 }],
+      rots: [0], offs: [{ x: 0, y: 0 }], at: { x: 1, y: 1 }, view: 0, dist: 3, scene: scene() };
+    g.inspections.photos[`z${i}`] = photo;
+    g.inspections.recall[`z${i}`] = { key: `z${i}`, photo: { ...photo, scene: scene() }, layers: [1], x: 1, y: 1, area: { x: 0, y: 0, w: 2, h: 2 } };
+    if (i < 7) g.inspections.areaPhotos[`a${i}`] = { ...photo, ok: true, scene: scene() };
+  }
+  g.skidMarks = Array.from({ length: 1000 }, (_, i) => ({ id: `s${i}`, x: i % 30, y: i % 20, a: 1, left: 0.5 }));
+  const raw = serializeGame(g);
+  assert.ok(JSON.stringify(raw).length > SAVE_STORAGE_BUDGET, 'the raw save is oversized');
+  const slim = slimSaveForStorage(raw);
+  assert.ok(JSON.stringify(slim).length <= SAVE_STORAGE_BUDGET, 'the slimmed save fits the budget');
+  assert.ok(Object.values(slim.state.inspections.photos).every((photo) => !photo.ok || !photo.scene),
+    'perfect stack scenes never reach storage');
+  assert.ok(Object.values(slim.state.inspections.recall).every((entry) => !entry.photo.scene),
+    'recall duplicate scenes never reach storage');
+  assert.ok(raw.state.inspections.photos.z0.scene, 'the input save is not mutated');
+  const back = deserializeGame(JSON.parse(JSON.stringify(slim)));
+  assert.ok(Object.values(back.inspections.recall).every((entry) => !entry.photo.ok),
+    'perfect recall entries are pruned on load');
+  assert.ok(back.inspections.recall.z16.photo.scene, 'imperfect recall scene reattaches from the photos copy');
+  assert.equal(back.inspections.photos.z0.ok, true, 'the perfect verdict stub survives');
+  assert.equal(back.inspections.photos.z0.pens[0].shift, 0, 'the stub keeps the shift finding');
+
+  const quotaStore = (limit) => ({
+    data: new Map(),
+    getItem(k) { return this.data.get(k) ?? null; },
+    setItem(k, v) {
+      let total = v.length;
+      for (const [key, value] of this.data) if (key !== k) total += value.length;
+      if (total > limit) throw new Error('quota exceeded');
+      this.data.set(k, v);
+    },
+    removeItem(k) { this.data.delete(k); },
+  });
+  const tight = quotaStore(200000);
+  assert.equal(writeSaveToStorage(tight, 'forklift-state', raw), true, 'a degraded save still writes under quota');
+  assert.ok(deserializeGame(JSON.parse(tight.data.get('forklift-state'))), 'the degraded save loads');
+  const hog = quotaStore(900000);
+  hog.data.set('forklift-state', JSON.stringify(raw));
+  slimStoredSaves(hog, ['forklift-state']);
+  assert.ok(hog.data.get('forklift-state').length < JSON.stringify(raw).length / 4,
+    'stored legacy saves slim in place, freeing quota');
+  assert.ok(deserializeGame(JSON.parse(hog.data.get('forklift-state'))), 'the slimmed legacy save still loads');
 }
 
 console.log('save tests passed');

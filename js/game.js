@@ -2004,6 +2004,7 @@ function maintainPhotoRecall(g) {
   }
   // A fresh stack picture (first photo or re-inspection) replaces the memory.
   for (const [key, photo] of Object.entries(insp.photos || {})) {
+    if (photo?.ok) { delete recall[key]; continue; } // perfect: shown, then forgotten, never recalled
     if (recall[key]?.photo === photo) continue;
     const zone = g.zones.find((z) => inspectionKey(z) === key);
     if (!zone) continue;
@@ -3112,8 +3113,11 @@ export function endPhotos(g) {
     if (!S || !pts) continue;
     const photo = (!g.hard || hasReport(g, S, z)) && g.inspections?.photos?.[inspectionKey(z)], src = photo || S;
     if (!endCache.has(src)) {
-      const base = photo || makePhoto(S, !pts.crash && !pts.oil && !pts.square, Math.PI / 4 + (S.rots?.[0] ?? 0), 1.4, 0, g.clock, z);
-      if (!photo) base.scene = capturePhotoScene(g, S, base.view, base.dist);
+      const base = photo ? { ...photo } : makePhoto(S, !pts.crash && !pts.oil && !pts.square, Math.PI / 4 + (S.rots?.[0] ?? 0), 1.4, 0, g.clock, z);
+      // Perfect stack photos are forgotten after showing (verdict stub only)
+      // and budget-slimmed saves may lack scenes: re-synthesise the gallery
+      // picture from the final stack instead of the synthetic room.
+      if (!base.scene) base.scene = capturePhotoScene(g, S, base.view, base.dist);
       endCache.set(src, { ...base, score: { base: pts.base, crash: pts.crash, oil: pts.oil, square: pts.square, total: pts.total } }); // one object per picture, so the gallery can tell which are up
     }
     out.push(endCache.get(src));
