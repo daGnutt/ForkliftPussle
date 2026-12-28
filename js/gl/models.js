@@ -360,7 +360,7 @@ function rigidForklift() {
 
 // Roof display: 14-segment glyphs on the cream roof detail, three channels at once plus a
 // parking-assist mode (complete stack hovering over its drop point, full strength, digit and
-// arrows suppressed — see parkingAssist in repairhint.js) — the height
+// alternative arrow suppressed, weak arrival X kept — see parkingAssist in repairhint.js) — the height
 // digit (1-5, tallest stack in the sensor zone) at full strength, and under it two navigation
 // arrows (one lit inner segment each pointing the way, or an X inside the arrival radius)
 // dimmed to ROOF_NAV_STRENGTH: the ordinary zone/parking arrow in the truck's shifted segment
@@ -464,13 +464,13 @@ function glyphLayers(digit, nav, alt, park, seg, place, normal, th, outline, w) 
     // A segment lit by both channels is the digit's lamp at full strength, geometry included:
     // it belongs to the digit layer, and navigation shows only in the segments left over.
     digit: layer(digitSegs, th.digit, w.digitOutline, w.digit),
-    // Parking assist replaces digit and arrows outright, at the digit's thickness and full
-    // strength — it never shares a segment with another channel.
+    // Parking assist replaces the digit outright, at the digit's thickness and full
+    // strength; the weak arrival X rides under it on its own diagonals.
     park: layer(parkSegs, th.digit, w.digitOutline, w.digit),
     // On a segment both arrows want, the alternative channel carries the colour (same
     // direction, the exception is the information); the ordinary arrow shows elsewhere.
-    alt: layer(only(altSegs, digitSegs), th.nav, w.navOutline, w.nav),
-    nav: layer(only(navSegs, digitSegs + altSegs), th.nav, w.navOutline, w.nav),
+    alt: layer(only(altSegs, digitSegs + parkSegs), th.nav, w.navOutline, w.nav),
+    nav: layer(only(navSegs, digitSegs + altSegs + parkSegs), th.nav, w.navOutline, w.nav),
   };
 }
 

@@ -207,21 +207,27 @@ export function gpsArrowAngle(g, channel, target) {
 }
 
 // Parking assist: hovering a *complete* stack over its drop point turns the display into a
-// two-axis parking guide at digit strength (100%), replacing the height digit and both
-// navigation arrows — the player has chosen to place, so close-quarters height and the
+// two-axis parking guide at digit strength (100%), replacing the height digit and the
+// alternative arrow — the player has chosen to place, so close-quarters height and the
 // repair offer wait until the truck leaves. Complete is relative to that drop point: the
 // carried layer count must match the zone's required count (a barrel pair for a count-1
 // barrel zone, wide matching wide), mirroring stackFillsZone's load test in game.js. A
 // partial stack gets no assist — stacks are built elsewhere, not on drop zones, and the
 // full-strength guide is the reward for arriving with the whole stack. Axes are
 // truck-relative (segment A points at the truck front, so blinking A means drive forward
-// whatever the approach angle): depth error blinks A (further forward) or D (further back),
-// side error blinks F+E (more left) or B+C (more right); an axis inside the deadband lights
-// solid instead — N+J for depth, G+L for side — so both axes right is the cross N+J+G+L,
-// distinct from the arrival X diagonals. Rotation stays the player's job. Blink phase comes
+// whatever the approach angle), three bands per axis: far error blinks the outer segments
+// (A further forward or D further back, F+E more left or B+C more right), near error blinks
+// the whole centre line instead (N+J depth, G+L side — the line moves in as the stack
+// centres, direction given by the outer band just left and the stack against the zone), and
+// an axis inside the deadband lights its centre line solid, so both axes right is the solid
+// cross N+J+G+L. The weak arrival X stays lit under the guide at navigation strength: its
+// diagonals share no segment with the guide, and inside the engage radius the truck is
+// always inside the arrival radius, so the X is the ordinary navigation state being refined,
+// not a new signal. Rotation stays the player's job. Blink phase comes
 // from the game clock, so every player's view agrees; derived from synced state per truck.
 const PARK_RADIUS = 0.9; // carried-centre distance from the drop point that engages the assist
 const PARK_DEADBAND = 0.15; // per-axis centre error that still counts as right (free shift is 0.19)
+const PARK_NEAR = 0.45; // per-axis error where the blink moves in to the centre line (half the radius)
 export function parkingAssist(g) {
   if (g.status !== 'play' || !g.carried?.length || !g.carried.every((color) => color === g.carried[0])) return null;
   const color = g.carried[0], pens = g.carriedPen || [];
@@ -242,9 +248,11 @@ export function parkingAssist(g) {
   const cos = Math.cos(g.fl.a), sin = Math.sin(g.fl.a);
   const forward = dx * cos + dy * sin; // error along the truck front
   const right = -dx * sin + dy * cos; // error toward the truck's right
-  const blinkOn = Math.floor(g.clock / 0.25) % 2 === 0; // 2 Hz, same phase for every view
-  const depth = Math.abs(forward) <= PARK_DEADBAND + 1e-9 ? 'NJ' : blinkOn ? (forward > 0 ? 'A' : 'D') : '';
-  const side = Math.abs(right) <= PARK_DEADBAND + 1e-9 ? 'GL' : blinkOn ? (right > 0 ? 'BC' : 'FE') : '';
+  const blinkOn = Math.floor(g.clock * 6) % 2 === 0; // 3 Hz, same phase for every view
+  const axis = (error, line, positive, negative) => Math.abs(error) <= PARK_DEADBAND + 1e-9 ? line
+    : !blinkOn ? '' : Math.abs(error) <= PARK_NEAR + 1e-9 ? line : error > 0 ? positive : negative;
+  const depth = axis(forward, 'NJ', 'A', 'D');
+  const side = axis(right, 'GL', 'BC', 'FE');
   return depth + side;
 }
 
@@ -305,8 +313,9 @@ export function roofGlyphs(g) {
     sectors[key] = sector;
     return ROOF_DIRS[sector];
   };
-  // Parking assist owns the display at digit strength: no height digit, no arrows.
-  if (cached.park !== null) return { digit: null, nav: null, alt: null, park: cached.park };
+  // Parking assist owns the display at digit strength: no height digit, no alternative
+  // arrow — but the weak arrival X stays under the guide.
+  if (cached.park !== null) return { digit: null, nav: 'X', alt: null, park: cached.park };
   const nav = glyphFor(cached.info, 'roof-zone', 'nav');
   const alt = glyphFor(cached.altInfo, 'roof-alt', 'alt');
   roofSectors.set(owner, sectors);

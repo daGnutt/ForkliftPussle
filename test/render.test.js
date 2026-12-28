@@ -3382,8 +3382,8 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
 }
 
 // Parking assist: a complete stack hovering over its drop point owns the display at digit
-// strength — two truck-relative axes, blink for error, solid line for right, cross when both
-// are right. Complete is relative to that drop point's required count; partial stacks get
+// strength — two truck-relative axes in three bands (outer blink far, whole centre line
+// blink near, solid line right), cross when both are right, weak arrival X underneath. Complete is relative to that drop point's required count; partial stacks get
 // no assist (stacks are built elsewhere, not on drop zones).
 {
   // Truck at (10,10) heading +x: carried centre (11,10). Zone offsets are from there.
@@ -3406,12 +3406,33 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     'zone to the truck left: F+E blink, depth solid');
   assert.equal(park({ zones: [{ x: 11.5, y: 9.5, color: 1, count: 3 }] }), 'AFE',
     'both axes wrong: corner indication, both blink together');
-  assert.equal(park({ clock: 0.25, zones: [{ x: 11.5, y: 9.5, color: 1, count: 3 }] }), '',
+  assert.equal(park({ clock: 0.17, zones: [{ x: 11.5, y: 9.5, color: 1, count: 3 }] }), '',
     'blink off-phase: error segments dark');
-  assert.equal(park({ clock: 0.25, zones: [{ x: 11.5, y: 10, color: 1, count: 3 }] }), 'GL',
+  assert.equal(park({ clock: 0.17, zones: [{ x: 11.5, y: 10, color: 1, count: 3 }] }), 'GL',
     'blink off-phase keeps the solid axis lit');
-  assert.equal(park({ clock: 0.5, zones: [{ x: 11.5, y: 10, color: 1, count: 3 }] }), 'AGL',
-    'blink is 2 Hz from the game clock');
+  assert.equal(park({ clock: 0.34, zones: [{ x: 11.5, y: 10, color: 1, count: 3 }] }), 'AGL',
+    'blink is 3 Hz from the game clock');
+  // Near band: the blink moves in to the whole centre line before it stops solid.
+  assert.equal(park({ zones: [{ x: 11.45, y: 10, color: 1, count: 3 }] }), 'NJGL',
+    'depth error exactly 0.45: centre line blinks, side solid');
+  assert.equal(park({ clock: 0.17, zones: [{ x: 11.45, y: 10, color: 1, count: 3 }] }), 'GL',
+    'near depth line dark in the off-phase, solid side stays');
+  assert.equal(park({ zones: [{ x: 11.46, y: 10, color: 1, count: 3 }] }), 'AGL',
+    'depth error beyond 0.45 still blinks the outer segment');
+  assert.equal(park({ zones: [{ x: 10.7, y: 10, color: 1, count: 3 }] }), 'NJGL',
+    'near depth error behind blinks the same whole centre line');
+  assert.equal(park({ zones: [{ x: 11, y: 10.45, color: 1, count: 3 }] }), 'NJGL',
+    'side error exactly 0.45: centre line blinks, depth solid');
+  assert.equal(park({ clock: 0.17, zones: [{ x: 11, y: 10.45, color: 1, count: 3 }] }), 'NJ',
+    'near side line dark in the off-phase, solid depth stays');
+  assert.equal(park({ zones: [{ x: 11, y: 10.46, color: 1, count: 3 }] }), 'NJBC',
+    'side error beyond 0.45 still blinks the outer segments');
+  assert.equal(park({ zones: [{ x: 11.3, y: 9.7, color: 1, count: 3 }] }), 'NJGL',
+    'both axes near: the whole cross blinks');
+  assert.equal(park({ clock: 0.17, zones: [{ x: 11.3, y: 9.7, color: 1, count: 3 }] }), '',
+    'both axes near: cross dark in the off-phase');
+  assert.equal(park({ zones: [{ x: 11.5, y: 10.3, color: 1, count: 3 }] }), 'AGL',
+    'far depth blinks outer while near side blinks its centre line');
   assert.equal(park({ zones: [{ x: 11.15, y: 9.85, color: 1, count: 3 }] }), 'NJGL',
     'inside the ±0.15 deadband both axes count as right');
   assert.equal(park({ zones: [{ x: 11.9, y: 10, color: 1, count: 3 }] }), 'AGL',
@@ -3447,16 +3468,17 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     carriedPen: [{ crash: 10 }, { crash: 0 }, { crash: 0 }],
     stacks: [{ x: 12.2, y: 10, layers: [1, 2, 3], rots: [0, 0, 0], pen: [{}, {}, {}], a: 0, offs: [{ x: 0, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 0 }] }],
   });
-  assert.deepEqual(roofGlyphs(busy), { digit: null, nav: null, alt: null, park: 'NJGL' },
-    'parking assist replaces height digit and both arrows');
+  assert.deepEqual(roofGlyphs(busy), { digit: null, nav: 'X', alt: null, park: 'NJGL' },
+    'parking assist replaces height digit and alternative arrow, weak arrival X kept');
   busy.fl.gear = 'R';
-  assert.deepEqual(roofGlyphs(busy), { digit: null, nav: null, alt: null, park: 'NJGL' },
+  assert.deepEqual(roofGlyphs(busy), { digit: null, nav: 'X', alt: null, park: 'NJGL' },
     'parking assist lives in reverse (D means back up)');
   // Truck-relative axes: heading +y, a zone further +y from the load is ahead (A), not right.
   const turned = mk({ fl: { x: 10, y: 10, a: Math.PI / 2, speed: 0, steer: 0, gear: 'D' },
     zones: [{ x: 10, y: 11.5, color: 1, count: 3 }] });
   assert.equal(roofGlyphs(turned).park, 'AGL', 'axes rotate with the truck, not the world');
-  // Mesh: the cross lights four segments at full digit strength, the rest ghost.
+  // Mesh: the cross lights four segments at full digit strength, the weak X its four
+  // diagonals at navigation strength, the rest ghost.
   const g = newGame(1);
   g.fl.x = 8; g.fl.y = 8; g.fl.a = 0; g.fl.speed = 0; g.fl.gear = 'D';
   g.carried = [1]; g.carriedPen = [{ crash: 0 }]; g.carriedOffs = [{ x: 0, y: 0 }]; g.carriedRel = 0;
@@ -3469,9 +3491,9 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   };
   const ov = dynamicMeshes(g, 'ov', [8, 8]).opaque;
   assert.equal(count(ov, truckSegmentColor(0)), 4 * 12, 'parking cross at full strength, four segments');
-  assert.equal(count(ov, truckGhostColor(0)), 10 * 12, 'the other ten segments ghost');
-  assert.equal(count(ov, roofStrengthColor(truckSegmentColor(0), ROOF_NAV_STRENGTH)), 0,
-    'no 40% navigation layer while parking');
+  assert.equal(count(ov, truckGhostColor(0)), 6 * 12, 'the other six segments ghost');
+  assert.equal(count(ov, roofStrengthColor(truckSegmentColor(0), ROOF_NAV_STRENGTH)), 4 * 12,
+    'weak arrival X at 40% under the parking cross');
   // Multiplayer: another truck hovering its own full stack shows its cross too, derived
   // from the same synced state — every player sees where each truck is parking.
   const other = truckView(g, addTruck(g, 'Other', 1));
