@@ -12,6 +12,10 @@ export const CHAT_MAX = 5; // rows kept (and shown in portrait)
 export const CHAT_LANDSCAPE_MAX = 4; // height above the left pad is tight
 export const CHAT_HOLD_SECS = 6; // full strength after the newest message
 export const CHAT_FADE_SECS = 4; // then fade panel + text to invisible
+export const BOT_CHAT_OFF_KEY = 'forklift-bot-chat-off';
+// Menu toggle (Graphics): on by default, only an explicit '1' disables.
+export function botChatEnabled(storage) { return storage.getItem(BOT_CHAT_OFF_KEY) !== '1'; }
+export function setBotChatEnabled(storage, enabled) { storage.setItem(BOT_CHAT_OFF_KEY, enabled ? '0' : '1'); }
 
 // Okabe-Ito label colours; the text label carries identity on its own.
 export const CHAT_KINDS = {

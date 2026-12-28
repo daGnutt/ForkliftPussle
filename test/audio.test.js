@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { BOTSPEAK, botVoiceEvent, speak } from '../js/bot/speech.js';
-import { bubbleChatMessage, createBotChat, CHAT_HOLD_SECS, CHAT_FADE_SECS } from '../js/botchat.js';
+import { bubbleChatMessage, createBotChat, CHAT_HOLD_SECS, CHAT_FADE_SECS, botChatEnabled, setBotChatEnabled, BOT_CHAT_OFF_KEY } from '../js/botchat.js';
 
 // Every speech pool is dense and non-empty: a stray comma in a pool literal
 // makes a sparse hole, and picking it puts undefined text in a bubble/chat.
@@ -274,6 +274,15 @@ const { startAudio, setSilenced, setPageHidden, isMusicMuted, playDroid, playSor
   assert.equal(chat.opacityAt(100 + CHAT_HOLD_SECS), 1, 'new message resets fade; player source fits');
   chat.clear();
   assert.equal(chat.opacityAt(100), 0, 'cleared chat is invisible');
+  // Menu toggle: on by default, explicit off persists, on again clears it.
+  const store = new Map();
+  const storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
+  assert.equal(botChatEnabled(storage), true, 'bot chat on by default');
+  setBotChatEnabled(storage, false);
+  assert.equal(store.get(BOT_CHAT_OFF_KEY), '1');
+  assert.equal(botChatEnabled(storage), false, 'bot chat off persists');
+  setBotChatEnabled(storage, true);
+  assert.equal(botChatEnabled(storage), true, 'bot chat back on');
 }
 
 console.log('audio tests passed');

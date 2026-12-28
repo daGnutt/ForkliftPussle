@@ -24,7 +24,7 @@ import { laserAllCones } from './bot/conebot.js';
 import { startBotExplosions, spawnAllBots, setBotCrashHook } from './bot/recovery.js';
 import { botSpeedAtLeast } from './bot/common.js';
 import { botVoiceEvent } from './bot/speech.js';
-import { createBotChat, createBotChatView, bubbleChatMessage } from './botchat.js';
+import { createBotChat, createBotChatView, bubbleChatMessage, botChatEnabled, setBotChatEnabled } from './botchat.js';
 import { getConsent, setConsent, resolveAnswer, buildBotCrash, buildSlowTick, buildUserReport, buildShiftStats, reportCrash, reportShiftStats, submitUserReport } from './crashreport.js';
 import { setBareForks, bareForksEnabled } from './gl/models.js';
 import { setParticlesEnabled } from './gl/particles.js';
@@ -267,6 +267,7 @@ const hearVol = (x, y) => 1 / (1 + Math.hypot(x - game.fl.x, y - game.fl.y) / 8)
 // alarm when fleeing at speed, mumble while mopping, a scanning trill, and the inspector's verdict (perfect / warn).
 let galleryGame = null;
 let botGame = null, botPrev = new Map(), botSaid = new WeakSet();
+let botChatOn = botChatEnabled(localStorage);
 const botChat = createBotChat();
 const botChatView = createBotChatView(document.getElementById('botChat'), botChat, (text) => {
   const volume = getVolume('botspeak');
@@ -301,7 +302,7 @@ function watchBots() {
     const say = (mood) => { playDroid(mood, vol, voice, boosted); now.nextTalk = game.clock + 4 + Math.random() * 4; };
     const event = botVoiceEvent(p, now, game.clock);
     const chatMsg = bubbleChatMessage(p, now, game.clock, voice);
-    if (chatMsg) botChat.push(chatMsg, game.clock);
+    if (chatMsg && botChatOn) botChat.push(chatMsg, game.clock); // off: no history accrues
     if (event === 'fast') {
       if (game.clock >= now.nextFastTalk) {
         playDroid('alarm', vol, voice, boosted);
@@ -1930,6 +1931,7 @@ const muteOpt = document.getElementById('muteOpt');
 const menuLevel = document.getElementById('menuLevel');
 const menuEndRun = document.getElementById('menuEndRun');
 const decalOpt = document.getElementById('decalOpt');
+const botChatOpt = document.getElementById('botChatOpt');
 const batteryResolutionOpt = document.getElementById('batteryResolutionOpt');
 const batteryFrameRateOpt = document.getElementById('batteryFrameRateOpt');
 const batteryEffectsOpt = document.getElementById('batteryEffectsOpt');
@@ -2223,6 +2225,7 @@ function toggleMenu(open) {
     batteryFrameRateOpt.checked = limitFrameRateOn;
     batteryEffectsOpt.checked = reduceEffectsOn;
     decalOpt.checked = decalsPreference;
+    botChatOpt.checked = botChatOn;
     beaconLightsOpt.checked = beaconLightsPreference;
     botLevelOpt.value = botLevelPreference;
     bareOpt.checked = bareForksEnabled();
@@ -2272,6 +2275,11 @@ muteOpt.addEventListener('change', () => {
   if (muteOpt.checked) setHapticsEnabled(false);
 });
 for (const el of volSliders) el.addEventListener('input', () => { setVolume(el.dataset.vol, Number(el.value) / 100); startAudio(); });
+botChatOpt.addEventListener('change', () => {
+  botChatOn = botChatOpt.checked;
+  setBotChatEnabled(localStorage, botChatOn);
+  if (!botChatOn) { botChat.clear(); botChatView.clear(); } // re-enabling starts fresh
+});
 decalOpt.addEventListener('change', () => {
   decalsPreference = decalOpt.checked;
   setDecalsEnabled(decalsPreference && !reduceEffectsOn);
@@ -2967,7 +2975,7 @@ function frame(now) {
   }));
   honkTrucks();
   watchBots();
-  botChatView.render(game.clock, { landscape: innerWidth > innerHeight, visible: !splashOn && !view.paused });
+  botChatView.render(game.clock, { landscape: innerWidth > innerHeight, visible: botChatOn && !splashOn && !view.paused });
   watchFires();
   const done = doneSet();
   const fresh = [...done].filter((z) => !doneZones.has(z));
