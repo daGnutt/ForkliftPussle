@@ -199,8 +199,7 @@ export const BOTSPEAK = {
     "GREETINGS. YOUR HONK HAS BEEN PHOTOGRAPHED.",
     "HELLO. MORALE: OBSERVED AND APPROVED.",
     "BEEP. A CIVILIZED WAREHOUSE, AT LAST.",
-    "ACKNOWLEDGED. PROCEEDING WITH RENEWED RIGOUR."
-,
+    "ACKNOWLEDGED. PROCEEDING WITH RENEWED RIGOUR.",
     "GREETINGS. THE PHOTO ALBUM GROWS.",
     "BEEP. EVERYTHING HERE IS DOCUMENTED.",
     "HELLO DRIVER. YOUR WORK IS BEING OBSERVED. KINDLY.",
@@ -217,7 +216,6 @@ export const BOTSPEAK = {
     "BEEP! CONES! FASTER! HELLO!",
     "GREETINGS FROM THE SMALLEST BOT!",
     "HELLO HELLO! PLEASE DO NOT RUN ME OVER!",
-,
     "HELLO! SAFETY FIRST, CONES SECOND, HELLO THIRD!",
     "BEEP! I MARK THE DANGER SO YOU DO NOT HAVE TO!",
     "HELLO DRIVER! SMALL BOT, IMPORTANT ORANGE WORK!",
@@ -232,8 +230,7 @@ export const BOTSPEAK = {
     "BEEP! STRAIGHT LINES, HAPPY BOT!",
     "GREETINGS! MEASURING MY ENTHUSIASM: HIGH!",
     "HELLO DRIVER! TAPE AT FULL MORALE!",
-    "BEEP BEEP! PERIMETERS LOVE COMPANY!"
-,
+    "BEEP BEEP! PERIMETERS LOVE COMPANY!",
     "BEEP! I MEASURE TWICE AND TAPE ONCE!",
     "GREETINGS! CORNERS ARE MY FAVOURITE SHAPE!",
     "BEEP! FRESH TAPE, FRESH MORALE!"
@@ -264,8 +261,7 @@ export const BOTSPEAK = {
     "BEEP! TUMBLED BOXES, BEWARE MY JOY!",
     "GREETINGS! GANTRY AT FULL ENTHUSIASM!",
     "HELLO DRIVER! I SHALL RIGHT THINGS FASTER!",
-    "BEEP BEEP! STANDING TALL, WORKING FAST!"
-,
+    "BEEP BEEP! STANDING TALL, WORKING FAST!",
     "HELLO! NOTHING STAYS TUMBLED ON MY WATCH!",
     "BEEP! UPRIGHT IS THE ONLY WAY!",
     "GREETINGS! I LIFT, I TURN, I RESTORE!",
@@ -620,10 +616,13 @@ export function speak(g, bot, reason, force = false) {
   const contextPool = context && BOTSPEAK[`${base}-${kind}-${context}`];
   const kindPool = BOTSPEAK[`${base}-${kind}`];
   const own = contextPool ? [...(kindPool || []), ...contextPool] : kindPool;
-  const pool = (own && (base === 'work' || base === 'idle' || greetKind || Math.random() < 0.5))
+  const chosen = (own && (base === 'work' || base === 'idle' || greetKind || Math.random() < 0.5))
     ? own
     : BOTSPEAK[reason] || (greetKind ? BOTSPEAK.greet : null);
-  if (!pool) return;
+  // A stray comma in a pool literal makes a sparse hole; never let an
+  // undefined line reach a bubble or the chat log.
+  const pool = chosen?.filter(text => typeof text === 'string' && text);
+  if (!pool?.length) return;
   g.speechN = (g.speechN || 0) + 1;
   const text = pool[Math.floor(hash(g.speechN + (bot.x + bot.y) * 7) * pool.length) % pool.length];
   bot.say = { text, reason, until: g.clock + SAY_SECS, bubble: force || reason?.startsWith('greet') || Math.random() < BUBBLE_CHANCE };

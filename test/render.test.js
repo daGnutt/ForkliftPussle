@@ -4387,6 +4387,10 @@ console.log('render tests passed');
   g.clock += SAY_SECS + 0.1; texts.length = 0;
   drawBotSpeech(ctx, g, proj, 400);
   assert.equal(texts.length, 0, 'the bubble disappears after its time');
+  // A say with missing text (sparse pool hole, stale save) draws nothing.
+  g.bot.say = { text: undefined, reason: 'greet-cone', until: g.clock + SAY_SECS, bubble: true };
+  drawBotSpeech(ctx, g, proj, 400);
+  assert.equal(texts.length, 0, 'missing speech text is guarded, not drawn');
   console.log('botspeak bubble ok');
 }
 

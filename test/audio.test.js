@@ -1,6 +1,29 @@
 import assert from 'node:assert/strict';
-import { botVoiceEvent } from '../js/bot/speech.js';
+import { BOTSPEAK, botVoiceEvent, speak } from '../js/bot/speech.js';
 import { bubbleChatMessage, createBotChat, CHAT_HOLD_SECS, CHAT_FADE_SECS } from '../js/botchat.js';
+
+// Every speech pool is dense and non-empty: a stray comma in a pool literal
+// makes a sparse hole, and picking it puts undefined text in a bubble/chat.
+{
+  for (const [name, pool] of Object.entries(BOTSPEAK)) {
+    assert.ok(Array.isArray(pool) && pool.length > 0, `${name} pool is non-empty`);
+    for (let i = 0; i < pool.length; i++) {
+      assert.ok(i in pool, `${name}[${i}] is not a sparse hole`);
+      assert.ok(typeof pool[i] === 'string' && pool[i], `${name}[${i}] is a defined string`);
+    }
+  }
+  // speak() itself filters holes, so a future stray comma cannot hang a bubble.
+  const saved = BOTSPEAK['greet-cone'];
+  try {
+    BOTSPEAK['greet-cone'] = [, 'HELLO FROM A DENSE LINE!'];
+    const bot = { x: 1, y: 2, show: 1 };
+    speak({ clock: 10 }, bot, 'greet-cone', true);
+    assert.equal(bot.say.text, 'HELLO FROM A DENSE LINE!');
+  } finally {
+    BOTSPEAK['greet-cone'] = saved;
+  }
+  console.log('speech pools dense ok');
+}
 
 // Flee alarms are tied to the deferred utterance, not state or generic fast travel.
 {
