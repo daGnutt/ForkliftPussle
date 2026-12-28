@@ -36,7 +36,7 @@ function lineClear(g, x0, y0, x1, y1) {
 const floorProj = (proj) => (x, y) => { const p = proj(x, y, 0.06); return p && p[2] > 0.1 ? [p[0], p[1]] : null; };
 
 // Cabin view into the css-px box (x, y, w, h). Returns false if WebGL is unavailable.
-export function drawPov3d(ctx, g, x, y, w, h, dpr, look = null, autoHead = true, channel = 'main') {
+export function drawPov3d(ctx, g, x, y, w, h, dpr, look = null, autoHead = true, channel = 'main', localHorn = null) {
   if (!glAvailable()) return false;
   const driverCamera = povCamera(g, w, h, look, autoHead);
   let cam = driverCamera;
@@ -69,7 +69,7 @@ export function drawPov3d(ctx, g, x, y, w, h, dpr, look = null, autoHead = true,
     if (p && p[2] > 0.3 && p[2] < 60) drawFlag(ctx, f, p[0], p[1], Math.max(12, Math.min(70, (0.5 / p[2]) * (w / 2))), g.clock);
   }
   drawGpsDashboard(ctx, g, x, y, w, h);
-  for (const t of honkers(g)) {
+  for (const t of honkers(g, localHorn)) {
     const rect = { x, y, w, h }, p = proj(t.fl.x, t.fl.y, 1.8);
     if (p) {
       const [sx, sy, sz] = pinHonk(p[0], p[1], p[2] > 60 ? 10 : Math.max(10, Math.min(60, (0.6 / p[2]) * (w / 2))), rect);
@@ -123,7 +123,7 @@ function drawCargoGps(ctx, g, proj, size, bounds = carriedGpsBounds(g, proj)) {
 // third-person camera at floor position `eye2` (null: behind `heading`), looking at the tines' middle (cx, cy, s ignored); `orbit` then swings it around the truck.
 // Returns false without WebGL, else true (chase: the floor footprint polygon, for the minimap).
 // `onProject`, when supplied, receives the active world-to-screen projector for floating observer overlays.
-export function drawOverview3d(ctx, g, rx, ry, rw, rh, cx, cy, s, dpr, orbit = null, chase = 0, heading = g.fl.a, eye2 = null, onProject = null, returnOverview = null, channel = 'main', onChaseLook = null, overviewYaw = OVERVIEW_YAW) {
+export function drawOverview3d(ctx, g, rx, ry, rw, rh, cx, cy, s, dpr, orbit = null, chase = 0, heading = g.fl.a, eye2 = null, onProject = null, returnOverview = null, channel = 'main', onChaseLook = null, overviewYaw = OVERVIEW_YAW, localHorn = null) {
   if (!glAvailable()) return false;
   let cam, foot = true;
   if (chase) {
@@ -176,7 +176,7 @@ export function drawOverview3d(ctx, g, rx, ry, rw, rh, cx, cy, s, dpr, orbit = n
     const p = proj(f.x, f.y, f.h * (BOX_H + PAL) + 0.8);
     if (p) drawFlag(ctx, f, p[0], p[1], 0.9 * s, g.clock);
   }
-  for (const t of honkers(g)) {
+  for (const t of honkers(g, localHorn)) {
     const rect = { x: rx, y: ry, w: rw, h: rh }, p = proj(t.fl.x, t.fl.y, 1.8);
     if (p) {
       const [sx, sy, sz] = pinHonk(p[0], p[1], 0.7 * s, rect);

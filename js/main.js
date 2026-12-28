@@ -2948,7 +2948,9 @@ function frame(now) {
   setCrashAlert(!mp?.observer && crashAlert(game) && !splashOn && !view.paused && !won);
   if (won || mp?.observer) setEngine(0, false, false, game.self, 0);
   else setEngine(game.fl.speed, st.up || st.down, game.fl.gear === 'R', game.self);
-  if (!mp?.observer) game.horn = !!st.horn && !splashOn && !view.paused;
+  // Render-only: the honk label reads raw input like the sound does. Writing game.horn here would eat the
+  // simulation's rising edge on a 120 Hz frame that ran no step, losing the greeting (see honkers).
+  view.localHorn = mp?.observer ? null : !!st.horn && !splashOn && !view.paused;
   setHorns(game.trucks.map((t, i) => {
     const own = !mp?.observer && i === game.self;
     return { id: t.id, on: !won && !t.gone && !splashOn && !view.paused && (own ? !!st.horn : !!t.horn), vol: own ? 1 : hearVol(t.fl.x, t.fl.y) };

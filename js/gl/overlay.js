@@ -82,11 +82,16 @@ export const hitRows = (h) => (h.repaired ? [] : h.check ? [[h.check === 'warn' 
 // Trucks whose horn is sounding, and their "HOOOONK" label (bobbing a little, at screen point (sx, sy)).
 // The text grows while the horn is held: HONK, an extra O every 0.5 s up to five, then *HOOOOONK* a second later.
 const honkStart = new Map();
-export const honkers = (g) => {
+// `localHorn` is the local player's raw input for this rendered frame (null:
+// no local player, e.g. an observer). It drives only the label, so the text
+// reacts on a 120 Hz frame that ran no simulation step; truck.horn stays
+// simulation-owned for the greeting's rising edge and for sync.
+export const honkers = (g, localHorn = null) => {
+  const sounding = (t) => !t.gone && (t === g.trucks[g.self] && localHorn !== null ? localHorn : !!t.horn);
   for (const t of g.trucks) {
-    if (!t.gone && t.horn) { if (!honkStart.has(t.id)) honkStart.set(t.id, g.clock); } else honkStart.delete(t.id);
+    if (sounding(t)) { if (!honkStart.has(t.id)) honkStart.set(t.id, g.clock); } else honkStart.delete(t.id);
   }
-  return [...g.trucks.filter((t) => !t.gone && t.horn), ...lorryHonks(g)];
+  return [...g.trucks.filter(sounding), ...lorryHonks(g)];
 };
 function honkText(elapsed) {
   const o = Math.min(5, 1 + Math.floor(elapsed / 0.5));

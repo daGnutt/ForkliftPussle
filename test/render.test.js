@@ -20,6 +20,7 @@ import { setThemeMode } from '../js/theme.js';
 import { setShadowQuality, shadowConfig } from '../js/gl/shadow.js';
 import { setVolume } from '../js/audio.js';
 import { draw, drawResults, drawForkGauge, observerLayout, placeObserverCard, observerObstacles } from '../js/render.js';
+import { honkers } from '../js/gl/overlay.js';
 import { drawHintArrow, drawGpsDashboard, carriedGpsBounds, drawGpsStackArrow, gpsTargets, gpsArrowAngle, setRepairForce, roofGlyphs, setRepairTip, setSorterHint, navOrigin, navRouteInfo, altRouteInfo } from '../js/repairhint.js';
 import { createDemo } from '../js/demo.js';
 import { createHost } from '../js/net/host.js';
@@ -4215,4 +4216,40 @@ console.log('render tests passed');
   drawBotSpeech(ctx, g, proj, 400);
   assert.equal(texts.length, 0, 'the bubble disappears after its time');
   console.log('botspeak bubble ok');
+}
+
+// Horn label vs greeting at 120 Hz: a rendered frame that ran no simulation
+// step shows the label from raw input without touching simulation-owned
+// truck.horn, so the next step still sees the rising edge and greets.
+{
+  const g = newGame(4, 0);
+  Object.assign(g.fl, { x: 4, y: 6, a: 0, speed: 0 });
+  for (const k of ['inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot']) g[k].show = 0;
+  Object.assign(g.bot, { x: 2, y: 2, a: 0, show: 1, mode: 'out', state: 'working', path: [], passing: null });
+  // Frame with no update step (acc < STEP at 120 Hz): label on, sim untouched.
+  assert.deepEqual(honkers(g, true).map((t) => t.id), [g.truck.id], 'label reacts to raw input before any step');
+  assert.equal(g.horn, false, 'rendering does not write simulation horn state');
+  assert.equal(g.shift.hornCount?.[0] || 0, 0, 'no honk counted before the step');
+  // Pause/splash pass localHorn=false: label out even though input is held,
+  // and an observer (null) falls back to synced truck.horn.
+  assert.deepEqual(honkers(g, false), [], 'pause/splash extinguishes the label');
+  assert.deepEqual(honkers(g, null), [], 'observer sees no label before sync');
+  // The step then sees the rising edge: greeting, pause, blink, count.
+  update(g, { horn: true }, 1 / 60);
+  assert.equal(g.horn, true, 'simulation owns truck.horn after the step');
+  assert.equal(g.shift.hornCount[0], 1, 'the honk is counted once');
+  assert.ok(g.bot.greetPauseUntil > g.clock, 'greeting fires on the step after the label frame');
+  assert.equal(g.bot.greetBlinkUntil, g.bot.greetPauseUntil, 'purple blink with the greeting');
+  assert.ok(g.bot.say?.bubble, 'greeting bubble shown');
+  assert.deepEqual(honkers(g, null).map((t) => t.id), [g.truck.id], 'observer label follows synced horn');
+  // Held across further 120 Hz frames: no second edge, no double count.
+  honkers(g, true);
+  update(g, { horn: true }, 1 / 60);
+  assert.equal(g.shift.hornCount[0], 1, 'held horn counts once');
+  // main.js must not write the simulation field from the render loop again.
+  const main = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+  assert.ok(!/game\.horn\s*=/.test(main), 'render loop never writes game.horn');
+  assert.ok(main.includes('view.localHorn = mp?.observer ? null : !!st.horn && !splashOn && !view.paused'),
+    'label input is gated by splash/pause like the sound');
+  console.log('horn flank 120hz ok');
 }

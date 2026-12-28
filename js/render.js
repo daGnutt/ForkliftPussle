@@ -47,7 +47,7 @@ function groupFrame(g, rw, rh, yaw = 0) {
   return { cx: mu * co + mv * si, cy: mu * si - mv * co, s: Math.min(rw / (x1 - x0 + 2 * GROUP_MARGIN), rh / ((y1 - y0 + 2 * GROUP_MARGIN) * 1.2)) };
 }
 
-function drawOverview(ctx, g, view, rx, ry, rw, rh, maxScale, follow = false, panRight = 0, panBottom = 0) {
+function drawOverview(ctx, g, view, rx, ry, rw, rh, maxScale, follow = false, panRight = 0, panBottom = 0, localHorn = view.localHorn ?? null) {
   const ext = rotatedExtent(g, view);
   const fit = overviewFit(g, view, rw, rh, maxScale);
   const shared = follow && view.shared && view.mode !== 'chase' ? groupFrame(g, rw, rh, overviewYaw(view)) : null;
@@ -106,21 +106,21 @@ function drawOverview(ctx, g, view, rx, ry, rw, rh, maxScale, follow = false, pa
   } : null;
   const lifted = view.mode === 'chase' && view.chaseLift > 0.001 ? { yaw: view.orbit ? view.orbit.yaw : 0, tilt: Math.max(0.05, (view.orbit ? view.orbit.tilt : CHASE_TILT) - view.chaseLift) } : view.orbit;
   const foot = follow && view.mode === 'chase' && !shared && drawOverview3d(ctx, g, rx, ry, rw, rh, 0, 0, 0, view.dpr, lifted, chaseTiles, view.camA ?? g.fl.a, view.camP, null, returnOverview, view.cameraChannel,
-    (look) => { view.chaseLook = look; g.truck.cameraLook = look; }, view.overviewYaw);
+    (look) => { view.chaseLook = look; g.truck.cameraLook = look; }, view.overviewYaw, localHorn);
   if (foot) {
     if (zoomed) ctx.restore();
     return { x: 0, y: 0, w: g.w, h: g.h, poly: foot }; // chase: the minimap outlines the tilted floor footprint
   }
   if (follow && !shared && view.zoom != null) { // user zoom: centred on the forklift at the slider's zoom
     const c = toWorld(g.fl, (FL.front - FL.back) / 2, 0), s2 = rh / chaseTilesFor(view.zoom);
-    drawOverview3d(ctx, g, rx, ry, rw, rh, c.x, c.y, s2, view.dpr, view.orbit, 0, g.fl.a, null, null, null, view.cameraChannel, null, view.overviewYaw);
+    drawOverview3d(ctx, g, rx, ry, rw, rh, c.x, c.y, s2, view.dpr, view.orbit, 0, g.fl.a, null, null, null, view.cameraChannel, null, view.overviewYaw, localHorn);
     if (zoomed) ctx.restore();
     const hx = (ext.co * rw + ext.si * rh) / 2 / s2, hy = (ext.si * rw + ext.co * rh) / 2 / s2;
     return { x: c.x - hx, y: c.y - hy, w: 2 * hx, h: 2 * hy };
   }
   const orbit = view.fullMap ? { yaw: overviewYaw(view), tilt: 0 } : follow ? view.orbit : null;
   drawOverview3d(ctx, g, rx, ry, rw, rh, (rx + rw / 2 - ox) / s, (ry + rh / 2 - oy) / s, s, view.dpr, orbit, 0, g.fl.a, null,
-    view.fullMap ? (proj) => { view.observerProject = (x, y, z = 0) => proj(x, y, z * LEVEL_H); } : null, null, view.cameraChannel, null, view.overviewYaw);
+    view.fullMap ? (proj) => { view.observerProject = (x, y, z = 0) => proj(x, y, z * LEVEL_H); } : null, null, view.cameraChannel, null, view.overviewYaw, localHorn);
   if (zoomed) ctx.restore();
   return cam;
 }
@@ -762,7 +762,7 @@ export function draw(ctx, g, view) {
   ].sort((a, b) => a - b) : [];
   const tiles = personal.length ? cabTiles(width, height, personal.length) : null;
   if (view.mode === 'cabin' && !view.shared) {
-    drawPov3d(ctx, g, 0, 0, width, height, view.dpr, view.look, autoCabinHead(view));
+    drawPov3d(ctx, g, 0, 0, width, height, view.dpr, view.look, autoCabinHead(view), 'main', view.localHorn ?? null);
     const mw = Math.min(150, width * 0.14), mh = mw * 0.75;
     let mirrorX = 0;
     if (view.touch) { // the minimap stays tappable to return to the previous overview mode
@@ -833,11 +833,11 @@ export function draw(ctx, g, view) {
         const camera = i === g.self ? view : view.localCameras.get(i);
         const channel = i === g.self ? 'player-0' : camera;
         if (camera.mode === 'cabin') {
-          drawPov3d(ctx, tv, t.x, t.y, t.w, t.h, view.dpr, camera.look, i === g.self && autoCabinHead(view), channel);
+          drawPov3d(ctx, tv, t.x, t.y, t.w, t.h, view.dpr, camera.look, i === g.self && autoCabinHead(view), channel, view.localHorn ?? null);
         } else {
           const shared = camera.shared, previousChannel = camera.cameraChannel, previousYaw = camera.overviewYaw;
           camera.shared = false; camera.cameraChannel = channel; camera.dpr = view.dpr; camera.overviewYaw = view.overviewYaw;
-          try { drawOverview(ctx, tv, camera, t.x, t.y, t.w, t.h, 48, true); }
+          try { drawOverview(ctx, tv, camera, t.x, t.y, t.w, t.h, 48, true, 0, 0, view.localHorn ?? null); }
           finally { camera.shared = shared; camera.cameraChannel = previousChannel; camera.overviewYaw = previousYaw; }
         }
         ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
