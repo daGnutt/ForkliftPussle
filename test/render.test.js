@@ -3998,6 +3998,27 @@ console.log('render tests passed');
   }
 }
 
+{ // The flashlight cone matches the photo width: half strength on the frame edge.
+  let previous = Infinity;
+  for (let n = 1; n <= 5; n++) {
+    const b = { x: 0, y: 0, a: 0, show: 1, shooting: 0.5, aim: { x: 2.06, y: 0, h: n } };
+    const cone = inspectorFlashlight(b).cone;
+    const cam = photoCamera({ layers: Array(n).fill(0), dist: 1.76, scene: { origin: { x: 0, y: 0 } } }, 400, 300);
+    const hfov = 2 * Math.atan(Math.tan(cam.vfov / 2) * 400 / 300);
+    assert.ok(Math.abs(cone - (Math.cos(hfov / 2) - 0.1)) < 1e-9,
+      `a ${n}-layer scan beam is as wide as its photo`);
+    assert.ok(cone < previous, 'taller stacks get a wider beam');
+    previous = cone;
+  }
+  assert.ok(previous > 0.35 && previous < 0.4, 'the five-layer cone stays near the old fixed cone');
+  const area = { x: 5, y: 5, w: 5, h: 2 }, center = { x: 7.5, y: 6 };
+  const g = { stacks: [{ x: 6, y: 6, layers: [0] }, { x: 9, y: 6, layers: [0, 0] }] };
+  const b = { x: 0, y: 6, a: 0, show: 1, shooting: 0.5, aim: { x: center.x, y: center.y, h: 1 },
+    task: { type: 'zone-photo', area, center, zones: [{ x: 6, y: 6 }, { x: 9, y: 6 }] } };
+  const cone = inspectorFlashlight(b, g).cone;
+  assert.ok(cone > 0.7, `the area beam narrows to the area frame instead of flooding (cone=${cone})`);
+}
+
 { // damaged boxes carry a warning symbol in the inspector photo
   assert.deepEqual(boxStatus({ crash: 10, sq: 5 }), { damaged: true, crooked: true });
   assert.deepEqual(boxStatus({ crash: 10, wide: true, sq: 5 }), { damaged: false, crooked: true });

@@ -1,11 +1,11 @@
 // Bump CACHE when shipping changes so clients drop stale files.
 // Format: date-serial, e.g. '20261218-1', '20261218-2' for a second ship that day.
-const CACHE = '20261228-4';
+const CACHE = '20261228-5';
 const CORE = [
   './', 'index.html', 'style.css', 'assets/icons/favicon.svg', 'manifest.webmanifest',
   'assets/icons/icon-192.png', 'assets/icons/icon-512.png', 'assets/icons/maskable-512.png',
   ...['audio', 'barreltutorial', 'beacon-lights', 'bot', 'crashreport', 'daily', 'debug', 'decals', 'demo', 'dents', 'doorways', 'endless', 'firstplay', 'forklift', 'game', 'gamepad', 'geom',
-    'globalscores', 'hallways', 'hard-physics', 'highscores', 'input', 'inspection-findings', 'level', 'local', 'main', 'midi', 'photo', 'photo-scene', 'power', 'qr', 'render', 'repair', 'repairhint',
+    'globalscores', 'hallways', 'hard-physics', 'highscores', 'input', 'inspection-findings', 'level', 'local', 'main', 'midi', 'photo', 'photo-framing', 'photo-scene', 'power', 'qr', 'render', 'repair', 'repairhint',
     'rumble',
     'revlight', 'savestate', 'shiftreport', 'state-history', 'schemepicker', 'splash-mode', 'splash3d', 'testing', 'theme', 'tutorialparts', 'visible-loop',
     'bot/cleanbot', 'bot/common', 'bot/companion', 'bot/conebot', 'bot/fixbot', 'bot/inspector', 'bot/loiter', 'bot/mesh', 'bot/nav', 'bot/recovery', 'bot/render', 'bot/sorter-pad', 'bot/sorter-plan', 'bot/sorterbot', 'bot/spawn', 'bot/speech', 'bot/state', 'bot/tapebot', 'bot/worker',

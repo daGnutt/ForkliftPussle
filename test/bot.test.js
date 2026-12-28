@@ -2423,6 +2423,85 @@ for (const { x, y, a, cones } of [
   assert.equal(b.routeFailures, 0, 'approach legs are not route failures');
 }
 
+// Stack photos before area photos: the pending stack over its drop point is
+// the actionable subject, the area photo the group picture. An unreachable
+// stack falls through to the area, a stack completed during area travel
+// preempts the trip, and a started scan/pose finishes.
+{
+  const setup = (pendingStack = true) => {
+    const g = solo('inspector'), b = out(g.inspector, { x: 3, y: 6, state: 'going-to-work', repath: 0 });
+    const area = { color: 0, x: 5, y: 5, w: 5, h: 2 };
+    const stackAt = fillTapeAreas(g, [area]);
+    g.areas = [area];
+    scanTapeZone(g, g.zones[0], stackAt(g.zones[0]));
+    g.tapes = [{ key: areaMarkKey(area), ...area, postRevision: 1 }];
+    g.inspections.areaPhotos = {};
+    const stackZone = { x: 15, y: 6, color: 1, count: 1 };
+    const addStack = () => {
+      g.zones.push(stackZone);
+      g.stacks.push({ x: stackZone.x, y: stackZone.y, layers: [1], rots: [0], pen: [{ crash: 0, sq: 0 }] });
+    };
+    if (pendingStack) addStack();
+    const step = () => { g.clock += 0.05; stepInspector(g, 0.05, g.zones, stackAt, () => false); };
+    return { g, b, area, stackZone, addStack, step };
+  };
+
+  { // pick: stack first even though the area is ready and nearer
+    const { b, stackZone, step } = setup();
+    for (let i = 0; i < 40 && !b.task; i++) step();
+    assert.equal(b.task?.type, 'inspect', 'the pending stack is picked before the area photo');
+    assert.equal(b.task?.key, `${stackZone.x},${stackZone.y},${stackZone.color}`);
+  }
+
+  { // fallthrough: a stack sealed beyond photo-disc reach does not block the area
+    const { g, b, step } = setup(false);
+    g.w = 30; g.h = 20;
+    Object.assign(g.fl, { x: 28, y: 18, speed: 0 });
+    const stackZone = { x: 22, y: 10, color: 1, count: 1 };
+    g.zones.push(stackZone);
+    g.stacks.push({ x: stackZone.x, y: stackZone.y, layers: [1], rots: [0], pen: [{ crash: 0, sq: 0 }] });
+    g.walls.push(
+      { x: 17.5, y: 5, w: 0.5, h: 10 }, { x: 26, y: 5, w: 0.5, h: 10 },
+      { x: 17.5, y: 5, w: 9, h: 0.5 }, { x: 17.5, y: 14.5, w: 9, h: 0.5 });
+    for (let i = 0; i < 40 && !b.task; i++) step();
+    assert.equal(b.task?.type, 'zone-photo', 'the unreachable stack falls through to the area photo');
+    for (let i = 0; i < 20; i++) step();
+    assert.equal(b.task?.type, 'zone-photo', 'the same unreachable stack does not cancel the area trip');
+  }
+
+  { // interrupt: a stack completed during area travel (or an approach leg) preempts
+    for (const approach of [false, true]) {
+      const { b, addStack, step } = setup(false);
+      for (let i = 0; i < 40 && !b.task; i++) step();
+      assert.equal(b.task?.type, 'zone-photo', 'the area trip starts with no stack pending');
+      if (approach) {
+        b.task.approach = true;
+        b.task.goal = { x: b.x + 4, y: b.y };
+        b.path = [{ x: b.x + 4, y: b.y }];
+      }
+      addStack();
+      for (let i = 0; i < 20 && b.task?.type !== 'inspect'; i++) step();
+      assert.equal(b.task?.type, 'inspect',
+        `a newly completed stack preempts area ${approach ? 'approach' : 'travel'}`);
+    }
+  }
+
+  { // finish: a started scan, or standing at the viewpoint posing, completes
+    for (const started of ['scan', 'pose']) {
+      const { g, b, addStack, step } = setup(false);
+      for (let i = 0; i < 40 && !b.task; i++) step();
+      assert.equal(b.task?.type, 'zone-photo');
+      Object.assign(b, { x: b.task.goal.x, y: b.task.goal.y, path: [], repath: 1e9 });
+      b.a = Math.atan2(b.task.center.y - b.y, b.task.center.x - b.x);
+      b.task.approach = false;
+      if (started === 'scan') { b.task.photoScanStartedAt = g.clock; b.shooting = 0.5; }
+      addStack();
+      for (let i = 0; i < 5; i++) step();
+      assert.equal(b.task?.type, 'zone-photo', `a started ${started} finishes despite the pending stack`);
+    }
+  }
+}
+
 // Level 125: an area in a pocket at the south map edge (wall north, wall
 // east) where only a far angle at full ring radius has a clear viewpoint.
 // Ring size is tried before angle, so the full-radius viewpoint wins over

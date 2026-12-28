@@ -1,8 +1,9 @@
 import { Mesh, parseColor } from './mesh.js';
 import { perspective, mul, viewBasis, projectPoint } from './mat.js';
-import { addStack, WALL_H, BOX_H, PAL } from './models.js';
+import { addStack, WALL_H } from './models.js';
 import { drawGl, renderPhotoScene } from './renderer.js';
 import { bindTrucks } from '../game.js';
+import { photoFraming } from '../photo-framing.js';
 
 // The inspector's frozen warehouse scene, seen from its low vantage point.
 // Photos without a scene use the original synthetic room.
@@ -12,32 +13,11 @@ const FLOOR = '#8b867b', LINE = '#6d695f', WALL = '#b9a27a', CEIL = '#3a4658', L
 
 // Pure: camera pose (`vp`, `eye`, `pitch`, `vfov`) that frames the whole stack, whatever its height.
 export function photoCamera(photo, w, h) {
-  const layers = Math.max(1, photo.layers.length), stackHeight = layers * (BOX_H + PAL);
-  const height = Math.max(stackHeight, (photo.frameRadius || 0) * 2), view = photo.view || 0;
-  const d = photo.scene ? Math.max(0.01, photo.dist) : Math.max(1.1, photo.dist || 1.4), near = Math.max(0.05, d - 0.7);
-  const top = Math.atan2(height - CAM_H, near), bottom = Math.atan2(-CAM_H, near);
-  let pitch = (top + bottom) / 2, vfov = Math.min(1.9, Math.max(0.7, (top - bottom) * 1.25 + 0.15));
+  const view = photo.view || 0;
+  const { pitch, vfov, dist: d } = photoFraming(photo, w, h);
   const c = Math.cos(view), s = Math.sin(view);
   const origin = photo.scene?.origin || { x: 0, y: 0 };
   const eye = [origin.x - c * d, origin.y - s * d, CAM_H];
-  if (photo.frameArea) {
-    const areaHeight = Math.max(stackHeight, (photo.frameArea.layers || 1) * (BOX_H + PAL));
-    const points = [-1, 1].flatMap((x) => [-1, 1].flatMap((y) => [0, areaHeight].map((z) => {
-      const dx = x * (photo.frameArea.w / 2 + 0.95), dy = y * (photo.frameArea.h / 2 + 0.95); // include posing bots at the edges
-      return { forward: d + dx * c + dy * s, side: -dx * s + dy * c, z: z - CAM_H };
-    })));
-    const angles = points.map((p) => Math.atan2(p.z, p.forward));
-    pitch = (Math.min(...angles) + Math.max(...angles)) / 2;
-    const pc = Math.cos(pitch), ps = Math.sin(pitch);
-    let half = 0;
-    for (const p of points) {
-      const forward = p.forward * pc + p.z * ps;
-      const up = p.z * pc - p.forward * ps;
-      half = Math.max(half, Math.atan2(Math.abs(up), forward),
-        Math.atan(Math.tan(Math.atan2(Math.abs(p.side), forward)) * h / w));
-    }
-    vfov = Math.min(3.05, Math.max(0.7, half * 2.08));
-  }
   const pc = Math.cos(pitch), ps = Math.sin(pitch);
   const f2h = 1 / Math.tan(vfov / 2), f2w = f2h * h / w;
   const proj = perspective(f2w, f2h, 0, NEAR, FAR);

@@ -1,9 +1,10 @@
 import { repairable } from '../repair.js';
 import { recordBoxFindings } from '../inspection-findings.js';
 import { BOT_R, CELL, FL_SPEED, SPEED, turnTo, botHome, botDrawPos, bots, truckCircles, clearOfTrucks, beaconState, areaMarkKey, zonesInArea, boostFactor } from './common.js';
-import { buildGrid, plan, pathLength, roomWaypoint, REPLAN, KEEP_ROUTE, blockedAhead, followPath, pushOut, watchStuck, skipped, reachableWithoutTrucks, startTruckWait, yieldToBots, clearBotSpot, requestRouteTicket, cancelRouteRequest, reachableCells, cellOf } from './nav.js';
+import { buildGrid, plan, pathLength, roomWaypoint, REPLAN, KEEP_ROUTE, blockedAhead, followPath, pushOut, watchStuck, skipped, reachableWithoutTrucks, startTruckWait, yieldToBots, clearBotSpot, requestRouteTicket, reachableCells, cellOf } from './nav.js';
 import { stepHead, settle, beaconPulse, threatOf, stepGreetPause } from './state.js';
 import { capturePhotoScene } from '../photo-scene.js';
+import { photoFraming } from '../photo-framing.js';
 import { BOX_HALF_X, BOX_H, PAL, halfY, pointRectDist } from '../geom.js';
 import { addBotShape, addLightbar } from './mesh.js';
 import { routeReady, routeResult } from './recovery.js';
@@ -230,6 +231,33 @@ function stepLamp(g, b, dt) {
   }
 }
 
+// Beam width follows the picture the scan is about to take: the shader's
+// smoothstep(cone, cone + 0.2, dot) reaches half strength at cone + 0.1, so
+// cone = cos(hfov / 2) - 0.1 puts the half-strength edge exactly on the
+// photo's frame edge. A one-layer stack gets a narrow beam, a tall stack or
+// a wide area frame a wider one, instead of one fixed cone for every subject.
+function flashlightCone(b, g) {
+  const lens = { x: b.x + Math.cos(b.a) * 0.3, y: b.y + Math.sin(b.a) * 0.3 };
+  const task = b.task;
+  let photo;
+  if (task?.type === 'zone-photo' && task.area && task.center) {
+    const { area, center } = task;
+    const layers = Math.max(b.aim?.h || 1,
+      ...(task.zones || []).map((zone) => g?.stacks?.find((stack) =>
+        Math.hypot(stack.x - zone.x, stack.y - zone.y) < 0.5)?.layers.length || 0));
+    photo = {
+      layers, scene: true,
+      dist: Math.hypot(center.x - lens.x, center.y - lens.y),
+      view: Math.atan2(center.y - lens.y, center.x - lens.x),
+      frameRadius: Math.hypot(area.w / 2 + 0.3 + BOT_R, area.h / 2 + 0.3 + BOT_R) + 0.75,
+      frameArea: { w: area.w, h: area.h, layers },
+    };
+  } else {
+    photo = { layers: b.aim.h, scene: true, dist: Math.hypot(b.aim.x - lens.x, b.aim.y - lens.y) };
+  }
+  return Math.cos(photoFraming(photo).hfov / 2) - 0.1;
+}
+
 export function inspectorFlashlight(b, g = null) {
   if (!b || b.show <= 0) return null;
   const pose = inspectorLampPose(b, g);
@@ -237,7 +265,7 @@ export function inspectorFlashlight(b, g = null) {
   const { x, y, z, target } = pose;
   const distance = Math.hypot(target.x - x, target.y - y, target.z - z);
   const dir = pose.dir.map((v) => v * distance);
-  return { x, y, z, dir, r: Math.hypot(...dir) + 3, col: [1.4, 1.32, 1.1], cone: 0.35, decay: 1.1, lowShadow: true };
+  return { x, y, z, dir, r: Math.hypot(...dir) + 3, col: [1.4, 1.32, 1.1], cone: flashlightCone(b, g), decay: 1.1, lowShadow: true };
 }
 
 // Fingerprint of a floor stack's exact arrangement: any nudge changes it.
@@ -849,7 +877,7 @@ function stepInspectorWork(g, bot, dt, task, done, stackAt, wonky) {
     recordBoxFindings(stack, photo);
     if (!photo.ok) expandFailedAreaPhoto(g, zone, key);
     bot.lastJobTruck = playerOf(stack.pen)?.id ?? null; bot.lastJobType = 'stack';
-    photo.scene = capturePhotoScene(g, stack, photo.view, photo.dist, inspectorFlashlight(bot));
+    photo.scene = capturePhotoScene(g, stack, photo.view, photo.dist, inspectorFlashlight(bot, g));
     g.photo = photo;
     (g.inspections.sigs ||= {})[key] = stackSig(stack);
     stack.touched = false;
@@ -893,6 +921,22 @@ export function stepInspector(g, dt, done, stackAt, wonky) {
   stepLamp(g, bot, dt);
 }
 
+function assignInspectorPick(bot, best) {
+  bot.waiting = false;
+  const end = best.path.at(-1) || bot, { zone, key, area } = best;
+  if (area) {
+    bot.job = { key, area, phase: 'zone-photo' };
+    bot.task = { type: 'zone-photo', key, area, zones: best.zones, center: best.center,
+      target: best.center, goal: { x: end.x, y: end.y }, approach: !!best.approach };
+  } else {
+    bot.job = { key, zone, phase: 'inspect' };
+    bot.task = { type: 'inspect', key, id: key,
+      target: { x: zone.x, y: zone.y, color: zone.color },
+      goal: { x: end.x, y: end.y } };
+  }
+  bot.target = bot.task.key; bot.planKey = bot.task.key; bot.path = best.path; bot.shooting = 0;
+}
+
 // Inspector targeting: commit to the nearest reachable pending drop point and its viewing position.
 export function inspectorStep(g, dt, done, stackAt, wonky) {
   const bot = g.inspector;
@@ -906,7 +950,7 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
   bot.goal = null;
   const stackJobs = bot.task || bot.state === 'flee' ? [] : findInspectorJobs(g, bot, done, stackAt);
   const areaJobs = bot.task || bot.state === 'flee' ? [] : findAreaPhotoJobs(g, done, stackAt);
-  const jobs = areaJobs.length ? areaJobs : stackJobs;
+  const jobs = stackJobs.length ? stackJobs : areaJobs;
   if (stepGreetPause(g, bot, dt)) return;
   if (bot.task?.type === 'zone-photo' && areaScanTimedOut(g, bot.task) && bot.show === 1
     && bot.state !== 'flee' && !threatOf(g, bot, true).kind) {
@@ -926,15 +970,20 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
     if (!requestRouteTicket(g, bot)) {
       bot.waiting = true;
     } else {
-    let picked = areaJobs.length ? { best: pickAreaPhotoJob(g, bot, areaJobs), truckBlocked: false, botBlocked: null, grid: null }
-      : stackJobs.length ? pickInspectorJob(g, bot, stackJobs)
-        : { best: null, truckBlocked: false, botBlocked: null, grid: null };
-    // Starvation guard: an area job that cannot be picked right now must not
-    // suppress stack photos. Fall through to the stack pick in the same
-    // attempt (level 124: a far area viewpoint plan truncated every retry
-    // and the last two stacks were never photographed).
-    const areaPicked = !!picked.best;
-    if (areaJobs.length && !picked.best && stackJobs.length) picked = pickInspectorJob(g, bot, stackJobs);
+    // Stack photos first: a pending stack over its drop point is the one
+    // that may need action, the area photo is the group picture. The area
+    // pick is the fallthrough when no stack can be reached right now, so an
+    // unreachable stack does not block area photos either.
+    let picked = stackJobs.length ? pickInspectorJob(g, bot, stackJobs)
+      : { best: null, truckBlocked: false, botBlocked: null, grid: null };
+    let areaPicked = false;
+    if (!picked.best && areaJobs.length) {
+      const areaBest = pickAreaPhotoJob(g, bot, areaJobs);
+      if (areaBest) {
+        picked = { best: areaBest, truckBlocked: false, botBlocked: null, grid: null };
+        areaPicked = true;
+      }
+    }
     const { best, truckBlocked, botBlocked, grid } = picked;
     if (!best && botBlocked && yieldToBots(g, bot, botBlocked.score, botBlocked.reached, grid, false, null, botBlocked.scoreBound)) { bot.repath = REPLAN; return; }
     // Area-photo framing failure is not a navigation failure: no viewpoint
@@ -948,26 +997,38 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
     else if (areaJobs.length && !best) bot.routeRetryAt = g.clock + REPLAN;
     if (bot.routeFailed) return;
     if (best) {
-      bot.waiting = false;
-      const end = best.path.at(-1) || bot, { zone, key, area } = best;
-      if (area) {
-        bot.job = { key, area, phase: 'zone-photo' };
-        bot.task = { type: 'zone-photo', key, area, zones: best.zones, center: best.center,
-          target: best.center, goal: { x: end.x, y: end.y }, approach: !!best.approach };
-      } else {
-        bot.job = { key, zone, phase: 'inspect' };
-        bot.task = { type: 'inspect', key, id: key,
-          target: { x: zone.x, y: zone.y, color: zone.color },
-          goal: { x: end.x, y: end.y } };
-      }
-      if (!bot.task && !jobs.length) cancelRouteRequest(g, bot);
-      bot.target = bot.task.key; bot.planKey = bot.task.key; bot.path = best.path; bot.shooting = 0;
+      assignInspectorPick(bot, best);
     } else if (truckBlocked) {
       startTruckWait(g, bot, grid, truckBlocked.score, false, null, truckBlocked.scoreBound, truckBlocked.openPath);
       bot.repath = REPLAN;
       return;
     }
     bot.repath = best ? KEEP_ROUTE : REPLAN;
+    }
+  }
+  // A stack completed while the inspector travels to an area photo preempts
+  // the trip: the stack is the actionable subject. Once the scan/pose has
+  // started (scan clock running, or standing at the viewpoint lining up) the
+  // area photo finishes instead. The re-pick is throttled and only preempts
+  // for a stack that is actually reachable, so the unreachable stack an area
+  // photo fell through from does not cancel it every tick.
+  if (bot.task?.type === 'zone-photo' && bot.state !== 'flee' && routeReady(g, bot)
+      && bot.task.photoScanStartedAt == null && !(bot.shooting > 0)
+      && (bot.task.approach || bot.path?.length
+        || Math.hypot(bot.task.goal.x - bot.x, bot.task.goal.y - bot.y) >= 0.35)
+      && !(bot.stackPreemptAt > g.clock)) {
+    const pending = findInspectorJobs(g, bot, done, stackAt);
+    if (!pending.length) bot.stackPreemptAt = g.clock + REPLAN;
+    else if (requestRouteTicket(g, bot)) {
+      const { best } = pickInspectorJob(g, bot, pending);
+      if (best) {
+        clearInspectorJob(g, bot);
+        assignInspectorPick(bot, best);
+        bot.repath = KEEP_ROUTE;
+        bot.routeFailures = 0; bot.botWaitSince = null;
+      } else {
+        bot.stackPreemptAt = g.clock + REPLAN;
+      }
     }
   }
   const task = bot.task;
