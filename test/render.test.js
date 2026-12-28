@@ -3381,10 +3381,12 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.equal(count(ov, truckGhostColor(0)), 13 * 12, 'one lit segment, thirteen ghost');
 }
 
-// Parking assist: a complete stack hovering over its drop point owns the display at digit
+// Parking assist: a right-colour stack hovering over its drop point owns the display at digit
 // strength — two truck-relative axes in three bands (outer blink far, whole centre line
-// blink near, solid line right), cross when both are right, weak arrival X underneath. Complete is relative to that drop point's required count; partial stacks get
-// no assist (stacks are built elsewhere, not on drop zones).
+// blink near, solid line right), cross when both are right, weak arrival X underneath.
+// Partial and excess loads assist too (arrive full, unload some, carry the rest on); only
+// when every carried box fits on the stack standing on that drop point does the height digit
+// keep priority until both axes reach the near band. Barrels assist only as a pair.
 {
   // Truck at (10,10) heading +x: carried centre (11,10). Zone offsets are from there.
   const mk = (over = {}) => ({
@@ -3439,13 +3441,15 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     'assist engages at 0.9 tiles from the drop point');
   assert.equal(park({ zones: [{ x: 11.91, y: 10, color: 1, count: 3 }] }), null,
     'beyond 0.9 tiles no assist');
-  // Full is relative to the drop point: same load, different required counts.
-  assert.equal(park({ zones: [{ x: 11, y: 10, color: 1, count: 4 }] }), null,
-    'three layers over a count-4 drop point is a partial stack: no assist');
-  assert.equal(park({ zones: [{ x: 11, y: 10, color: 1, count: 2 }] }), null,
-    'three layers over a count-2 drop point is not its stack either: no assist');
-  assert.equal(park({ carried: [1], carriedPen: [{ crash: 0 }], carriedOffs: [{ x: 0, y: 0 }] }), null,
-    'a single box over a count-3 drop point gets no assist');
+  // Right colour is enough: partial and excess loads assist over an empty drop point.
+  assert.equal(park({ zones: [{ x: 11, y: 10, color: 1, count: 4 }] }), 'NJGL',
+    'three layers over a count-4 drop point: partial stack still assists');
+  assert.equal(park({ zones: [{ x: 11, y: 10, color: 1, count: 2 }] }), 'NJGL',
+    'three layers over a count-2 drop point: excess load still assists');
+  assert.equal(park({ carried: [1], carriedPen: [{ crash: 0 }], carriedOffs: [{ x: 0, y: 0 }] }), 'NJGL',
+    'a single box over a count-3 drop point assists');
+  assert.equal(park({ zones: [{ x: 11, y: 10, color: 2, count: 3 }] }), null,
+    'wrong colour over the drop point: no assist');
   assert.equal(park({ carried: [1, 2, 1] }), null, 'mixed colours get no assist');
   // Barrel pair is the full stack for a count-1 barrel zone; a lone half is not.
   const barrel = {
@@ -3455,7 +3459,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   };
   assert.equal(park(barrel), 'NJGL', 'barrel pair over its zone: assist');
   assert.equal(park({ ...barrel, carried: [6], carriedPen: [{ crash: 0, barrelPart: 'base' }], carriedOffs: [{ x: 0, y: 0 }] }), null,
-    'a lone barrel base is not the full stack');
+    'a lone barrel base gets no assist: barrels assist only as a pair');
   // Wide load only assists over a wide zone.
   const wide = { carried: [5], carriedPen: [{ crash: 0, wide: true }], carriedOffs: [{ x: 0, y: 0 }] };
   assert.equal(park({ ...wide, zones: [{ x: 11, y: 10, color: 5, count: 1, wide: true }] }), 'NJGL',
@@ -3477,6 +3481,48 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   const turned = mk({ fl: { x: 10, y: 10, a: Math.PI / 2, speed: 0, steer: 0, gear: 'D' },
     zones: [{ x: 10, y: 11.5, color: 1, count: 3 }] });
   assert.equal(roofGlyphs(turned).park, 'AGL', 'axes rotate with the truck, not the world');
+  // Fits-all: the height digit keeps priority until both axes reach the near band, then the
+  // assist takes over — even when the merged stack overshoots the zone's required count.
+  const onZone = (layers, pen) => [{ x: 11, y: 10, layers, rots: layers.map(() => 0),
+    pen: pen || layers.map(() => ({ crash: 0 })), a: 0, offs: layers.map(() => ({ x: 0, y: 0 })) }];
+  const far = { zones: [{ x: 11.6, y: 10, color: 1, count: 4 }], stacks: onZone([1, 1]) };
+  far.stacks[0].x = 11.6;
+  assert.deepEqual(roofGlyphs(mk(far)), { digit: '2', nav: 'X', alt: null, park: null },
+    'carried 3 onto stack 2 at a count-4 zone, far: digit wins (overshoot still fits physically)');
+  assert.equal(park({ ...far, zones: [{ x: 11.45, y: 10, color: 1, count: 4 }],
+    stacks: [{ ...far.stacks[0], x: 11.45 }] }), 'NJGL',
+    'both axes inside the near band: assist takes over, centre line blinking');
+  assert.equal(roofGlyphs(mk({ zones: [{ x: 11.6, y: 10.3, color: 1, count: 4 }],
+    stacks: [{ ...far.stacks[0], x: 11.6, y: 10.3 }] })).park, null,
+    'one axis far, one near: digit still wins until the last outer segment would move in');
+  assert.equal(park({ ...far, fl: { x: 10, y: 10, a: 0, speed: 0, steer: 0, gear: 'R' } }), 'AGL',
+    'in reverse the assist always wins, fits or not (no height sensor there)');
+  // The digit describes the stack on the zone, not a taller neighbour in the sensor zone.
+  const neighbour = mk({ ...far, stacks: [...far.stacks,
+    { x: 12.2, y: 10, layers: [2, 2, 2], rots: [0, 0, 0], pen: [{}, {}, {}], a: 0,
+      offs: [{ x: 0, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 0 }] }] });
+  assert.equal(roofGlyphs(neighbour).digit, '2', 'digit is the on-zone stack, not the taller neighbour');
+  // No fits, no digit priority: assist from the engage radius in.
+  assert.equal(park({ ...far, stacks: onZone([1, 1, 1]).map((st) => ({ ...st, x: 11.6 })) }), 'AGL',
+    'merged height past five cannot fit: assist even far');
+  assert.equal(park({ ...far, stacks: onZone([2, 2]).map((st) => ({ ...st, x: 11.6 })) }), 'AGL',
+    'wrong-colour stack on the zone: assist, no invitation to merge onto it');
+  assert.equal(park({ ...far, stacks: onZone([1, 1], [{ crash: 0 }, { crash: 0, open: true }])
+    .map((st) => ({ ...st, x: 11.6 })) }), 'AGL', 'open top blocks merging: assist even far');
+  assert.equal(park({ ...far, stacks: onZone([1, 1], [{ crash: 0 }, { crash: 0, tip: 1 }])
+    .map((st) => ({ ...st, x: 11.6 })) }), 'AGL', 'toppled pen blocks merging: assist even far');
+  // Fresh decision: the on-zone stack growing past fits flips digit to assist at the same
+  // clock and stack count (another truck merging must not leave a stale digit).
+  const growing = mk(far);
+  assert.equal(roofGlyphs(growing).digit, '2', 'fits: digit first');
+  growing.stacks[0].layers.push(1); growing.stacks[0].pen.push({ crash: 0 });
+  assert.equal(roofGlyphs(growing).park, 'AGL', 'stack grew past fits: assist immediately, no stale cache');
+  // Nearest qualifying zone decides: a nearer fits-zone shows the digit even though a
+  // farther empty zone would assist.
+  assert.equal(roofGlyphs(mk({ zones: [{ x: 11.55, y: 10, color: 1, count: 4 },
+    { x: 10.35, y: 10, color: 1, count: 4 }],
+    stacks: onZone([1, 1]).map((st) => ({ ...st, x: 11.55 })) })).digit, '2',
+    'nearest zone is the fits one: digit, not the farther zone assist');
   // Mesh: the cross lights four segments at full digit strength, the weak X its four
   // diagonals at navigation strength, the rest ghost.
   const g = newGame(1);

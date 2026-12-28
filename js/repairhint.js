@@ -1,5 +1,5 @@
 import { repairable } from './repair.js';
-import { zoneDone, carriedDrawH, carriedWorldOffs, sensorStack, isSolved } from './game.js';
+import { zoneDone, carriedDrawH, carriedWorldOffs, sensorStack, isSolved, topOpen, isToppled } from './game.js';
 import { FL, MAX_LAYERS, toWorld } from './forklift.js';
 import { BOX_HALF_X, halfY, LEVEL_H } from './geom.js';
 import { pairedDoorDirections } from './doorways.js';
@@ -206,40 +206,44 @@ export function gpsArrowAngle(g, channel, target) {
   return pose.angle;
 }
 
-// Parking assist: hovering a *complete* stack over its drop point turns the display into a
-// two-axis parking guide at digit strength (100%), replacing the height digit and the
-// alternative arrow — the player has chosen to place, so close-quarters height and the
-// repair offer wait until the truck leaves. Complete is relative to that drop point: the
-// carried layer count must match the zone's required count (a barrel pair for a count-1
-// barrel zone, wide matching wide), mirroring stackFillsZone's load test in game.js. A
-// partial stack gets no assist — stacks are built elsewhere, not on drop zones, and the
-// full-strength guide is the reward for arriving with the whole stack. Axes are
-// truck-relative (segment A points at the truck front, so blinking A means drive forward
-// whatever the approach angle), three bands per axis: far error blinks the outer segments
-// (A further forward or D further back, F+E more left or B+C more right), near error blinks
-// the whole centre line instead (N+J depth, G+L side — the line moves in as the stack
-// centres, direction given by the outer band just left and the stack against the zone), and
-// an axis inside the deadband lights its centre line solid, so both axes right is the solid
-// cross N+J+G+L. The weak arrival X stays lit under the guide at navigation strength: its
-// diagonals share no segment with the guide, and inside the engage radius the truck is
-// always inside the arrival radius, so the X is the ordinary navigation state being refined,
-// not a new signal. Rotation stays the player's job. Blink phase comes
-// from the game clock, so every player's view agrees; derived from synced state per truck.
+// Parking assist: hovering a stack of the right colour over its drop point turns the display
+// into a two-axis parking guide at digit strength (100%) — partial and excess loads too, since
+// the usual flow is arriving full, unloading some boxes, and carrying the rest to the next drop
+// point. Barrels still assist only as a pair (a barrel cannot be split) and wide loads only
+// over wide zones. One exception: when every carried box fits on the stack already standing on
+// that drop point — same colour, mergeable (no open top, barrel top or toppled pen, wide
+// matching wide) and the merged height within MAX_LAYERS, even past the zone's required count —
+// the height digit keeps priority while the load is still far, because the decision then is
+// "lower onto the stack", and the assist takes over only once both axes are inside the near
+// band, where the blink would move in to the centre lines anyway. In reverse the sensor is off,
+// so the assist always wins there. While active the assist replaces the height digit and the
+// alternative arrow — the player has chosen to place. Axes are truck-relative (segment A points
+// at the truck front, so blinking A means drive forward whatever the approach angle), three
+// bands per axis: far error blinks the outer segments (A further forward or D further back,
+// F+E more left or B+C more right), near error blinks the whole centre line instead (N+J depth,
+// G+L side — the line moves in as the stack centres, direction given by the outer band just
+// left and the stack against the zone), and an axis inside the deadband lights its centre line
+// solid, so both axes right is the solid cross N+J+G+L. The weak arrival X stays lit under the
+// guide at navigation strength: its diagonals share no segment with the guide, and inside the
+// engage radius the truck is always inside the arrival radius, so the X is the ordinary
+// navigation state being refined, not a new signal. Rotation stays the player's job. Blink
+// phase comes from the game clock, so every player's view agrees; derived from synced state
+// per truck. Returns { park } while assisting, { digit } (the on-zone stack's height) while
+// the digit keeps priority, or null when no drop point qualifies.
 const PARK_RADIUS = 0.9; // carried-centre distance from the drop point that engages the assist
 const PARK_DEADBAND = 0.15; // per-axis centre error that still counts as right (free shift is 0.19)
 const PARK_NEAR = 0.45; // per-axis error where the blink moves in to the centre line (half the radius)
-export function parkingAssist(g) {
+function parkingDecision(g) {
   if (g.status !== 'play' || !g.carried?.length || !g.carried.every((color) => color === g.carried[0])) return null;
   const color = g.carried[0], pens = g.carriedPen || [];
   if (pens.some((pen) => pen?.tip || pen?.loose)) return null;
-  const fullFor = (zone) => (color === 6
-    ? zone.count === 1 && g.carried.length === 2 && pens[0]?.barrelPart === 'base' && pens[1]?.barrelPart === 'top'
-    : g.carried.length === zone.count) && !!zone.wide === !!pens[0]?.wide;
+  // A barrel assists only as a pair over a count-1 barrel zone; a lone half is a repair matter.
+  if (color === 6 && !(g.carried.length === 2 && pens[0]?.barrelPart === 'base' && pens[1]?.barrelPart === 'top')) return null;
   const off = g.carriedOffs?.[0];
   const centre = toWorld(g.fl, FL.carryX + (off?.x || 0), off?.y || 0);
   let zone = null, best = PARK_RADIUS + 1e-9;
   for (const z of g.zones || []) {
-    if (z.color !== color || !fullFor(z) || zoneDone(g, z)) continue;
+    if (z.color !== color || (color === 6 && z.count !== 1) || !!z.wide !== !!pens[0]?.wide || zoneDone(g, z)) continue;
     const d = dist(centre, z);
     if (d <= best) { best = d; zone = z; }
   }
@@ -248,13 +252,31 @@ export function parkingAssist(g) {
   const cos = Math.cos(g.fl.a), sin = Math.sin(g.fl.a);
   const forward = dx * cos + dy * sin; // error along the truck front
   const right = -dx * sin + dy * cos; // error toward the truck's right
+  // The stack standing on this drop point (same centre test as stackFillsZone), nearest first:
+  // only it can claim the digit, never a taller neighbour the sensor happens to see.
+  let stack = null, stackBest = Infinity;
+  for (const s of g.stacks || []) {
+    if (Math.abs(s.x - zone.x) >= 0.5 || Math.abs(s.y - zone.y) >= 0.5) continue;
+    const d = dist(s, zone);
+    if (d < stackBest) { stackBest = d; stack = s; }
+  }
+  const blocks = stack && (topOpen(stack.pen) || stack.pen?.[stack.pen.length - 1]?.barrelPart === 'top'
+    || isToppled(stack.pen?.[stack.pen.length - 1]) || isToppled(stack.pen?.[0]));
+  const fits = stack && stack.layers.every((c) => c === color) && !blocks
+    && !!stack.pen?.[0]?.wide === !!pens[0]?.wide
+    && stack.layers.length + g.carried.length <= MAX_LAYERS;
+  // Digit priority until both axes reach the near band: the handover is exactly where the
+  // last outer segment would become a blinking centre line. Reverse has no sensor, so no digit.
+  if (fits && g.fl.gear !== 'R' && Math.max(Math.abs(forward), Math.abs(right)) > PARK_NEAR + 1e-9)
+    return { digit: stack.layers.length };
   const blinkOn = Math.floor(g.clock * 6) % 2 === 0; // 3 Hz, same phase for every view
   const axis = (error, line, positive, negative) => Math.abs(error) <= PARK_DEADBAND + 1e-9 ? line
     : !blinkOn ? '' : Math.abs(error) <= PARK_NEAR + 1e-9 ? line : error > 0 ? positive : negative;
   const depth = axis(forward, 'NJ', 'A', 'D');
   const side = axis(right, 'GL', 'BC', 'FE');
-  return depth + side;
+  return { park: depth + side };
 }
+export const parkingAssist = (g) => parkingDecision(g)?.park ?? null;
 
 // Roof display glyphs for one truck, as three simultaneous channels plus parking assist: the height digit while a
 // stack is in the sensor zone, the ordinary navigation arrow (zone/parking), and the
@@ -274,8 +296,12 @@ const ROOF_DIRS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 const roofSectors = new WeakMap(); // owner -> { nav, alt } sector indices
 const roofTargets = new WeakMap(); // per truck, one frame: dynamicMeshes runs several times per frame
 export function roofGlyphs(g) {
+  // Parking decision computed fresh, outside the route cache: it reads the on-zone stack's
+  // height, which can change (another truck merging) without the stack count changing.
+  const parking = parkingDecision(g);
   const stack = sensorStack(g);
-  const digit = stack ? String(Math.min(MAX_LAYERS, stack.layers.length)) : null;
+  const digit = parking?.digit != null ? String(Math.min(MAX_LAYERS, parking.digit))
+    : stack ? String(Math.min(MAX_LAYERS, stack.layers.length)) : null;
   const owner = g.truck || g.fl;
   const carriedKey = g.carried?.join(',');
   // The alternative channel reads carried-pen damage/tape/oil, so the cache key carries a
@@ -295,7 +321,7 @@ export function roofGlyphs(g) {
       root: g.root || g, clock: g.clock, x: g.fl.x, y: g.fl.y, a: g.fl.a, offKey, carriedKey, penKey,
       zones: g.zones, stacksLen: g.stacks?.length, status: g.status, force: hint.force,
       solved: !g.endless && !!g.zones?.length && isSolved(g),
-      info: navRouteInfo(g), altInfo: altRouteInfo(g), park: parkingAssist(g),
+      info: navRouteInfo(g), altInfo: altRouteInfo(g),
     };
     roofTargets.set(owner, cached);
   }
@@ -315,7 +341,7 @@ export function roofGlyphs(g) {
   };
   // Parking assist owns the display at digit strength: no height digit, no alternative
   // arrow — but the weak arrival X stays under the guide.
-  if (cached.park !== null) return { digit: null, nav: 'X', alt: null, park: cached.park };
+  if (parking?.park != null) return { digit: null, nav: 'X', alt: null, park: parking.park };
   const nav = glyphFor(cached.info, 'roof-zone', 'nav');
   const alt = glyphFor(cached.altInfo, 'roof-alt', 'alt');
   roofSectors.set(owner, sectors);
