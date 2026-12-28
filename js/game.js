@@ -965,7 +965,7 @@ export function gameFromLayout(lvl, levelNumber, seed = 0, hard = false, serialB
     doors: lvl.doors,
     rooms: lvl.rooms,
     stacks: lvl.stacks.map((s) => wonkyStack(s)),
-    inspections: { seen: [], sigs: {}, photos: {}, areaPhotos: {}, checkedAreas: [], recall: {} },
+    inspections: { seen: [], sigs: {}, photos: {}, areaPhotos: {}, truckPhotos: [], checkedAreas: [], recall: {} },
     shift: newShiftStats(), // shift-report counters (host-counted, saved/snapshotted)
     parking: { ...toWorld(lvl.start, (FL.back + FL.front) / 2, 0), a: lvl.start.a },
     start: { x: lvl.start.x, y: lvl.start.y, a: lvl.start.a },
@@ -3134,6 +3134,8 @@ export function endPhotos(g) {
     }
     out.push(endCache.get(src));
   }
+  // Truck portraits join the gallery in time order with the rest.
+  for (const photo of g.inspections?.truckPhotos || []) out.push(photo);
   return out.sort((a, b) => (a.t ?? 0) - (b.t ?? 0));
 }
 

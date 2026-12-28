@@ -1,4 +1,5 @@
 import { repairable } from '../repair.js';
+import { FL, toWorld } from '../forklift.js';
 import { recordBoxFindings } from '../inspection-findings.js';
 import { BOT_R, CELL, FL_SPEED, SPEED, turnTo, botHome, botDrawPos, bots, truckCircles, clearOfTrucks, beaconState, areaMarkKey, zonesInArea, boostFactor } from './common.js';
 import { buildGrid, plan, pathLength, roomWaypoint, REPLAN, KEEP_ROUTE, blockedAhead, followPath, pushOut, watchStuck, skipped, reachableWithoutTrucks, startTruckWait, yieldToBots, clearBotSpot, requestRouteTicket, reachableCells, cellOf } from './nav.js';
@@ -46,6 +47,18 @@ export const FLASH_SECS = 0.35;
 export const WHEEL_R = 0.12;
 // Maximum distance from a job target considered close enough to begin inspection.
 export const AT_JOB = 0.35;
+// Lowest-priority truck portrait: a truck still for this long earns a job,
+// then that truck cools down before the next one, so a parked truck gets a
+// fresh group photo about once a minute (20 s still + 40 s cooldown).
+export const TRUCK_PHOTO_IDLE_SECS = 20;
+export const TRUCK_PHOTO_COOLDOWN_SECS = 40;
+export const TRUCK_PHOTO_MAX = 4;
+export const TRUCK_PHOTO_CAPTIONS = [
+  'THE TRUCK HAS NOT MOVED. WE HAVE.',
+  'STILL LIFE, WITH FORKLIFT.',
+  'WE POSED. THE TRUCK PRETENDED NOT TO NOTICE.',
+  'GROUP PHOTO. THE TRUCK IS THE TALL ONE.',
+];
 const LAMP_JOINT = [-0.12, 0.09, 0.65], LAMP_LENGTH = 0.23, LAMP_FRONT = LAMP_LENGTH * 2 / 3;
 export const LAMP_MAX_SPEED = 3;
 const LAMP_SPRING = 8;
@@ -67,7 +80,7 @@ export function makeInspector(g) {
 
 export function inspectorBotShape(bot, boxH, pal, beacon = null, lit = true, g = null) {
   if (!bot || bot.show <= 0) return null;
-  const sc = bot.task?.type === 'zone-photo' ? null : scanBeam(bot);
+  const sc = ['zone-photo', 'truck-photo'].includes(bot.task?.type) ? null : scanBeam(bot);
   const face = bot.a + Math.PI / 2;
   const spin = -(bot.roll || 0);
   const wheels = [];
@@ -240,7 +253,7 @@ function flashlightCone(b, g) {
   const lens = { x: b.x + Math.cos(b.a) * 0.3, y: b.y + Math.sin(b.a) * 0.3 };
   const task = b.task;
   let photo;
-  if (task?.type === 'zone-photo' && task.area && task.center) {
+  if ((task?.type === 'zone-photo' || task?.type === 'truck-photo') && task.area && task.center) {
     const { area, center } = task;
     const layers = Math.max(b.aim?.h || 1,
       ...(task.zones || []).map((zone) => g?.stacks?.find((stack) =>
@@ -514,7 +527,8 @@ function pickAreaPhotoJob(g, bot, jobs) {
       // of waiting (or exploding) in place.
       if (!door && Math.hypot(bot.x - center.x, bot.y - center.y) < radius) {
         const a = Math.atan2(bot.y - center.y, bot.x - center.x);
-        for (let k = 0; k < 16 && !best; k++) {
+        let planned = 0;
+    for (let k = 0; k < 16 && !best && planned < 4; k++) {
           const ang = a + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * Math.PI / 8;
           const p = { x: center.x + Math.cos(ang) * radius, y: center.y + Math.sin(ang) * radius };
           if (!clearBotSpot(g, bot, p)) continue;
@@ -706,8 +720,142 @@ function pickInspectorJob(g, bot, jobs) {
   return { best, truckBlocked, botBlocked, grid };
 }
 
+// --- Truck portraits (lowest priority) -------------------------------------
+// A truck counts as still only with no drive/fork input and no speed: a
+// driver holding the throttle against a wall is working, not posing. The
+// idle clock lives on the inspector (saved/snapshotted with it); cooldowns
+// are per truck id, so each parked truck earns its own portrait cadence.
+const truckStill = (t) => {
+  if (!t || t.gone || Math.abs(t.fl.speed) > 0.05) return false;
+  const input = t.input || {};
+  const thr = input.thr ?? (input.up ? 1 : 0) - (input.down ? 1 : 0);
+  const str = input.str ?? (input.right ? 1 : 0) - (input.left ? 1 : 0);
+  return !thr && !str && !input.fu && !input.fd && !input.forkUp && !input.forkDown;
+};
+const truckCenter = (t) => toWorld(t.fl, (FL.back + FL.front) / 2, 0);
+
+function trackTruckIdle(g, bot, dt) {
+  bot.truckPhotoIdle ||= {};
+  for (const t of g.trucks || []) {
+    if (truckStill(t)) bot.truckPhotoIdle[t.id] = (bot.truckPhotoIdle[t.id] || 0) + dt;
+    else bot.truckPhotoIdle[t.id] = 0;
+  }
+}
+
+export function findTruckPhotoJobs(g, bot) {
+  return (g.trucks || []).filter((t) => truckStill(t)
+    && (bot.truckPhotoIdle?.[t.id] || 0) >= TRUCK_PHOTO_IDLE_SECS
+    && g.clock >= (bot.truckPhotoCooldownUntil?.[t.id] || 0))
+    .map((truck) => {
+      const center = truckCenter(truck);
+      // Synthetic posing frame around the truck: the area-photo pose
+      // machinery fans idle bots around this rect, clear of the truck.
+      const area = { x: center.x - 1.7, y: center.y - 1.7, w: 3.4, h: 3.4 };
+      return { key: `truck-photo:${truck.id}`, truck, truckId: truck.id, center, area };
+    });
+}
+
+// Viewpoint on a ring around the truck, front three-quarter preferred. The
+// preferred angle rotates with every portrait taken, and the pose seed
+// rotates which side each bot fans to, so repeat portraits of a parked
+// truck vary in camera and in who stands where.
+function pickTruckPhotoJob(g, bot, jobs) {
+  const grid = buildGrid(g, 0.45, false, bot);
+  const serial = bot.truckPhotoSerial || 0;
+  let best = null;
+  for (const job of jobs) {
+    const { center, truck } = job;
+    const obstacles = sightObstacles(g, center, 7, null);
+    const preferred = truck.fl.a + Math.PI / 4 + serial * Math.PI / 6;
+    let planned = 0;
+    for (let k = 0; k < 16 && !best && planned < 4; k++) {
+      const angle = preferred + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * Math.PI / 8;
+      for (const radius of [4.4, 3.8, 5.2]) {
+        const p = { x: center.x + Math.cos(angle) * radius, y: center.y + Math.sin(angle) * radius };
+        if (!clearBotSpot(g, bot, p)) continue;
+        if (obstacles.some((o) => sightHits(p, center, o.cx, o.cy, o.hx, o.hy, o.rot))) continue;
+        planned++;
+        const path = plan(grid, bot, 80, (x, y) => Math.hypot(x - p.x, y - p.y),
+          { ...p, radius: AT_JOB }, null, { maxNodes: 6000 });
+        const end = path.at(-1);
+        if (!end) continue;
+        const remaining = Math.hypot(end.x - p.x, end.y - p.y);
+        const progress = Math.hypot(bot.x - p.x, bot.y - p.y) - remaining;
+        if (remaining < AT_JOB) {
+          best = { ...job, path, goal: end, length: pathLength(bot, path), poseSeed: serial };
+          break;
+        }
+        // Far truck: take the partial route as an approach leg and re-pick
+        // the viewpoint on arrival, like a far area photo.
+        if (progress > 1 && pathLength(bot, path) > 1) {
+          best = { ...job, path, goal: end, length: pathLength(bot, path), approach: true, poseSeed: serial };
+          break;
+        }
+      }
+    }
+    if (best) break;
+  }
+  return best;
+}
+
+function truckPhotoTruck(g, task) {
+  const truck = (g.trucks || []).find((t) => t.id === task.truckId);
+  if (!truckStill(truck)) return null;
+  // The portrait is of where the truck parked; if it crept away from the
+  // frozen centre the job is stale even at walking speed.
+  return Math.hypot(truckCenter(truck).x - task.center.x, truckCenter(truck).y - task.center.y) <= 0.35
+    ? truck : null;
+}
+
+function photographTruck(g, bot, task) {
+  const { center } = task;
+  const lens = { x: bot.x + Math.cos(bot.a) * 0.3, y: bot.y + Math.sin(bot.a) * 0.3 };
+  const view = Math.atan2(center.y - lens.y, center.x - lens.x);
+  const dist = Math.hypot(center.x - lens.x, center.y - lens.y);
+  const serial = bot.truckPhotoSerial || 0;
+  const photo = makePhoto(null, true, view, dist, (g.photo?.n || 0) + 1, g.clock);
+  photo.truckPhoto = true;
+  photo.truckId = task.truckId;
+  photo.caption = TRUCK_PHOTO_CAPTIONS[serial % TRUCK_PHOTO_CAPTIONS.length];
+  photo.frameRadius = 2.6;
+  photo.frameArea = { w: task.area.w, h: task.area.h, layers: 3 };
+  photo.scene = capturePhotoScene(g, null, view, dist, inspectorFlashlight(bot, g), center);
+  g.photo = photo; // popup, like every inspector picture
+  const ring = (g.inspections.truckPhotos ||= []);
+  ring.push(photo);
+  while (ring.length > TRUCK_PHOTO_MAX) ring.shift(); // latest four only
+  shiftBump(g, 'photosTaken');
+  (g.hits ||= []).push({ x: bot.x, y: bot.y, z: 0.5, t: g.clock, owner: null, check: 'perfect' });
+  bot.flash = 1; bot.lastJobType = 'truck';
+  bot.truckPhotoSerial = serial + 1;
+  (bot.truckPhotoCooldownUntil ||= {})[task.truckId] = g.clock + TRUCK_PHOTO_COOLDOWN_SECS;
+  if (bot.truckPhotoIdle) bot.truckPhotoIdle[task.truckId] = 0;
+  abortInspectorJob(g, bot);
+}
+
+function stepTruckPhotoWork(g, bot, dt, task) {
+  if (!truckPhotoTruck(g, task)) {
+    abortInspectorJob(g, bot);
+    settle(g, bot, false, false);
+    return false;
+  }
+  const { center } = task;
+  bot.aim = { x: center.x, y: center.y, h: 3 };
+  const turning = Math.abs(turnTo(bot, Math.atan2(center.y - bot.y, center.x - bot.x), dt)) >= 0.15;
+  if (turning && task.photoScanStartedAt == null) return true;
+  task.photoScanStartedAt ??= g.clock - dt - bot.shooting;
+  const timedOut = areaScanTimedOut(g, task);
+  if (turning && !timedOut) return true;
+  bot.shooting += dt * boostFactor(g, bot);
+  if (!timedOut && (bot.shooting < AREA_SECS
+    || photoPoseAlmostReady(g, task.key, (candidate) => threatOf(g, candidate, true).kind))) return true;
+  photographTruck(g, bot, task);
+  return false;
+}
+
 function clearInspectorJob(g, bot) {
-  const areaKey = bot.task?.type === 'zone-photo' ? bot.task.key : bot.job?.phase === 'zone-photo' ? bot.job.key : null;
+  const areaKey = ['zone-photo', 'truck-photo'].includes(bot.task?.type) ? bot.task.key
+    : ['zone-photo', 'truck-photo'].includes(bot.job?.phase) ? bot.job.key : null;
   if (areaKey) for (const other of bots(g)) if (other.photoPoseArea === areaKey) other.photoPoseGoal = null;
   bot.job = null;
   bot.task = null;
@@ -832,6 +980,7 @@ export function photoTampered(g) {
 
 function stepInspectorWork(g, bot, dt, task, done, stackAt, wonky) {
   if (task.type === 'zone-photo') return stepAreaPhotoWork(g, bot, dt, task, done, stackAt);
+  if (task.type === 'truck-photo') return stepTruckPhotoWork(g, bot, dt, task);
   const key = task.key;
   const zone = done.find((z) => zoneKey(z) === key);
   const stack = zone && stackAt(zone);
@@ -911,7 +1060,7 @@ export function stepInspector(g, dt, done, stackAt, wonky) {
   const bot = g.inspector;
   if (!bot) return;
   const x = bot.x, y = bot.y;
-  if (g.photo && (photoTampered(g) || (g.hard && g.photo.pens?.[0]?.shift === undefined))) g.photo = null;
+  if (g.photo && !g.photo.truckPhoto && (photoTampered(g) || (g.hard && g.photo.pens?.[0]?.shift === undefined))) g.photo = null;
   if (g.photo?.areaKey) {
     const area = (g.areas || []).find((item) => areaMarkKey(item) === g.photo.areaKey);
     if (!area || currentAreaPhoto(g, area, stackAt) !== g.photo) g.photo = null;
@@ -924,7 +1073,11 @@ export function stepInspector(g, dt, done, stackAt, wonky) {
 function assignInspectorPick(bot, best) {
   bot.waiting = false;
   const end = best.path.at(-1) || bot, { zone, key, area } = best;
-  if (area) {
+  if (best.truckId !== undefined) {
+    bot.job = { key, phase: 'truck-photo', truckId: best.truckId };
+    bot.task = { type: 'truck-photo', key, truckId: best.truckId, area: best.area, center: best.center,
+      target: best.center, goal: { x: end.x, y: end.y }, approach: !!best.approach, poseSeed: best.poseSeed || 0 };
+  } else if (area) {
     bot.job = { key, area, phase: 'zone-photo' };
     bot.task = { type: 'zone-photo', key, area, zones: best.zones, center: best.center,
       target: best.center, goal: { x: end.x, y: end.y }, approach: !!best.approach };
@@ -948,13 +1101,21 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
   }
   bot.flash = Math.max(0, bot.flash - dt / FLASH_SECS);
   bot.goal = null;
+  trackTruckIdle(g, bot, dt);
+  // A truck portrait whose truck drove off is stale wherever it is in the
+  // trip; abandon it without a cooldown penalty.
+  if (bot.task?.type === 'truck-photo' && !truckPhotoTruck(g, bot.task)) {
+    abortInspectorJob(g, bot);
+    bot.path = []; bot.passing = null; bot.routeLoiter = null; bot.waiting = false; bot.repath = 0;
+  }
   const stackJobs = bot.task || bot.state === 'flee' ? [] : findInspectorJobs(g, bot, done, stackAt);
   const areaJobs = bot.task || bot.state === 'flee' ? [] : findAreaPhotoJobs(g, done, stackAt);
-  const jobs = stackJobs.length ? stackJobs : areaJobs;
+  const truckJobs = bot.task || bot.state === 'flee' ? [] : findTruckPhotoJobs(g, bot);
+  const jobs = stackJobs.length ? stackJobs : areaJobs.length ? areaJobs : truckJobs;
   if (stepGreetPause(g, bot, dt)) return;
-  if (bot.task?.type === 'zone-photo' && areaScanTimedOut(g, bot.task) && bot.show === 1
+  if (['zone-photo', 'truck-photo'].includes(bot.task?.type) && areaScanTimedOut(g, bot.task) && bot.show === 1
     && bot.state !== 'flee' && !threatOf(g, bot, true).kind) {
-    stepAreaPhotoWork(g, bot, dt, bot.task, done, stackAt);
+    stepInspectorWork(g, bot, dt, bot.task, done, stackAt, wonky);
     if (!bot.task) { bot.path = []; bot.passing = null; bot.routeLoiter = null; bot.waiting = false; }
     return;
   }
@@ -984,6 +1145,15 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
         areaPicked = true;
       }
     }
+    // Truck portraits last: only when no stack can be reached and no area
+    // photo is pending. Framing failure cools down like an area photo.
+    if (!picked.best && !areaJobs.length && truckJobs.length) {
+      const truckBest = pickTruckPhotoJob(g, bot, truckJobs);
+      if (truckBest) {
+        picked = { best: truckBest, truckBlocked: false, botBlocked: null, grid: null };
+        areaPicked = true; // framing pick, not a route-failure candidate
+      }
+    }
     const { best, truckBlocked, botBlocked, grid } = picked;
     if (!best && botBlocked && yieldToBots(g, bot, botBlocked.score, botBlocked.reached, grid, false, null, botBlocked.scoreBound)) { bot.repath = REPLAN; return; }
     // Area-photo framing failure is not a navigation failure: no viewpoint
@@ -994,7 +1164,7 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
     else if (stackJobs.length && (best || !truckBlocked)) routeResult(g, bot, !!best);
     // Framing failure still cools down before the next pick attempt; it is
     // not a route failure, so no failure count, just the retry gate above.
-    else if (areaJobs.length && !best) bot.routeRetryAt = g.clock + REPLAN;
+    else if ((areaJobs.length || truckJobs.length) && !best) bot.routeRetryAt = g.clock + REPLAN;
     if (bot.routeFailed) return;
     if (best) {
       assignInspectorPick(bot, best);
@@ -1012,15 +1182,20 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
   // area photo finishes instead. The re-pick is throttled and only preempts
   // for a stack that is actually reachable, so the unreachable stack an area
   // photo fell through from does not cancel it every tick.
-  if (bot.task?.type === 'zone-photo' && bot.state !== 'flee' && routeReady(g, bot)
+  if (['zone-photo', 'truck-photo'].includes(bot.task?.type) && bot.state !== 'flee' && routeReady(g, bot)
       && bot.task.photoScanStartedAt == null && !(bot.shooting > 0)
       && (bot.task.approach || bot.path?.length
         || Math.hypot(bot.task.goal.x - bot.x, bot.task.goal.y - bot.y) >= 0.35)
       && !(bot.stackPreemptAt > g.clock)) {
     const pending = findInspectorJobs(g, bot, done, stackAt);
-    if (!pending.length) bot.stackPreemptAt = g.clock + REPLAN;
+    // A truck portrait is lowest priority: a pending area photo preempts
+    // its trip too, not just a stack.
+    const pendingArea = bot.task.type === 'truck-photo' && !pending.length
+      ? findAreaPhotoJobs(g, done, stackAt) : [];
+    if (!pending.length && !pendingArea.length) bot.stackPreemptAt = g.clock + REPLAN;
     else if (requestRouteTicket(g, bot)) {
-      const { best } = pickInspectorJob(g, bot, pending);
+      const best = pending.length ? pickInspectorJob(g, bot, pending).best
+        : pickAreaPhotoJob(g, bot, pendingArea);
       if (best) {
         clearInspectorJob(g, bot);
         assignInspectorPick(bot, best);
@@ -1100,7 +1275,7 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
   const target = task.target;
   if (target) {
     const d = Math.hypot(target.x - bot.x, target.y - bot.y);
-    const close = task.type === 'zone-photo' || d < PHOTO_MAX_DIST;
+    const close = ['zone-photo', 'truck-photo'].includes(task.type) || d < PHOTO_MAX_DIST;
     if (!bot.path.length && Math.hypot(task.goal.x - bot.x, task.goal.y - bot.y) < 0.35 && close) {
       if (task.approach) { abortInspectorJob(g, bot); bot.repath = 0; settle(g, bot, true, false); return; }
       atJob = true;

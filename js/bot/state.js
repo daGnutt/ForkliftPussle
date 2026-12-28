@@ -387,7 +387,7 @@ export function stepHead(g, bot, dt, hasWork) {
 export function settle(g, bot, hasWork, atJob) {
   if (bot.state === 'flee' || bot.show < 1) return;
   const layingTape = bot === g.tapeBot && tapeDeploying(bot);
-  const photo = bot === g.inspector && bot.task?.type === 'zone-photo';
+  const photo = bot === g.inspector && ['zone-photo', 'truck-photo'].includes(bot.task?.type);
   let next = 'going-to-work';
   if (!hasWork) next = 'loiter';
   else if (atJob) next = 'working';

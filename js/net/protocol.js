@@ -43,6 +43,7 @@ export function snapshot(g, withStacks = true, withPhotoScenes = true) {
   const inspections = r.inspections && !withPhotoScenes
     ? {
       ...r.inspections, photos: withoutScenes(r.inspections.photos), areaPhotos: withoutScenes(r.inspections.areaPhotos),
+      truckPhotos: (r.inspections.truckPhotos || []).map(({ scene, ...photo }) => photo),
       recall: Object.fromEntries(Object.entries(r.inspections.recall || {}).map(([key, entry]) => {
         const { scene, ...photo } = entry.photo;
         return [key, { ...entry, photo }];
@@ -163,6 +164,7 @@ export function createInterpolator(delay = 0.1) {
       const a = buf[i], b = buf[i + 1];
       applySnapshot(g, a.snap);
       for (const [kind, photos] of [['', g.inspections?.photos], ['area:', g.inspections?.areaPhotos],
+        ['truck:', Object.fromEntries((g.inspections?.truckPhotos || []).map((photo) => [`${photo.n}:${photo.t}`, photo]))],
         ['recall:', Object.fromEntries(Object.entries(g.inspections?.recall || {}).map(([key, entry]) => [key, entry.photo]))]]) {
         for (const [key, photo] of Object.entries(photos || {})) {
           const scene = scenes.get(`${kind}${key}:${photoId(photo)}`);

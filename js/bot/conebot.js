@@ -34,7 +34,7 @@ function coneCache(bot) {
 
 function nearbyPhotoArea(g, bot) {
   const task = g.inspector?.task;
-  if (bot.show !== 1 || task?.type !== 'zone-photo') return null;
+  if (bot.show !== 1 || !['zone-photo', 'truck-photo'].includes(task?.type)) return null;
   const area = task.area || (g.areas || []).find((candidate) => areaMarkKey(candidate) === task.key);
   if (!area) return null;
   const dx = Math.max(area.x - bot.x, 0, bot.x - area.x - area.w);

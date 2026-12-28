@@ -288,7 +288,7 @@ function cleanBotStep(g, bot, dt, dropArea) {
     return;
   }
   const safeMark = (m) => clearOfTrucks(m, truckCircles(g)) && outsideSorterZones(g, bot, m);
-  const photoActive = g.inspector?.task?.type === 'zone-photo';
+  const photoActive = ['zone-photo', 'truck-photo'].includes(g.inspector?.task?.type);
   if (bot.task?.type === 'skid' && photoActive) {
     bot.photoSkidTask = bot.task;
     bot.task = null;

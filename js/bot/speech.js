@@ -316,6 +316,11 @@ export const BOTSPEAK = {
     "THE WHOLE ZONE, IN ONE FRAME.",
     "GROUP PORTRAIT COMPLETE. NOBODY BLINKED."
   ],
+  "work-inspector-truck": [
+    "THE TRUCK HAS NOT MOVED. WE HAVE.",
+    "STILL LIFE, WITH FORKLIFT. DOCUMENTED.",
+    "THE POSE WAS VOLUNTARY. MOSTLY."
+  ],
   "work-cone": [
     "MARKING HAZARDS IS HONEST WORK.",
     "SAFETY, MAINTAINED ONE CONE AT A TIME."
@@ -591,7 +596,7 @@ export function speechContext(g, bot, kind, reason) {
     return last || (job ? (job.kind === 'refill' ? 'refill' : 'sort') : null);
   }
   if (kind === 'inspector') return last
-    || (bot.task?.type === 'zone-photo' ? 'area' : bot.task?.type === 'inspect' ? 'stack' : null);
+    || (bot.task?.type === 'zone-photo' ? 'area' : bot.task?.type === 'truck-photo' ? 'truck' : bot.task?.type === 'inspect' ? 'stack' : null);
   if (kind === 'cone') return last || bot.task?.type || null;
   if (kind === 'tape') {
     const phase = bot.task?.type || bot.tapeJob?.phase;

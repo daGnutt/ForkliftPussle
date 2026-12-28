@@ -80,7 +80,8 @@ export function drawPhoto(ctx, photo, w = W, h = H) {
   if (proj) for (const { c, r } of damageSpots(photo, proj)) drawDamage(ctx, c, r);
   ctx.restore();
   ctx.strokeStyle = '#fff'; ctx.lineWidth = 14; ctx.strokeRect(0, 0, w, h + sh); // polaroid border
-  const text = photo.ok ? 'GOOD JOB' : 'COULD BE BETTER', col = photo.ok ? '#43a047' : '#e53935';
+  const text = photo.caption || (photo.ok ? 'GOOD JOB' : 'COULD BE BETTER');
+  const col = photo.caption ? '#1565c0' : photo.ok ? '#43a047' : '#e53935';
   ctx.save();
   ctx.translate(w / 2, h + (STRIP * k) / 2 + 2); ctx.rotate(-0.04);
   ctx.font = 'bold 40px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';

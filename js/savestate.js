@@ -80,10 +80,15 @@ function restoreInspections(g, data) {
       sigs: legacy.sigs || {},
       photos: legacy.photos || {},
       areaPhotos: legacy.areaPhotos || {},
+      truckPhotos: legacy.truckPhotos || [],
       checkedAreas: legacy.checkedAreas || [],
     };
   }
-  if (g.inspections) g.inspections.areaPhotos ||= {};
+  if (g.inspections) {
+    g.inspections.areaPhotos ||= {};
+    g.inspections.truckPhotos = Array.isArray(g.inspections.truckPhotos)
+      ? g.inspections.truckPhotos.slice(-4) : [];
+  }
   // Perfect stack photos are forgotten after showing: prune scenes/recall
   // from saves written before that rule (the verdict stub stays).
   if (g.inspections?.photos) for (const photo of Object.values(g.inspections.photos)) if (photo?.ok) delete photo.scene;
@@ -109,7 +114,7 @@ function restoreInspections(g, data) {
     for (const p of pens) delete p.inspected;
   }
   if (g.hard && ![2, 3, INSPECTION_VERSION].includes(data.inspectionVersion)) {
-    g.inspections = { seen: [], sigs: {}, photos: {}, areaPhotos: {}, checkedAreas: [], recall: {} };
+    g.inspections = { seen: [], sigs: {}, photos: {}, areaPhotos: {}, truckPhotos: [], checkedAreas: [], recall: {} };
     g.photo = null;
     return;
   }
@@ -262,6 +267,7 @@ export function photoSceneSlots(st) {
   for (const entry of Object.values(insp.recall || {})) add(entry?.photo, 0, 'recall');
   for (const photo of Object.values(insp.photos || {})) add(photo, 1, 'stack');
   for (const photo of Object.values(insp.areaPhotos || {})) add(photo, 1, 'area');
+  for (const photo of insp.truckPhotos || []) add(photo, 1, 'truck');
   add(st?.photo, 2, 'latest');
   return slots.sort((a, b) => a.t - b.t || a.n - b.n || a.rank - b.rank || a.order - b.order);
 }

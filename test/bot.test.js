@@ -24,7 +24,7 @@ import { stepHead, threatOf, settle, setState, yellIfBlocked } from '../js/bot/s
 import { goHome, sightHits, viewingSpot, stepLoiter } from '../js/bot/loiter.js';
 import { stepWorker } from '../js/bot/worker.js';
 import { stepCompanions, roomAt, markPlayerPens, playerOf } from '../js/bot/companion.js';
-import { BOX_SECS, AREA_SECS, LAMP_MAX_SPEED, PHOTO_OBSCURED_MAX_ATTEMPTS, inspectorFlashlight, inspectorLampPose, scanBeam, pendingZones } from '../js/bot/inspector.js';
+import { BOX_SECS, AREA_SECS, LAMP_MAX_SPEED, PHOTO_OBSCURED_MAX_ATTEMPTS, TRUCK_PHOTO_IDLE_SECS, TRUCK_PHOTO_COOLDOWN_SECS, TRUCK_PHOTO_CAPTIONS, findTruckPhotoJobs, inspectorFlashlight, inspectorLampPose, scanBeam, pendingZones } from '../js/bot/inspector.js';
 import { snapshot, applySnapshot } from '../js/net/protocol.js';
 import { SPEED, boostFactor, BOOST_SECS, BOOST_COOLDOWN_SECS } from '../js/bot/common.js';
 import { hornGreeting, stepGreetPause } from '../js/bot/state.js';
@@ -2545,6 +2545,76 @@ for (const { x, y, a, cones } of [
       for (let i = 0; i < 5; i++) step();
       assert.equal(b.task?.type, 'zone-photo', `a started ${started} finishes despite the pending stack`);
     }
+  }
+}
+
+
+// Truck portrait: lowest priority, 20 s still, 40 s cooldown, latest four.
+{
+  const setup = () => {
+    const g = solo('inspector'), b = out(g.inspector, { x: 3, y: 6, state: 'loiter', repath: 0 });
+    Object.assign(g.fl, { x: 10, y: 6, a: 0, speed: 0 });
+    g.trucks[0].input = {};
+    const step = (dt = 0.05) => { g.clock += dt; stepInspector(g, dt, g.zones, () => null, () => false); };
+    return { g, b, step };
+  };
+
+  { // idle threshold, completion, caption, gallery, cooldown cadence
+    const { g, b, step } = setup();
+    g.inspections.truckPhotos = [0, 1, 2, 3].map((n) => ({ n: -4 + n, t: -4 + n, truckPhoto: true, caption: 'OLD' }));
+    for (let i = 0; i < TRUCK_PHOTO_IDLE_SECS - 1; i++) step(1);
+    assert.equal(b.task, null, 'no truck job before 20 s still');
+    assert.equal(findTruckPhotoJobs(g, b).length, 0);
+    step(1);
+    assert.equal(b.task?.type, 'truck-photo', '20 s still generates the lowest-priority job');
+    for (let i = 0; i < 2000 && g.inspections.truckPhotos.at(-1)?.caption === 'OLD'; i++) step();
+    const photo = g.inspections.truckPhotos.at(-1);
+    assert.equal(photo.caption, TRUCK_PHOTO_CAPTIONS[0], 'bot-tone caption on the portrait');
+    assert.equal(g.photo, photo, 'the portrait pops up like other inspector photos');
+    assert.equal(g.inspections.truckPhotos.length, 4, 'only the latest four truck photos are kept');
+    assert.ok(endPhotos(g).includes(photo), 'truck portraits join the end gallery');
+    const takenAt = photo.t;
+    for (let i = 0; i < TRUCK_PHOTO_COOLDOWN_SECS - 1; i++) step(1);
+    assert.equal(b.task, null, 'cooldown holds the next portrait back');
+    for (let i = 0; i < 10 && !b.task; i++) step(1);
+    assert.equal(b.task?.type, 'truck-photo', 'a still truck earns another portrait after cooldown');
+    assert.ok(g.clock - takenAt >= TRUCK_PHOTO_COOLDOWN_SECS - 1e-9, 'about once a minute while parked');
+    assert.equal(b.task.poseSeed, 1, 'the next portrait rotates camera/pose seed');
+    g.fl.speed = 1; step();
+    assert.equal(b.task, null, 'the truck driving off abandons the portrait');
+  }
+
+  { // stack and area jobs both outrank the truck portrait
+    const { g, b, step } = setup();
+    b.truckPhotoIdle = { 0: TRUCK_PHOTO_IDLE_SECS };
+    const zone = { x: 15, y: 6, color: 1, count: 1 };
+    g.zones = [zone];
+    g.stacks = [{ x: zone.x, y: zone.y, layers: [1], rots: [0], pen: [{ crash: 0, sq: 0 }] }];
+    const stackAt = (z) => g.stacks.find((s) => s.x === z.x && s.y === z.y);
+    g.clock += 0.05; stepInspector(g, 0.05, g.zones, stackAt, () => false);
+    assert.equal(b.task?.type, 'inspect', 'a pending stack is picked before the truck portrait');
+    // A stack completed during truck travel preempts the trip.
+    const again = setup();
+    again.b.truckPhotoIdle = { 0: TRUCK_PHOTO_IDLE_SECS };
+    again.step();
+    assert.equal(again.b.task?.type, 'truck-photo');
+    again.g.zones = [zone]; again.g.stacks = g.stacks;
+    for (let i = 0; i < 20 && again.b.task?.type !== 'inspect'; i++) {
+      again.g.clock += 0.05;
+      stepInspector(again.g, 0.05, again.g.zones, stackAt, () => false);
+    }
+    assert.equal(again.b.task?.type, 'inspect', 'a real job interrupts truck-photo travel');
+  }
+
+  { // idle bots join the pose through the area-photo machinery
+    const g = solo('inspector', 'bot');
+    Object.assign(g.fl, { x: 10, y: 6, a: 0, speed: 0 });
+    const key = 'truck-photo:0';
+    g.inspector.task = { type: 'truck-photo', key, truckId: 0, center: { x: 9.2, y: 6 },
+      area: { x: 7.5, y: 4.3, w: 3.4, h: 3.4 }, goal: { x: 13, y: 6 }, poseSeed: 0 };
+    out(g.bot, { x: 8, y: 8, state: 'loiter', repath: 0 });
+    g.clock += 0.05; stepLoiter(g, g.bot, 0.05);
+    assert.equal(g.bot.tapeFollowArea, key, 'an idle bot poses with the truck');
   }
 }
 

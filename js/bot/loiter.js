@@ -183,14 +183,19 @@ function photoTravelLeader(g, bot, areaKey) {
 const parkingInReach = (bot, points) => points.some((p) => Math.hypot(p.x - bot.x, p.y - bot.y) < 12);
 
 function tapePhotoPath(g, bot, areaKey, allowHallway) {
-  const task = g.inspector?.task, area = (g.areas || []).find((candidate) => areaMarkKey(candidate) === areaKey);
-  if (task?.type !== 'zone-photo' || task.key !== areaKey || !area) return null;
+  const task = g.inspector?.task;
+  const area = task?.type === 'truck-photo' ? task.area
+    : (g.areas || []).find((candidate) => areaMarkKey(candidate) === areaKey);
+  if (!['zone-photo', 'truck-photo'].includes(task?.type) || task.key !== areaKey || !area) return null;
   const index = photoFollowerIndex(g, bot, areaKey);
   if (index < 0) return null;
-  const center = { x: area.x + area.w / 2, y: area.y + area.h / 2 };
+  // Pose seed rotates who fans to which side, so repeat truck portraits
+  // shuffle the lineup even with the same bots present.
+  const poseIndex = index + (task.poseSeed || 0);
+  const center = task.center || { x: area.x + area.w / 2, y: area.y + area.h / 2 };
   const camera = task.goal || g.inspector;
   const cameraAngle = Math.atan2(camera.y - center.y, camera.x - center.x);
-  const rank = Math.floor(index / 2), side = index % 2 ? 1 : -1;
+  const rank = Math.floor(poseIndex / 2), side = poseIndex % 2 ? 1 : -1;
   const spread = (34 + rank % 4 * 12) * Math.PI / 180;
   const tier = Math.floor(rank / 4);
   const radius = Math.hypot(area.w / 2 + 0.3 + BOT_R, area.h / 2 + 0.3 + BOT_R) + tier * 0.5;
@@ -216,7 +221,7 @@ function photoPoseAngle(g, bot, areaKey) {
   const inspector = g.inspector, index = photoFollowerIndex(g, bot, areaKey);
   if (!inspector || index < 0) return null;
   const towardInspector = Math.atan2(inspector.y - bot.y, inspector.x - bot.x);
-  return towardInspector + (index % 2 ? 1 : -1) * Math.PI / 6;
+  return towardInspector + ((index + (inspector.task?.poseSeed || 0)) % 2 ? 1 : -1) * Math.PI / 6;
 }
 
 export function photoPoseAlmostReady(g, areaKey, threatened) {
@@ -284,7 +289,7 @@ export function stepLoiter(g, bot, dt) {
   bot.goal = null;
   const trucks = g.trucks.filter((t) => !t.gone);
   const activeTapeArea = tapeWorkArea(g);
-  const photoArea = bot !== g.inspector && g.inspector?.task?.type === 'zone-photo'
+  const photoArea = bot !== g.inspector && ['zone-photo', 'truck-photo'].includes(g.inspector?.task?.type)
     ? g.inspector.task.key : null;
   if (photoArea) {
     if (bot.tapeFollowArea !== photoArea) {
@@ -383,7 +388,7 @@ export function stepLoiter(g, bot, dt) {
       }
     }
     if (bot.path.length || bot.passing) {
-      const photoTransit = g.inspector?.task?.type === 'zone-photo'
+      const photoTransit = ['zone-photo', 'truck-photo'].includes(g.inspector?.task?.type)
         && g.inspector.task.key === bot.tapeFollowArea && bot.photoPoseArea === bot.tapeFollowArea;
       followPath(g, bot, (photoTransit ? FL_SPEED : SPEED) * boostFactor(g, bot) * dt, dt);
     }
@@ -391,7 +396,9 @@ export function stepLoiter(g, bot, dt) {
       const angle = photoPoseAngle(g, bot, bot.tapeFollowArea);
       if (angle != null) turnTo(bot, angle, dt);
       else {
-        const area = (g.areas || []).find((candidate) => areaMarkKey(candidate) === bot.tapeFollowArea);
+        const task = g.inspector?.task;
+        const area = task?.type === 'truck-photo' && task.key === bot.tapeFollowArea ? task.area
+          : (g.areas || []).find((candidate) => areaMarkKey(candidate) === bot.tapeFollowArea);
         if (area) turnTo(bot, Math.atan2(area.y + area.h / 2 - bot.y, area.x + area.w / 2 - bot.x), dt);
       }
     }
