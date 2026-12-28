@@ -3645,6 +3645,29 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     carriedOffs: [{ x: 0, y: 0 }, { x: 0, y: 0 }],
     zones: [{ x: 11, y: 10, color: 1, count: 4 }], stacks: [targetStack(11, [1, 1])] }), null,
     'mixed load over an unfinished zone stack: no general guide');
+  // On a drop point of the carried colour, single-colour load: the guide
+  // references the drop point's centre, never the stack under the forks —
+  // even when that stack stands offset on the zone, its top box centred
+  // under the load, and the zone centre beyond the engage radius. Here the
+  // load centre (11,10) sits exactly over the stack top (11,10) standing
+  // 0.6 off the zone centre (11.6,10): a stack reference would show the
+  // cross, the zone reference shows far-depth A blink plus side cross.
+  assert.deepEqual(roofGlyphs(mk({ zones: [{ x: 11.6, y: 10, color: 1, count: 4 }],
+    stacks: [targetStack(11, [1])] })),
+    { digit: '1', nav: 'X', alt: null, park: null },
+    'offset stack on the zone, load fits: digit first, zone claimed via the stack');
+  assert.equal(park({ zones: [{ x: 11.6, y: 10, color: 1, count: 4 }],
+    stacks: [targetStack(11, [1, 1, 1])] }), 'AGL',
+    'offset stack on the zone, no fit: guide against zone centre, not the cross over the stack');
+  assert.equal(park({ zones: [{ x: 11.95, y: 10, color: 1, count: 4 }],
+    stacks: [targetStack(11.3, [1, 1, 1])] }), 'AGL',
+    'zone centre beyond engage radius, stack top under the forks: zone still claims, centre reference');
+  assert.equal(park({ carried: [2, 2, 2], zones: [{ x: 11.95, y: 10, color: 1, count: 4 }],
+    stacks: [targetStack(11.3, [1, 1])] }), null,
+    'wrong-colour load over an offset zone stack: no guide, protection follows the zone extents');
+  assert.equal(park({ carried: [1, 2, 1], zones: [{ x: 11.95, y: 10, color: 1, count: 4 }],
+    stacks: [targetStack(11.3, [1, 1])] }), null,
+    'mixed load over an offset zone stack: no general guide either');
   // Damaged cargo may build; the direct guide suppresses the alternative arrow.
   const damaged = { zones: farZone, stacks: [targetStack(11.6)], repair: { x: 9.225, y: 18 },
     carriedPen: [{ crash: 10 }, { crash: 0 }, { crash: 0 }] };

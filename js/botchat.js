@@ -16,6 +16,9 @@ export const BOT_CHAT_OFF_KEY = 'forklift-bot-chat-off';
 // Menu toggle (Graphics): on by default, only an explicit '1' disables.
 export function botChatEnabled(storage) { return storage.getItem(BOT_CHAT_OFF_KEY) !== '1'; }
 export function setBotChatEnabled(storage, enabled) { storage.setItem(BOT_CHAT_OFF_KEY, enabled ? '0' : '1'); }
+// The end-of-level photo gallery owns the screen: the chat log hides there
+// (and on the splash / while paused), whatever its fade state.
+export const botChatVisible = ({ enabled, splash, paused, gallery }) => !!enabled && !splash && !paused && !gallery;
 
 // Okabe-Ito label colours; the text label carries identity on its own.
 export const CHAT_KINDS = {

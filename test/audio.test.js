@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { BOTSPEAK, botVoiceEvent, speak } from '../js/bot/speech.js';
-import { bubbleChatMessage, createBotChat, CHAT_HOLD_SECS, CHAT_FADE_SECS, botChatEnabled, setBotChatEnabled, BOT_CHAT_OFF_KEY } from '../js/botchat.js';
+import { bubbleChatMessage, createBotChat, CHAT_HOLD_SECS, CHAT_FADE_SECS, botChatEnabled, setBotChatEnabled, BOT_CHAT_OFF_KEY, botChatVisible } from '../js/botchat.js';
 
 // Every speech pool is dense and non-empty: a stray comma in a pool literal
 // makes a sparse hole, and picking it puts undefined text in a bubble/chat.
@@ -283,6 +283,14 @@ const { startAudio, setSilenced, setPageHidden, isMusicMuted, playDroid, playSor
   assert.equal(botChatEnabled(storage), false, 'bot chat off persists');
   setBotChatEnabled(storage, true);
   assert.equal(botChatEnabled(storage), true, 'bot chat back on');
+  // End-of-level photo gallery hides the chat, whatever the fade state.
+  assert.equal(botChatVisible({ enabled: true, splash: false, paused: false, gallery: false }), true,
+    'chat visible in play');
+  for (const gallery of ['entry', 'scores', 'photos', 'waiting'])
+    assert.equal(botChatVisible({ enabled: true, splash: false, paused: false, gallery }), false,
+      `chat hidden in the ${gallery} gallery`);
+  assert.equal(botChatVisible({ enabled: false, splash: false, paused: false, gallery: false }), false,
+    'chat hidden when toggled off');
 }
 
 console.log('audio tests passed');

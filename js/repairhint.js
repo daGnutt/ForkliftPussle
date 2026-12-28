@@ -1,7 +1,7 @@
 import { repairable } from './repair.js';
 import { zoneDone, carriedDrawH, carriedWorldOffs, sensorStack, isSolved, topOpen, isToppled, boxPlacementLoss } from './game.js';
 import { FL, MAX_LAYERS, toWorld } from './forklift.js';
-import { BOX_HALF_X, halfY, LEVEL_H } from './geom.js';
+import { BOX_HALF_X, halfY, LEVEL_H, zoneExt } from './geom.js';
 import { pairedDoorDirections } from './doorways.js';
 
 // GPS guidance for repairable cargo and matching-colour drop zones. Pure view state, never part of `g`.
@@ -257,10 +257,15 @@ export function gpsArrowAngle(g, channel, target) {
 // synthetic drop point centred on it, so it warns about breaking flush with the top
 // box, not about the wonkiness already inherited. No weak X: the X means a drop
 // point, so cross-with-X is placing on a zone and cross-without is building on a
-// stack. A qualifying unfinished drop point within the engage radius always wins
-// over a stack, even a nearer one — a stack on or near a zone is centred on the
-// zone, never on itself, so the guide cannot entrench an offset. Zone protections
-// stay: a stack standing on a drop point is never a general stack-guide target —
+// stack. A qualifying unfinished drop point always wins over a stack, even a
+// nearer one — a stack on or near a zone is centred on the zone, never on
+// itself, so the guide cannot entrench an offset. The zone claims the guide
+// not only within the engage radius of its centre: a single-colour load of
+// the zone's colour hovering over the zone itself, or over a stack standing
+// on the zone (its top box within the engage radius, even when that stack
+// stands offset enough that the zone centre is farther away), is guided
+// against the drop point's centre, never against the stack under the forks.
+// Zone protections stay: a stack standing on a drop point is never a general stack-guide target —
 // that covers the stack filling a finished drop point (adding to it would unfinish
 // the zone) and a wrong-colour load over an unfinished zone's stack (the guide must
 // not help put the wrong colour on a zone stack). Barrels never take part, carried
@@ -282,12 +287,29 @@ function parkingDecision(g) {
     && pens[0]?.barrelPart === 'base' && pens[1]?.barrelPart === 'top';
   const off = g.carriedOffs?.[0];
   const centre = toWorld(g.fl, FL.carryX + (off?.x || 0), off?.y || 0);
-  let zone = null, best = PARK_RADIUS + 1e-9;
+  let zone = null, best = Infinity;
   if (singleColour && (color !== 6 || barrelPair)) {
     for (const z of g.zones || []) {
       if (z.color !== color || (color === 6 && z.count !== 1) || !!z.wide !== !!pens[0]?.wide || zoneDone(g, z)) continue;
       const d = dist(centre, z);
-      if (d <= best) { best = d; zone = z; }
+      // On the drop point itself (centre inside its extents, wide zones
+      // included), or hovering a stack standing on it: the zone claims the
+      // guide against its own centre even when that centre is beyond the
+      // engage radius — the stack under the forks must not steal the
+      // reference and entrench its own offset.
+      const e = zoneExt(z), ca = Math.cos(z.a || 0), sa = Math.sin(z.a || 0);
+      const lx = (centre.x - z.x) * ca + (centre.y - z.y) * sa;
+      const ly = -(centre.x - z.x) * sa + (centre.y - z.y) * ca;
+      let claim = d <= PARK_RADIUS + 1e-9 || (Math.abs(lx) <= e.x && Math.abs(ly) <= e.y) ? d : Infinity;
+      if (claim === Infinity) {
+        for (const st of g.stacks || []) {
+          if (Math.abs(st.x - z.x) > e.x || Math.abs(st.y - z.y) > e.y) continue;
+          const topOff = st.offs?.[st.layers.length - 1];
+          const sd = dist(centre, { x: st.x + (topOff?.x || 0), y: st.y + (topOff?.y || 0) });
+          if (sd <= PARK_RADIUS + 1e-9) claim = Math.min(claim, sd);
+        }
+      }
+      if (claim < best) { best = claim; zone = z; }
     }
   }
   // The guide target: a drop point (weak X kept) or, when no drop point qualifies,
@@ -297,11 +319,12 @@ function parkingDecision(g) {
   let target = null, digitHeight = null, arrivalX = false;
   if (zone) {
     target = zone; arrivalX = true;
-    // The stack standing on this drop point (same centre test as stackFillsZone), nearest first:
+    // The stack standing on this drop point (centre inside its extents), nearest first:
     // only it can claim the digit, never a taller neighbour the sensor happens to see.
     let stack = null, stackBest = Infinity;
+    const ze = zoneExt(zone);
     for (const s of g.stacks || []) {
-      if (Math.abs(s.x - zone.x) >= 0.5 || Math.abs(s.y - zone.y) >= 0.5) continue;
+      if (Math.abs(s.x - zone.x) > ze.x || Math.abs(s.y - zone.y) > ze.y) continue;
       const d = dist(s, zone);
       if (d < stackBest) { stackBest = d; stack = s; }
     }
@@ -330,7 +353,8 @@ function parkingDecision(g) {
       // Zone protections: a stack standing on a drop point belongs to the zone
       // guide or to no guide — never build generally on a finished zone's stack,
       // and never help put a wrong-colour load on an unfinished zone's stack.
-      if ((g.zones || []).some((z) => Math.abs(s.x - z.x) < 0.5 && Math.abs(s.y - z.y) < 0.5)) continue;
+      if ((g.zones || []).some((z) => { const e = zoneExt(z);
+        return Math.abs(s.x - z.x) <= e.x && Math.abs(s.y - z.y) <= e.y; })) continue;
       const topOff = s.offs?.[top];
       const d = dist(centre, { x: s.x + (topOff?.x || 0), y: s.y + (topOff?.y || 0) });
       if (d <= best) { best = d; stack = s; }

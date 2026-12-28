@@ -24,7 +24,7 @@ import { laserAllCones } from './bot/conebot.js';
 import { startBotExplosions, spawnAllBots, setBotCrashHook } from './bot/recovery.js';
 import { botSpeedAtLeast } from './bot/common.js';
 import { botVoiceEvent } from './bot/speech.js';
-import { createBotChat, createBotChatView, bubbleChatMessage, botChatEnabled, setBotChatEnabled } from './botchat.js';
+import { createBotChat, createBotChatView, bubbleChatMessage, botChatEnabled, setBotChatEnabled, botChatVisible } from './botchat.js';
 import { getConsent, setConsent, resolveAnswer, buildBotCrash, buildSlowTick, buildUserReport, buildShiftStats, reportCrash, reportShiftStats, submitUserReport } from './crashreport.js';
 import { setBareForks, bareForksEnabled } from './gl/models.js';
 import { setParticlesEnabled } from './gl/particles.js';
@@ -2975,7 +2975,7 @@ function frame(now) {
   }));
   honkTrucks();
   watchBots();
-  botChatView.render(game.clock, { landscape: innerWidth > innerHeight, visible: botChatOn && !splashOn && !view.paused });
+  botChatView.render(game.clock, { landscape: innerWidth > innerHeight, visible: botChatVisible({ enabled: botChatOn, splash: splashOn, paused: view.paused, gallery: view.gallery }) });
   watchFires();
   const done = doneSet();
   const fresh = [...done].filter((z) => !doneZones.has(z));
