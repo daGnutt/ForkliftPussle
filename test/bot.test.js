@@ -10,7 +10,7 @@ import { drive } from '../js/forklift.js';
 import { newGame, update, addTruck, removeTruck, truckView, forkUp, forkDown, zoneDone, zoneWonky, flaggedStacks, flagSymbol, endPhotos, score, OIL_DROP_AREA } from '../js/game.js';
 import { issues } from '../js/photo.js';
 import { buildGrid, plan, simplifyTapePath, fleePlan, pathLength, blockedAhead, routeDistance, routeDistances, reachableCells, moveBot, followPath, pushOut, watchStuck, STUCK_SECS, waitPlan, hatchExitPlan, pathDistance, BOT_TRAFFIC_SECS, beginRouteTick, endRouteTick, requestRouteTicket, goalPlan, hasPendingGoalPlan } from '../js/bot/nav.js';
-import { BOT_R, CLEAN_SECS, JOB_TRUCK_CLEARANCE, clearOfTrucks, truckGap, botDrawPos, TURN_RATE, scaleCleaners, stepBot, stepInspector, stepConeBot, stepFixBot, coneTargets, areaComplete, areaMarkKey, stackSig, stepConeCollisions, stepTapeBot, stepTapeCollisions, tapeCorners, tapeLines, tapeSegment, tapeCrossesInterior, tapeDetourCrossesInterior, trailingTape, stepSeq, startSpawn, startDespawn, addTapeBotMeshes } from '../js/bot.js';
+import { BOT_R, CLEAN_SECS, JOB_TRUCK_CLEARANCE, clearOfTrucks, truckGap, botDrawPos, TURN_RATE, scaleCleaners, pickSpill, stepBot, stepInspector, stepConeBot, stepFixBot, coneTargets, areaComplete, areaMarkKey, stackSig, stepConeCollisions, stepTapeBot, stepTapeCollisions, tapeCorners, tapeLines, tapeSegment, tapeCrossesInterior, tapeDetourCrossesInterior, trailingTape, stepSeq, startSpawn, startDespawn, addTapeBotMeshes } from '../js/bot.js';
 import { serializeGame, deserializeGame } from '../js/savestate.js';
 import { BOX_HALF_X, halfY, zoneExt, rectPoly, sat } from '../js/geom.js';
 import { FL } from '../js/forklift.js';
@@ -140,6 +140,46 @@ const idleStep = (g, kind, dt) => {
   goalPlan(g, bot, 'blocked-goal', score, reached, (cost) => cost);
   assert.ok(visits > afterMain, 'truck reachability is checked on its own ticket');
   assert.ok(!hasPendingGoalPlan(bot, 'blocked-goal'));
+}
+
+{
+  // Oil sealed in a pocket between wall and stacks (daily 2026-12-28):
+  // nearest reachable cell 1.50 tiles away, outside the at-job radius.
+  // pickSpill must not choose it (it blocked all skid work), and must
+  // choose it once the stacks move and it is reachable again.
+  const g = botGame(), bot = g.bot;
+  flatWorld(g); g.doors = [];
+  g.inspector = null; g.sorterBot = null; g.coneBot = null; g.tapeBot = null; g.fixBot = null; g.extraCleaners = [];
+  Object.assign(bot, { x: 5, y: 5.375, show: 1, mode: 'out', state: 'loiter', task: null, path: [] });
+  clearOf(g, { x: 0.375, y: 5.375 });
+  const stack = (x, y) => ({ x, y, layers: [1], rots: [0], pen: [{ crash: 0, sq: 0 }] });
+  g.stacks = [stack(1.153, 4.649), stack(1.097, 6.228)];
+  const sealed = { id: 'sealed-oil', x: 0.375, y: 5.375, drops: 16, r: 0.65 };
+  g.oil = [sealed];
+  assert.equal(pickSpill(g, bot, OIL_DROP_AREA), null, 'sealed oil outside the at-job radius is not picked');
+  g.stacks = []; g.clock += 2; // past the re-evaluation gate
+  assert.equal(pickSpill(g, bot, OIL_DROP_AREA), sealed, 'the same spill is picked once reachable');
+}
+
+{
+  // A partial route whose endpoint never improves must not reset the
+  // give-up timer: repeat endpoints count as failures until the task is
+  // skipped, instead of looping on shuffles toward a sealed goal.
+  const g = botGame(), bot = g.bot;
+  flatWorld(g); g.stacks = []; g.doors = [];
+  g.inspector = null; g.sorterBot = null; g.coneBot = null; g.tapeBot = null; g.fixBot = null; g.extraCleaners = [];
+  Object.assign(bot, { x: 2, y: 5, show: 1, mode: 'out', state: 'working', path: [], waiting: false, routeFailed: false, waitT: 0, partialBest: null, skip: {} });
+  clearOf(g, { x: 22, y: 5 });
+  bot.task = { type: 'spill', key: 'sealed-goal', id: 'sealed-goal', goal: { x: 22, y: 5, r: 0.65 } };
+  const goal = { x: 22, y: 5, radius: 0.77, ranked: true, maxNodes: 200, acceptScore: 1.2 };
+  const score = (x, y) => Math.max(0, Math.hypot(x - 22, y - 5) - 0.65) * 10;
+  const reached = (e) => Math.hypot(e.x - 22, e.y - 5) <= 0.77;
+  const first = goalPlan(g, bot, 'sealed-goal', score, reached, () => 0, goal);
+  assert.ok(first.length && bot.goalPlanPartial, 'first capped route is a partial route with progress');
+  assert.equal(bot.waitT, 0);
+  for (let i = 0; i < 60 && bot.task; i++) { g.clock += 0.5; goalPlan(g, bot, 'sealed-goal', score, reached, () => 0, goal); }
+  assert.equal(bot.task, null, 'repeat partial endpoints give up instead of looping');
+  assert.ok(bot.skip['sealed-goal'] > g.clock, 'the sealed task is skipped');
 }
 
 {
@@ -2278,7 +2318,10 @@ for (const { x, y, a, cones } of [
     g.walls.push({ x: 6, y: 0, w: 1, h: g.h });
     const tick = () => { g.clock += 0.025; stepBot(g, 0.025, 1.15 ** 2 / 50); };
     for (let i = 0; i < 1000 && !b.skip?.[blocked.id]; i++) tick();
-    assert.ok(b.skip?.[blocked.id] > g.clock, `${type}: temporarily skips an inaccessible target`);
+    // Spills are reachability-filtered at pick time, so an inaccessible
+    // spill is never tasked and needs no skip; skid marks still cool down.
+    if (type === 'spill') assert.ok(!b.skip?.[blocked.id], 'spill: inaccessible target is not picked at all');
+    else assert.ok(b.skip?.[blocked.id] > g.clock, `${type}: temporarily skips an inaccessible target`);
     assert.equal(b.task, null);
     assert.equal(b.routeFailures || 0, 0, 'an unavailable cleaning target is not a broken bot');
     assert.equal(b.generation || 0, 0);
@@ -2288,7 +2331,7 @@ for (const { x, y, a, cones } of [
     assert.ok(!g[field].includes(open), `${type}: services another job during the cooldown`);
     assert.ok(g[field].includes(blocked));
     g.walls.pop();
-    g.clock = b.skip[blocked.id];
+    if (b.skip?.[blocked.id]) g.clock = b.skip[blocked.id];
     for (let i = 0; i < 1600 && g[field].includes(blocked); i++) tick();
     assert.ok(!g[field].includes(blocked), `${type}: retries and cleans after the route opens`);
     assert.equal(b.generation || 0, 0);
@@ -4843,6 +4886,7 @@ for (const kind of ['wall', 'stack']) {
   const pick = (spooked) => {
     const g = botGame();
     clearOf(g, g.hatch);
+    flatWorld(g); // both spills reachable; only forklift distance decides
     g.stacks = [];
     g.fl.x = 1; g.fl.y = 6; g.fl.a = 0;
     // the 'far' spill is a slightly bigger puddle (cleaned later), so only the forklift distance can make a bot prefer it

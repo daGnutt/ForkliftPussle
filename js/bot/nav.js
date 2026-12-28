@@ -950,7 +950,7 @@ function failGoalPlan(g, bot, key, grid) {
   bot.waitT = (bot.waitT || 0) + REPLAN;
   if (key != null && bot.waitT >= GIVE_UP_SECS) {
     (bot.skip ||= {})[bot.task?.skipKey ?? bot.task?.key ?? key] = g.clock + SKIP_SECS;
-    bot.task = null; bot.waitT = 0;
+    bot.task = null; bot.waitT = 0; bot.partialBest = null;
   }
   return waitPlan(g, bot, grid);
 }
@@ -1000,18 +1000,30 @@ export function goalPlan(g, bot, key, score, reached, scoreBound = null, goal = 
     routeResult(g, bot, true);
     bot.waiting = false;
     bot.waitT = 0;
+    bot.partialBest = null;
     return path;
   }
   // Node-capped with real progress toward the goal is a partial route, not
   // a failed one: drive it and replan from closer (caller sets the retry).
+  // Progress is measured against the best partial endpoint seen for this
+  // task, not against wherever the bot happens to stand: a sealed goal's
+  // nearest reachable cell never improves, and resetting waitT on every
+  // shuffle toward it looped a cleaner forever (daily 2026-12-28). A
+  // repeat endpoint within a cell of the best counts as a failure, so
+  // waitT reaches GIVE_UP_SECS and the task is skipped.
   if (stats.capped && goal && path.length
     && Math.hypot(end.x - goal.x, end.y - goal.y) < Math.hypot(bot.x - goal.x, bot.y - goal.y) - 1) {
-    goalPlanPending.delete(bot);
-    routeResult(g, bot, true);
-    bot.waiting = false;
-    bot.waitT = 0;
-    bot.goalPlanPartial = true;
-    return path;
+    const endDist = Math.hypot(end.x - goal.x, end.y - goal.y);
+    const best = bot.partialBest?.key === key ? bot.partialBest.dist : Infinity;
+    bot.partialBest = { key, dist: Math.min(best, endDist) };
+    if (endDist < best - CELL) {
+      goalPlanPending.delete(bot);
+      routeResult(g, bot, true);
+      bot.waiting = false;
+      bot.waitT = 0;
+      bot.goalPlanPartial = true;
+      return path;
+    }
   }
   return deferGoalPlan(g, bot, { key, score, reached, scoreBound, slim, goal }, 'bots');
 }

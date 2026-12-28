@@ -153,9 +153,33 @@ export function pickSpill(g, bot, dropArea, canRoute = () => true) {
   const claimed = new Set([g.bot, ...(g.extraCleaners || [])].filter((b) => b && b !== bot && b.task?.type === 'spill').map((b) => b.task.id));
   const spills = preferLive(g, bot, g.oil || [], (o) => o.id).filter((sp) => !claimed.has(sp.id) && outsideSorterZones(g, bot, sp));
   if (!spills.length) return null;
-  const trucks = truckCircles(g), candidates = spills.filter((sp) => clearOfTrucks(sp, trucks));
-  if (!candidates.length) return null;
-  const distances = canRoute() ? routeDistances(buildGrid(g, 0.45, false, bot), bot, candidates) : [];
+  const trucks = truckCircles(g), clear = spills.filter((sp) => clearOfTrucks(sp, trucks));
+  if (!clear.length || bot.spillRetryAt > g.clock || !canRoute()) return null;
+  // Reachability is judged at the at-job acceptance radius, not the
+  // routeDistances disc: oil sealed in a pocket between wall and stacks
+  // (daily 2026-12-28) sat 1.50 tiles from the nearest reachable cell,
+  // inside the 1.5 disc yet far outside goal.r + 0.12, so it was picked,
+  // blocked all skid work, and looped on partial routes. One BFS decides
+  // every candidate; an unreachable spill is simply not picked and is
+  // re-evaluated at the next pick, so it is cleaned if a stack moves.
+  const grid = buildGrid(g, 0.45, false, bot);
+  const reachable = reachableCells(grid, bot);
+  const acceptOf = (sp) => {
+    const covered = underStack(g, sp);
+    const r = Math.max(0.08, Math.sqrt(spillDrops(sp, dropArea) * dropArea) * (covered ? 0.5 : 1));
+    return covered ? REACH - 0.05 : r + 0.12;
+  };
+  let candidates = clear.filter((sp) => Math.hypot(sp.x - bot.x, sp.y - bot.y) <= acceptOf(sp)
+    || discReachable(grid, reachable, sp, acceptOf(sp)));
+  if (candidates.length < clear.length) {
+    // A spill sealed only by a forklift is still picked: goalPlan's
+    // truck-wait owns that case. Only wall/stack-sealed oil is refused.
+    const noTrucks = buildGrid(g, 0.45, false, bot, true);
+    const seen = reachableCells(noTrucks, bot);
+    candidates = clear.filter((sp) => candidates.includes(sp) || discReachable(noTrucks, seen, sp, acceptOf(sp)));
+  }
+  if (!candidates.length) { bot.spillRetryAt = g.clock + 1; return null; }
+  const distances = routeDistances(grid, bot, candidates);
   let best = null, bs = Infinity;
   for (const [index, sp] of candidates.entries()) {
     const found = distances[index];
@@ -243,13 +267,14 @@ export function scaleCleaners(g, solved = false) {
     extras.filter((b) => b.enabled).length);
 }
 
-// Any free reachable cell within the routeDistances disc of a mark.
-function discReachable(grid, reachable, m) {
-  for (let j = Math.max(0, Math.ceil((m.y - 1.5) / CELL - 0.5)); j <= Math.min(grid.ny - 1, Math.floor((m.y + 1.5) / CELL - 0.5)); j++)
-    for (let i = Math.max(0, Math.ceil((m.x - 1.5) / CELL - 0.5)); i <= Math.min(grid.nx - 1, Math.floor((m.x + 1.5) / CELL - 0.5)); i++) {
+// Any free reachable cell within `radius` of a point (the routeDistances
+// disc for skid marks, the at-job acceptance radius for spills).
+function discReachable(grid, reachable, m, radius = 1.5) {
+  for (let j = Math.max(0, Math.ceil((m.y - radius) / CELL - 0.5)); j <= Math.min(grid.ny - 1, Math.floor((m.y + radius) / CELL - 0.5)); j++)
+    for (let i = Math.max(0, Math.ceil((m.x - radius) / CELL - 0.5)); i <= Math.min(grid.nx - 1, Math.floor((m.x + radius) / CELL - 0.5)); i++) {
       const id = j * grid.nx + i;
       if (!grid.blocked[id] && reachable[id]
-        && Math.hypot((i + 0.5) * CELL - m.x, (j + 0.5) * CELL - m.y) <= 1.5) return true;
+        && Math.hypot((i + 0.5) * CELL - m.x, (j + 0.5) * CELL - m.y) <= radius) return true;
     }
   return false;
 }
