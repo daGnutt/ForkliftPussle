@@ -8,7 +8,7 @@ import { reverseLight, REV_RADIUS } from '../js/revlight.js';
 import { serializeGame, deserializeGame, encodeState, decodeState, serializeEndless, deserializeEndless } from '../js/savestate.js';
 import { chaseOrbit, lookYawDelta, toggleCabinView, cameraLook } from '../js/gl/camera.js';
 import { chaseDrift, povCamera, overviewCamera, overviewFitScale, overviewRotation, overviewUp, chaseCamera, chaseDriverCamera, chaseCameraLook, syncedChaseDriverCamera, chaseRig, chaseTiles, chaseZoom, clearChaseTilt, groundFootprint, blendCameras, enterRotatedChase, springRotatedChase, advanceRotatedChase, CHASE_TILT } from '../js/gl/camera.js';
-import { staticMeshes, dynamicMeshes, addRepairFilm, wallCaps, ceilingClip, renderMode, CEILING_HIDE_Z, WALL_LIGHT_OCCLUDER_Z } from '../js/gl/scene.js';
+import { staticMeshes, dynamicMeshes, addRepairFilm, addRepairBeacon, wallCaps, ceilingClip, renderMode, CEILING_HIDE_Z, WALL_LIGHT_OCCLUDER_Z } from '../js/gl/scene.js';
 import { createCameraSwoop } from '../js/gl/views.js';
 import { addStack as addGLStack, addForks as addGLForks, addForklift as addGLForklift, addDriver, setBareForks, PAL, PALLET_COLOR, ROOF_LAMP_X, ROOF_LAMP_Z, TAIL_X, ROOF_GLYPHS, ROOF_NAV_STRENGTH, roofStrengthColor, CAB_DISPLAY } from '../js/gl/models.js';
 import { tapeShapes, TAPE_FILL, REPAIR_MAST_H } from '../js/repair.js';
@@ -4455,4 +4455,40 @@ console.log('render tests passed');
   assert.ok(main.includes('view.localHorn = mp?.observer ? null : !!st.horn && !splashOn && !view.paused'),
     'label input is gated by splash/pause like the sound');
   console.log('horn flank 120hz ok');
+}
+
+// Repair mast beacon geometry: dynamic-mesh dome on the mast top, amber for
+// the sorter job, red blinking when blocked, dark otherwise; never above
+// the Overview wall-clip height.
+{
+  const mast = { x: 16.87, y: 11.82, w: 0.36, h: 0.36 };
+  const beaconMesh = (g) => { const m = new Mesh(); addRepairBeacon(m, g); return m; };
+  const colorsOf = (m) => {
+    const f = m.floats(), out = [];
+    for (let i = 0; i < f.length; i += 10) out.push([f[i + 6], f[i + 7], f[i + 8]]);
+    return out;
+  };
+  const hasColor = (m, hex) => {
+    const c = parseColor(hex);
+    return colorsOf(m).some((v) => Math.abs(v[0] - c[0]) < 1e-6 && Math.abs(v[1] - c[1]) < 1e-6 && Math.abs(v[2] - c[2]) < 1e-6);
+  };
+  const base = { clock: 0, repair: { x: 16, y: 12, mast }, stacks: [], sorterBot: { jobs: [] } };
+  const off = beaconMesh(base);
+  assert.ok(off.count > 0, 'the dome is always drawn');
+  assert.ok(hasColor(off, '#6b5636'), 'dark amber dome when idle');
+  assert.ok(!hasColor(off, '#f5ab18') && !hasColor(off, '#ff2020'), 'no lit colour when idle');
+  const amber = beaconMesh({ ...base, sorterBot: { jobs: [{ kind: 'repair-stack' }] } });
+  assert.ok(hasColor(amber, '#f5ab18'), 'amber dome while the sorter has the job');
+  assert.ok(amber.count > off.count, 'the rotating wedge is drawn while lit');
+  const candidate = { x: 16, y: 12, layers: [0, 1], pen: [{ crash: 2 }, { crash: 0 }] };
+  const blocked = { ...base, stacks: [candidate], sorterBot: { jobs: [], repairBlocked: true } };
+  assert.ok(hasColor(beaconMesh(blocked), '#ff2020'), 'red dome in the blink on-phase');
+  assert.ok(hasColor(beaconMesh({ ...blocked, clock: 0.5 }), '#5a1616'), 'dark red in the off-phase');
+  const f = amber.floats();
+  let zMax = 0;
+  for (let i = 2; i < f.length; i += 10) zMax = Math.max(zMax, f[i]);
+  assert.ok(zMax <= REPAIR_MAST_H + 0.2 + 1e-6 && zMax <= 1.1 + 1e-6,
+    'beacon stays at the mast top, under the Overview clip height');
+  assert.equal(beaconMesh({ ...base, repair: null }).count, 0, 'no station, no beacon');
+  console.log('repair mast beacon ok');
 }

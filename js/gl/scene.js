@@ -3,6 +3,7 @@ import { beaconState, bots } from '../bot/common.js';
 import { beaconPulse } from '../bot/state.js';
 import { beaconLightsOn } from '../beacon-lights.js';
 import { inspectorFlashlight } from '../bot/inspector.js';
+import { repairBeaconState } from '../bot/sorterbot.js';
 import { decalsEnabled, floorDecals, floorGrateDecal, overheadDecals, skidMark } from '../decals.js';
 import { animatedDoors, BOGIE, numberRects, rampDecals, TRUCK_H, truckBays, truckFloorArt, truckGeom, truckPaint, truckRoofs, yardRects } from '../endless.js';
 import { FL, toWorld } from '../forklift.js';
@@ -434,6 +435,31 @@ export function addRepairFilm(tm, g) {
   if (!box.pen[0].tape && !box.pen[0].barrelPart) addFilmWrap(tm, box.x, box.y, rot, PAL);
 }
 
+// Rotating beacon on the repair mast: amber while the sorter has a
+// repair-stack job (heading there or working), red-blinking when a
+// candidate stack is blocked for want of a holding-spot plan, dark
+// otherwise. It lives in the dynamic mesh, which the renderer draws with
+// wall clipping off, so Overview can never clip it; the dome top also
+// stays under the 1.1 clip height. One tempo for the whole job.
+export function addRepairBeacon(om, g) {
+  const r = g.repair;
+  if (!r?.mast) return;
+  const x = r.mast.x + r.mast.w / 2, y = r.mast.y + r.mast.h / 2;
+  const state = repairBeaconState(g);
+  const redOn = state === 'red' && Math.floor((g.clock || 0) * 2) % 2 === 0;
+  const lit = state === 'amber' || redOn;
+  om.cylinder(x, y, REPAIR_MAST_H, REPAIR_MAST_H + 0.05, 0.11, '#23262b', 14);
+  const dome = state === 'amber' ? '#f5ab18' : state === 'red' ? (redOn ? '#ff2020' : '#5a1616') : '#6b5636';
+  om.cylinder(x, y, REPAIR_MAST_H + 0.05, REPAIR_MAST_H + 0.19, 0.09, dome, 14, 0, { emissive: lit });
+  if (lit) {
+    // The rotating wedge inside the dome: one revolution per second.
+    const a = (g.clock || 0) * Math.PI * 2;
+    om.cuboid(x + Math.cos(a) * 0.045, y + Math.sin(a) * 0.045, a, 0.035, 0.02,
+      REPAIR_MAST_H + 0.07, REPAIR_MAST_H + 0.17, state === 'amber' ? '#ffe9b0' : '#ffb0a0', { emissive: true });
+  }
+  om.cylinder(x, y, REPAIR_MAST_H + 0.19, REPAIR_MAST_H + 0.2, 0.1, '#23262b', 14);
+}
+
 function addRevLight(tm, g) {
   const L = theme().dark ? null : reverseLight(g); // dark mode uses real white reverse lights instead
   if (!L) return;
@@ -520,6 +546,15 @@ function truckLights(g, out, headsOnly = false) {
 function beaconLights(g, eye) {
   if (!beaconLightsOn()) return [];
   const side = beaconPulse(g) ? -1 : 1, out = [];
+  const mastState = repairBeaconState(g);
+  if (mastState && g.repair?.mast) {
+    const x = g.repair.mast.x + g.repair.mast.w / 2, y = g.repair.mast.y + g.repair.mast.h / 2;
+    const redOn = mastState === 'red' && Math.floor((g.clock || 0) * 2) % 2 === 0;
+    if (mastState === 'amber' || redOn) {
+      const col = parseColor(mastState === 'amber' ? '#f5ab18' : '#ff2020').slice(0, 3).map((v) => v * 0.55);
+      out.push({ x, y, z: REPAIR_MAST_H + 0.12, r: 3.2, col, d: Math.hypot(x - eye[0], y - eye[1]), noShadow: true, decay: 1.4 });
+    }
+  }
   for (const bot of bots(g)) {
     const beacon = beaconState(bot, undefined, g.clock);
     if (!beacon.emissive) continue;
@@ -577,6 +612,7 @@ export function dynamicMeshes(g, mode, eye, driverCamera = null, reusable = fals
     tm.alpha = 1;
   }
   addRepairFilm(tm, g);
+  addRepairBeacon(om, g);
   if (!g.truck.gone) addCarried(om, tm, g);
   if (mode === 'pov') for (const { w } of animatedDoors(g)) { if (w.roller) addRollerDoor(om, w, w.lift); else addTruckPart(om, w, w.lift); }
   for (const t of otherTrucksShown(g)) {

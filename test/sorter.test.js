@@ -3,7 +3,7 @@ import { newGame, update, wonkyStack, forkUp, fallView } from '../js/game.js';
 import { FL } from '../js/forklift.js';
 import { makeSorterPads, sorterPadCount } from '../js/bot/sorter-pad.js';
 import { planSorterFan, SORTER_FAN_RADIUS, SORTER_SLOT_RADIUS } from '../js/bot/sorter-plan.js';
-import { stepSorterBot, onDropOffLoaded, abortSorterJob, sorterBotShape, addSorterBotMeshes, SORTER_TRANSPORT_REACH } from '../js/bot/sorterbot.js';
+import { stepSorterBot, onDropOffLoaded, abortSorterJob, sorterBotShape, addSorterBotMeshes, SORTER_TRANSPORT_REACH, repairBeaconState } from '../js/bot/sorterbot.js';
 import { coneTargets, makeConeBot, stepConeCollisions } from '../js/bot/conebot.js';
 import { buildGrid, cellOf, moveBot, blockedAhead } from '../js/bot/nav.js';
 import { drawBotDebug } from '../js/debug.js';
@@ -2090,4 +2090,29 @@ const repairStack = (layers, crash = {}) => {
   game.stacks.splice(game.stacks.indexOf(queued), 1); // stolen
   assert.ok(advance(game, () => !bot.jobs.includes(job), 100), 'the job aborts');
   assert.ok(game.stacks.every((s) => !s.sorterToken), 'tokens are released');
+}
+
+// Mast beacon: amber while the sorter has the repair-stack job, red when a
+// candidate stack is blocked for want of a holding-spot plan, off otherwise.
+{
+  const game = repairWorld(), bot = game.sorterBot;
+  assert.equal(repairBeaconState(game), null, 'no candidate, beacon dark');
+  game.stacks = [repairStack([0, 1], { 0: 2 })];
+  assert.ok(advance(game, () => bot.jobs.some((job) => job.kind === 'repair-stack'), 100),
+    'the job queues');
+  assert.equal(repairBeaconState(game), 'amber', 'queued/active repair job lights amber');
+  assert.ok(!bot.repairBlocked, 'not blocked while the job runs');
+}
+{
+  const game = repairWorld(), bot = game.sorterBot;
+  // Walls on every side leave no fan orientation clear for the slots.
+  game.walls.push(
+    { x: 14.4, y: 10.6, w: 3.2, h: 0.3 }, { x: 14.4, y: 13.1, w: 3.2, h: 0.3 },
+    { x: 14.4, y: 10.6, w: 0.3, h: 2.8 }, { x: 17.3, y: 10.6, w: 0.3, h: 2.8 });
+  game.stacks = [repairStack([0, 1], { 0: 2 })];
+  for (let i = 0; i < 30; i++) { game.clock += 0.1; stepSorterBot(game, 0.1); }
+  assert.ok(!bot.jobs.some((job) => job.kind === 'repair-stack'), 'no plan fits, no job');
+  assert.equal(repairBeaconState(game), 'red', 'blocked candidate blinks red');
+  game.stacks = [];
+  assert.equal(repairBeaconState(game), null, 'candidate gone, beacon dark again');
 }

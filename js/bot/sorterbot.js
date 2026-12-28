@@ -207,6 +207,17 @@ function repairStackCandidate(g) {
     && s.pen.some((pen) => (pen.crash || 0) > 0)) || null;
 }
 
+// Mast beacon state for the repair station: amber while a repair-stack
+// job is queued or active (the sorter is on it), red when a candidate
+// stack waits but no holding-spot plan fits. Derived from synced bot
+// state, so guests and saves agree; the blocked flag is set by scanJobs.
+export function repairBeaconState(g) {
+  const bot = g.sorterBot;
+  if (!bot || !g.repair?.mast) return null;
+  if (bot.jobs?.some((job) => job.kind === 'repair-stack')) return 'amber';
+  return bot.repairBlocked && repairStackCandidate(g) ? 'red' : null;
+}
+
 function planRepairStack(g, bot, stack) {
   const anchor = { x: g.repair.x, y: g.repair.y };
   const angles = Array.from({ length: 16 }, (_, i) => i * Math.PI / 8).sort((a, b) => {
@@ -578,16 +589,20 @@ function scanJobs(g, bot) {
   // A damaged stack on the repair turntable outranks refills and pad jobs.
   if (!bot.jobs.some((job) => job.kind === 'repair-stack')) {
     const stack = repairStackCandidate(g);
+    bot.repairBlocked = false;
     if (stack) {
       const plan = planRepairStack(g, bot, stack);
       if (plan) createRepairJob(g, bot, stack, plan);
-      else if (g.clock >= (bot.repairStackBlockedAt || 0)) {
-        bot.repairStackBlockedAt = g.clock + 30;
-        bot.lastJobType = 'repair';
-        speak(g, bot, 'work');
+      else {
+        bot.repairBlocked = true;
+        if (g.clock >= (bot.repairStackBlockedAt || 0)) {
+          bot.repairStackBlockedAt = g.clock + 30;
+          bot.lastJobType = 'repair';
+          speak(g, bot, 'work');
+        }
       }
     }
-  }
+  } else bot.repairBlocked = false;
   // Refills queue before sorting jobs, and job selection prefers them: an
   // unfilled barrel outranks an unsorted stack at another workplace.
   for (const pad of pads) {
