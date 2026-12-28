@@ -15,6 +15,7 @@ import { tapeShapes, TAPE_FILL, REPAIR_MAST_H } from '../js/repair.js';
 import { popupScale, placePhoto, drawPhoto, damageSpots, boxStatus, issues, stripHeight, scoreText } from '../js/photo.js';
 import { projectPoint } from '../js/gl/mat.js';
 import { photoCamera } from '../js/gl/photoview.js';
+import { photoFraming } from '../js/photo-framing.js';
 import { floorGrateDecal, setDecalsEnabled } from '../js/decals.js';
 import { setThemeMode } from '../js/theme.js';
 import { setShadowQuality, shadowConfig } from '../js/gl/shadow.js';
@@ -4261,6 +4262,21 @@ console.log('render tests passed');
       assert.ok(p && p[0] >= 0 && p[0] <= w && p[1] >= 0 && p[1] <= h,
         'the close wide-angle photo frames every area corner at the tallest stack height');
     }
+  }
+  { // A frame wider than the distance must not go fisheye: the wonky
+    // truck portrait had frame corners behind the lens and vfov 174.8°.
+    const wonky = { layers: 3, dist: 3.53, view: -136 * Math.PI / 180,
+      frameRadius: 2.6, frameArea: { w: 3.4, h: 3.4, layers: 3 }, scene: {} };
+    const saved = photoFraming(wonky);
+    assert.ok(saved.vfov <= 2.2 && saved.pitch > 0,
+      `a saved oversized frame frames sanely (vfov=${saved.vfov}, pitch=${saved.pitch})`);
+    const truck = photoFraming({ ...wonky, frameArea: { w: 1.6, h: 1.6, layers: 3 } });
+    assert.ok(truck.vfov > 1.1 && truck.vfov < 1.35,
+      `the truck frame is a portrait, not a fisheye (vfov=${truck.vfov})`);
+    const degenerate = photoFraming({ layers: 1, dist: 1.2, view: 0.7,
+      frameArea: { w: 6, h: 6, layers: 5 }, scene: {} });
+    assert.ok(degenerate.vfov <= 2.2 && Number.isFinite(degenerate.pitch),
+      'even a degenerate frame stays under the vfov cap');
   }
   assert.equal(symbols(photo), 1, 'one symbol, on the damaged box only');
   assert.equal(symbols({ ...photo, pens: photo.pens.map((q) => ({ ...q, crash: 0 })) }), 0, 'no symbol without damage');

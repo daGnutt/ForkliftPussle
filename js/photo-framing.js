@@ -19,10 +19,17 @@ export function photoFraming(photo, w = PHOTO_W, h = PHOTO_H) {
   if (photo.frameArea) {
     const areaHeight = Math.max(stackHeight, (photo.frameArea.layers || 1) * (BOX_H + PAL));
     const c = Math.cos(view), s = Math.sin(view);
-    const points = [-1, 1].flatMap((x) => [-1, 1].flatMap((y) => [0, areaHeight].map((z) => {
+    const corners = [-1, 1].flatMap((x) => [-1, 1].flatMap((y) => [0, areaHeight].map((z) => {
       const dx = x * (photo.frameArea.w / 2 + 0.95), dy = y * (photo.frameArea.h / 2 + 0.95); // include posing bots at the edges
       return { forward: d + dx * c + dy * s, side: -dx * s + dy * c, z: z - CAM_H };
     })));
+    // A frame wider than the distance puts its near corners behind the
+    // lens, where atan2 flips their angle and the fov blows up to a
+    // fisheye. Corners that close cannot be framed anyway; drop them and
+    // frame what is in front of the camera.
+    const points = corners.filter((p) => p.forward > 0.5);
+    if (!points.length) points.push({ forward: d, side: 0, z: -CAM_H },
+      { forward: d, side: 0, z: areaHeight - CAM_H });
     const angles = points.map((p) => Math.atan2(p.z, p.forward));
     pitch = (Math.min(...angles) + Math.max(...angles)) / 2;
     const pc = Math.cos(pitch), ps = Math.sin(pitch);
@@ -33,7 +40,10 @@ export function photoFraming(photo, w = PHOTO_W, h = PHOTO_H) {
       half = Math.max(half, Math.atan2(Math.abs(up), forward),
         Math.atan(Math.tan(Math.atan2(Math.abs(p.side), forward)) * h / w));
     }
-    vfov = Math.min(3.05, Math.max(0.7, half * 2.08));
+    // Cap well short of fisheye (the plain branch caps at 1.9; a portrait
+    // area frame legitimately needs more vertical angle than that), even
+    // when the frame cannot fit at this distance.
+    vfov = Math.min(2.2, Math.max(0.7, half * 2.08));
   }
   const hfov = 2 * Math.atan(Math.tan(vfov / 2) * w / h);
   return { pitch, vfov, hfov, dist: d };

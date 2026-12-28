@@ -53,6 +53,12 @@ export const AT_JOB = 0.35;
 export const TRUCK_PHOTO_IDLE_SECS = 20;
 export const TRUCK_PHOTO_COOLDOWN_SECS = 40;
 export const TRUCK_PHOTO_MAX = 4;
+// The posing area around the truck is 3.4 tiles, but the photo frame is
+// smaller: photoFraming adds a 0.95 margin per side for posing bots, so a
+// 3.4 frame reaches 5.3 tiles across and its near corners land behind the
+// lens at portrait distance. A 1.6 frame plus the margin reaches 1.75
+// from the centre, exactly covering the posing ring.
+const TRUCK_FRAME = 1.6;
 export const TRUCK_PHOTO_CAPTIONS = [
   'THE TRUCK HAS NOT MOVED. WE HAVE.',
   'STILL LIFE, WITH FORKLIFT.',
@@ -263,7 +269,9 @@ function flashlightCone(b, g) {
       dist: Math.hypot(center.x - lens.x, center.y - lens.y),
       view: Math.atan2(center.y - lens.y, center.x - lens.x),
       frameRadius: Math.hypot(area.w / 2 + 0.3 + BOT_R, area.h / 2 + 0.3 + BOT_R) + 0.75,
-      frameArea: { w: area.w, h: area.h, layers },
+      frameArea: task.type === 'truck-photo'
+        ? { w: TRUCK_FRAME, h: TRUCK_FRAME, layers }
+        : { w: area.w, h: area.h, layers },
     };
   } else {
     photo = { layers: b.aim.h, scene: true, dist: Math.hypot(b.aim.x - lens.x, b.aim.y - lens.y) };
@@ -818,7 +826,7 @@ function photographTruck(g, bot, task) {
   photo.truckId = task.truckId;
   photo.caption = TRUCK_PHOTO_CAPTIONS[serial % TRUCK_PHOTO_CAPTIONS.length];
   photo.frameRadius = 2.6;
-  photo.frameArea = { w: task.area.w, h: task.area.h, layers: 3 };
+  photo.frameArea = { w: TRUCK_FRAME, h: TRUCK_FRAME, layers: 3 };
   photo.scene = capturePhotoScene(g, null, view, dist, inspectorFlashlight(bot, g), center);
   g.photo = photo; // popup, like every inspector picture
   const ring = (g.inspections.truckPhotos ||= []);
