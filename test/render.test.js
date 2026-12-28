@@ -3383,8 +3383,8 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
 }
 
 // Parking assist: a right-colour stack hovering over its drop point owns the display at digit
-// strength — two truck-relative axes in three bands (outer blink far, whole centre line
-// blink near, solid line right), cross when both are right, weak arrival X underneath.
+// strength — two truck-relative axes in three bands (outer blink far, outer solid near,
+// centre line solid right), cross when both are right, weak arrival X underneath.
 // Partial and excess loads assist too (arrive full, unload some, carry the rest on); only
 // when every carried box fits on the stack standing on that drop point does the height digit
 // keep priority until both axes reach the near band. Barrels assist only as a pair.
@@ -3415,27 +3415,30 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     'blink off-phase keeps the solid axis lit');
   assert.equal(park({ clock: 0.34, zones: [{ x: 11.5, y: 10, color: 1, count: 3 }] }), 'AGL',
     'blink is 3 Hz from the game clock');
-  // Near band: the blink moves in to the whole centre line before it stops solid.
-  assert.equal(park({ zones: [{ x: 11.45, y: 10, color: 1, count: 3 }] }), 'NJGL',
-    'depth error exactly 0.45: centre line blinks, side solid');
-  assert.equal(park({ clock: 0.17, zones: [{ x: 11.45, y: 10, color: 1, count: 3 }] }), 'GL',
-    'near depth line dark in the off-phase, solid side stays');
+  // Near band: the outer direction segments stop blinking and hold solid; the
+  // centre line is only the deadband confirmation.
+  assert.equal(park({ zones: [{ x: 11.45, y: 10, color: 1, count: 3 }] }), 'AGL',
+    'depth error exactly 0.45: outer segment solid, side centre line solid');
+  assert.equal(park({ clock: 0.17, zones: [{ x: 11.45, y: 10, color: 1, count: 3 }] }), 'AGL',
+    'near depth outer segment stays lit in the blink off-phase');
   assert.equal(park({ zones: [{ x: 11.46, y: 10, color: 1, count: 3 }] }), 'AGL',
     'depth error beyond 0.45 still blinks the outer segment');
-  assert.equal(park({ zones: [{ x: 10.7, y: 10, color: 1, count: 3 }] }), 'NJGL',
-    'near depth error behind blinks the same whole centre line');
-  assert.equal(park({ zones: [{ x: 11, y: 10.45, color: 1, count: 3 }] }), 'NJGL',
-    'side error exactly 0.45: centre line blinks, depth solid');
-  assert.equal(park({ clock: 0.17, zones: [{ x: 11, y: 10.45, color: 1, count: 3 }] }), 'NJ',
-    'near side line dark in the off-phase, solid depth stays');
+  assert.equal(park({ zones: [{ x: 10.7, y: 10, color: 1, count: 3 }] }), 'DGL',
+    'near depth error behind holds D solid: direction kept');
+  assert.equal(park({ zones: [{ x: 11, y: 10.45, color: 1, count: 3 }] }), 'NJBC',
+    'side error exactly 0.45: outer pair solid, depth centre line solid');
+  assert.equal(park({ clock: 0.17, zones: [{ x: 11, y: 10.45, color: 1, count: 3 }] }), 'NJBC',
+    'near side outer pair stays lit in the blink off-phase');
   assert.equal(park({ zones: [{ x: 11, y: 10.46, color: 1, count: 3 }] }), 'NJBC',
     'side error beyond 0.45 still blinks the outer segments');
-  assert.equal(park({ zones: [{ x: 11.3, y: 9.7, color: 1, count: 3 }] }), 'NJGL',
-    'both axes near: the whole cross blinks');
-  assert.equal(park({ clock: 0.17, zones: [{ x: 11.3, y: 9.7, color: 1, count: 3 }] }), '',
-    'both axes near: cross dark in the off-phase');
-  assert.equal(park({ zones: [{ x: 11.5, y: 10.3, color: 1, count: 3 }] }), 'AGL',
-    'far depth blinks outer while near side blinks its centre line');
+  assert.equal(park({ zones: [{ x: 11.3, y: 9.7, color: 1, count: 3 }] }), 'AFE',
+    'both axes near: both outer directions solid');
+  assert.equal(park({ clock: 0.17, zones: [{ x: 11.3, y: 9.7, color: 1, count: 3 }] }), 'AFE',
+    'both axes near: outer directions stay lit in the blink off-phase');
+  assert.equal(park({ zones: [{ x: 11.5, y: 10.3, color: 1, count: 3 }] }), 'ABC',
+    'far depth blinks outer while near side holds its outer pair solid');
+  assert.equal(park({ clock: 0.17, zones: [{ x: 11.5, y: 10.3, color: 1, count: 3 }] }), 'BC',
+    'blink off-phase darkens only the far axis, near outer pair stays');
   assert.equal(park({ zones: [{ x: 11.15, y: 9.85, color: 1, count: 3 }] }), 'NJGL',
     'inside the ±0.15 deadband both axes count as right');
   assert.equal(park({ zones: [{ x: 11.9, y: 10, color: 1, count: 3 }] }), 'AGL',
@@ -3491,11 +3494,11 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.deepEqual(roofGlyphs(mk(far)), { digit: '2', nav: 'X', alt: null, park: null },
     'carried 3 onto stack 2 at a count-4 zone, far: digit wins (overshoot still fits physically)');
   assert.equal(park({ ...far, zones: [{ x: 11.45, y: 10, color: 1, count: 4 }],
-    stacks: [{ ...far.stacks[0], x: 11.45 }] }), 'NJGL',
-    'both axes inside the near band: assist takes over, centre line blinking');
+    stacks: [{ ...far.stacks[0], x: 11.45 }] }), 'AGL',
+    'both axes inside the near band: assist takes over, outer segment solid');
   assert.equal(roofGlyphs(mk({ zones: [{ x: 11.6, y: 10.3, color: 1, count: 4 }],
     stacks: [{ ...far.stacks[0], x: 11.6, y: 10.3 }] })).park, null,
-    'one axis far, one near: digit still wins until the last outer segment would move in');
+    'one axis far, one near: digit still wins until the last outer segment would hold solid');
   assert.equal(park({ ...far, fl: { x: 10, y: 10, a: 0, speed: 0, steer: 0, gear: 'R' } }), 'AGL',
     'in reverse the assist always wins, fits or not (no height sensor there)');
   // The digit describes the stack on the zone, not a taller neighbour in the sensor zone.
@@ -3525,8 +3528,9 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     stacks: onZone([1, 1]).map((st) => ({ ...st, x: 11.55 })) })).digit, '2',
     'nearest zone is the fits one: digit, not the farther zone assist');
   // Rotation assist: a bottom box more than 5° from square turns the outer ring into a
-  // running light in the direction the box must turn, with priority over the far-band
-  // outer blink; centre lines keep showing translation. Barrels are exempt. The light
+  // running light in the direction the box must turn. Nobody may extinguish a segment,
+  // both may light one: rotation and translation union, deduplicated on overlap.
+  // Barrels are exempt. The light
   // warns only when this placement would actually lose points (square or shift loss):
   // square loss starts at 9°, so 5–9° crooked but well centred stays dark.
   const deg = Math.PI / 180, rot = (degrees, over = {}) => park({ carriedRots: [degrees * deg], ...over });
@@ -3544,14 +3548,18 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     ['A', 'F', 'E', 'D', 'C', 'B', 'A'], 'box must turn back: light runs A-F-E-D-C-B, one revolution per second');
   assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map((i) => rot(-10, { clock: i / 6 }).at(-1)),
     ['A', 'B', 'C', 'D', 'E', 'F', 'A'], 'box must turn forward: light runs A-B-C-D-E-F');
+  assert.equal(rot(-10, { zones: [{ x: 11.5, y: 10, color: 1, count: 3 }], clock: 2 / 6 }), 'AGLC',
+    'far depth outer blink and running light coexist: A and C both lit');
   assert.equal(rot(-10, { zones: [{ x: 11.5, y: 10, color: 1, count: 3 }], clock: 1 / 6 }), 'GLB',
-    'far depth outer blink yields to the running light; solid side line stays');
-  assert.equal(rot(-10, { zones: [{ x: 11, y: 10.5, color: 1, count: 3 }], clock: 2 / 6 }), 'NJC',
-    'far side outer blink yields too; solid depth line stays');
-  assert.equal(rot(10, { zones: [{ x: 11.3, y: 10, color: 1, count: 3 }] }), 'NJGLA',
-    'near depth centre line keeps blinking beside the running light');
-  assert.equal(rot(10, { zones: [{ x: 11.3, y: 10, color: 1, count: 3 }], clock: 0.17 }), 'GLF',
-    'blink off-phase darkens the near line, the running light stays lit');
+    'blink off-phase darkens the far axis only; the running light stays lit');
+  assert.equal(rot(-10, { zones: [{ x: 11, y: 10.5, color: 1, count: 3 }] }), 'NJBCA',
+    'far side outer blink and running light coexist: B+C and A both lit');
+  assert.equal(rot(-10, { zones: [{ x: 11, y: 10.5, color: 1, count: 3 }], clock: 2 / 6 }), 'NJBC',
+    'running light landing on a translation segment deduplicates, extinguishes nothing');
+  assert.equal(rot(10, { zones: [{ x: 11.3, y: 10, color: 1, count: 3 }] }), 'AGL',
+    'near depth outer solid with the running light on the same segment: one A');
+  assert.equal(rot(10, { zones: [{ x: 11.3, y: 10, color: 1, count: 3 }], clock: 0.17 }), 'AGLF',
+    'near outer solid stays lit in the blink off-phase, running light joins it');
   assert.equal(rot(10, { fl: { x: 10, y: 10, a: 0, speed: 0, steer: 0, gear: 'R' }, clock: 1 / 6 }), 'NJGLF',
     'rotation direction is the box direction, also in reverse');
   assert.equal(park({ ...barrel, carriedRots: [20 * deg] }), 'NJGL', 'a barrel is round: no rotation assist');
@@ -3572,7 +3580,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.deepEqual(roofGlyphs(mk({ ...farFits, carriedRots: [10 * deg] })),
     { digit: '2', nav: 'X', alt: null, park: null }, 'fits and far: digit first, rotation waits with the guide');
   assert.equal(rot(10, { zones: [{ x: 11.45, y: 10, color: 1, count: 4 }],
-    stacks: [{ ...farFits.stacks[0], x: 11.45 }] }), 'NJGLA', 'near handover: guide with running light, digit hidden');
+    stacks: [{ ...farFits.stacks[0], x: 11.45 }] }), 'AGL', 'near handover: guide outer solid, running light on the same A, digit hidden');
   // Building on a stack (stapelguiden) is colourblind and direct: any load that
   // physically fits and merges onto the stack under the forks — mixed carried,
   // wrong-colour or mixed target — gets the guide from the engage radius in, no
@@ -3587,8 +3595,8 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     { digit: null, nav: null, alt: null, park: 'AGL' },
     'stack guide far: direct guide, outer blink, no digit phase');
   assert.deepEqual(roofGlyphs(mk({ zones: farZone, stacks: [targetStack(11.45)] })),
-    { digit: null, nav: null, alt: null, park: 'NJGL' },
-    'stack guide near band: centre line blinks, no weak X without a drop point');
+    { digit: null, nav: null, alt: null, park: 'AGL' },
+    'stack guide near band: outer segment solid, no weak X without a drop point');
   assert.equal(park({ zones: farZone, stacks: [targetStack(11)] }), 'NJGL',
     'stack guide centred on the target stack top box: the cross, sum exactly five fits');
   assert.deepEqual(roofGlyphs(mk({ zones: farZone, stacks: [targetStack(11.6)],
@@ -3675,8 +3683,8 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.equal(stackInZone(mk({ zones: farZone, stacks: [wonkyTop] })), wonkyTop,
     'cross over the top box is inside the merge window');
   assert.equal(park({ zones: farZone, clock: 0.17,
-    stacks: [targetStack(11, [1, 1], { offs: [{ x: 0, y: 0 }, { x: 0.3, y: 0 }] })] }), 'GL',
-    'centred on the bottom under an offset top box: depth line still blinking, no cross');
+    stacks: [targetStack(11, [1, 1], { offs: [{ x: 0, y: 0 }, { x: 0.3, y: 0 }] })] }), 'AGL',
+    'centred on the bottom under an offset top box: near outer solid in the off-phase, no cross');
   assert.equal(park({ zones: farZone,
     stacks: [targetStack(10, [1, 1], { offs: [{ x: 0, y: 0 }, { x: 1, y: 0 }] })] }), 'NJGL',
     'engage radius is measured to the top box, not the stack bottom');

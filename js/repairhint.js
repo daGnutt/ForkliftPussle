@@ -215,15 +215,16 @@ export function gpsArrowAngle(g, channel, target) {
 // matching wide) and the merged height within MAX_LAYERS, even past the zone's required count —
 // the height digit keeps priority while the load is still far, because the decision then is
 // "lower onto the stack", and the assist takes over only once both axes are inside the near
-// band, where the blink would move in to the centre lines anyway. In reverse the sensor is off,
-// so the assist always wins there. While active the assist replaces the height digit and the
+// band, where the outer direction segments stop blinking and hold solid. In reverse the
+// sensor is off, so the assist always wins there. While active the assist replaces the height digit and the
 // alternative arrow — the player has chosen to place. Axes are truck-relative (segment A points
 // at the truck front, so blinking A means drive forward whatever the approach angle), three
-// bands per axis: far error blinks the outer segments (A further forward or D further back,
-// F+E more left or B+C more right), near error blinks the whole centre line instead (N+J depth,
-// G+L side — the line moves in as the stack centres, direction given by the outer band just
-// left and the stack against the zone), and an axis inside the deadband lights its centre line
-// solid, so both axes right is the solid cross N+J+G+L. The weak arrival X stays lit under the
+// bands per axis: far error blinks the outer direction segments (A further forward or D
+// further back, F+E more left or B+C more right), near error holds those same outer segments
+// solid — direction kept all the way in, and the long side pairs stay readable where a
+// blinking G+L centre line foreshortens — and an axis inside the deadband lights its centre
+// line solid (N+J depth, G+L side), so both axes right is the solid cross N+J+G+L and the
+// line moves in only as the confirmation. The weak arrival X stays lit under the
 // guide at navigation strength: its diagonals share no segment with the guide, and inside the
 // engage radius the truck is always inside the arrival radius, so the X is the ordinary
 // navigation state being refined, not a new signal. Rotation gets its own signal with
@@ -233,8 +234,10 @@ export function gpsArrowAngle(g, channel, target) {
 // only starts at 9° after the allowance scaling, or shift loss with a corner outside the
 // drop point at the current centre — the outer ring becomes a running
 // light — one segment at a time around A-B-C-D-E-F, one revolution per second, running the
-// way the box needs to turn — and the far-band outer blink is suppressed, while the centre
-// lines keep showing translation (near blink, solid when right). Blink and running phase
+// way the box needs to turn. Rotation and translation coexist as a union: neither may
+// extinguish a segment, both may light one — the running segment simply joins whatever
+// the axes show (far outer blink, near outer solid, centre line solid), deduplicated when
+// it lands on a segment translation already lights. Blink and running phase
 // come from the game clock, so every player's view agrees; derived from synced state
 // per truck. Returns { park } while assisting, { digit } (the on-zone stack's height) while
 // the digit keeps priority, or null when no drop point qualifies.
@@ -266,7 +269,7 @@ export function gpsArrowAngle(g, channel, target) {
 // zone.
 const PARK_RADIUS = 0.9; // carried-centre distance from the drop point that engages the assist
 const PARK_DEADBAND = 0.15; // per-axis centre error that still counts as right (free shift is 0.19)
-const PARK_NEAR = 0.45; // per-axis error where the blink moves in to the centre line (half the radius)
+const PARK_NEAR = 0.45; // per-axis error where the outer direction segments stop blinking and hold solid (half the radius)
 function parkingDecision(g) {
   if (g.status !== 'play' || !g.carried?.length) return null;
   const color = g.carried[0], pens = g.carriedPen || [];
@@ -349,7 +352,7 @@ function parkingDecision(g) {
   const forward = dx * cos + dy * sin; // error along the truck front
   const right = -dx * sin + dy * cos; // error toward the truck's right
   // Digit priority until both axes reach the near band: the handover is exactly where the
-  // last outer segment would become a blinking centre line. Reverse has no sensor, so no digit.
+  // last outer segment would stop blinking and hold solid. Reverse has no sensor, so no digit.
   if (digitHeight != null && g.fl.gear !== 'R' && Math.max(Math.abs(forward), Math.abs(right)) > PARK_NEAR + 1e-9)
     return { digit: digitHeight };
   const blinkOn = Math.floor(g.clock * 6) % 2 === 0; // 3 Hz, same phase for every view
@@ -392,13 +395,15 @@ function parkingDecision(g) {
       }
     }
   }
-  // Rotation owns the outer ring: far-band outer blink yields to the running
-  // light, centre lines (near blink, solid) keep showing translation.
+  // Nobody may extinguish a segment, both may light one: translation bands and
+  // the rotation running light union, deduplicated on overlap.
   const axis = (error, line, positive, negative) => Math.abs(error) <= PARK_DEADBAND + 1e-9 ? line
-    : !blinkOn ? '' : Math.abs(error) <= PARK_NEAR + 1e-9 ? line : rotation ? '' : error > 0 ? positive : negative;
+    : Math.abs(error) <= PARK_NEAR + 1e-9 ? (error > 0 ? positive : negative)
+    : blinkOn ? (error > 0 ? positive : negative) : '';
   const depth = axis(forward, 'NJ', 'A', 'D');
   const side = axis(right, 'GL', 'BC', 'FE');
-  return { park: depth + side + rotation, x: arrivalX };
+  const park = depth + side + (rotation && !(depth + side).includes(rotation) ? rotation : '');
+  return { park, x: arrivalX };
 }
 export const parkingAssist = (g) => parkingDecision(g)?.park ?? null;
 
