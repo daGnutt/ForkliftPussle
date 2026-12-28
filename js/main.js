@@ -24,6 +24,7 @@ import { laserAllCones } from './bot/conebot.js';
 import { startBotExplosions, spawnAllBots, setBotCrashHook } from './bot/recovery.js';
 import { botSpeedAtLeast } from './bot/common.js';
 import { botVoiceEvent } from './bot/speech.js';
+import { createBotChat, createBotChatView, bubbleChatMessage } from './botchat.js';
 import { getConsent, setConsent, resolveAnswer, buildBotCrash, buildSlowTick, buildUserReport, buildShiftStats, reportCrash, reportShiftStats, submitUserReport } from './crashreport.js';
 import { setBareForks, bareForksEnabled } from './gl/models.js';
 import { setParticlesEnabled } from './gl/particles.js';
@@ -266,13 +267,20 @@ const hearVol = (x, y) => 1 / (1 + Math.hypot(x - game.fl.x, y - game.fl.y) / 8)
 // alarm when fleeing at speed, mumble while mopping, a scanning trill, and the inspector's verdict (perfect / warn).
 let galleryGame = null;
 let botGame = null, botPrev = new Map(), botSaid = new WeakSet();
+const botChat = createBotChat();
+const botChatView = createBotChatView(document.getElementById('botChat'), botChat, (text) => {
+  const volume = getVolume('botspeak');
+  return volume > 0.75 ? text.toUpperCase() : volume > 0.5
+    ? text.toLowerCase().replace(/(^|[^\p{L}\p{M}\p{N}'’])(\p{L})/gu, (_, prefix, letter) => prefix + letter.toUpperCase())
+    : text.toLowerCase();
+});
 let sorterCalls = new Map();
 const repairedToasts = new Set(); // keys of repair-completion hits already toasted
 let heldForkPhoto = null, lastHeldKey = null;
 function watchBots() {
   const playDroid = (...a) => { if (game.status !== 'won') droid(...a); }; // silent on the end-of-level screen
   const loaded = botGame !== game; // first look at this game (new level, or restored from a save): its existing photo is not news
-  if (loaded) { botGame = game; botPrev = new Map(); botSaid = new WeakSet(); sorterCalls = new Map(); }
+  if (loaded) { botGame = game; botPrev = new Map(); botSaid = new WeakSet(); sorterCalls = new Map(); botChat.clear(); botChatView.clear(); }
   for (const pad of game.sorterPads || []) {
     const time = pad.call?.time;
     if (!loaded && time !== undefined && time > (sorterCalls.get(pad.id) ?? -Infinity) && game.clock - time < 1.2 && game.status !== 'won') {
@@ -292,6 +300,8 @@ function watchBots() {
     const boosted = b.boostUntil > game.clock;
     const say = (mood) => { playDroid(mood, vol, voice, boosted); now.nextTalk = game.clock + 4 + Math.random() * 4; };
     const event = botVoiceEvent(p, now, game.clock);
+    const chatMsg = bubbleChatMessage(p, now, game.clock, voice);
+    if (chatMsg) botChat.push(chatMsg, game.clock);
     if (event === 'fast') {
       if (game.clock >= now.nextFastTalk) {
         playDroid('alarm', vol, voice, boosted);
@@ -2957,6 +2967,7 @@ function frame(now) {
   }));
   honkTrucks();
   watchBots();
+  botChatView.render(game.clock, { landscape: innerWidth > innerHeight, visible: !splashOn && !view.paused });
   watchFires();
   const done = doneSet();
   const fresh = [...done].filter((z) => !doneZones.has(z));

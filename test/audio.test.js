@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { botVoiceEvent } from '../js/bot/speech.js';
+import { bubbleChatMessage, createBotChat, CHAT_HOLD_SECS, CHAT_FADE_SECS } from '../js/botchat.js';
 
 // Flee alarms are tied to the deferred utterance, not state or generic fast travel.
 {
@@ -218,6 +219,38 @@ const { startAudio, setSilenced, setPageHidden, isMusicMuted, playDroid, playSor
   setPageHidden(true);
   playDroid('hello', 1, 'cleaner');
   assert.equal(oscillators.length, before, 'muted, inaudible and hidden bots do not schedule speech');
+}
+
+// Bot chat logs bubble lines only: forced greetings and the bubble roll
+// land, mumble-only lines (bubble false) never do, clones do not repeat.
+{
+  const prev = { say: null };
+  const greet = { say: { reason: 'greet', text: 'hello', until: 5, bubble: true } };
+  assert.deepEqual(bubbleChatMessage(prev, greet, 1, 'cleaner'),
+    { who: 'Cleaner', kind: 'cleaner', text: 'hello', source: 'bot' });
+  const mumble = { say: { reason: 'work', text: 'hm', until: 5, bubble: false } };
+  assert.equal(bubbleChatMessage(prev, mumble, 1, 'cone'), null, 'no bubble, no chat');
+  assert.equal(bubbleChatMessage(greet, { say: { ...greet.say } }, 2, 'cleaner'), null, 'cloned snapshot does not repeat');
+  assert.equal(bubbleChatMessage(prev, greet, 6, 'cleaner'), null, 'expired bubble is not news');
+  const legacy = { say: { reason: 'yell', text: 'hey', until: 5 } };
+  assert.equal(bubbleChatMessage(prev, legacy, 1, 'tape')?.who, 'Tape', 'bubble undefined still drew a bubble');
+
+  const chat = createBotChat();
+  for (let i = 0; i < 7; i++) chat.push({ who: 'Cone', kind: 'cone', text: `m${i}`, source: 'bot' }, i);
+  assert.equal(chat.messages.length, 5, 'history capped at five');
+  assert.equal(chat.rows(false).length, 5, 'portrait shows five');
+  assert.equal(chat.rows(true).length, 4, 'landscape shows four');
+  assert.deepEqual(chat.rows(false).map((r) => r.dim), [0.45, 0.45, 0.45, 0.7, 1], 'older rows dim, newest full');
+  assert.equal(chat.rows(false).at(-1).text, 'm6', 'newest last');
+  // Fade: full through the hold, half at hold+fade/2, gone at hold+fade;
+  // a new message resets the clock.
+  assert.equal(chat.opacityAt(6 + CHAT_HOLD_SECS), 1);
+  assert.equal(chat.opacityAt(6 + CHAT_HOLD_SECS + CHAT_FADE_SECS / 2), 0.5);
+  assert.equal(chat.opacityAt(6 + CHAT_HOLD_SECS + CHAT_FADE_SECS), 0);
+  chat.push({ who: 'Player', kind: 'player', text: 'hi', source: 'player' }, 100);
+  assert.equal(chat.opacityAt(100 + CHAT_HOLD_SECS), 1, 'new message resets fade; player source fits');
+  chat.clear();
+  assert.equal(chat.opacityAt(100), 0, 'cleared chat is invisible');
 }
 
 console.log('audio tests passed');

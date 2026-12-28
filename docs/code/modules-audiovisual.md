@@ -16,6 +16,7 @@ The score HUD no longer auto-hides in fullscreen. Desktop keeps the full-size to
 
 - `js/audio.js` — Web Audio lifecycle, persistent volume preferences, engine synthesis, horns, beeps, crash alerts, fork/box effects, tyre and scrape loops, success sounds, and bot speech.
 - `js/midi.js` — MIDI parsing and scheduling for the shipped music tracks.
+- `js/botchat.js` — view-local in-game chat log of bot speech-bubble lines only (forced greetings + bubble roll; mumbles excluded), five rows (four landscape) above the left touch pad, pop-in and hold/fade panel; message shape is source-agnostic for future multiplayer player chat.
 
 Audio starts after a user gesture. Page visibility and menus control silencing/suspension separately; music and one-shot effects do not have identical lifecycle rules.
 
