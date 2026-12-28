@@ -243,12 +243,15 @@ export function gpsArrowAngle(g, channel, target) {
 // approaching another single-colour stack of the same colour that the carried stack fits
 // on (together at most MAX_LAYERS) is always the fits case, so the target stack's height
 // digit keeps priority until both axes reach the near band, then the guide takes over —
-// in reverse the guide always wins. The guide centres on the target stack's bottom
-// (s.x, s.y), not a wonky top box, with the same bands, rotation running light and
-// actual-loss gate against a synthetic drop point centred on that stack (wide loads aim
-// at the target's bottom orientation modulo 180°). No weak X: the X means a drop point,
-// so cross-with-X is placing on a zone and cross-without is building on a stack. A
-// qualifying unfinished drop point within the engage radius always wins over a stack,
+// in reverse the guide always wins. The guide compares the carried bottom box with
+// the target stack's top box — centre against centre, rotation against the top box's
+// angle (modulo 90°, wide modulo 180°) — inheriting the top box's wonkiness, the same
+// order the sorter bot builds in: boxes above inherit from the box below, so a crooked
+// column is fixed from the bottom up, not fought at every layer. The actual-loss gate
+// runs in the top box's frame against a synthetic drop point centred on it, so it warns
+// about breaking flush with the top box, not about the wonkiness already inherited.
+// No weak X: the X means a drop point, so cross-with-X is placing on a zone and
+// cross-without is building on a stack. A qualifying unfinished drop point within the engage radius always wins over a stack,
 // even a nearer one — a stack on or near a zone is centred on the zone, never on itself,
 // so the guide cannot entrench an offset. A stack filling a finished drop point is never
 // a pre-build target (adding to it would unfinish the zone). Barrels have no pre-build
@@ -308,15 +311,17 @@ function parkingDecision(g) {
         if (topOpen(s.pen) || s.pen?.some((pen) => isToppled(pen) || pen?.barrelPart || !!pen?.wide !== wide)) continue;
         // A stack filling a finished drop point is protected: never build on it.
         if ((g.zones || []).some((z) => stackFillsZone(s, z))) continue;
-        const d = dist(centre, s);
+        const topOff = s.offs?.[s.layers.length - 1];
+        const d = dist(centre, { x: s.x + (topOff?.x || 0), y: s.y + (topOff?.y || 0) });
         if (d <= best) { best = d; stack = s; }
       }
       if (stack) {
-        // Synthetic drop point on the target stack's bottom for the rotation loss
-        // gate; wide extents follow the target's bottom orientation.
-        const across = Math.abs(Math.sin(stack.a || 0)) > Math.SQRT1_2;
-        target = { x: stack.x, y: stack.y, wide, a: stack.a || 0,
-          ...(wide && (across ? { hx: 1.1, hy: 0.6 } : { hx: 0.6, hy: 1.1 })) };
+        // The target pose is the top box's: its centre (stack position plus its own
+        // offset) and its angle. `prebuild` marks the rotation error and loss gate
+        // as relative to that pose instead of absolute square / the drop point.
+        const top = stack.layers.length - 1, topOff = stack.offs?.[top];
+        target = { x: stack.x + (topOff?.x || 0), y: stack.y + (topOff?.y || 0),
+          wide, a: stack.rots?.[top] ?? stack.a ?? 0, prebuild: true };
         digitHeight = stack.layers.length; // pre-build always fits: digit first
       }
     }
@@ -342,7 +347,9 @@ function parkingDecision(g) {
   if (color !== 6) {
     const boxAngle = g.fl.a + (g.carriedRots?.[0] ?? g.carriedRel ?? 0);
     const period = target.wide ? Math.PI : Math.PI / 2;
-    const targetAngle = target.wide ? (target.a || 0) : 0;
+    // Pre-build aims at the top box's angle (inherit its wonkiness); a drop point
+    // aims at square, or the wide zone's orientation.
+    const targetAngle = target.prebuild || target.wide ? (target.a || 0) : 0;
     let error = (boxAngle - targetAngle) % period;
     if (error > period / 2) error -= period;
     if (error < -period / 2) error += period;
@@ -351,7 +358,17 @@ function parkingDecision(g) {
       // well centred still scores full (square loss starts at 9°, corners inside),
       // so the light stays dark there and lights at the same angle near the
       // deadband edge, where a corner leaves the drop point and shift loss starts.
-      const loss = boxPlacementLoss(centre.x, centre.y, boxAngle, pens[0], target);
+      // Pre-build: judge the placement in the top box's frame — centre and angle
+      // relative to the top box, synthetic drop point at its centre with extents
+      // along its axes (a wide box's long axis is its local y) — so inherited
+      // wonkiness alone never lights the warning, only breaking flush does.
+      let loss;
+      if (target.prebuild) {
+        const c = Math.cos(target.a), sn = Math.sin(target.a);
+        const rx = centre.x - target.x, ry = centre.y - target.y;
+        loss = boxPlacementLoss(rx * c + ry * sn, -rx * sn + ry * c, boxAngle - target.a, pens[0],
+          { x: 0, y: 0, wide: target.wide, ...(target.wide && { hx: 0.6, hy: 1.1 }) });
+      } else loss = boxPlacementLoss(centre.x, centre.y, boxAngle, pens[0], target);
       if (loss.sq > 0 || loss.shift > 0) {
         const ring = 'ABCDEF', step = Math.floor(g.clock * 6) % 6; // one segment per 1/6 s, 1 rev/s
         rotation = ring[error < 0 ? step : (6 - step) % 6];

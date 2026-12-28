@@ -3590,7 +3590,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     { digit: null, nav: null, alt: null, park: 'NJGL' },
     'pre-build near band: guide takes over, no weak X without a drop point');
   assert.equal(park({ zones: farZone, stacks: [targetStack(11)] }), 'NJGL',
-    'pre-build centred on the target stack bottom: the cross, sum exactly five fits');
+    'pre-build centred on the target stack top box: the cross, sum exactly five fits');
   assert.deepEqual(roofGlyphs(mk({ zones: farZone, stacks: [targetStack(11.6)],
     fl: { x: 10, y: 10, a: 0, speed: 0, steer: 0, gear: 'R' } })),
     { digit: null, nav: null, alt: null, park: 'AGL' },
@@ -3648,12 +3648,46 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.equal(park({ ...barrel, zones: [{ x: 20, y: 10, color: 6, count: 1 }],
     stacks: [targetStack(11, [6], { pen: [{ crash: 0, barrelPart: 'base' }] })] }), null,
     'barrels never pre-build');
+  // Inherit the wonkiness: the guide compares the carried bottom box with the
+  // target's top box, centre and angle, the order the sorter bot builds in.
+  const wonkyTop = targetStack(10.4, [1, 1], { offs: [{ x: 0, y: 0 }, { x: 0.6, y: 0 }] });
+  assert.equal(park({ zones: farZone, stacks: [wonkyTop] }), 'NJGL',
+    'pre-build cross over a wonky top box offset 0.6 from the stack bottom');
+  assert.equal(stackInZone(mk({ zones: farZone, stacks: [wonkyTop] })), wonkyTop,
+    'cross over the top box is inside the merge window');
+  assert.equal(park({ zones: farZone, clock: 0.17,
+    stacks: [targetStack(11, [1, 1], { offs: [{ x: 0, y: 0 }, { x: 0.3, y: 0 }] })] }), 'GL',
+    'centred on the bottom under an offset top box: depth line still blinking, no cross');
+  assert.equal(park({ zones: farZone,
+    stacks: [targetStack(10, [1, 1], { offs: [{ x: 0, y: 0 }, { x: 1, y: 0 }] })] }), 'NJGL',
+    'engage radius is measured to the top box, not the stack bottom');
+  assert.equal(park({ zones: farZone,
+    stacks: [targetStack(11, [1, 1], { offs: [{ x: 0, y: 0 }, { x: 0.95, y: 0 }] })] }), null,
+    'top box beyond the engage radius: no guide even over the stack bottom');
   // Rotation running light and its actual-loss gate work against the synthetic
   // drop point on the target stack, exactly as on a real one.
   assert.equal(park({ zones: farZone, stacks: [targetStack(11)], carriedRots: [10 * deg] }), 'NJGLA',
     'pre-build rotation: running light over the cross');
   assert.equal(park({ zones: farZone, stacks: [targetStack(11.125)], carriedRots: [-5.73 * deg] }), 'NJGL',
     'pre-build 5.73° crooked but well centred: full points, no light');
+  // Relative to a crooked top box: flush with it is silent however wonky the
+  // column already is; only breaking flush (relative square/shift loss) lights.
+  const crookedTop = (x) => targetStack(x, [1, 1], { rots: [0, 12 * deg] });
+  assert.equal(park({ zones: farZone, stacks: [crookedTop(11)], carriedRots: [12 * deg] }), 'NJGL',
+    'flush with a top box 12° crooked: inherited wonkiness, no running light');
+  assert.equal(park({ zones: farZone, stacks: [crookedTop(11.125)], carriedRots: [(12 - 5.73) * deg] }), 'NJGL',
+    '5.73° off a crooked top box, centre 0.125 off: relative loss zero, no light');
+  assert.equal(park({ zones: farZone, stacks: [crookedTop(11.15)], carriedRots: [(12 - 5.73) * deg] }), 'NJGLA',
+    'same relative angle at the deadband edge: corner leaves the top box frame, light runs');
+  assert.equal(park({ zones: farZone, stacks: [crookedTop(11)], carriedRots: [21 * deg] }), 'NJGLA',
+    '9° off the top box: first relative square-loss step lights it');
+  assert.equal(park({ carried: [5], carriedPen: [{ crash: 0, wide: true }],
+    carriedOffs: [{ x: 0, y: 0 }], carriedRots: [80 * deg],
+    zones: [{ x: 20, y: 10, color: 5, count: 3, wide: true }],
+    stacks: [{ x: 11, y: 10, layers: [5, 5], rots: [0, 80 * deg], a: 0,
+      pen: [{ crash: 0, wide: true }, { crash: 0, wide: true }],
+      offs: [{ x: 0, y: 0 }, { x: 0, y: 0 }] }] }), 'NJGL',
+    'wide load flush with a crooked wide top box modulo 180°: no running light');
   // Mesh: the cross lights four segments at full digit strength, the weak X its four
   // diagonals at navigation strength, the rest ghost.
   const g = newGame(1);
