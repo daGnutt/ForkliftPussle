@@ -6,7 +6,7 @@ import { addDent, dentIndex, toLocalDir } from './dents.js';
 import { BARREL_COLOR, OIL_DRAIN_SIZE, generateLevel } from './level.js';
 import { makeStation, stepRepair, repairable, recordDropAngle, REPAIR_MAST_H } from './repair.js';
 import { clearReportedWonky } from './inspection-findings.js';
-import { BOT_R, botDrawPos, botHeight, bots, botKey, circlesOf, makeHatch, makeBot, makeInspector, makeConeBot, makeTapeBot, makeFixBot, makeSorterBot, makeSorterPads, scaleCleaners, stepBot, stepInspector, stepConeBot, stepTapeBot, stepFixBot, stepSorterBot, hornGreeting, stepConeCollisions, stepTapeCollisions, stackSig, makePhoto, currentInspection, currentAreaPhoto } from './bot.js';
+import { BOT_R, botDrawPos, botHeight, bots, botKey, ensureBotSerials, circlesOf, makeHatch, makeBot, makeInspector, makeConeBot, makeTapeBot, makeFixBot, makeSorterBot, makeSorterPads, scaleCleaners, stepBot, stepInspector, stepConeBot, stepTapeBot, stepFixBot, stepSorterBot, hornGreeting, stepConeCollisions, stepTapeCollisions, stackSig, makePhoto, currentInspection, currentAreaPhoto } from './bot.js';
 import { newShiftStats, ensureShift, shiftBump, shiftTruckBump, shiftKindBump, botKindForKey, noteShiftContact, noteWrongWay } from './shiftreport.js';
 import { closingSpeed, contactCorrection, palletSupported, solveContacts, tinesInPallet, supported } from './hard-physics.js';
 import { capturePhotoScene } from './photo-scene.js';
@@ -936,12 +936,12 @@ export function wonkyStack(s) {
   return { x: s.x, y: s.y, layers: [...s.layers], rots, pen, offs, a: rots[0] };
 }
 
-export function newGame(levelNumber, seed = 0, hard = false) {
-  return gameFromLayout(generateLevel(levelNumber, seed), levelNumber, seed, hard);
+export function newGame(levelNumber, seed = 0, hard = false, serialBase = undefined) {
+  return gameFromLayout(generateLevel(levelNumber, seed), levelNumber, seed, hard, serialBase);
 }
 
 // Builds the game state from a layout (including optional hatchWalls restricting the hatch to specific wall spans).
-export function gameFromLayout(lvl, levelNumber, seed = 0, hard = false) {
+export function gameFromLayout(lvl, levelNumber, seed = 0, hard = false, serialBase = levelNumber > 0 ? levelNumber : 0) {
   const walls = [];
   const T = 3;
   const add = (x, y, w, h, charger) => walls.push({ x, y, w, h, poly: rectPoly(x + w / 2, y + h / 2, w / 2, h / 2), ...(charger && { charger }) });
@@ -996,6 +996,7 @@ export function gameFromLayout(lvl, levelNumber, seed = 0, hard = false) {
   g.fixBot = makeFixBot(g);
   g.sorterBot = levelNumber > 0 ? makeSorterBot(g) : null;
   g.sorterPads = makeSorterPads(g);
+  ensureBotSerials(g, serialBase); // first of each type carries the base number
   bindTrucks(g);
   markSpawnStacks(g, 0);
   return g;

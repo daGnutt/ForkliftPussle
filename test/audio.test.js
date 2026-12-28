@@ -225,9 +225,9 @@ const { startAudio, setSilenced, setPageHidden, isMusicMuted, playDroid, playSor
 // land, mumble-only lines (bubble false) never do, clones do not repeat.
 {
   const prev = { say: null };
-  const greet = { say: { reason: 'greet', text: 'hello', until: 5, bubble: true } };
+  const greet = { say: { reason: 'greet', text: 'hello', until: 5, bubble: true }, serialNo: 137 };
   assert.deepEqual(bubbleChatMessage(prev, greet, 1, 'cleaner'),
-    { who: 'Cleaner', kind: 'cleaner', text: 'hello', source: 'bot' });
+    { who: 'Cleaner 137', kind: 'cleaner', text: 'hello', source: 'bot' }, 'chat label carries the serial number');
   const mumble = { say: { reason: 'work', text: 'hm', until: 5, bubble: false } };
   assert.equal(bubbleChatMessage(prev, mumble, 1, 'cone'), null, 'no bubble, no chat');
   assert.equal(bubbleChatMessage(greet, { say: { ...greet.say } }, 2, 'cleaner'), null, 'cloned snapshot does not repeat');

@@ -2,7 +2,7 @@ import { newGame, forkHeight } from './game.js';
 import { newEndless, endlessSnapshot, restoreEndless } from './endless.js';
 import { MAX_H, MAX_LAYERS } from './forklift.js';
 import { FORK_CLEARANCE } from './geom.js';
-import { bots, laneAt, makeBot, makeHatch, currentInspection } from './bot.js';
+import { bots, laneAt, makeBot, makeHatch, currentInspection, ensureBotSerials } from './bot.js';
 import { HARD_PHYSICS_VERSION } from './hard-physics.js';
 import { setStation } from './repair.js';
 import { recordBoxFindings } from './inspection-findings.js';
@@ -62,7 +62,7 @@ function migrateHatch(g, data) {
   }
 }
 
-const DYNAMIC = ['stacks', 'fl', 'carried', 'carriedRel', 'carriedRots', 'carriedPen', 'carriedOffs', 'carriedRest', 'oil', 'skidMarks', 'cones', 'tapes', 'repair', 'bot', 'extraCleaners', 'inspector', 'inspections', 'shift', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot', 'sorterPads', 'botArrivalTile', 'photo', 'bonks', 'H', 'hy', 'hf', 'dropH', 'status', 'time', 'scoreTime', 'scoreSigs', 'scoreOil', 'started', 'clock'];
+const DYNAMIC = ['stacks', 'fl', 'carried', 'carriedRel', 'carriedRots', 'carriedPen', 'carriedOffs', 'carriedRest', 'oil', 'skidMarks', 'cones', 'tapes', 'repair', 'bot', 'extraCleaners', 'botSerialNext', 'inspector', 'inspections', 'shift', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot', 'sorterPads', 'botArrivalTile', 'photo', 'bonks', 'H', 'hy', 'hf', 'dropH', 'status', 'time', 'scoreTime', 'scoreSigs', 'scoreOil', 'started', 'clock'];
 
 // Plain-JSON snapshot of a level in progress; the static layout is regenerated from (level, seed, hard).
 export function serializeGame(g, seedText = '') {
@@ -149,6 +149,8 @@ function checkState(s) {
       && (route.from === edge || route.from === (edge + 1) % 4) && typeof route.endLink === 'boolean' && Array.isArray(route.points)
       && route.points.every((p) => p && num(p.x) && num(p.y) && typeof p.present === 'boolean' && typeof p.link === 'boolean')))));
   const okBotArrivalTile = s.botArrivalTile === undefined || okOff(s.botArrivalTile);
+  const okBotSerialNext = s.botSerialNext === undefined || (!!s.botSerialNext && typeof s.botSerialNext === 'object' && !Array.isArray(s.botSerialNext)
+    && Object.values(s.botSerialNext).every((n) => Number.isInteger(n) && n >= 0));
   const okExtraCleaners = s.extraCleaners === undefined || Array.isArray(s.extraCleaners) && s.extraCleaners.every((b) =>
     b && okOff(b) && num(b.a) && num(b.show) && b.show >= 0 && b.show <= 1 && typeof b.enabled === 'boolean' && Array.isArray(b.path));
   const okSorterSlot = (slot) => !!slot && okOff(slot) && Number.isInteger(slot.color) && Number.isInteger(slot.height) && slot.height >= 0
@@ -186,7 +188,7 @@ function checkState(s) {
     && (sorter.jobs === undefined || Array.isArray(sorter.jobs) && sorter.jobs.every(okSorterJob));
   const okSorterPads = s.sorterPads === undefined || Array.isArray(s.sorterPads)
     && s.sorterPads.length <= 3 && s.sorterPads.every((p) => okOff(p) && typeof p.id === 'string');
-  if (!okFl || !okStacks || !okCarried || !okOil || !okSkids || !okCones || !okTapes || !okBotArrivalTile || !okExtraCleaners || !okSorter || !okSorterPads || !Number.isInteger(s.H) || s.H < 0 || s.H > MAX_H ||
+  if (!okFl || !okStacks || !okCarried || !okOil || !okSkids || !okCones || !okTapes || !okBotArrivalTile || !okBotSerialNext || !okExtraCleaners || !okSorter || !okSorterPads || !Number.isInteger(s.H) || s.H < 0 || s.H > MAX_H ||
       !(s.dropH == null || num(s.dropH) && s.dropH >= 0 && s.dropH <= MAX_H + FORK_CLEARANCE)) throw new Error('Corrupt state');
   if (s.scoreOil !== undefined && s.scoreOil !== null
     && (typeof s.scoreOil !== 'object' || Array.isArray(s.scoreOil)
@@ -202,7 +204,7 @@ function restoreForkHeight(g, version) {
 }
 
 // Returns a new game from a snapshot, or throws if the data is not a valid snapshot.
-export function deserializeGame(data) {
+export function deserializeGame(data, serialBase = undefined) {
   if (!data || data.version !== SAVE_VERSION || !data.state) throw new Error('Unknown save format');
   const { level, seed, hard, state: s } = data;
   if (hard && data.hardPhysicsVersion !== undefined && ![1, 2, 3, 4, 5, 6, HARD_PHYSICS_VERSION].includes(data.hardPhysicsVersion)) throw new HardPhysicsVersionError();
@@ -210,13 +212,15 @@ export function deserializeGame(data) {
   if (data.layoutVersion !== LEVEL_LAYOUT_VERSION) {
     throw new Error('Saved level layout is no longer compatible');
   }
-  const g = newGame(level, seed, !!hard);
+  const g = newGame(level, seed, !!hard, serialBase);
   checkState(s);
   const boxes = (stacks, carried, ...extra) => stacks.reduce((n, st) => n + st.layers.length, 0) + (carried ? carried.length : 0) + extra.reduce((n, a) => n + (a?.length || 0), 0);
   if (boxes(s.stacks, s.carried, s.fixBot?.carry?.layers, s.sorterBot?.carry?.layers) !== boxes(g.stacks, null)) throw new Error('State does not match level');
   if (s.repair !== undefined && setStation(g, s.repair)) g.hatch = makeHatch(g);
   Object.assign(g, clone(s));
   if (!g.bot) g.bot = makeBot(g);
+  if (s.botSerialNext === undefined) delete g.botSerialNext; // fresh-game counter, not the save's
+  ensureBotSerials(g, serialBase ?? Math.max(0, level | 0)); // old saves: base + generation fallback
   migrateBots(g);
   migrateHatch(g, data);
   restoreInspections(g, data);
@@ -375,6 +379,8 @@ export function deserializeEndless(data) {
   const g = newEndless(data.seed, !!data.hard);
   Object.assign(g, clone(s));
   if (!g.bot) g.bot = makeBot(g);
+  if (s.botSerialNext === undefined) delete g.botSerialNext;
+  ensureBotSerials(g, 0); // endless serials start at 0; old saves fall back to generation
   migrateBots(g);
   migrateHatch(g, data);
   restoreForkHeight(g, data.hardPhysicsVersion);

@@ -5,7 +5,7 @@ import { gameFromLayout, liveTrucks, wonkyStack, solidPolys, zoneDone, zonePoint
 import { fixAbort, freeSpot } from './bot/fixbot.js';
 import { makeSorterBot, abortSorterBot } from './bot/sorterbot.js';
 import { makeSorterPads, sorterPadCount } from './bot/sorter-pad.js';
-import { bots } from './bot/common.js';
+import { bots, assignBotSerial } from './bot/common.js';
 
 // Endless mode: incoming trucks park in bays along the west wall, each carrying 2x3 stacks of random height and colour. The player
 // carries them to the delivery truck of their colour south of the warehouse (one bay per colour). A full delivery truck (6 stacks
@@ -183,6 +183,7 @@ export function newEndless(seed = 0, hard = false, rs = (Math.random() * 4294967
   }
   animateDoors(g, 1e3);
   g.sorterBot = makeSorterBot(g);
+  assignBotSerial(g, g.sorterBot, 'sorterBot'); // endless serials start at 0
   g.sorterPads = makeSorterPads(g, {
     enabled: true,
     bounds: { x0: WX + 1.5, y0: 1.5, x1: XE - 1, y1: WH_H - 1 },

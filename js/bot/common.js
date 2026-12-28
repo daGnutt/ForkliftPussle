@@ -155,6 +155,55 @@ export const botKey = (g, bot) => BOT_KEYS.find((key) => g[key] === bot)
   ?? (g.extraCleaners?.includes(bot) ? `extraCleaners.${g.extraCleaners.indexOf(bot)}` : undefined);
 export const botByKey = (g, key) => key?.startsWith('extraCleaners.')
   ? g.extraCleaners?.[Number(key.slice('extraCleaners.'.length))] : g[key];
+
+// Bot serial numbers, per type: the first cleaner on level 136 is Cleaner
+// 136, its replacement Cleaner 137, however it died (run over, route
+// failure, stuck). Extra cleaners consume numbers as they are created and
+// keep theirs when they leave and return. Daily and endless start at 0.
+// The counter lives on the game state (saved and snapshotted); each bot
+// carries its own serialNo so guests see the same names (serialNo, not
+// serial: the sorter bot's `serial` is its job counter).
+export const BOT_SERIAL_KINDS = { bot: 'cleaner', inspector: 'inspector', coneBot: 'cone', tapeBot: 'tape', fixBot: 'fix', sorterBot: 'sorter' };
+export const botSerialKind = (key) => BOT_SERIAL_KINDS[key] || (key?.startsWith('extraCleaners.') ? 'cleaner' : null);
+const okSerial = (n) => Number.isInteger(n) && n >= 0;
+// Fill in any missing serials/counter (fresh games, old saves without the
+// fields) without renumbering bots that already have one. Old saves fall
+// back to base + generation per slot, extras taking the next free number,
+// so numbers stay unique going forward even if the history is approximate.
+export function ensureBotSerials(g, base = g.daily || g.endless ? 0 : Math.max(0, g.level | 0)) {
+  const next = {};
+  for (const kind of Object.values(BOT_SERIAL_KINDS)) {
+    const saved = g.botSerialNext?.[kind];
+    next[kind] = Math.max(base, okSerial(saved) ? saved : base);
+  }
+  for (const key of BOT_KEYS) {
+    const bot = g[key], kind = BOT_SERIAL_KINDS[key];
+    if (bot && okSerial(bot.serialNo)) next[kind] = Math.max(next[kind], bot.serialNo + 1);
+  }
+  for (const bot of g.extraCleaners || [])
+    if (bot && okSerial(bot.serialNo)) next.cleaner = Math.max(next.cleaner, bot.serialNo + 1);
+  const assign = (bot, kind) => {
+    if (!bot || okSerial(bot.serialNo)) return;
+    const fallback = base + (bot.generation || 0);
+    bot.serialNo = fallback >= next[kind] ? fallback : next[kind];
+    next[kind] = bot.serialNo + 1;
+  };
+  for (const key of BOT_KEYS) assign(g[key], BOT_SERIAL_KINDS[key]);
+  for (const bot of g.extraCleaners || []) assign(bot, 'cleaner');
+  g.botSerialNext = next;
+  return g;
+}
+// Give a newly created bot (extra cleaner, explosion replacement, the
+// endless sorter) the next serial for its type.
+export function assignBotSerial(g, bot, key) {
+  const kind = botSerialKind(key);
+  if (!bot || !kind) return bot;
+  const had = okSerial(bot.serialNo);
+  ensureBotSerials(g);
+  if (!had && okSerial(bot.serialNo)) return bot; // already in place: ensure assigned it
+  bot.serialNo = g.botSerialNext[kind]++;
+  return bot;
+}
 // Priority, highest first: box resetter, inspector, tape bot, cleaner, cone bot.
 export const PRIORITY = ['fixBot', 'inspector', 'sorterBot', 'tapeBot', 'bot', 'coneBot'];
 export const outranks = (g, a, b) => {

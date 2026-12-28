@@ -1,4 +1,4 @@
-import { CELL, FL_SPEED, SPEED, WORK_SPEED, TURN_FIRST, turnAfterPath, motionDistance, botHome, truckCircles, truckGap, clearOfTrucks, REACH, underStack, beaconState, updateTracks, boostFactor } from './common.js';
+import { CELL, FL_SPEED, SPEED, WORK_SPEED, TURN_FIRST, turnAfterPath, motionDistance, botHome, truckCircles, truckGap, clearOfTrucks, REACH, underStack, beaconState, updateTracks, boostFactor, assignBotSerial } from './common.js';
 import { REPLAN, KEEP_ROUTE, preferLive, blockedAhead, goalPlan, hasPendingGoalPlan, moveBot, followPath, pushOut, buildGrid, routeDistances, reachableCells, watchStuck, outsideSorterZones, clearBotSpot, requestRouteTicket, cancelRouteRequest } from './nav.js';
 import { stepHead, settle, beaconPulse } from './state.js';
 import { addBotShape, addLightbar, addTrackTreads } from './mesh.js';
@@ -240,7 +240,7 @@ export function scaleCleaners(g, solved = false) {
     let enabled = extras.filter((bot) => bot.enabled).length;
     while (enabled < Math.floor(count / 40)) {
       let bot = extras.find((b) => !b.enabled);
-      if (!bot) extras.push(bot = { ...makeBot(g), enabled: false, debugSpawn: true });
+      if (!bot) { extras.push(bot = { ...makeBot(g), enabled: false, debugSpawn: true }); assignBotSerial(g, bot, 'bot'); }
       bot.enabled = true;
       if (bot.mode === 'hidden') bot.debugSpawn = true;
       enabled++;
@@ -253,7 +253,7 @@ export function scaleCleaners(g, solved = false) {
     shift.cleanerReinforcements = Math.max(shift.cleanerReinforcements || 0, enabled);
     return;
   }
-  while (count > (extras.length + 1) * 400) extras.push({ ...makeBot(g), enabled: true, debugSpawn: true });
+  while (count > (extras.length + 1) * 400) { const bot = { ...makeBot(g), enabled: true, debugSpawn: true }; extras.push(bot); assignBotSerial(g, bot, 'bot'); }
   extras.forEach((bot, i) => {
     if (bot.retiring && count >= i * 400 + 200) bot.retiring = false;
     if (count > (i + 1) * 400 && !bot.enabled) {

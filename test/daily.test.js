@@ -66,6 +66,7 @@ assert.equal(game.level, DAILY_LEVEL);
 assert.equal(game.seed, dailySeed(date));
 assert.equal(game.hard, true);
 assert.equal(game.daily, date);
+assert.equal(game.bot.serialNo, 0, 'daily bot serials start at 0');
 assert.deepEqual([...JSON.parse(store.getItem('forklift-daily'))].map(({ date: savedDate }) => savedDate), [date]);
 assert.equal(store.data.has(`forklift-daily-${date}`), false);
 const layout = generateLevel(DAILY_LEVEL, dailySeed(date));

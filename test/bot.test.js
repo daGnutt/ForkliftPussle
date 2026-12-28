@@ -19,7 +19,7 @@ import { floorDecals } from '../js/decals.js';
 import { BOT_WORK_SPACE, WORK_SPEED, FLEE_TURN_RATE, SCARE, CALM, approachGap, motionDistance, botSpeedAtLeast, botKey, botByKey, outranks, laneAt, makeHatch, rectDist, truckCircles, hatchGap, HATCH_CLEARANCE, requestHatch } from '../js/bot/common.js';
 import { laserAllCones, clearConeSpot, conePlacement, coneDoorsOpen, crashSiteContours, CONE_FORKLIFT_RETRY_SECS } from '../js/bot/conebot.js';
 import { FIX_LEAVE_DIST } from '../js/bot/fixbot.js';
-import { MAX_ROUTE_FAILURES, BOT_OIL_RADIUS, TILE_SECS, hatchBlocked, floorArrivalSpot, routeResult, explodeBot, stepBotImpacts, startBotExplosions, stepBotExplosions, spawnAllBots, setBotCrashHook } from '../js/bot/recovery.js';
+import { MAX_ROUTE_FAILURES, BOT_OIL_RADIUS, TILE_SECS, hatchBlocked, floorArrivalSpot, routeResult, explodeBot, stepBotImpacts, stepRecovery, startBotExplosions, stepBotExplosions, spawnAllBots, setBotCrashHook } from '../js/bot/recovery.js';
 import { stepHead, threatOf, settle, setState, yellIfBlocked } from '../js/bot/state.js';
 import { goHome, sightHits, viewingSpot, stepLoiter } from '../js/bot/loiter.js';
 import { stepWorker } from '../js/bot/worker.js';
@@ -521,6 +521,52 @@ assert.deepEqual(newGame(4, 0).hatch, newGame(4, 0).hatch, 'the hatch is determi
   assert.deepEqual(setJobs(200), [true, false, false]);
   assert.deepEqual(setJobs(199), [false, false, false]);
   assert.deepEqual(setJobs(801), [true, true, false], 'hidden cleaners are reused when demand returns');
+}
+
+// Bot serial numbers are per type, starting at the level number: the
+// replacement cleaner on level 136 is Cleaner 137 however the old one
+// died, extra cleaners consume numbers and keep theirs when they return.
+{
+  const g = newGame(136, 0, true);
+  for (const key of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot'])
+    assert.equal(g[key].serialNo, 136, `${key} starts at the level number`);
+  explodeBot(g, g.bot);
+  assert.equal(g.bot.serialNo, 137, 'run-over replacement takes the next number');
+  // Route failure counts the same as a run-over.
+  for (let i = 0; i < MAX_ROUTE_FAILURES; i++) routeResult(g, g.bot, false);
+  assert.equal(stepRecovery(g, g.bot, 1 / 60), true);
+  assert.equal(g.bot.serialNo, 138, 'route-failure replacement takes the next number');
+  // An extra cleaner consumes the next number, keeps it when it leaves
+  // and returns, and its replacement continues the sequence.
+  g.skidMarks = Array.from({ length: 401 }, (_, i) => ({ id: `m${i}`, x: 1, y: 1, a: 0, left: 1 }));
+  scaleCleaners(g);
+  assert.equal(g.extraCleaners[0].serialNo, 139, 'extra cleaner consumes a number');
+  g.skidMarks = [];
+  scaleCleaners(g);
+  assert.equal(g.extraCleaners[0].enabled, false);
+  g.skidMarks = Array.from({ length: 401 }, (_, i) => ({ id: `m${i}`, x: 1, y: 1, a: 0, left: 1 }));
+  scaleCleaners(g);
+  assert.equal(g.extraCleaners[0].serialNo, 139, 'returning extra cleaner keeps its number');
+  explodeBot(g, g.extraCleaners[0]);
+  assert.equal(g.extraCleaners[0].serialNo, 140, 'extra replacement continues the sequence');
+  assert.equal(g.inspector.serialNo, 136, 'other types keep their own counter');
+  // Counter and serials survive a save round-trip; old saves without
+  // them fall back to base + generation, extras taking the next free.
+  const restored = deserializeGame(JSON.parse(JSON.stringify(serializeGame(g))));
+  assert.equal(restored.bot.serialNo, 138);
+  assert.equal(restored.botSerialNext.cleaner, 141);
+  explodeBot(restored, restored.bot);
+  assert.equal(restored.bot.serialNo, 141, 'no number reuse after loading');
+  const old = JSON.parse(JSON.stringify(serializeGame(g)));
+  delete old.state.botSerialNext;
+  for (const key of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot']) delete old.state[key].serialNo;
+  for (const bot of old.state.extraCleaners) delete bot.serialNo;
+  old.state.bot.generation = 2;
+  const legacy = deserializeGame(old);
+  assert.equal(legacy.bot.serialNo, 138, 'old save: base + generation');
+  assert.equal(legacy.inspector.serialNo, 136);
+  assert.ok(legacy.extraCleaners[0].serialNo > legacy.bot.serialNo, 'old save extra takes a free number');
+  assert.equal(newGame(1, 0).bot.serialNo, 1, 'tutorial serials start at 1');
 }
 
 // Once solved, extras arrive per 40 dirt and leave per 20 cleaned, FIFO.

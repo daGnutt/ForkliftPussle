@@ -1,4 +1,4 @@
-import { BOT_R, BOT_SPACE, bots, botKey, botHeight, circlesOf, laneAt, rectDist, truckCircles } from './common.js';
+import { BOT_R, BOT_SPACE, bots, botKey, botHeight, circlesOf, laneAt, rectDist, truckCircles, assignBotSerial } from './common.js';
 import { nearBox, REPLAN } from './nav.js';
 import { viewingSpot } from './loiter.js';
 import { makeBot } from './cleanbot.js';
@@ -100,6 +100,7 @@ export function explodeBot(g, bot) {
   const fresh = (extra ? makeBot : factories[key])(g);
   for (const key of Object.keys(bot)) delete bot[key];
   Object.assign(bot, fresh, { burst, generation, respawnAt: g.clock + RESPAWN_SECS, replacement: true }, extra ? { enabled } : {});
+  assignBotSerial(g, bot, key); // the replacement carries the next number, however the old one died
 }
 
 export function stepBotImpacts(g) {

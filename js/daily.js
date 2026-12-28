@@ -129,7 +129,7 @@ export function dailyAttempt(store, date) {
   const data = dailySaves.records.get(date);
   if (!data) return null;
   if (data.level !== DAILY_LEVEL || data.seed !== dailySeed(date) || data.hard !== true) throw new Error('Invalid daily challenge save');
-  const game = deserializeGame(data);
+  const game = deserializeGame(data, 0); // daily serials start at 0
   game.daily = date;
   return game;
 }
@@ -185,7 +185,7 @@ export function saveDaily(store, game) {
 export function startDaily(store, date) {
   const saved = dailyAttempt(store, date);
   if (saved) return saved;
-  const game = newGame(DAILY_LEVEL, dailySeed(date), true);
+  const game = newGame(DAILY_LEVEL, dailySeed(date), true, 0); // daily serials start at 0
   game.daily = date;
   saveDaily(store, game);
   return game;

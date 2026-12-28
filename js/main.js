@@ -291,7 +291,7 @@ function watchBots() {
   for (const [key, b] of [['cleaner', game.bot], ...(game.extraCleaners || []).map((b, i) => [`cleaner-${i}`, b]), ['inspector', game.inspector], ['cone', game.coneBot], ['tape', game.tapeBot], ['fix', game.fixBot], ['sorter', game.sorterBot]]) {
     if (!b) continue;
     const p = botPrev.get(key), vol = hearVol(b.x, b.y);
-    const now = { show: b.show > 0, scared: b.state === 'flee', say: b.say, shoot: (b.shooting || 0) > 0, clean: !!b.cleaning,
+    const now = { show: b.show > 0, scared: b.state === 'flee', say: b.say, serialNo: b.serialNo, shoot: (b.shooting || 0) > 0, clean: !!b.cleaning,
       fast: b.show === 1 && botSpeedAtLeast(b, 1), loiter: b.state === 'loiter', nextTalk: p?.nextTalk ?? game.clock + 3,
       nextFastTalk: p?.nextFastTalk ?? 0 };
     botPrev.set(key, now);

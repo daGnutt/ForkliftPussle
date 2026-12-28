@@ -30,6 +30,8 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     const offset = Math.sqrt(2.5 ** 2 - (g.start.y - 0.5) ** 2);
     assert.ok(Math.abs(Math.abs(h.x - g.parking.x) - offset) < 1e-9, 'hatch is as close to parking as forklift clearance permits');
     assert.deepEqual(h, newEndless(seed, false, 2).hatch, 'placement is independent of the run seed');
+    assert.equal(g.bot.serialNo, 0, 'endless bot serials start at 0');
+    assert.equal(g.sorterBot.serialNo, 0, 'endless sorter serial starts at 0');
   }
 }
 

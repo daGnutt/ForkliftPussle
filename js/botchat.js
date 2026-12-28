@@ -32,7 +32,9 @@ export function bubbleChatMessage(previous, current, clock, kind) {
   const say = current?.say, old = previous?.say;
   if (!say || say.bubble === false || say.until <= clock) return null;
   if (old && say.reason === old.reason && say.until === old.until && say.text === old.text) return null;
-  return { who: CHAT_KINDS[kind]?.label || kind, kind, text: say.text, source: 'bot' };
+  const label = CHAT_KINDS[kind]?.label || kind;
+  const who = Number.isInteger(current.serialNo) && current.serialNo >= 0 ? `${label} ${current.serialNo}` : label;
+  return { who, kind, text: say.text, source: 'bot' };
 }
 
 export function createBotChat(max = CHAT_MAX) {
@@ -81,7 +83,7 @@ export function createBotChatView(el, chat, format = (t) => t) {
       el.style.visibility = opacity > 0 ? 'visible' : 'hidden';
       if (opacity === 0) return;
       const rows = chat.rows(landscape);
-      const sig = rows.map((r) => `${r.kind}:${r.at}:${format(r.text)}`).join('\n');
+      const sig = rows.map((r) => `${r.kind}:${r.who}:${r.at}:${format(r.text)}`).join('\n');
       if (sig !== signature) {
         signature = sig;
         el.replaceChildren(...rows.map((r) => {

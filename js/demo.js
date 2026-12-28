@@ -1,7 +1,7 @@
 import { newGame, update, wonkyStack, zoneDone } from './game.js';
 import { FL, maxSteerFor } from './forklift.js';
 import { rectPoly } from './geom.js';
-import { makeBot, makeInspector, makeConeBot, makeTapeBot, zoneMarkKey } from './bot.js';
+import { makeBot, makeInspector, makeConeBot, makeTapeBot, zoneMarkKey, ensureBotSerials } from './bot.js';
 
 const ROOM = { w: 32, h: 24 };
 const SOURCE = { x: 26, y: 3 };
@@ -58,6 +58,8 @@ export function createDemo(random = Math.random) {
   g.fixBot = null;
   g.sorterBot = null;
   g.sorterPads = [];
+  delete g.botSerialNext;
+  ensureBotSerials(g, 1);
 
   let phase = 'roam', acc = 0, roamUntil = 0, target = null, targetUntil = 0;
   let roamAngle = null, roamWinding = 0, roamMin = 0, roamMax = 0;

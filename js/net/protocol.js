@@ -64,6 +64,7 @@ export function snapshot(g, withStacks = true, withPhotoScenes = true) {
     hatch: r.hatch,
     bot: r.bot,
     extraCleaners: r.extraCleaners || [],
+    botSerialNext: r.botSerialNext,
     inspections,
     shift: r.shift,
     inspector: r.inspector,
@@ -118,6 +119,7 @@ export function applySnapshot(g, s) {
   if (s.hatch !== undefined) g.hatch = s.hatch;
   if (s.bot !== undefined) g.bot = s.bot;
   if (s.extraCleaners !== undefined) g.extraCleaners = s.extraCleaners;
+  if (s.botSerialNext !== undefined) g.botSerialNext = s.botSerialNext;
   if (s.inspector !== undefined) g.inspector = s.inspector;
   if (s.inspections !== undefined) g.inspections = s.inspections;
   if (s.shift !== undefined) g.shift = normalizeShift(s.shift);
