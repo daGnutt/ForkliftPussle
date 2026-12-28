@@ -3573,86 +3573,105 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     { digit: '2', nav: 'X', alt: null, park: null }, 'fits and far: digit first, rotation waits with the guide');
   assert.equal(rot(10, { zones: [{ x: 11.45, y: 10, color: 1, count: 4 }],
     stacks: [{ ...farFits.stacks[0], x: 11.45 }] }), 'NJGLA', 'near handover: guide with running light, digit hidden');
-  // Pre-building (stapelguiden): carrying a single-colour stack toward another
-  // single-colour stack of the same colour that it fits on (together at most five)
-  // reuses the guide — digit first until the near band, guide near, guide always in
-  // reverse — but with no weak X, because there is no drop point. A qualifying drop
-  // point within the engage radius always wins, and a stack filling a finished drop
-  // point is never a target.
+  // Building on a stack (stapelguiden) is colourblind and direct: any load that
+  // physically fits and merges onto the stack under the forks — mixed carried,
+  // wrong-colour or mixed target — gets the guide from the engage radius in, no
+  // digit phase, forward and reverse alike, but with no weak X, because there is
+  // no drop point. A qualifying drop point within the engage radius always wins,
+  // and a stack standing on a drop point is never a general target.
   const farZone = [{ x: 20, y: 10, color: 1, count: 3 }];
   const targetStack = (x, layers = [1, 1], over = {}) => ({ x, y: 10, layers,
     rots: layers.map(() => 0), pen: layers.map(() => ({ crash: 0 })), a: 0,
     offs: layers.map(() => ({ x: 0, y: 0 })), ...over });
   assert.deepEqual(roofGlyphs(mk({ zones: farZone, stacks: [targetStack(11.6)] })),
-    { digit: '2', nav: 'N', alt: null, park: null },
-    'pre-build far: target stack height digit first, navigation arrow lives');
+    { digit: null, nav: null, alt: null, park: 'AGL' },
+    'stack guide far: direct guide, outer blink, no digit phase');
   assert.deepEqual(roofGlyphs(mk({ zones: farZone, stacks: [targetStack(11.45)] })),
     { digit: null, nav: null, alt: null, park: 'NJGL' },
-    'pre-build near band: guide takes over, no weak X without a drop point');
+    'stack guide near band: centre line blinks, no weak X without a drop point');
   assert.equal(park({ zones: farZone, stacks: [targetStack(11)] }), 'NJGL',
-    'pre-build centred on the target stack top box: the cross, sum exactly five fits');
+    'stack guide centred on the target stack top box: the cross, sum exactly five fits');
   assert.deepEqual(roofGlyphs(mk({ zones: farZone, stacks: [targetStack(11.6)],
     fl: { x: 10, y: 10, a: 0, speed: 0, steer: 0, gear: 'R' } })),
     { digit: null, nav: null, alt: null, park: 'AGL' },
-    'pre-build in reverse: guide always wins, still no X');
-  assert.equal(roofGlyphs(mk({ zones: farZone,
-    stacks: [targetStack(11.8, [1]), targetStack(11.6, [1, 1])] })).digit, '2',
-    'nearest qualifying target stack claims the digit');
-  // Qualification: same colour throughout, fits, mergeable, not leaving/falling/ghost.
+    'stack guide in reverse: same direct guide, still no X');
+  assert.equal(park({ zones: farZone,
+    stacks: [targetStack(11.8, [1]), targetStack(11.6, [1, 1])] }), 'AGL',
+    'nearest qualifying target stack claims the guide');
+  // Qualification is physical, not colour: fits, mergeable, footprint match,
+  // not leaving/falling/ghost. Colour never disqualifies.
   assert.equal(park({ zones: farZone, stacks: [targetStack(11, [1, 1, 1])] }), null,
-    'pre-build sum past five: no guide');
-  assert.equal(park({ zones: farZone, stacks: [targetStack(11, [2, 2])] }), null,
-    'pre-build wrong-colour target: no guide');
-  assert.equal(park({ zones: farZone, stacks: [targetStack(11, [1, 2])] }), null,
-    'pre-build mixed-colour target: no guide');
+    'stack guide sum past five: no guide');
+  assert.equal(park({ zones: farZone, stacks: [targetStack(11, [2, 2])] }), 'NJGL',
+    'wrong-colour target: colourblind guide');
+  assert.equal(park({ zones: farZone, stacks: [targetStack(11, [1, 2])] }), 'NJGL',
+    'mixed-colour target: colourblind guide');
+  assert.equal(park({ carried: [1, 2, 1], zones: farZone, stacks: [targetStack(11, [2, 2])] }), 'NJGL',
+    'mixed carried load on a wrong-colour stack: colourblind guide');
   assert.equal(park({ zones: farZone, stacks: [targetStack(11, [1, 1],
     { pen: [{ crash: 0 }, { crash: 0, open: true }] })] }), null,
-    'pre-build open top on the target: no guide');
+    'stack guide open top on the target: no guide');
   assert.equal(park({ zones: farZone, stacks: [targetStack(11, [1, 1],
     { pen: [{ crash: 0 }, { crash: 0, tip: 1 }] })] }), null,
-    'pre-build toppled pen on the target: no guide');
+    'stack guide toppled pen on the target: no guide');
   assert.equal(park({ zones: farZone, stacks: [targetStack(11, [1, 1], { leaving: true })] }), null,
-    'pre-build leaving stack: no guide');
+    'stack guide leaving stack: no guide');
   assert.equal(park({ zones: farZone, stacks: [targetStack(11, [1, 1], { fall: { t0: 0 } })] }), null,
-    'pre-build falling stack: no guide');
+    'stack guide falling stack: no guide');
   assert.equal(park({ zones: farZone, truck: { id: 7 },
     stacks: [targetStack(11, [1, 1], { ghost: [7] })] }), null,
-    'pre-build stack ghosted for this truck: no guide');
-  // Zone precedence and finished-zone protection.
+    'stack guide stack ghosted for this truck: no guide');
+  // Zone precedence and zone protections.
   assert.deepEqual(roofGlyphs(mk({ zones: [{ x: 11.5, y: 10, color: 1, count: 3 }],
     stacks: [targetStack(10.6, [1])] })),
     { digit: null, nav: 'X', alt: null, park: 'AGL' },
-    'qualifying drop point wins over a nearer pre-build stack, X kept');
+    'qualifying drop point wins over a nearer stack, X kept');
   assert.equal(park({ zones: [{ x: 11, y: 10, color: 1, count: 2 }],
     stacks: [targetStack(11, [1, 1])] }), null,
-    'stack filling a finished drop point is protected: no pre-build guide');
-  // Damaged cargo may pre-build; the alternative arrow lives in the digit phase.
+    'stack filling a finished drop point is protected: no stack guide');
+  assert.equal(park({ carried: [2, 2], carriedPen: [{ crash: 0 }, { crash: 0 }],
+    carriedOffs: [{ x: 0, y: 0 }, { x: 0, y: 0 }],
+    zones: [{ x: 11, y: 10, color: 1, count: 4 }], stacks: [targetStack(11, [1, 1])] }), null,
+    'wrong-colour load over an unfinished zone stack: no general guide');
+  assert.equal(park({ carried: [1, 2], carriedPen: [{ crash: 0 }, { crash: 0 }],
+    carriedOffs: [{ x: 0, y: 0 }, { x: 0, y: 0 }],
+    zones: [{ x: 11, y: 10, color: 1, count: 4 }], stacks: [targetStack(11, [1, 1])] }), null,
+    'mixed load over an unfinished zone stack: no general guide');
+  // Damaged cargo may build; the direct guide suppresses the alternative arrow.
   const damaged = { zones: farZone, stacks: [targetStack(11.6)], repair: { x: 9.225, y: 18 },
     carriedPen: [{ crash: 10 }, { crash: 0 }, { crash: 0 }] };
-  assert.deepEqual(roofGlyphs(mk(damaged)), { digit: '2', nav: 'N', alt: 'E', park: null },
-    'pre-build digit phase: alternative arrow lives beside the digit');
-  assert.deepEqual(roofGlyphs(mk({ ...damaged, stacks: [targetStack(11)] })),
-    { digit: null, nav: null, alt: null, park: 'NJGL' },
-    'pre-build guide phase suppresses digit and alternative arrow, no X');
-  // Wide requires wide in every layer on both sides; barrels never pre-build.
+  assert.deepEqual(roofGlyphs(mk(damaged)), { digit: null, nav: null, alt: null, park: 'AGL' },
+    'damaged cargo: direct guide far, digit and alternative arrow suppressed, no X');
+  // Footprint is judged where the boxes meet: carried bottom against target top.
+  // Barrels never take part, carried or target.
   const wideTarget = (pen) => [{ x: 11, y: 10, layers: [5, 5], rots: [0, 0], pen, a: 0,
     offs: [{ x: 0, y: 0 }, { x: 0, y: 0 }] }];
   assert.equal(park({ carried: [5], carriedPen: [{ crash: 0, wide: true }],
     carriedOffs: [{ x: 0, y: 0 }], zones: [{ x: 20, y: 10, color: 5, count: 3, wide: true }],
     stacks: wideTarget([{ crash: 0, wide: true }, { crash: 0, wide: true }]) }), 'NJGL',
-    'wide load pre-builds on an all-wide stack');
+    'wide load builds on a wide top box');
+  assert.equal(park({ carried: [5], carriedPen: [{ crash: 0, wide: true }],
+    carriedOffs: [{ x: 0, y: 0 }], zones: [{ x: 20, y: 10, color: 5, count: 3, wide: true }],
+    stacks: wideTarget([{ crash: 0 }, { crash: 0, wide: true }]) }), 'NJGL',
+    'wide bottom against wide top guides even over a plain lower layer');
   assert.equal(park({ carried: [5], carriedPen: [{ crash: 0, wide: true }],
     carriedOffs: [{ x: 0, y: 0 }], zones: [{ x: 20, y: 10, color: 5, count: 3, wide: true }],
     stacks: wideTarget([{ crash: 0, wide: true }, { crash: 0 }]) }), null,
-    'wide target with a plain layer: no pre-build guide');
+    'wide bottom against a plain top box: no guide');
+  assert.equal(park({ zones: farZone,
+    stacks: wideTarget([{ crash: 0, wide: true }, { crash: 0, wide: true }]) }), null,
+    'plain bottom against a wide top box: no guide');
   assert.equal(park({ ...barrel, zones: [{ x: 20, y: 10, color: 6, count: 1 }],
+    stacks: [targetStack(11, [1, 1])] }), null,
+    'carried barrel pair over a plain stack: no guide');
+  assert.equal(park({ zones: farZone,
     stacks: [targetStack(11, [6], { pen: [{ crash: 0, barrelPart: 'base' }] })] }), null,
-    'barrels never pre-build');
+    'plain load over a barrel base: no guide');
   // Inherit the wonkiness: the guide compares the carried bottom box with the
   // target's top box, centre and angle, the order the sorter bot builds in.
   const wonkyTop = targetStack(10.4, [1, 1], { offs: [{ x: 0, y: 0 }, { x: 0.6, y: 0 }] });
   assert.equal(park({ zones: farZone, stacks: [wonkyTop] }), 'NJGL',
-    'pre-build cross over a wonky top box offset 0.6 from the stack bottom');
+    'stack guide cross over a wonky top box offset 0.6 from the stack bottom');
   assert.equal(stackInZone(mk({ zones: farZone, stacks: [wonkyTop] })), wonkyTop,
     'cross over the top box is inside the merge window');
   assert.equal(park({ zones: farZone, clock: 0.17,
@@ -3667,9 +3686,9 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   // Rotation running light and its actual-loss gate work against the synthetic
   // drop point on the target stack, exactly as on a real one.
   assert.equal(park({ zones: farZone, stacks: [targetStack(11)], carriedRots: [10 * deg] }), 'NJGLA',
-    'pre-build rotation: running light over the cross');
+    'stack guide rotation: running light over the cross');
   assert.equal(park({ zones: farZone, stacks: [targetStack(11.125)], carriedRots: [-5.73 * deg] }), 'NJGL',
-    'pre-build 5.73° crooked but well centred: full points, no light');
+    'stack guide 5.73° crooked but well centred: full points, no light');
   // Relative to a crooked top box: flush with it is silent however wonky the
   // column already is; only breaking flush (relative square/shift loss) lights.
   const crookedTop = (x) => targetStack(x, [1, 1], { rots: [0, 12 * deg] });
