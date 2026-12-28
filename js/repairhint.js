@@ -206,7 +206,49 @@ export function gpsArrowAngle(g, channel, target) {
   return pose.angle;
 }
 
-// Roof display glyphs for one truck, as three simultaneous channels: the height digit while a
+// Parking assist: hovering a *complete* stack over its drop point turns the display into a
+// two-axis parking guide at digit strength (100%), replacing the height digit and both
+// navigation arrows — the player has chosen to place, so close-quarters height and the
+// repair offer wait until the truck leaves. Complete is relative to that drop point: the
+// carried layer count must match the zone's required count (a barrel pair for a count-1
+// barrel zone, wide matching wide), mirroring stackFillsZone's load test in game.js. A
+// partial stack gets no assist — stacks are built elsewhere, not on drop zones, and the
+// full-strength guide is the reward for arriving with the whole stack. Axes are
+// truck-relative (segment A points at the truck front, so blinking A means drive forward
+// whatever the approach angle): depth error blinks A (further forward) or D (further back),
+// side error blinks F+E (more left) or B+C (more right); an axis inside the deadband lights
+// solid instead — N+J for depth, G+L for side — so both axes right is the cross N+J+G+L,
+// distinct from the arrival X diagonals. Rotation stays the player's job. Blink phase comes
+// from the game clock, so every player's view agrees; derived from synced state per truck.
+const PARK_RADIUS = 0.9; // carried-centre distance from the drop point that engages the assist
+const PARK_DEADBAND = 0.15; // per-axis centre error that still counts as right (free shift is 0.19)
+export function parkingAssist(g) {
+  if (g.status !== 'play' || !g.carried?.length || !g.carried.every((color) => color === g.carried[0])) return null;
+  const color = g.carried[0], pens = g.carriedPen || [];
+  if (pens.some((pen) => pen?.tip || pen?.loose)) return null;
+  const fullFor = (zone) => (color === 6
+    ? zone.count === 1 && g.carried.length === 2 && pens[0]?.barrelPart === 'base' && pens[1]?.barrelPart === 'top'
+    : g.carried.length === zone.count) && !!zone.wide === !!pens[0]?.wide;
+  const off = g.carriedOffs?.[0];
+  const centre = toWorld(g.fl, FL.carryX + (off?.x || 0), off?.y || 0);
+  let zone = null, best = PARK_RADIUS + 1e-9;
+  for (const z of g.zones || []) {
+    if (z.color !== color || !fullFor(z) || zoneDone(g, z)) continue;
+    const d = dist(centre, z);
+    if (d <= best) { best = d; zone = z; }
+  }
+  if (!zone) return null;
+  const dx = zone.x - centre.x, dy = zone.y - centre.y;
+  const cos = Math.cos(g.fl.a), sin = Math.sin(g.fl.a);
+  const forward = dx * cos + dy * sin; // error along the truck front
+  const right = -dx * sin + dy * cos; // error toward the truck's right
+  const blinkOn = Math.floor(g.clock / 0.25) % 2 === 0; // 2 Hz, same phase for every view
+  const depth = Math.abs(forward) <= PARK_DEADBAND + 1e-9 ? 'NJ' : blinkOn ? (forward > 0 ? 'A' : 'D') : '';
+  const side = Math.abs(right) <= PARK_DEADBAND + 1e-9 ? 'GL' : blinkOn ? (right > 0 ? 'BC' : 'FE') : '';
+  return depth + side;
+}
+
+// Roof display glyphs for one truck, as three simultaneous channels plus parking assist: the height digit while a
 // stack is in the sensor zone, the ordinary navigation arrow (zone/parking), and the
 // alternative navigation arrow (repair/sorter, altRouteInfo) in the mirrored segment hue.
 // The digit renders at full strength and both arrows at 40% (models.js blends one lamp per
@@ -236,14 +278,16 @@ export function roofGlyphs(g) {
   let cached = roofTargets.get(owner);
   // `solved` is part of the cached key, computed only on a miss: within one clock the state
   // is frozen, and solving a level changes stacksLen, so a stale solved flag cannot survive.
+  const offKey = `${g.carriedOffs?.[0]?.x || 0},${g.carriedOffs?.[0]?.y || 0}`;
   if (!cached || cached.root !== (g.root || g) || cached.clock !== g.clock || cached.x !== g.fl.x || cached.y !== g.fl.y
+    || cached.a !== g.fl.a || cached.offKey !== offKey
     || cached.carriedKey !== carriedKey || cached.penKey !== penKey || cached.zones !== g.zones
     || cached.stacksLen !== g.stacks?.length || cached.status !== g.status || cached.force !== hint.force) {
     cached = {
-      root: g.root || g, clock: g.clock, x: g.fl.x, y: g.fl.y, carriedKey, penKey,
+      root: g.root || g, clock: g.clock, x: g.fl.x, y: g.fl.y, a: g.fl.a, offKey, carriedKey, penKey,
       zones: g.zones, stacksLen: g.stacks?.length, status: g.status, force: hint.force,
       solved: !g.endless && !!g.zones?.length && isSolved(g),
-      info: navRouteInfo(g), altInfo: altRouteInfo(g),
+      info: navRouteInfo(g), altInfo: altRouteInfo(g), park: parkingAssist(g),
     };
     roofTargets.set(owner, cached);
   }
@@ -261,10 +305,12 @@ export function roofGlyphs(g) {
     sectors[key] = sector;
     return ROOF_DIRS[sector];
   };
+  // Parking assist owns the display at digit strength: no height digit, no arrows.
+  if (cached.park !== null) return { digit: null, nav: null, alt: null, park: cached.park };
   const nav = glyphFor(cached.info, 'roof-zone', 'nav');
   const alt = glyphFor(cached.altInfo, 'roof-alt', 'alt');
   roofSectors.set(owner, sectors);
-  return { digit, nav, alt };
+  return { digit, nav, alt, park: null };
 }
 
 const BLINK = 0.5; // seconds per phase of the blinking minimap marker
