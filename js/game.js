@@ -3066,7 +3066,7 @@ export function isSolved(g) {
   return g.zones.every((z) => zoneDone(g, z));
 }
 
-const stackFillsZone = (s, z) => {
+export const stackFillsZone = (s, z) => {
   const barrel = z.color === BARREL_COLOR;
   const matchesLoad = barrel
     ? z.count === 1 && s.layers.length === 2 && s.layers.every((c) => c === BARREL_COLOR) &&

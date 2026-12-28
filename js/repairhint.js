@@ -1,5 +1,5 @@
 import { repairable } from './repair.js';
-import { zoneDone, carriedDrawH, carriedWorldOffs, sensorStack, isSolved, topOpen, isToppled, boxPlacementLoss } from './game.js';
+import { zoneDone, stackFillsZone, carriedDrawH, carriedWorldOffs, sensorStack, isSolved, topOpen, isToppled, boxPlacementLoss } from './game.js';
 import { FL, MAX_LAYERS, toWorld } from './forklift.js';
 import { BOX_HALF_X, halfY, LEVEL_H } from './geom.js';
 import { pairedDoorDirections } from './doorways.js';
@@ -238,6 +238,23 @@ export function gpsArrowAngle(g, channel, target) {
 // come from the game clock, so every player's view agrees; derived from synced state
 // per truck. Returns { park } while assisting, { digit } (the on-zone stack's height) while
 // the digit keeps priority, or null when no drop point qualifies.
+//
+// Pre-building reuses the same guide (stapelguiden): carrying a single-colour stack,
+// approaching another single-colour stack of the same colour that the carried stack fits
+// on (together at most MAX_LAYERS) is always the fits case, so the target stack's height
+// digit keeps priority until both axes reach the near band, then the guide takes over —
+// in reverse the guide always wins. The guide centres on the target stack's bottom
+// (s.x, s.y), not a wonky top box, with the same bands, rotation running light and
+// actual-loss gate against a synthetic drop point centred on that stack (wide loads aim
+// at the target's bottom orientation modulo 180°). No weak X: the X means a drop point,
+// so cross-with-X is placing on a zone and cross-without is building on a stack. A
+// qualifying unfinished drop point within the engage radius always wins over a stack,
+// even a nearer one — a stack on or near a zone is centred on the zone, never on itself,
+// so the guide cannot entrench an offset. A stack filling a finished drop point is never
+// a pre-build target (adding to it would unfinish the zone). Barrels have no pre-build
+// case; wide requires wide in every layer on both sides; an open top, toppled pens,
+// leaving/falling stacks and stacks ghosted for this truck do not qualify. Damaged boxes
+// may pre-build, as on a zone; the alternative arrow lives during the digit phase.
 const PARK_RADIUS = 0.9; // carried-centre distance from the drop point that engages the assist
 const PARK_DEADBAND = 0.15; // per-axis centre error that still counts as right (free shift is 0.19)
 const PARK_NEAR = 0.45; // per-axis error where the blink moves in to the centre line (half the radius)
@@ -255,28 +272,64 @@ function parkingDecision(g) {
     const d = dist(centre, z);
     if (d <= best) { best = d; zone = z; }
   }
-  if (!zone) return null;
-  const dx = zone.x - centre.x, dy = zone.y - centre.y;
+  // The guide target: a drop point (weak X kept) or, when no drop point qualifies,
+  // a same-colour stack to pre-build on (no X). digitHeight is the stack height the
+  // digit shows while it keeps priority, or null when the guide owns the display
+  // from the engage radius in.
+  let target = null, digitHeight = null, arrivalX = false;
+  if (zone) {
+    target = zone; arrivalX = true;
+    // The stack standing on this drop point (same centre test as stackFillsZone), nearest first:
+    // only it can claim the digit, never a taller neighbour the sensor happens to see.
+    let stack = null, stackBest = Infinity;
+    for (const s of g.stacks || []) {
+      if (Math.abs(s.x - zone.x) >= 0.5 || Math.abs(s.y - zone.y) >= 0.5) continue;
+      const d = dist(s, zone);
+      if (d < stackBest) { stackBest = d; stack = s; }
+    }
+    const blocks = stack && (topOpen(stack.pen) || stack.pen?.[stack.pen.length - 1]?.barrelPart === 'top'
+      || isToppled(stack.pen?.[stack.pen.length - 1]) || isToppled(stack.pen?.[0]));
+    const fits = stack && stack.layers.every((c) => c === color) && !blocks
+      && !!stack.pen?.[0]?.wide === !!pens[0]?.wide
+      && stack.layers.length + g.carried.length <= MAX_LAYERS;
+    if (fits) digitHeight = stack.layers.length;
+  } else if (color !== 6) {
+    // Pre-build: nearest qualifying same-colour stack the carried stack fits on.
+    // Wide requires wide in every layer on both sides, not just the bottom box the
+    // merge physics looks at.
+    const wide = !!pens[0]?.wide;
+    if (pens.every((pen) => !!pen?.wide === wide)) {
+      let stack = null;
+      best = PARK_RADIUS + 1e-9;
+      for (const s of g.stacks || []) {
+        if (!s.layers?.length || s.layers.length + g.carried.length > MAX_LAYERS) continue;
+        if (!s.layers.every((c) => c === color)) continue;
+        if (s.leaving || s.fall || s.ghost?.includes(g.truck?.id)) continue;
+        if (topOpen(s.pen) || s.pen?.some((pen) => isToppled(pen) || pen?.barrelPart || !!pen?.wide !== wide)) continue;
+        // A stack filling a finished drop point is protected: never build on it.
+        if ((g.zones || []).some((z) => stackFillsZone(s, z))) continue;
+        const d = dist(centre, s);
+        if (d <= best) { best = d; stack = s; }
+      }
+      if (stack) {
+        // Synthetic drop point on the target stack's bottom for the rotation loss
+        // gate; wide extents follow the target's bottom orientation.
+        const across = Math.abs(Math.sin(stack.a || 0)) > Math.SQRT1_2;
+        target = { x: stack.x, y: stack.y, wide, a: stack.a || 0,
+          ...(wide && (across ? { hx: 1.1, hy: 0.6 } : { hx: 0.6, hy: 1.1 })) };
+        digitHeight = stack.layers.length; // pre-build always fits: digit first
+      }
+    }
+  }
+  if (!target) return null;
+  const dx = target.x - centre.x, dy = target.y - centre.y;
   const cos = Math.cos(g.fl.a), sin = Math.sin(g.fl.a);
   const forward = dx * cos + dy * sin; // error along the truck front
   const right = -dx * sin + dy * cos; // error toward the truck's right
-  // The stack standing on this drop point (same centre test as stackFillsZone), nearest first:
-  // only it can claim the digit, never a taller neighbour the sensor happens to see.
-  let stack = null, stackBest = Infinity;
-  for (const s of g.stacks || []) {
-    if (Math.abs(s.x - zone.x) >= 0.5 || Math.abs(s.y - zone.y) >= 0.5) continue;
-    const d = dist(s, zone);
-    if (d < stackBest) { stackBest = d; stack = s; }
-  }
-  const blocks = stack && (topOpen(stack.pen) || stack.pen?.[stack.pen.length - 1]?.barrelPart === 'top'
-    || isToppled(stack.pen?.[stack.pen.length - 1]) || isToppled(stack.pen?.[0]));
-  const fits = stack && stack.layers.every((c) => c === color) && !blocks
-    && !!stack.pen?.[0]?.wide === !!pens[0]?.wide
-    && stack.layers.length + g.carried.length <= MAX_LAYERS;
   // Digit priority until both axes reach the near band: the handover is exactly where the
   // last outer segment would become a blinking centre line. Reverse has no sensor, so no digit.
-  if (fits && g.fl.gear !== 'R' && Math.max(Math.abs(forward), Math.abs(right)) > PARK_NEAR + 1e-9)
-    return { digit: stack.layers.length };
+  if (digitHeight != null && g.fl.gear !== 'R' && Math.max(Math.abs(forward), Math.abs(right)) > PARK_NEAR + 1e-9)
+    return { digit: digitHeight };
   const blinkOn = Math.floor(g.clock * 6) % 2 === 0; // 3 Hz, same phase for every view
   // Rotation error of the bottom box: signed deviation from square (nearest
   // right angle), or from the wide zone's orientation modulo 180° for a wide
@@ -288,9 +341,9 @@ function parkingDecision(g) {
   let rotation = '';
   if (color !== 6) {
     const boxAngle = g.fl.a + (g.carriedRots?.[0] ?? g.carriedRel ?? 0);
-    const period = zone.wide ? Math.PI : Math.PI / 2;
-    const target = zone.wide ? (zone.a || 0) : 0;
-    let error = (boxAngle - target) % period;
+    const period = target.wide ? Math.PI : Math.PI / 2;
+    const targetAngle = target.wide ? (target.a || 0) : 0;
+    let error = (boxAngle - targetAngle) % period;
     if (error > period / 2) error -= period;
     if (error < -period / 2) error += period;
     if (Math.abs(error) > 5 * Math.PI / 180 + 1e-9) {
@@ -298,7 +351,7 @@ function parkingDecision(g) {
       // well centred still scores full (square loss starts at 9°, corners inside),
       // so the light stays dark there and lights at the same angle near the
       // deadband edge, where a corner leaves the drop point and shift loss starts.
-      const loss = boxPlacementLoss(centre.x, centre.y, boxAngle, pens[0], zone);
+      const loss = boxPlacementLoss(centre.x, centre.y, boxAngle, pens[0], target);
       if (loss.sq > 0 || loss.shift > 0) {
         const ring = 'ABCDEF', step = Math.floor(g.clock * 6) % 6; // one segment per 1/6 s, 1 rev/s
         rotation = ring[error < 0 ? step : (6 - step) % 6];
@@ -311,7 +364,7 @@ function parkingDecision(g) {
     : !blinkOn ? '' : Math.abs(error) <= PARK_NEAR + 1e-9 ? line : rotation ? '' : error > 0 ? positive : negative;
   const depth = axis(forward, 'NJ', 'A', 'D');
   const side = axis(right, 'GL', 'BC', 'FE');
-  return { park: depth + side + rotation };
+  return { park: depth + side + rotation, x: arrivalX };
 }
 export const parkingAssist = (g) => parkingDecision(g)?.park ?? null;
 
@@ -377,8 +430,9 @@ export function roofGlyphs(g) {
     return ROOF_DIRS[sector];
   };
   // Parking assist owns the display at digit strength: no height digit, no alternative
-  // arrow — but the weak arrival X stays under the guide.
-  if (parking?.park != null) return { digit: null, nav: 'X', alt: null, park: parking.park };
+  // arrow — but the weak arrival X stays under the guide over a drop point. Pre-building
+  // on a stack has no drop point and no X, so the cross alone means building.
+  if (parking?.park != null) return { digit: null, nav: parking.x ? 'X' : null, alt: null, park: parking.park };
   const nav = glyphFor(cached.info, 'roof-zone', 'nav');
   const alt = glyphFor(cached.altInfo, 'roof-alt', 'alt');
   roofSectors.set(owner, sectors);

@@ -3573,6 +3573,87 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     { digit: '2', nav: 'X', alt: null, park: null }, 'fits and far: digit first, rotation waits with the guide');
   assert.equal(rot(10, { zones: [{ x: 11.45, y: 10, color: 1, count: 4 }],
     stacks: [{ ...farFits.stacks[0], x: 11.45 }] }), 'NJGLA', 'near handover: guide with running light, digit hidden');
+  // Pre-building (stapelguiden): carrying a single-colour stack toward another
+  // single-colour stack of the same colour that it fits on (together at most five)
+  // reuses the guide — digit first until the near band, guide near, guide always in
+  // reverse — but with no weak X, because there is no drop point. A qualifying drop
+  // point within the engage radius always wins, and a stack filling a finished drop
+  // point is never a target.
+  const farZone = [{ x: 20, y: 10, color: 1, count: 3 }];
+  const targetStack = (x, layers = [1, 1], over = {}) => ({ x, y: 10, layers,
+    rots: layers.map(() => 0), pen: layers.map(() => ({ crash: 0 })), a: 0,
+    offs: layers.map(() => ({ x: 0, y: 0 })), ...over });
+  assert.deepEqual(roofGlyphs(mk({ zones: farZone, stacks: [targetStack(11.6)] })),
+    { digit: '2', nav: 'N', alt: null, park: null },
+    'pre-build far: target stack height digit first, navigation arrow lives');
+  assert.deepEqual(roofGlyphs(mk({ zones: farZone, stacks: [targetStack(11.45)] })),
+    { digit: null, nav: null, alt: null, park: 'NJGL' },
+    'pre-build near band: guide takes over, no weak X without a drop point');
+  assert.equal(park({ zones: farZone, stacks: [targetStack(11)] }), 'NJGL',
+    'pre-build centred on the target stack bottom: the cross, sum exactly five fits');
+  assert.deepEqual(roofGlyphs(mk({ zones: farZone, stacks: [targetStack(11.6)],
+    fl: { x: 10, y: 10, a: 0, speed: 0, steer: 0, gear: 'R' } })),
+    { digit: null, nav: null, alt: null, park: 'AGL' },
+    'pre-build in reverse: guide always wins, still no X');
+  assert.equal(roofGlyphs(mk({ zones: farZone,
+    stacks: [targetStack(11.8, [1]), targetStack(11.6, [1, 1])] })).digit, '2',
+    'nearest qualifying target stack claims the digit');
+  // Qualification: same colour throughout, fits, mergeable, not leaving/falling/ghost.
+  assert.equal(park({ zones: farZone, stacks: [targetStack(11, [1, 1, 1])] }), null,
+    'pre-build sum past five: no guide');
+  assert.equal(park({ zones: farZone, stacks: [targetStack(11, [2, 2])] }), null,
+    'pre-build wrong-colour target: no guide');
+  assert.equal(park({ zones: farZone, stacks: [targetStack(11, [1, 2])] }), null,
+    'pre-build mixed-colour target: no guide');
+  assert.equal(park({ zones: farZone, stacks: [targetStack(11, [1, 1],
+    { pen: [{ crash: 0 }, { crash: 0, open: true }] })] }), null,
+    'pre-build open top on the target: no guide');
+  assert.equal(park({ zones: farZone, stacks: [targetStack(11, [1, 1],
+    { pen: [{ crash: 0 }, { crash: 0, tip: 1 }] })] }), null,
+    'pre-build toppled pen on the target: no guide');
+  assert.equal(park({ zones: farZone, stacks: [targetStack(11, [1, 1], { leaving: true })] }), null,
+    'pre-build leaving stack: no guide');
+  assert.equal(park({ zones: farZone, stacks: [targetStack(11, [1, 1], { fall: { t0: 0 } })] }), null,
+    'pre-build falling stack: no guide');
+  assert.equal(park({ zones: farZone, truck: { id: 7 },
+    stacks: [targetStack(11, [1, 1], { ghost: [7] })] }), null,
+    'pre-build stack ghosted for this truck: no guide');
+  // Zone precedence and finished-zone protection.
+  assert.deepEqual(roofGlyphs(mk({ zones: [{ x: 11.5, y: 10, color: 1, count: 3 }],
+    stacks: [targetStack(10.6, [1])] })),
+    { digit: null, nav: 'X', alt: null, park: 'AGL' },
+    'qualifying drop point wins over a nearer pre-build stack, X kept');
+  assert.equal(park({ zones: [{ x: 11, y: 10, color: 1, count: 2 }],
+    stacks: [targetStack(11, [1, 1])] }), null,
+    'stack filling a finished drop point is protected: no pre-build guide');
+  // Damaged cargo may pre-build; the alternative arrow lives in the digit phase.
+  const damaged = { zones: farZone, stacks: [targetStack(11.6)], repair: { x: 9.225, y: 18 },
+    carriedPen: [{ crash: 10 }, { crash: 0 }, { crash: 0 }] };
+  assert.deepEqual(roofGlyphs(mk(damaged)), { digit: '2', nav: 'N', alt: 'E', park: null },
+    'pre-build digit phase: alternative arrow lives beside the digit');
+  assert.deepEqual(roofGlyphs(mk({ ...damaged, stacks: [targetStack(11)] })),
+    { digit: null, nav: null, alt: null, park: 'NJGL' },
+    'pre-build guide phase suppresses digit and alternative arrow, no X');
+  // Wide requires wide in every layer on both sides; barrels never pre-build.
+  const wideTarget = (pen) => [{ x: 11, y: 10, layers: [5, 5], rots: [0, 0], pen, a: 0,
+    offs: [{ x: 0, y: 0 }, { x: 0, y: 0 }] }];
+  assert.equal(park({ carried: [5], carriedPen: [{ crash: 0, wide: true }],
+    carriedOffs: [{ x: 0, y: 0 }], zones: [{ x: 20, y: 10, color: 5, count: 3, wide: true }],
+    stacks: wideTarget([{ crash: 0, wide: true }, { crash: 0, wide: true }]) }), 'NJGL',
+    'wide load pre-builds on an all-wide stack');
+  assert.equal(park({ carried: [5], carriedPen: [{ crash: 0, wide: true }],
+    carriedOffs: [{ x: 0, y: 0 }], zones: [{ x: 20, y: 10, color: 5, count: 3, wide: true }],
+    stacks: wideTarget([{ crash: 0, wide: true }, { crash: 0 }]) }), null,
+    'wide target with a plain layer: no pre-build guide');
+  assert.equal(park({ ...barrel, zones: [{ x: 20, y: 10, color: 6, count: 1 }],
+    stacks: [targetStack(11, [6], { pen: [{ crash: 0, barrelPart: 'base' }] })] }), null,
+    'barrels never pre-build');
+  // Rotation running light and its actual-loss gate work against the synthetic
+  // drop point on the target stack, exactly as on a real one.
+  assert.equal(park({ zones: farZone, stacks: [targetStack(11)], carriedRots: [10 * deg] }), 'NJGLA',
+    'pre-build rotation: running light over the cross');
+  assert.equal(park({ zones: farZone, stacks: [targetStack(11.125)], carriedRots: [-5.73 * deg] }), 'NJGL',
+    'pre-build 5.73° crooked but well centred: full points, no light');
   // Mesh: the cross lights four segments at full digit strength, the weak X its four
   // diagonals at navigation strength, the rest ghost.
   const g = newGame(1);
