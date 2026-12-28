@@ -3524,6 +3524,43 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     { x: 10.35, y: 10, color: 1, count: 4 }],
     stacks: onZone([1, 1]).map((st) => ({ ...st, x: 11.55 })) })).digit, '2',
     'nearest zone is the fits one: digit, not the farther zone assist');
+  // Rotation assist: a bottom box more than 5° from square turns the outer ring into a
+  // running light in the direction the box must turn, with priority over the far-band
+  // outer blink; centre lines keep showing translation. Barrels are exempt.
+  const deg = Math.PI / 180, rot = (degrees, over = {}) => park({ carriedRots: [degrees * deg], ...over });
+  assert.equal(rot(5), 'NJGL', 'exactly 5° from square is still full points: no running light');
+  assert.equal(rot(10), 'NJGLA', 'centred but 10° crooked: cross plus running light starting at A');
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map((i) => rot(10, { clock: i / 6 }).at(-1)),
+    ['A', 'F', 'E', 'D', 'C', 'B', 'A'], 'box must turn back: light runs A-F-E-D-C-B, one revolution per second');
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map((i) => rot(-10, { clock: i / 6 }).at(-1)),
+    ['A', 'B', 'C', 'D', 'E', 'F', 'A'], 'box must turn forward: light runs A-B-C-D-E-F');
+  assert.equal(rot(-10, { zones: [{ x: 11.5, y: 10, color: 1, count: 3 }], clock: 1 / 6 }), 'GLB',
+    'far depth outer blink yields to the running light; solid side line stays');
+  assert.equal(rot(-10, { zones: [{ x: 11, y: 10.5, color: 1, count: 3 }], clock: 2 / 6 }), 'NJC',
+    'far side outer blink yields too; solid depth line stays');
+  assert.equal(rot(10, { zones: [{ x: 11.3, y: 10, color: 1, count: 3 }] }), 'NJGLA',
+    'near depth centre line keeps blinking beside the running light');
+  assert.equal(rot(10, { zones: [{ x: 11.3, y: 10, color: 1, count: 3 }], clock: 0.17 }), 'GLF',
+    'blink off-phase darkens the near line, the running light stays lit');
+  assert.equal(rot(10, { fl: { x: 10, y: 10, a: 0, speed: 0, steer: 0, gear: 'R' }, clock: 1 / 6 }), 'NJGLF',
+    'rotation direction is the box direction, also in reverse');
+  assert.equal(park({ ...barrel, carriedRots: [20 * deg] }), 'NJGL', 'a barrel is round: no rotation assist');
+  // Wide loads aim at the zone orientation modulo 180°, not the nearest right angle.
+  const wideRot = (degrees, zoneA) => park({ carried: [5], carriedPen: [{ crash: 0, wide: true }],
+    carriedOffs: [{ x: 0, y: 0 }], carriedRots: [degrees * deg],
+    zones: [{ x: 11, y: 10, color: 5, count: 1, wide: true, a: zoneA }] });
+  assert.equal(wideRot(80, Math.PI / 2), 'NJGLA', 'wide box 10° short of its zone orientation: running light');
+  assert.equal(wideRot(80, Math.PI / 2), wideRot(-100, Math.PI / 2), 'wide orientation is modulo 180°');
+  assert.equal(wideRot(90, Math.PI / 2), 'NJGL', 'wide box aligned with its zone: no running light');
+  assert.equal(wideRot(0, Math.PI / 2), 'NJGLA', 'wide box across its zone still gets a direction');
+  // Digit priority is untouched: far and fits, the digit shows and no guide runs;
+  // at the near-band handover the guide appears with rotation already in it.
+  const farFits = { zones: [{ x: 11.6, y: 10, color: 1, count: 4 }],
+    stacks: onZone([1, 1]).map((st) => ({ ...st, x: 11.6 })) };
+  assert.deepEqual(roofGlyphs(mk({ ...farFits, carriedRots: [10 * deg] })),
+    { digit: '2', nav: 'X', alt: null, park: null }, 'fits and far: digit first, rotation waits with the guide');
+  assert.equal(rot(10, { zones: [{ x: 11.45, y: 10, color: 1, count: 4 }],
+    stacks: [{ ...farFits.stacks[0], x: 11.45 }] }), 'NJGLA', 'near handover: guide with running light, digit hidden');
   // Mesh: the cross lights four segments at full digit strength, the weak X its four
   // diagonals at navigation strength, the rest ghost.
   const g = newGame(1);
@@ -3541,6 +3578,14 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.equal(count(ov, truckGhostColor(0)), 6 * 12, 'the other six segments ghost');
   assert.equal(count(ov, roofStrengthColor(truckSegmentColor(0), ROOF_NAV_STRENGTH)), 4 * 12,
     'weak arrival X at 40% under the parking cross');
+  g.carriedRots = [10 * Math.PI / 180]; g.clock = 0;
+  const ovRot = dynamicMeshes(g, 'ov', [8, 8]).opaque;
+  assert.equal(count(ovRot, truckSegmentColor(0)), 5 * 12,
+    'running light adds one outer segment at full strength beside the cross');
+  assert.equal(count(ovRot, truckGhostColor(0)), 5 * 12, 'five segments ghost while rotation runs');
+  assert.equal(count(ovRot, roofStrengthColor(truckSegmentColor(0), ROOF_NAV_STRENGTH)), 4 * 12,
+    'weak arrival X stays under rotation assist too');
+  g.carriedRots = [0];
   // Multiplayer: another truck hovering its own full stack shows its cross too, derived
   // from the same synced state — every player sees where each truck is parking.
   const other = truckView(g, addTruck(g, 'Other', 1));
