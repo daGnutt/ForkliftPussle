@@ -3649,7 +3649,9 @@ for (const [kind, state] of [['inspector', 'working'], ['fixBot', 'right-of-way'
   assert.ok(!g.tapes[0].detours?.[0]?.points.length, 'the cleared straight edge needs no extra posts');
 }
 
-// A waiting tape bot still flees immediately if the forklift starts driving toward it.
+// A waiting tape bot with tape out never flees an approaching forklift; only
+// actual run-over contact cuts the tape, and then it flees as a bot on its
+// way to work. A honk greeting pause still ends on the raw truck threat.
 {
   const g = solo('tapeBot'), bot = out(g.tapeBot, { x: 5, y: 6, state: 'going-to-work', repath: 0,
     tapeJob: { key: 'tape', edge: 0, from: 0, to: 1, phase: 'draw' } });
@@ -3659,7 +3661,52 @@ for (const [kind, state] of [['inspector', 'working'], ['fixBot', 'right-of-way'
   Object.assign(g.fl, { x: 7, y: 6, a: Math.PI, speed: 2 });
   g.clock += 0.05;
   work(g, 'tapeBot', 0.05, { x: 10, y: 6 });
-  assert.equal(bot.state, 'flee', 'a moving forklift immediately interrupts the wait');
+  assert.notEqual(bot.state, 'flee', 'an approaching forklift does not interrupt drawing');
+  assert.equal(bot.tapeJob?.phase, 'draw', 'the tape stays out while the truck only approaches');
+  assert.equal(threatOf(g, bot).kind, null, 'truck threat is suppressed while drawing');
+  assert.equal(threatOf(g, bot, true, true).kind, 'truck', 'the raw threat is still visible to the greeting pause');
+  bot.greetPauseUntil = g.clock + 2; bot.greetBlinkUntil = g.clock + 2;
+  assert.equal(stepGreetPause(g, bot, 0.05), false, 'the greeting pause ends when a truck bears down');
+  assert.equal(bot.greetPauseUntil, undefined, 'the pause is cancelled, not resumed later');
+  assert.notEqual(bot.state, 'flee', 'cancelling the pause does not make the drawing bot flee');
+}
+{
+  const g = solo('tapeBot'), area = { x: 7, y: 7, w: 2, h: 2, color: 0 }, key = areaMarkKey(area);
+  g.areas = [area]; g.zones = [{ x: 8, y: 8, color: 0, count: 1 }];
+  g.tapes = [{ ...area, key, sig: '', broken: true, posts: [true, false, false, false],
+    edges: [false, false, false, false] }];
+  const bot = out(g.tapeBot, { x: 5, y: 6, a: 0, state: 'going-to-work', repath: 0,
+    tapeJob: { key, edge: 0, from: 0, to: 1, phase: 'draw' },
+    task: { type: 'draw', key: `${key}:draw:1`, areaKey: key, edge: 0, from: 0, to: 1,
+      goal: { x: 9.3, y: 6.7 }, corner: { x: 9.3, y: 6.7 }, exists: false, skipKey: `${key}:draw:0` } });
+  const anchor = tapeCorners(g.tapes[0])[0];
+  Object.assign(g.fl, { x: 3.8, y: 6, a: 0, speed: 0.15 });
+  stepTapeCollisions(g, []);
+  assert.equal(bot.tapeJob.phase, 'draw', 'contact at the moving threshold does not cut the tape');
+  g.fl.speed = 1;
+  stepTapeCollisions(g, []);
+  assert.equal(bot.tapeJob.phase, 'start', 'run over while drawing: the job goes back to its start post');
+  assert.equal(bot.skip[`${key}:draw:0`], g.clock + 10, 'the cut edge is skipped for 10 s');
+  assert.equal(g.tapes[0].sourceTruck, g.truck.id, 'the break is credited to the truck that ran it over');
+  assert.equal(g.tapeBreaks.length, 1, 'one break event for the cut trailing tape');
+  assert.deepEqual([g.tapeBreaks[0].a, g.tapeBreaks[0].b], [anchor, { x: 4.75, y: 6 }],
+    'the break event runs from the anchor to the bot');
+  stepTapeBot(g, 0.05, [], () => null, () => false, []);
+  assert.equal(bot.state, 'flee', 'with the tape cut it flees like a bot on its way to work');
+  assert.equal(bot.tapeJob, null, 'fleeing abandons the restarted job');
+}
+{
+  const g = solo('tapeBot'), area = { x: 7, y: 7, w: 2, h: 2, color: 0 }, key = areaMarkKey(area);
+  g.areas = [area];
+  g.tapes = [{ ...area, key, sig: '', broken: true, posts: [true, false, false, false],
+    edges: [false, false, false, false] }];
+  const bot = out(g.tapeBot, { x: 5, y: 6, a: 0, state: 'going-to-work',
+    tapeJob: { key, edge: 0, from: 0, to: 1, phase: 'draw' } });
+  Object.assign(g.fl, { x: 3.8, y: 6, a: 0, speed: 3 });
+  stepBotImpacts(g);
+  assert.equal(bot.generation, 1, 'hit harder than the impact threshold, the drawing bot explodes');
+  assert.equal(g.tapeBreaks?.length, 1, 'its tape breaks before it explodes');
+  assert.equal(g.tapes[0].sourceTruck, g.truck.id, 'the explosion break is credited to the hitting truck');
 }
 
 // The full simulation keeps the trailing tape intact while waiting for an actual forklift body.
@@ -3771,13 +3818,19 @@ for (const [kind, state] of [['inspector', 'working'], ['fixBot', 'right-of-way'
   assert.equal(b.task?.id, 'free', 'works on another cone instead of repeatedly approaching the worker');
 }
 
-// The tape bot stops laying tape the moment it flees.
+// Drawing tape, the bot does not flee a truck at all; travelling to the
+// start post (no tape out yet) it flees and abandons the job as before.
 {
   const g = solo('tapeBot');
   const b = out(g.tapeBot, { x: 6, y: 6, state: 'working', tapeJob: { key: 'k', edge: 0, from: 0, to: 1, phase: 'draw' } });
   Object.assign(g.fl, { x: 3.8, y: 6, a: 0, speed: 3 });
   work(g, 'tapeBot', 0.05);
-  assert.equal(b.state, 'flee');
+  assert.notEqual(b.state, 'flee', 'tape out: no fleeing, however fast the truck approaches');
+  assert.equal(b.tapeJob?.phase, 'draw');
+  b.tapeJob.phase = 'start';
+  g.clock += 0.05;
+  work(g, 'tapeBot', 0.05);
+  assert.equal(b.state, 'flee', 'no tape out: the approaching truck scares it off');
   assert.equal(b.tapeJob, null, 'fleeing aborts the tape job');
 }
 
@@ -6301,10 +6354,13 @@ for (const corner of [false, true]) {
   flatWorld(interrupted); interrupted.zones = [z]; interrupted.areas = [area]; interrupted.walls.push(obstacle);
   applySnapshot(interrupted, JSON.parse(JSON.stringify(partial)));
   const oldRoute = interrupted.tapes[0].detours[0], fleeing = interrupted.tapeBot;
-  Object.assign(interrupted.fl, { x: fleeing.x - 2, y: fleeing.y, a: 0, speed: 3 });
+  // Run over mid-draw: contact cuts the trailing tape, then the bot flees.
+  Object.assign(interrupted.fl, { x: fleeing.x - 1.8, y: fleeing.y, a: 0, speed: 1 });
   interrupted.clock += 0.05;
+  stepTapeCollisions(interrupted, [cargo]);
+  assert.equal(fleeing.tapeJob?.phase, 'start', 'run over mid-draw: the tape cuts back to the start post');
   stepTapeBot(interrupted, 0.05, [z], () => interrupted.stacks[0], () => false, [cargo]);
-  assert.equal(fleeing.state, 'flee', 'a scare interrupts the routed edge');
+  assert.equal(fleeing.state, 'flee', 'a run-over interrupts the routed edge');
   Object.assign(interrupted.fl, { x: 1, y: 1, speed: 0 });
   let restarted = false;
   for (let i = 0; i < 5000 && (interrupted.tapes[0].broken || fleeing.seq); i++) {

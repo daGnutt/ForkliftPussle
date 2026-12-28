@@ -4,7 +4,7 @@ import { viewingSpot } from './loiter.js';
 import { makeBot } from './cleanbot.js';
 import { makeInspector } from './inspector.js';
 import { makeConeBot } from './conebot.js';
-import { makeTapeBot } from './tapebot.js';
+import { makeTapeBot, breakTrailingTape } from './tapebot.js';
 import { makeFixBot, fixAbort } from './fixbot.js';
 import { makeSorterBot, abortSorterBot } from './sorterbot.js';
 import { dropSorterCargo } from '../game.js';
@@ -91,6 +91,7 @@ export function explodeBot(g, bot) {
   const burst = { x: bot.x, y: bot.y, t: g.clock }, generation = (bot.generation || 0) + 1;
   const kind = botKindForKey(botKey(g, bot));
   if (kind) shiftKindBump(g, 'botExplosions', kind);
+  if (bot === g.tapeBot) breakTrailingTape(g);
   if (bot === g.fixBot) fixAbort(g, bot, bot.fix);
   if (bot === g.sorterBot) { dropSorterCargo(g, bot); abortSorterBot(g, bot); }
   (g.oil ||= []).push({ id: `bot:${botKey(g, bot)}:${generation}:${g.clock}`, x: burst.x, y: burst.y, r: BOT_OIL_RADIUS });
@@ -104,8 +105,12 @@ export function explodeBot(g, bot) {
 export function stepBotImpacts(g) {
   for (const bot of bots(g)) {
     if (bot.show !== 1 || bot.floorTile) continue;
-    if (g.trucks.some((t) => !t.gone && Math.abs(t.fl.speed) > BOT_IMPACT_SPEED &&
-      circlesOf(t, botHeight(g, bot)).some((c) => Math.hypot(bot.x - c.x, bot.y - c.y) < c.r + BOT_R))) {
+    const truck = g.trucks.find((t) => !t.gone && Math.abs(t.fl.speed) > BOT_IMPACT_SPEED &&
+      circlesOf(t, botHeight(g, bot)).some((c) => Math.hypot(bot.x - c.x, bot.y - c.y) < c.r + BOT_R));
+    if (truck) {
+      // A drawing tape bot hit this hard explodes rather than fleeing, but
+      // its tape still breaks first, credited to the truck that hit it.
+      if (bot === g.tapeBot) breakTrailingTape(g, truck.id);
       explodeBot(g, bot);
     }
   }

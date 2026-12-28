@@ -1,6 +1,6 @@
 import { toWorld } from '../forklift.js';
 import { rectPoly, sat } from '../geom.js';
-import { BOT_R, CELL, SPEED, WORK_SPEED, botHome, zoneMarkKey, areaMarkKey, zonesInArea, truckCircles, clearOfTrucks, beaconState, updateTracks, tapeDeploying } from './common.js';
+import { BOT_R, CELL, SPEED, WORK_SPEED, MOVING_SPEED, botHome, zoneMarkKey, areaMarkKey, zonesInArea, truckCircles, circlesOf, botHeight, clearOfTrucks, beaconState, updateTracks, tapeDeploying } from './common.js';
 import { currentInspection } from './inspector.js';
 import { stepWorker } from './worker.js';
 import { startSpawn, startDespawn, stepSeq, registerCommit } from './spawn.js';
@@ -195,16 +195,34 @@ function nearestReachable(g, grid, bot, target) {
   return grid.blocked[id] ? null : { x: (i + 0.5) * CELL, y: (j + 0.5) * CELL };
 }
 
+function recordTapeBreak(g, kind, a, b) {
+  const events = g.tapeBreaks ||= [];
+  events.push({ n: g.tapeBreakSeq = (g.tapeBreakSeq || 0) + 1, t: g.clock, kind,
+    a: { x: a.x, y: a.y }, ...(b && { b: { x: b.x, y: b.y } }) });
+  if (events.length > 96) events.shift();
+}
+
+// Cut the tape being drawn: break event along the trailing segment, job back
+// to its start post, edge skipped for 10 s. Used when a shape crosses the
+// trailing tape, when its anchor post goes, when the drawing bot itself is
+// run over (contact, not mere approach -- approach never makes it flee), and
+// before it explodes, so the tape visibly breaks instead of vanishing.
+export function breakTrailingTape(g, sourceTruck = null) {
+  const bot = g.tapeBot, job = bot?.tapeJob;
+  const tape = job?.phase === 'draw' && (g.tapes || []).find((q) => q.key === job.key);
+  if (!tape) return false;
+  const trailing = trailingTape(g);
+  if (trailing) recordTapeBreak(g, 'tape', trailing[0], trailing[1]);
+  if (sourceTruck != null) tape.sourceTruck = sourceTruck;
+  job.phase = 'start';
+  if (job.edge != null) (bot.skip ||= {})[`${job.key}:draw:${job.edge}`] = g.clock + 10;
+  return true;
+}
+
 // Tape and posts are deliberately breakable rather than solid obstacles.
 export function stepTapeCollisions(g, shapes, sources = []) {
   if (g.tapeBreaks?.length) g.tapeBreaks = g.tapeBreaks.filter((event) => g.clock - event.t < 1);
-  const record = (kind, a, b) => {
-    const events = g.tapeBreaks ||= [];
-    events.push({ n: g.tapeBreakSeq = (g.tapeBreakSeq || 0) + 1, t: g.clock, kind,
-      a: { x: a.x, y: a.y }, ...(b && { b: { x: b.x, y: b.y } }) });
-    if (events.length > 96) events.shift();
-  };
-  const trailing = trailingTape(g);
+  const record = (kind, a, b) => recordTapeBreak(g, kind, a, b);
   // Broadphase: most tape is nowhere near the truck, so skip whole zones
   // whose bounds (posts and detours included) miss every truck shape.
   const shapeBounds = shapes.map((shape) => ({
@@ -267,15 +285,23 @@ export function stepTapeCollisions(g, shapes, sources = []) {
     }
     t.broken = !tapeComplete(t);
   }
-  const job = g.tapeBot?.tapeJob;
+  const bot = g.tapeBot, job = bot?.tapeJob;
   const t = job && g.tapes.find((q) => q.key === job.key);
   if (job?.phase === 'draw' && t) {
-    const end = toWorld(g.tapeBot, -0.25, 0);
-    const anchor = drawAnchor(t, job);
-    if (!t.posts[job.from] || anchor.present === false || touching(tapeSegment(anchor, end), shapes)) {
-      if (trailing) record('tape', trailing[0], trailing[1]);
-      job.phase = 'start';
-      if (job.edge != null) (g.tapeBot.skip ||= {})[`${job.key}:draw:${job.edge}`] = g.clock + 10;
+    // Run over while drawing: same contact definition as the run-over
+    // statistic (moving truck body circles overlapping the bot). The tape
+    // cuts here; with the job back at 'start' the bot is no longer working
+    // and flees on its next step. Faster than the impact threshold it
+    // explodes instead (stepBotImpacts cuts the tape first there).
+    const contact = bot.show === 1 && !bot.floorTile && (g.trucks || []).find((truck) => !truck.gone
+      && Math.abs(truck.fl.speed) > MOVING_SPEED
+      && circlesOf(truck, botHeight(g, bot)).some((c) => Math.hypot(bot.x - c.x, bot.y - c.y) < c.r + BOT_R));
+    if (contact) breakTrailingTape(g, contact.id);
+    else {
+      const end = toWorld(bot, -0.25, 0);
+      const anchor = drawAnchor(t, job);
+      if (!t.posts[job.from] || anchor.present === false || touching(tapeSegment(anchor, end), shapes))
+        breakTrailingTape(g);
     }
   }
 }

@@ -159,7 +159,7 @@ function followFleePath(g, bot, threat, dt) {
 }
 
 // What a bot is running from: a moving forklift, a bot in right-of-way (unless this one outranks it or is itself in right-of-way), or a worker it is blocking.
-export function threatOf(g, bot, preview = false) {
+export function threatOf(g, bot, preview = false, rawTruckThreat = false) {
   const was = bot.state === 'flee';
   const layingTape = bot === g.tapeBot && tapeDeploying(bot);
   const out = { speed: 0, kind: null, keys: [] };
@@ -175,7 +175,11 @@ export function threatOf(g, bot, preview = false) {
       + Math.sin(t.fl.a) * t.fl.speed * (bot.y - t.fl.y) > -0.5
     && circlesOf(t, botHeight(g, bot))
       .some((c) => Math.hypot(bot.x - c.x, bot.y - c.y) - c.r - BOT_R < 0.45));
-  if (personalSpace || approachingTrucks(g, bot).some(({ truck, gap }) => {
+  // A tape bot with tape out never flees a truck: it keeps drawing (or waits/yells)
+  // until actual contact cuts the tape, after which the next step flees normally.
+  // The greeting pause is the one caller that asks for the raw threat, so a honk
+  // pause still ends the moment a truck bears down, without making the bot flee.
+  if ((rawTruckThreat || !layingTape) && (personalSpace || approachingTrucks(g, bot).some(({ truck, gap }) => {
     const inLane = inTruckLane(g, bot, truck);
     // Lane-aware persistence: once a fleeing bot is out of the truck's lane
     // with some clearance, the radial distance alone no longer keeps it
@@ -195,7 +199,7 @@ export function threatOf(g, bot, preview = false) {
     return gap < (activelyFleeing ? truckCalmDistance(bot, truck) : truckScareDistance(bot, truck))
       || activelyFleeing && (!progress || g.clock - progress.at < 1)
         && gap < truckCalmDistance(bot, truck) + Math.abs(truck.fl.speed) * 1.5 && inLane;
-  })) {
+  }))) {
     out.speed = FLEE_SPEED; out.kind = 'truck';
     if (!preview) bot.spookedUntil = g.clock + SPOOK_SECS;
   }
@@ -230,7 +234,7 @@ export function stepGreetPause(g, bot, dt) {
     if (bot?.greetPauseUntil && bot.greetPauseUntil <= g.clock) { delete bot.greetPauseUntil; bot.waiting = false; }
     return false;
   }
-  if (threatOf(g, bot, true).kind) { delete bot.greetPauseUntil; delete bot.greetBlinkUntil; bot.waiting = false; return false; }
+  if (threatOf(g, bot, true, true).kind) { delete bot.greetPauseUntil; delete bot.greetBlinkUntil; bot.waiting = false; return false; }
   if (bot.greetFace != null) turnTo(bot, bot.greetFace, dt);
   bot.waiting = true;
   return true;
