@@ -1988,3 +1988,106 @@ for (const hard of [false, true]) for (const carrying of [false, true]) {
   assert.ok(advance(game, () => bot.active === bot.jobs.find((j) => j.kind === 'refill')?.id, 200),
     'and the sorter takes the refill before sorting');
 }
+
+// A damaged stack of plain boxes on the repair turntable is the sorter's
+// highest-priority job: strip to a queue, repair each layer alone on the
+// pad, restack sloppily in the original order, return it to the turntable.
+function repairWorld() {
+  const game = world(true);
+  game.repair = { x: 16, y: 12, on: false, acc: 0, ang: 0, dropA: null,
+    mast: { x: 16.87, y: 11.82, w: 0.36, h: 0.36 } };
+  game.walls = [{ ...game.repair.mast, mast: true, poly: rectPoly(17.05, 12, 0.18, 0.18) }];
+  return game;
+}
+const repairStack = (layers, crash = {}) => {
+  const stack = box(16, 12, layers);
+  stack.rots.fill(0); stack.offs = layers.map(() => ({ x: 0, y: 0 }));
+  for (const [i, n] of Object.entries(crash)) stack.pen[i].crash = n;
+  return stack;
+};
+{
+  const game = repairWorld(), bot = game.sorterBot;
+  const stack = repairStack([0, 1, 2, 1], { 0: 2, 2: 3 });
+  game.stacks = [stack];
+  for (let i = 0; i < 3000 && (i < 10 || bot.jobs.length); i++) update(game, {}, 0.1);
+  assert.equal(bot.jobs.length, 0, 'the repair-stack job finishes');
+  assert.equal(game.stacks.length, 1, 'one stack remains');
+  const done = game.stacks[0];
+  assert.deepEqual(done.layers, [0, 1, 2, 1], 'layer order is preserved');
+  assert.ok(done.pen.every((pen) => !(pen.crash > 0)), 'every layer is repaired');
+  assert.ok(Math.hypot(done.x - 16, done.y - 12) < 0.01, 'the stack returns to the turntable');
+  assert.deepEqual(done.offs[0], { x: 0, y: 0 }, 'the bottom stands straight');
+  for (let i = 1; i < done.layers.length; i++) {
+    const step = Math.hypot(done.offs[i].x - done.offs[i - 1].x, done.offs[i].y - done.offs[i - 1].y);
+    assert.ok(step >= 0.10 - 1e-9 && step <= 0.18 + 1e-9, `layer ${i} sloppy offset ${step}`);
+    const turn = Math.abs(angDiff(done.rots[i - 1], done.rots[i])) * 180 / Math.PI;
+    assert.ok(turn >= 5 - 1e-9 && turn <= 12 + 1e-9, `layer ${i} sloppy rotation ${turn}`);
+  }
+  assert.equal(bot.event?.type, 'repair-stack-complete');
+  assert.equal(bot.lastJobType, 'repair');
+  assert.ok(!done.sorterToken && !done.sorterSorted, 'tokens released, sloppy stack not marked sorted');
+}
+
+// No job for undamaged, wide, barrel, open-top, lone or off-centre stacks.
+{
+  const variants = [
+    repairStack([0, 1]),
+    repairStack([0], { 0: 3 }),
+    Object.assign(repairStack([0, 1], { 0: 3 }), { x: 16.6 }),
+  ];
+  const wide = repairStack([0, 1], { 0: 3 }); wide.pen[1].wide = true; variants.push(wide);
+  const open = repairStack([0, 1], { 0: 3 }); open.pen[1].open = true; variants.push(open);
+  const barrel = repairStack([6, 6], { 0: 3 });
+  barrel.pen[0].barrelPart = 'base'; barrel.pen[1].barrelPart = 'top';
+  barrel.pen[0].barrelId = barrel.pen[1].barrelId = 'barrel:repair';
+  variants.push(barrel);
+  for (const stack of variants) {
+    const game = repairWorld(), bot = game.sorterBot;
+    game.stacks = [stack];
+    for (let i = 0; i < 30; i++) { game.clock += 0.1; stepSorterBot(game, 0.1); }
+    assert.ok(!bot.jobs.some((job) => job.kind === 'repair-stack'),
+      `no repair-stack job for ${JSON.stringify(stack.layers)}`);
+  }
+}
+
+// Repair-stack outranks a refill, and preempts a sorting job in progress.
+{
+  const game = repairWorld(), bot = game.sorterBot;
+  const pad = { id: 'pad:0', x: 24, y: 12 };
+  const barrel = {
+    x: 24, y: 12, layers: [6, 6], rots: [0, 0], offs: [{ x: 0, y: 0 }, { x: 0, y: 0 }], a: 0,
+    pen: [{ crash: 0, sq: 0, barrelPart: 'base', barrelId: 'barrel:prio2', oilDropped: 40, oilFraction: 0 },
+      { crash: 0, sq: 0, barrelPart: 'top', barrelId: 'barrel:prio2' }],
+  };
+  game.sorterPads = [pad];
+  game.stacks = [barrel, repairStack([0, 1], { 1: 2 })];
+  assert.ok(advance(game, () => bot.jobs.length >= 2, 200));
+  assert.equal(bot.jobs[0].kind, 'repair-stack', 'the repair-stack queues before the refill');
+  assert.ok(advance(game, () => bot.active === bot.jobs[0].id, 200),
+    'and the sorter takes it before refilling');
+}
+{
+  const game = repairWorld(), bot = game.sorterBot;
+  const pad = { id: 'pad:0', x: 24, y: 12 };
+  const mixedStack = box(24, 12, [0, 1, 0]);
+  mixedStack.rots.fill(0); mixedStack.offs = mixedStack.layers.map(() => ({ x: 0, y: 0 }));
+  game.sorterPads = [pad]; game.stacks = [mixedStack];
+  assert.ok(advance(game, () => bot.active && bot.jobs[0]?.kind !== 'repair-stack', 500),
+    'sorting starts first');
+  game.stacks.push(repairStack([2, 3], { 0: 2 }));
+  assert.ok(advance(game, () => bot.jobs.find((job) => job.id === bot.active)?.kind === 'repair-stack', 1000),
+    'a repair stack preempts the sorting job');
+  assert.ok(bot.jobs.some((job) => job.kind !== 'repair-stack'), 'the sorting job stays queued to resume');
+}
+
+// Stealing part of the split stack aborts the job and releases its tokens.
+{
+  const game = repairWorld(), bot = game.sorterBot;
+  game.stacks = [repairStack([0, 1, 2], { 0: 5 })];
+  assert.ok(advance(game, () => bot.jobs[0]?.slots[0].token, 1000), 'the queue slot fills');
+  const job = bot.jobs[0];
+  const queued = game.stacks.find((s) => s.sorterToken === job.slots[0].token);
+  game.stacks.splice(game.stacks.indexOf(queued), 1); // stolen
+  assert.ok(advance(game, () => !bot.jobs.includes(job), 100), 'the job aborts');
+  assert.ok(game.stacks.every((s) => !s.sorterToken), 'tokens are released');
+}

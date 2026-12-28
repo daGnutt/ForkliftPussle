@@ -8392,6 +8392,7 @@ for (const hard of [false, true]) {
     'greet-cleaner-skid', 'yell-cleaner-spill', 'yell-cleaner-skid',
     'right-of-way-cleaner-spill', 'right-of-way-cleaner-skid',
     'work-sorter-sort', 'work-sorter-refill', 'greet-sorter-sort', 'greet-sorter-refill',
+    'work-sorter-repair', 'greet-sorter-repair',
     'work-inspector-stack', 'work-inspector-area', 'work-cone-place',
     'work-cone-retrieve', 'work-cone-laser', 'work-tape-draw', 'work-tape-remove']) {
     assert.ok(BOTSPEAK[name]?.length >= 1, `${name} context pool exists`);
@@ -8466,6 +8467,7 @@ for (const hard of [false, true]) {
       ['bot', 'greet-cleaner', { task: { type: 'skid' } }, ['greet-cleaner', 'greet-cleaner-skid']],
       ['sorterBot', 'work', { lastJobType: 'refill' }, ['work-sorter', 'work-sorter-refill']],
       ['sorterBot', 'work', { lastJobType: 'sort' }, ['work-sorter', 'work-sorter-sort']],
+      ['sorterBot', 'work', { lastJobType: 'repair' }, ['work-sorter', 'work-sorter-repair']],
       ['inspector', 'work', { lastJobType: 'area' }, ['work-inspector', 'work-inspector-area']],
       ['inspector', 'work', { lastJobType: 'stack' }, ['work-inspector', 'work-inspector-stack']],
       ['coneBot', 'work', { lastJobType: 'laser' }, ['work-cone', 'work-cone-laser']],

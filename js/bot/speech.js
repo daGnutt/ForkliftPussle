@@ -256,6 +256,11 @@ export const BOTSPEAK = {
     "BEEP! THE BARRELS ARE NEARLY FULL!",
     "HELLO! THE PUMP AND I ARE READY!"
   ],
+  "greet-sorter-repair": [
+    "HELLO! THE TURNTABLE AND I ARE ON IT!",
+    "BEEP! EVERY LAYER GETS ITS TURN!",
+    "GREETINGS! REPAIRING, ONE BOX AT A TIME!"
+  ],
   "greet-fix": [
     "HELLO! UPRIGHT AND READY!",
     "BEEP! TUMBLED BOXES, BEWARE MY JOY!",
@@ -376,6 +381,12 @@ export const BOTSPEAK = {
     "BARREL FULL. OIL, RESTORED TO DUTY.",
     "PUMP DOWN. THE BARREL STANDS PROUD.",
     "FULL AGAIN. NOT A DROP WASTED."
+  ],
+  "work-sorter-repair": [
+    "ONE LAYER AT A TIME. THE TURNTABLE INSISTS.",
+    "STRIPPED, TAPED, RESTACKED. ROUGHLY.",
+    "EVERY BOX REPAIRED. THE STACK IS... ARTISTIC.",
+    "ORDER OF LAYERS KEPT. STRAIGHTNESS, NEGOTIABLE."
   ],
   "work-fix": [
     "UPRIGHT AGAIN. AS IT SHOULD BE.",
@@ -592,8 +603,10 @@ export function speechContext(g, bot, kind, reason) {
   const last = reason === 'work' ? bot.lastJobType : null;
   if (kind === 'cleaner') return last || bot.task?.type || null;
   if (kind === 'sorter') {
-    const job = bot.jobs?.find((item) => item.id === bot.active);
-    return last || (job ? (job.kind === 'refill' ? 'refill' : 'sort') : null);
+    const job = bot.jobs?.find((item) => item.id === bot.active)
+      || bot.jobs?.find((item) => item.kind === 'repair-stack');
+    return last || (job ? (job.kind === 'refill' ? 'refill'
+      : job.kind === 'repair-stack' ? 'repair' : 'sort') : null);
   }
   if (kind === 'inspector') return last
     || (bot.task?.type === 'zone-photo' ? 'area' : bot.task?.type === 'truck-photo' ? 'truck' : bot.task?.type === 'inspect' ? 'stack' : null);

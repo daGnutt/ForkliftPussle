@@ -191,6 +191,73 @@ function createRefillJob(g, bot, stack, pad) {
   return job;
 }
 
+// A damaged stack of plain boxes centred on the repair turntable is the
+// sorter's highest-priority job: it strips every layer but the bottom to a
+// queue slot, lets the turntable repair the lone bottom, then feeds each
+// queued layer through the station alone and restacks it sloppily on the
+// assembled slot, preserving the original layer order. The finished stack
+// is returned to the turntable for the player to straighten or sort.
+function repairStackCandidate(g) {
+  if (!g.repair) return null;
+  return g.stacks.find((s) => !s.sorterToken && s.layers.length >= 2 && s.layers.length <= 5
+    && !s.roll && !s.fall && !s.leaving && !s.ghost?.length
+    && Math.hypot(s.x - g.repair.x, s.y - g.repair.y) < 0.5
+    && s.pen?.length === s.layers.length
+    && s.pen.every((pen) => pen && !pen.wide && !pen.barrelPart && !pen.open && !pen.tip && !pen.loose)
+    && s.pen.some((pen) => (pen.crash || 0) > 0)) || null;
+}
+
+function planRepairStack(g, bot, stack) {
+  const anchor = { x: g.repair.x, y: g.repair.y };
+  const angles = Array.from({ length: 16 }, (_, i) => i * Math.PI / 8).sort((a, b) => {
+    const d = (angle) => Math.hypot(anchor.x - Math.cos(angle) * SORTER_FAN_RADIUS - bot.x,
+      anchor.y - Math.sin(angle) * SORTER_FAN_RADIUS - bot.y);
+    return d(a) - d(b);
+  });
+  for (const a of angles) {
+    const center = { x: anchor.x - Math.cos(a) * SORTER_FAN_RADIUS,
+      y: anchor.y - Math.sin(a) * SORTER_FAN_RADIUS };
+    const slotAt = (offset) => ({ x: center.x + Math.cos(a + offset) * SORTER_FAN_RADIUS,
+      y: center.y + Math.sin(a + offset) * SORTER_FAN_RADIUS });
+    const slots = [slotAt(Math.PI / 3), slotAt(-Math.PI / 3)];
+    if (!clearSorterPoint(g, anchor, SORTER_SLOT_RADIUS, [stack])
+      || !clearSorterPoint(g, center, BOT_R + 0.1, [stack])
+      || slots.some((slot) => !clearSorterPoint(g, slot, SORTER_SLOT_RADIUS, [stack]))) continue;
+    // The carried layer sweeps the sector between the two slots over the
+    // turntable; that arc must be clear of everything but the stack itself.
+    let arcClear = true;
+    for (let k = -4; k <= 4 && arcClear; k++) {
+      const p = slotAt(k * Math.PI / 12);
+      arcClear = clearSorterPoint(g, p, SORTER_SLOT_RADIUS, [stack]);
+    }
+    if (arcClear) return { center, anchor, slots, cargoRadius: SORTER_SLOT_RADIUS };
+  }
+  return null;
+}
+
+function createRepairJob(g, bot, stack, plan) {
+  const id = `sorter:${++bot.serial}`;
+  stack.sorterToken = `${id}:source`;
+  const job = {
+    id, kind: 'repair-stack', pad: null, source: stack.sorterToken,
+    sourceAt: { ...plan.anchor }, sourceTruck: playerOf(stack.pen)?.id ?? null,
+    origin: { ...plan.anchor }, expected: signature(stack), plan,
+    phase: 'repair-go', slots: plan.slots.map((slot) => ({ ...slot, token: null, height: 0 })),
+    sourceGone: false, order: [...stack.layers], orderIndex: 0, keepBottom: 0,
+    separateDamage: false, alignOnly: true,
+    baseAngle: baseAngle(stack.rots?.[0] ?? stack.a ?? 0),
+    assembled: null, assembledAt: null, assembledExpected: null,
+    stage: 'strip', afterWait: null, total: stack.layers.length, collected: 0,
+    pickFrom: null, pickWhole: false, dropTo: null,
+  };
+  job.slots[0].damageBuffer = true; // queue slot: mixed colours, no colour check
+  bot.jobs.push(job);
+  event(g, bot, 'repair-stack-queued', job);
+  bot.lastJobType = 'repair';
+  speak(g, bot, 'work');
+  return job;
+}
+
 function releaseTokens(g, job) {
   for (const s of g.stacks) if (s.sorterToken === job.source || s.sorterToken === job.assembled
     || job.slots.some((slot) => slot.token === s.sorterToken)) delete s.sorterToken;
@@ -272,11 +339,122 @@ function putWholeBack(g, bot, job) {
   bot.carry = null; bot.carryZ = 0; bot.arm = 0; bot.navRadius = BOT_R;
 }
 
+// Put a carried repair-stack layer back where it was picked from, recreating
+// that stack when the pick emptied it. Used on abort, suspension and flee
+// recovery so the split stack is never scattered.
+function putRepairPieceBack(g, bot, job) {
+  const piece = bot.carry;
+  if (!piece) return true;
+  const queue = job.slots[0];
+  const target = job.pickFrom === 'queue' ? queue.token && tagged(g, queue.token)
+    : job.pickFrom === 'assembled' ? job.assembled && tagged(g, job.assembled)
+      : tagged(g, job.source);
+  if (target) {
+    for (const k of ['layers', 'rots', 'offs', 'pen']) target[k].push(...piece[k]);
+    if (job.pickFrom === 'queue') queue.height = target.layers.length;
+    else if (job.pickFrom === 'assembled') job.assembledExpected = signature(target);
+    else job.expected = signature(target);
+  } else {
+    const at = job.pickFrom === 'queue' ? queue
+      : job.pickFrom === 'assembled' ? job.slots[1] : job.sourceAt;
+    Object.assign(piece, { x: at.x, y: at.y });
+    if (job.pickFrom === 'queue') {
+      queue.token = `${job.id}:queue`; queue.height = piece.layers.length;
+      piece.sorterToken = queue.token;
+    } else if (job.pickFrom === 'assembled') {
+      job.assembled = `${job.id}:assembled`; job.assembledAt = { x: at.x, y: at.y };
+      job.assembledExpected = signature(piece); piece.sorterToken = job.assembled;
+    } else {
+      piece.sorterToken = job.source; job.sourceGone = false; job.expected = signature(piece);
+    }
+    placeCargo(g, piece);
+  }
+  bot.carry = null; bot.carryZ = 0; bot.arm = 0; bot.navRadius = BOT_R;
+  return true;
+}
+
+const repairQueue = (g, job) => job.slots[0].token ? tagged(g, job.slots[0].token) : null;
+
+function repairNext(g, bot, job) {
+  const source = tagged(g, job.source);
+  if (job.stage === 'strip') {
+    if (source && source.layers.length > 1) {
+      job.pickFrom = 'source'; job.pickWhole = false; job.dropTo = 'queue';
+      job.phase = 'repair-pick';
+    } else {
+      job.stage = 'wait'; job.afterWait = 'collect'; job.phase = 'repair-wait';
+    }
+  } else if (job.stage === 'collect') {
+    job.pickFrom = 'source'; job.pickWhole = true; job.dropTo = 'assembled';
+    job.phase = 'repair-pick';
+  } else if (job.stage === 'feed') {
+    job.pickFrom = 'queue'; job.pickWhole = false; job.dropTo = 'pad';
+    job.phase = 'repair-pick';
+  } else if (job.stage === 'return') {
+    job.pickFrom = 'assembled'; job.pickWhole = true; job.dropTo = 'pad-return';
+    job.phase = 'repair-pick';
+  }
+}
+
+function deliverRepairPiece(g, bot, job) {
+  const piece = bot.carry, queue = job.slots[0];
+  bot.carry = null; bot.carryZ = 0; job.carryKind = null;
+  if (job.dropTo === 'queue') {
+    let target = repairQueue(g, job);
+    if (!target) {
+      queue.token = `${job.id}:queue`;
+      target = { x: queue.x, y: queue.y, a: piece.a, layers: [], rots: [], offs: [], pen: [], sorterToken: queue.token };
+      placeCargo(g, target);
+    }
+    for (const k of ['layers', 'rots', 'offs', 'pen']) target[k].push(...piece[k]);
+    queue.height = target.layers.length;
+    job.stage = 'strip';
+  } else if (job.dropTo === 'assembled') {
+    const assembled = job.assembled && tagged(g, job.assembled);
+    if (!assembled) {
+      // The repaired bottom stands straight; sloppiness starts above it.
+      Object.assign(piece, { x: job.slots[1].x, y: job.slots[1].y, sorterToken: `${job.id}:assembled` });
+      piece.offs[0] = { x: 0, y: 0 }; piece.a = piece.rots[0];
+      job.assembled = piece.sorterToken;
+      job.assembledAt = { x: piece.x, y: piece.y };
+      job.assembledExpected = signature(piece);
+      placeCargo(g, piece);
+    } else {
+      const below = assembled.offs.at(-1) || { x: 0, y: 0 };
+      const magnitude = 0.10 + Math.random() * 0.08, angle = Math.random() * Math.PI * 2;
+      piece.offs[0] = { x: below.x + Math.cos(angle) * magnitude, y: below.y + Math.sin(angle) * magnitude };
+      piece.rots[0] = assembled.rots.at(-1)
+        + (5 + Math.random() * 7) * Math.PI / 180 * (Math.random() < 0.5 ? -1 : 1);
+      for (const k of ['layers', 'rots', 'offs', 'pen']) assembled[k].push(...piece[k]);
+      job.assembledExpected = signature(assembled);
+    }
+    job.collected++;
+    job.stage = job.collected >= job.total ? 'return' : 'feed';
+  } else if (job.dropTo === 'pad') {
+    Object.assign(piece, { x: job.sourceAt.x, y: job.sourceAt.y, sorterToken: job.source });
+    piece.offs[0] = { x: 0, y: 0 }; piece.a = piece.rots[0];
+    job.sourceGone = false; job.expected = signature(piece);
+    if (g.repair) g.repair.dropA = piece.rots[0];
+    placeCargo(g, piece);
+    job.stage = 'wait'; job.afterWait = 'collect';
+    job.phase = 'repair-wait';
+    return;
+  } else { // pad-return: the whole sloppy stack goes back on the turntable
+    Object.assign(piece, { x: job.sourceAt.x, y: job.sourceAt.y });
+    delete piece.sorterToken;
+    placeCargo(g, piece);
+    finishJob(g, bot, job);
+    return;
+  }
+  repairNext(g, bot, job);
+}
+
 export function abortSorterJob(g, bot, job, reason = 'cargo-stolen') {
   if (!job) return;
   if (bot.carry && bot.active === job.id) {
     if (job.fleeCarry || job.fleeSpring || bot.state === 'flee' || threatOf(g, bot).kind) dropSorterCargo(g, bot);
     else if (job.carryKind === 'piece' || job.carryKind === 'open' || job.carryKind === 'damage') putPieceBack(g, bot, job);
+    else if (job.carryKind === 'repair-piece') putRepairPieceBack(g, bot, job);
     else putWholeBack(g, bot, job);
   }
   releaseTokens(g, job);
@@ -292,6 +470,25 @@ export function abortSorterBot(g, bot) {
 }
 
 function validJob(g, bot, job) {
+  if (job.kind === 'repair-stack') {
+    // The lone layer on the turntable orbits the pad centre while it spins,
+    // so the source may sit up to the trigger radius from the anchor.
+    if (!job.sourceGone) {
+      const source = tagged(g, job.source);
+      if (!source || sorterDistance(source, job.sourceAt) > 0.55 || signature(source) !== job.expected) return false;
+    }
+    if (job.assembled) {
+      const assembled = tagged(g, job.assembled);
+      if (!assembled || sorterDistance(assembled, job.assembledAt) > 0.2
+        || signature(assembled) !== job.assembledExpected) return false;
+    }
+    const queue = job.slots[0];
+    if (queue.token) {
+      const queued = tagged(g, queue.token);
+      if (!queued || sorterDistance(queued, queue) > 0.2 || queued.layers.length !== queue.height) return false;
+    }
+    return true;
+  }
   if (job.carryKind === 'relocate' && bot.active === job.id && bot.carry) return true;
   if (!job.sourceGone) {
     const source = tagged(g, job.source);
@@ -378,6 +575,19 @@ function relocationPlan(g, source, job) {
 function scanJobs(g, bot) {
   const padOnly = g.hard || !!g.endless;
   const pads = g.sorterPads || [];
+  // A damaged stack on the repair turntable outranks refills and pad jobs.
+  if (!bot.jobs.some((job) => job.kind === 'repair-stack')) {
+    const stack = repairStackCandidate(g);
+    if (stack) {
+      const plan = planRepairStack(g, bot, stack);
+      if (plan) createRepairJob(g, bot, stack, plan);
+      else if (g.clock >= (bot.repairStackBlockedAt || 0)) {
+        bot.repairStackBlockedAt = g.clock + 30;
+        bot.lastJobType = 'repair';
+        speak(g, bot, 'work');
+      }
+    }
+  }
   // Refills queue before sorting jobs, and job selection prefers them: an
   // unfilled barrel outranks an unsorted stack at another workplace.
   for (const pad of pads) {
@@ -576,16 +786,18 @@ function pickUpTransport(g, bot, job, target, kind) {
 
 function finishJob(g, bot, job) {
   bot.lastJobTruck = job.sourceTruck ?? null;
-  bot.lastJobType = job.kind === 'refill' ? 'refill' : 'sort';
+  bot.lastJobType = job.kind === 'refill' ? 'refill' : job.kind === 'repair-stack' ? 'repair' : 'sort';
   const assembled = tagged(g, job.assembled);
-  if (assembled) assembled.sorterSorted = signature(assembled);
+  // A repair-stack result is deliberately sloppy, never marked sorted.
+  if (assembled && job.kind !== 'repair-stack') assembled.sorterSorted = signature(assembled);
   const damageSlot = job.slots.find((slot) => slot.damageBuffer && slot.token);
   const damaged = damageSlot && tagged(g, damageSlot.token);
   releaseTokens(g, job);
   bot.jobs = bot.jobs.filter((item) => item !== job);
   bot.active = null; bot.arm = 0; bot.navRadius = BOT_R; bot.path = []; bot.repath = 0;
-  shiftBump(g, job.kind === 'refill' ? 'barrelsRefilled' : 'sorterJobs');
-  event(g, bot, job.kind === 'refill' ? 'refill-complete' : 'sort-complete', job);
+  if (job.kind !== 'repair-stack') shiftBump(g, job.kind === 'refill' ? 'barrelsRefilled' : 'sorterJobs');
+  event(g, bot, job.kind === 'refill' ? 'refill-complete'
+    : job.kind === 'repair-stack' ? 'repair-stack-complete' : 'sort-complete', job);
   if (damaged && (needsSorting(g, damaged, g.hard || !!g.endless || !!job.pad) || needsAlignment(damaged))) {
     const pad = (g.sorterPads || []).find((p) => p.id === job.pad);
     createJob(g, bot, damaged, pad);
@@ -659,7 +871,7 @@ function fleeCargoImpact(g, bot, job, before) {
 
 function stepFleeCarry(g, bot, job, dt, holdBlocked = false) {
   const clear = jobClear(g, job);
-  const returnPiece = clear && !job.fleeDrop && ['piece', 'open', 'restack'].includes(job.carryKind);
+  const returnPiece = clear && !job.fleeDrop && ['piece', 'open', 'restack', 'repair-piece'].includes(job.carryKind);
   const goal = returnPiece && sorterDistance(bot, job.plan.center) >= 0.35 ? job.plan.center : null;
   const dx = bot.carry.x - bot.x, dy = bot.carry.y - bot.y, c = Math.cos(bot.a), s = Math.sin(bot.a);
   // Keep the intended grip in bot-local coordinates while the load catches up to turns.
@@ -730,8 +942,13 @@ function stepFleeCarry(g, bot, job, dt, holdBlocked = false) {
   let target, height = 0;
   if (returnPiece) {
     const slot = job.carryKind === 'open' ? job.slots[job.openSlot]
-      : job.carryKind === 'restack' ? job.slots[job.returnSlot] : null;
-    const stack = slot ? tagged(g, slot.token) : tagged(g, job.source);
+      : job.carryKind === 'restack' ? job.slots[job.returnSlot]
+        : job.carryKind === 'repair-piece' && job.pickFrom === 'queue' ? job.slots[0] : null;
+    const stack = job.carryKind === 'repair-piece'
+      ? job.pickFrom === 'queue' ? repairQueue(g, job)
+        : job.pickFrom === 'assembled' ? job.assembled && tagged(g, job.assembled)
+          : tagged(g, job.source)
+      : slot ? tagged(g, slot.token) : tagged(g, job.source);
     target = stack || slot || job.sourceAt;
     height = (stack?.layers.length || 0) * LEVEL_H;
   } else {
@@ -749,7 +966,10 @@ function stepFleeCarry(g, bot, job, dt, holdBlocked = false) {
   bot.armReach = sorterDistance(bot, bot.carry); bot.armZ = bot.carryZ;
   if (fraction < 1 || Math.abs(bot.carryZ - height) > 1e-8) return;
   delete job.fleeCarry;
-  if (returnPiece && (job.carryKind === 'piece' || job.carryKind === 'damage')) {
+  if (returnPiece && job.carryKind === 'repair-piece') {
+    putRepairPieceBack(g, bot, job);
+    job.phase = 'repair-pick';
+  } else if (returnPiece && (job.carryKind === 'piece' || job.carryKind === 'damage')) {
     if (putPieceBack(g, bot, job)) job.phase = 'face';
     else abortSorterJob(g, bot, job, 'obstructed');
   } else if (returnPiece && job.carryKind === 'open') {
@@ -785,6 +1005,13 @@ function sorterStep(g, dt) {
     scanJobs(g, bot);
   }
   let job = bot.jobs.find((item) => item.id === bot.active), suspended = null;
+  // Highest priority: a ready repair-stack job preempts any other job the
+  // sorter is not physically carrying cargo for; the other job resumes later.
+  if (job && job.kind !== 'repair-stack' && !bot.carry && bot.state !== 'flee'
+    && bot.jobs.some((item) => item.kind === 'repair-stack' && item.phase !== 'plan' && jobClear(g, item))) {
+    if (job.phase === 'align') job.alignGrip = null;
+    bot.active = null; job = null; bot.arm = 0; bot.path = []; bot.repath = 0;
+  }
   const traveling = (j) => ['pickup', 'transport-pickup', 'relocate', 'return-carry', 'return-drop', 'recover-return'].includes(j.phase);
   if (job && bot.carry) {
     const threatened = !!threatOf(g, bot).kind;
@@ -804,13 +1031,16 @@ function sorterStep(g, dt) {
       else abortSorterJob(g, bot, job, 'obstructed');
     } else if (bot.carry && job.carryKind === 'open') {
       if (!putOpenBack(g, bot, job)) abortSorterJob(g, bot, job, 'obstructed');
+    } else if (bot.carry && job.carryKind === 'repair-piece') {
+      putRepairPieceBack(g, bot, job);
+      job.phase = 'repair-pick';
     } else if (bot.carry) putWholeBack(g, bot, job);
     suspended = job; bot.active = null; job = null; bot.arm = 0;
     bot.path = []; bot.repath = 0;
   }
   if (!job && bot.state !== 'flee') {
     const ready = bot.jobs.filter((item) => item.phase !== 'plan' && (traveling(item) || jobClear(g, item)));
-    job = ready.find((item) => item.kind === 'refill') || ready[0];
+    job = ready.find((item) => item.kind === 'repair-stack') || ready.find((item) => item.kind === 'refill') || ready[0];
     if (job) bot.active = job.id;
   }
   if (!job) {
@@ -833,7 +1063,8 @@ function sorterStep(g, dt) {
     return;
   }
   chaseStation(g, bot, job);
-  bot.debugTask = job.kind === 'refill' ? `refilling barrel: ${job.phase}` : `sorting: ${job.phase}`;
+  bot.debugTask = job.kind === 'refill' ? `refilling barrel: ${job.phase}`
+    : job.kind === 'repair-stack' ? `repairing stack: ${job.phase}` : `sorting: ${job.phase}`;
 
   const source = tagged(g, job.source);
   let goal = null, goalRegion = null;
@@ -874,7 +1105,80 @@ function sorterStep(g, dt) {
   }
   if (bot.show !== 1 || bot.routeLoiter || bot.replacement || bot.state !== 'working') return;
 
-  if (job.phase === 'go') {
+  if (job.kind === 'repair-stack') {
+    const queue = job.slots[0];
+    const pickTarget = () => job.pickFrom === 'queue' ? repairQueue(g, job)
+      : job.pickFrom === 'assembled' ? job.assembled && tagged(g, job.assembled)
+        : tagged(g, job.source);
+    const dropPoint = () => job.dropTo === 'queue' ? queue
+      : job.dropTo === 'assembled' ? job.slots[1] : job.sourceAt;
+    const dropHeight = () => (job.dropTo === 'queue' ? repairQueue(g, job)?.layers.length || 0
+      : job.dropTo === 'assembled' ? (job.assembled && tagged(g, job.assembled)?.layers.length) || 0
+        : 0) * LEVEL_H;
+    if (job.phase === 'repair-go') {
+      if (sorterDistance(bot, job.plan.center) < 0.35) repairNext(g, bot, job);
+    } else if (job.phase === 'repair-wait') {
+      bot.arm = Math.max(0, bot.arm - dt / SORTER_WORK_SECS);
+      const lone = tagged(g, job.source);
+      if (!lone) abortSorterJob(g, bot, job);
+      else if ((lone.pen[0]?.crash || 0) <= 0 && !g.repair?.on) {
+        job.stage = job.afterWait; job.afterWait = null;
+        repairNext(g, bot, job);
+      }
+    } else if (job.phase === 'repair-pick') {
+      const target = pickTarget();
+      if (!target) { abortSorterJob(g, bot, job); return; }
+      bot.armReach = sorterDistance(bot, target);
+      bot.armZ = (target.layers.length - 1) * LEVEL_H;
+      const desired = Math.atan2(target.y - bot.y, target.x - bot.x);
+      if (Math.abs(turnTo(bot, desired, dt)) < 0.05 && extendArm(bot, dt)) {
+        if (job.pickWhole) {
+          g.stacks.splice(g.stacks.indexOf(target), 1);
+          bot.carry = target; bot.carryZ = 0;
+          if (job.pickFrom === 'source') job.sourceGone = true;
+          else if (job.pickFrom === 'assembled') {
+            job.assembled = null; job.assembledAt = null; job.assembledExpected = null;
+          }
+        } else {
+          const index = target.layers.length - 1;
+          if (index > 0) clearReportedWonky(target.pen);
+          const piece = { x: target.x, y: target.y, a: target.a || 0, layers: [], rots: [], offs: [], pen: [] };
+          for (const k of ['layers', 'rots', 'offs', 'pen']) piece[k].push(...target[k].splice(index));
+          bot.carry = piece; bot.carryZ = index * LEVEL_H;
+          if (job.pickFrom === 'source') job.expected = signature(target);
+          else if (job.pickFrom === 'queue') {
+            queue.height = target.layers.length;
+            if (!target.layers.length) {
+              g.stacks.splice(g.stacks.indexOf(target), 1);
+              queue.token = null; queue.height = 0;
+            }
+          }
+        }
+        bot.carry.rots ||= bot.carry.layers.map(() => bot.carry.a || 0);
+        bot.carry.offs ||= bot.carry.layers.map(() => ({ x: 0, y: 0 }));
+        job.carryKind = 'repair-piece';
+        job.liftZ = Math.max(SORTER_HOVER, dropHeight() + 0.1);
+        job.phase = 'repair-lift';
+      }
+    } else if (job.phase === 'repair-lift' && bot.carry) {
+      bot.carryZ = Math.min(job.liftZ, bot.carryZ + dt * 2);
+      bot.armZ = bot.carryZ;
+      if (bot.carryZ >= job.liftZ) job.phase = 'repair-pivot';
+    } else if (job.phase === 'repair-pivot' && bot.carry) {
+      const dest = dropPoint();
+      const desired = Math.atan2(dest.y - job.plan.center.y, dest.x - job.plan.center.x);
+      const left = turnTo(bot, desired, dt);
+      moveCargo(bot, { x: job.plan.center.x + Math.cos(bot.a) * SORTER_FAN_RADIUS,
+        y: job.plan.center.y + Math.sin(bot.a) * SORTER_FAN_RADIUS }, job.liftZ);
+      bot.armReach = SORTER_FAN_RADIUS; bot.armZ = bot.carryZ;
+      if (Math.abs(left) < 0.02) { moveCargo(bot, dest, job.liftZ); job.phase = 'repair-lower'; }
+    } else if (job.phase === 'repair-lower' && bot.carry) {
+      const height = dropHeight();
+      bot.carryZ = Math.max(height, bot.carryZ - dt * 2);
+      bot.armZ = bot.carryZ;
+      if (bot.carryZ <= height) deliverRepairPiece(g, bot, job);
+    }
+  } else if (job.phase === 'go') {
     if (sorterDistance(bot, job.plan.center) < 0.35) {
       if (job.kind === 'refill') job.phase = 'refill';
       else if (job.alignOnly) {
