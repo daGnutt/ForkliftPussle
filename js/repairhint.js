@@ -1,5 +1,5 @@
 import { repairable } from './repair.js';
-import { zoneDone, carriedDrawH, carriedWorldOffs, sensorStack, isSolved, topOpen, isToppled } from './game.js';
+import { zoneDone, carriedDrawH, carriedWorldOffs, sensorStack, isSolved, topOpen, isToppled, boxPlacementLoss } from './game.js';
 import { FL, MAX_LAYERS, toWorld } from './forklift.js';
 import { BOX_HALF_X, halfY, LEVEL_H } from './geom.js';
 import { pairedDoorDirections } from './doorways.js';
@@ -228,8 +228,10 @@ export function gpsArrowAngle(g, channel, target) {
 // engage radius the truck is always inside the arrival radius, so the X is the ordinary
 // navigation state being refined, not a new signal. Rotation gets its own signal with
 // priority over translation: when the bottom box is more than 5° from square (the square
-// allowance, where a solid cross stops promising full points; wide loads aim at the zone's
-// orientation modulo 180°, barrels are round and exempt), the outer ring becomes a running
+// allowance; wide loads aim at the zone's orientation modulo 180°, barrels are round and
+// exempt) AND the placement as it stands would actually lose points — square loss, which
+// only starts at 9° after the allowance scaling, or shift loss with a corner outside the
+// drop point at the current centre — the outer ring becomes a running
 // light — one segment at a time around A-B-C-D-E-F, one revolution per second, running the
 // way the box needs to turn — and the far-band outer blink is suppressed, while the centre
 // lines keep showing translation (near blink, solid when right). Blink and running phase
@@ -292,8 +294,15 @@ function parkingDecision(g) {
     if (error > period / 2) error -= period;
     if (error < -period / 2) error += period;
     if (Math.abs(error) > 5 * Math.PI / 180 + 1e-9) {
-      const ring = 'ABCDEF', step = Math.floor(g.clock * 6) % 6; // one segment per 1/6 s, 1 rev/s
-      rotation = ring[error < 0 ? step : (6 - step) % 6];
+      // Warn only when this placement would lose points: a box 5–9° crooked but
+      // well centred still scores full (square loss starts at 9°, corners inside),
+      // so the light stays dark there and lights at the same angle near the
+      // deadband edge, where a corner leaves the drop point and shift loss starts.
+      const loss = boxPlacementLoss(centre.x, centre.y, boxAngle, pens[0], zone);
+      if (loss.sq > 0 || loss.shift > 0) {
+        const ring = 'ABCDEF', step = Math.floor(g.clock * 6) % 6; // one segment per 1/6 s, 1 rev/s
+        rotation = ring[error < 0 ? step : (6 - step) % 6];
+      }
     }
   }
   // Rotation owns the outer ring: far-band outer blink yields to the running

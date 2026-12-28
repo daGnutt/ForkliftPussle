@@ -3526,9 +3526,19 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     'nearest zone is the fits one: digit, not the farther zone assist');
   // Rotation assist: a bottom box more than 5° from square turns the outer ring into a
   // running light in the direction the box must turn, with priority over the far-band
-  // outer blink; centre lines keep showing translation. Barrels are exempt.
+  // outer blink; centre lines keep showing translation. Barrels are exempt. The light
+  // warns only when this placement would actually lose points (square or shift loss):
+  // square loss starts at 9°, so 5–9° crooked but well centred stays dark.
   const deg = Math.PI / 180, rot = (degrees, over = {}) => park({ carriedRots: [degrees * deg], ...over });
   assert.equal(rot(5), 'NJGL', 'exactly 5° from square is still full points: no running light');
+  assert.equal(rot(-5.73, { zones: [{ x: 11.125, y: 10, color: 1, count: 3 }] }), 'NJGL',
+    'feedback case: 5.73° crooked, centre 0.125 off, corners inside: full points, no light');
+  assert.equal(rot(-5.73, { zones: [{ x: 11.15, y: 10, color: 1, count: 3 }] }), 'NJGLA',
+    'same angle at the deadband edge: a corner leaves the drop point, shift loss lights it');
+  assert.equal(rot(8), 'NJGL', '8° crooked but centred: square loss not started, corners inside');
+  assert.equal(rot(9), 'NJGLA', '9° crooked: first square-loss step lights it even centred');
+  assert.equal(rot(3, { zones: [{ x: 11.5, y: 10, color: 1, count: 3 }] }), 'AGL',
+    'within the square allowance the light never runs, shift risk is translation guidance');
   assert.equal(rot(10), 'NJGLA', 'centred but 10° crooked: cross plus running light starting at A');
   assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map((i) => rot(10, { clock: i / 6 }).at(-1)),
     ['A', 'F', 'E', 'D', 'C', 'B', 'A'], 'box must turn back: light runs A-F-E-D-C-B, one revolution per second');
@@ -3548,10 +3558,12 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   // Wide loads aim at the zone orientation modulo 180°, not the nearest right angle.
   const wideRot = (degrees, zoneA) => park({ carried: [5], carriedPen: [{ crash: 0, wide: true }],
     carriedOffs: [{ x: 0, y: 0 }], carriedRots: [degrees * deg],
-    zones: [{ x: 11, y: 10, color: 5, count: 1, wide: true, a: zoneA }] });
+    zones: [{ x: 11, y: 10, color: 5, count: 1, wide: true, hx: 1.1, hy: 0.6, a: zoneA }] });
   assert.equal(wideRot(80, Math.PI / 2), 'NJGLA', 'wide box 10° short of its zone orientation: running light');
   assert.equal(wideRot(80, Math.PI / 2), wideRot(-100, Math.PI / 2), 'wide orientation is modulo 180°');
   assert.equal(wideRot(90, Math.PI / 2), 'NJGL', 'wide box aligned with its zone: no running light');
+  assert.equal(wideRot(83, Math.PI / 2), 'NJGL',
+    'wide box 7° off its zone but centred: no square or shift loss yet, no running light');
   assert.equal(wideRot(0, Math.PI / 2), 'NJGLA', 'wide box across its zone still gets a direction');
   // Digit priority is untouched: far and fits, the digit shows and no guide runs;
   // at the near-band handover the guide appears with rotation already in it.

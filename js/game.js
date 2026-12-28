@@ -788,17 +788,27 @@ function squareLoss(a) {
   return Math.floor((t * SQUARE_POINTS) / 5) * 5;
 }
 
-// Sideways placement is allowed while every corner of the box stays inside the drop point.
+// Square and shift deductions for one box placed at (x, y) with world angle a on
+// drop point z, exactly as refreshPlacement scores it. Sideways placement is allowed
+// while every corner of the box stays inside the drop point. Exported so the parking
+// guide's rotation light can ask whether this placement would actually lose points
+// instead of re-deriving the thresholds and drifting from the scoring.
+export function boxPlacementLoss(x, y, a, pen, z) {
+  const e = zoneExt(z);
+  const outside = pen?.barrelPart === 'top' ? 0 : Math.max(0, ...boxPoly(x, y, a, pen).flatMap((v) =>
+    [Math.abs(v.x - z.x) - e.x, Math.abs(v.y - z.y) - e.y]));
+  return {
+    sq: squareLoss(a),
+    shift: outside <= 1e-9 ? 0 : Math.min(SQUARE_POINTS, 5 * Math.ceil(10 * outside / SHIFT_MAX)),
+  };
+}
+
 function refreshPlacement(g, S, z) {
   ensure(S);
-  const e = zoneExt(z);
   S.pen.forEach((p, i) => {
-    p.sq = squareLoss(S.rots[i]);
-    if (!g.hard) return;
-    const c = boxPos(S, i);
-    const outside = p.barrelPart === 'top' ? 0 : Math.max(0, ...boxPoly(c.x, c.y, S.rots[i], p).flatMap((v) =>
-      [Math.abs(v.x - z.x) - e.x, Math.abs(v.y - z.y) - e.y]));
-    p.shift = outside <= 1e-9 ? 0 : Math.min(SQUARE_POINTS, 5 * Math.ceil(10 * outside / SHIFT_MAX));
+    const c = boxPos(S, i), loss = boxPlacementLoss(c.x, c.y, S.rots[i], p, z);
+    p.sq = loss.sq;
+    if (g.hard) p.shift = loss.shift;
   });
 }
 
