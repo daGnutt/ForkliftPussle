@@ -4496,38 +4496,62 @@ console.log('render tests passed');
   console.log('horn flank 120hz ok');
 }
 
-// Repair mast beacon geometry: dynamic-mesh dome on the mast top, amber for
-// the sorter job, red blinking when blocked, dark otherwise; never above
-// the Overview wall-clip height.
+// Repair mast beacon geometry: uncapped dynamic-mesh dome on the mast top,
+// amber for the sorter job, red blinking when blocked, dark otherwise. The
+// dome top and rotating wedge stay visible from above; dynamic geometry is
+// never wall-clipped in Overview, even above the static clip height.
 {
   const mast = { x: 16.87, y: 11.82, w: 0.36, h: 0.36 };
+  const cx = mast.x + mast.w / 2, cy = mast.y + mast.h / 2;
   const beaconMesh = (g) => { const m = new Mesh(); addRepairBeacon(m, g); return m; };
-  const colorsOf = (m) => {
+  const vertsOf = (m) => {
     const f = m.floats(), out = [];
-    for (let i = 0; i < f.length; i += 10) out.push([f[i + 6], f[i + 7], f[i + 8]]);
+    for (let i = 0; i < f.length; i += 10) out.push(Array.from(f.slice(i, i + 10)));
     return out;
   };
   const hasColor = (m, hex) => {
     const c = parseColor(hex);
-    return colorsOf(m).some((v) => Math.abs(v[0] - c[0]) < 1e-6 && Math.abs(v[1] - c[1]) < 1e-6 && Math.abs(v[2] - c[2]) < 1e-6);
+    return vertsOf(m).some((v) => Math.abs(v[6] - c[0]) < 1e-6 && Math.abs(v[7] - c[1]) < 1e-6 && Math.abs(v[8] - c[2]) < 1e-6);
   };
+  const topVerts = (m, z) => vertsOf(m).filter((v) => Math.abs(v[2] - z) < 1e-6);
+  const domeTop = REPAIR_MAST_H + 0.22;
   const base = { clock: 0, repair: { x: 16, y: 12, mast }, stacks: [], sorterBot: { jobs: [] } };
   const off = beaconMesh(base);
   assert.ok(off.count > 0, 'the dome is always drawn');
   assert.ok(hasColor(off, '#6b5636'), 'dark amber dome when idle');
-  assert.ok(!hasColor(off, '#f5ab18') && !hasColor(off, '#ff2020'), 'no lit colour when idle');
-  const amber = beaconMesh({ ...base, sorterBot: { jobs: [{ kind: 'repair-stack' }] } });
-  assert.ok(hasColor(amber, '#f5ab18'), 'amber dome while the sorter has the job');
+  assert.ok(!hasColor(off, '#ffe9b0') && !hasColor(off, '#ff2020'), 'no lit wedge or red when idle');
+  assert.ok(topVerts(off, domeTop).some((v) => hasColor({ floats: () => Float32Array.from(v) }, '#6b5636')),
+    'idle dome top is uncovered and visible from above');
+  assert.ok(Math.max(...vertsOf(off).map((v) => v[2])) <= domeTop + 1e-6, 'no cap above the idle dome');
+  const amberState = { ...base, sorterBot: { jobs: [{ kind: 'repair-stack' }] } };
+  const amber = beaconMesh(amberState);
+  const amberTop = topVerts(amber, domeTop);
+  assert.ok(amberTop.length > 0 && amberTop.every((v) => v[3] === 0 && v[4] === 0 && v[5] === 0),
+    'amber dome top is emissive');
   assert.ok(amber.count > off.count, 'the rotating wedge is drawn while lit');
+  const wedge = vertsOf(amber).filter((v) => hasColor({ floats: () => Float32Array.from(v) }, '#ffe9b0'));
+  assert.ok(wedge.some((v) => v[2] > domeTop), 'wedge rises above the dome top');
+  assert.ok(Math.max(...wedge.map((v) => Math.hypot(v[0] - cx, v[1] - cy))) > 0.13,
+    'wedge reaches past the dome rim, visible from the side');
+  const wedgeCentre = (m) => {
+    const w = vertsOf(m).filter((v) => hasColor({ floats: () => Float32Array.from(v) }, '#ffe9b0'));
+    return [w.reduce((a, v) => a + v[0], 0) / w.length, w.reduce((a, v) => a + v[1], 0) / w.length];
+  };
+  const turned = wedgeCentre(beaconMesh({ ...amberState, clock: 0.25 }));
+  assert.ok(Math.abs(turned[0] - cx) < 0.02 && turned[1] > cy + 0.04, 'wedge rotates around the dome top');
+  const domeColorAt = (clock) => topVerts(beaconMesh({ ...amberState, clock }), domeTop)[0].slice(6, 9);
+  assert.notDeepEqual(domeColorAt(0), domeColorAt(0.25), 'amber dome pulses');
   const candidate = { x: 16, y: 12, layers: [0, 1], pen: [{ crash: 2 }, { crash: 0 }] };
   const blocked = { ...base, stacks: [candidate], sorterBot: { jobs: [], repairBlocked: true } };
   assert.ok(hasColor(beaconMesh(blocked), '#ff2020'), 'red dome in the blink on-phase');
+  assert.ok(hasColor(beaconMesh(blocked), '#ffb0a0'), 'red wedge in the blink on-phase');
   assert.ok(hasColor(beaconMesh({ ...blocked, clock: 0.5 }), '#5a1616'), 'dark red in the off-phase');
+  assert.ok(!hasColor(beaconMesh({ ...blocked, clock: 0.5 }), '#ffb0a0'), 'no red wedge in the off-phase');
   const f = amber.floats();
   let zMax = 0;
   for (let i = 2; i < f.length; i += 10) zMax = Math.max(zMax, f[i]);
-  assert.ok(zMax <= REPAIR_MAST_H + 0.2 + 1e-6 && zMax <= 1.1 + 1e-6,
-    'beacon stays at the mast top, under the Overview clip height');
+  assert.ok(zMax > 1.1 && zMax <= domeTop + 0.035 + 1e-6,
+    'beacon may rise above the static clip height; the dynamic mesh is never wall-clipped');
   assert.equal(beaconMesh({ ...base, repair: null }).count, 0, 'no station, no beacon');
   console.log('repair mast beacon ok');
 }

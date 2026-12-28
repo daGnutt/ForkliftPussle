@@ -439,25 +439,30 @@ export function addRepairFilm(tm, g) {
 // repair-stack job (heading there or working), red-blinking when a
 // candidate stack is blocked for want of a holding-spot plan, dark
 // otherwise. It lives in the dynamic mesh, which the renderer draws with
-// wall clipping off, so Overview can never clip it; the dome top also
-// stays under the 1.1 clip height. One tempo for the whole job.
+// wall clipping off, so Overview can never clip it. The uncapped dome and
+// the rotating wedge on its top stay fully visible from above as well as
+// from the side. One tempo for the whole job.
 export function addRepairBeacon(om, g) {
   const r = g.repair;
   if (!r?.mast) return;
   const x = r.mast.x + r.mast.w / 2, y = r.mast.y + r.mast.h / 2;
   const state = repairBeaconState(g);
-  const redOn = state === 'red' && Math.floor((g.clock || 0) * 2) % 2 === 0;
+  const clock = g.clock || 0;
+  const redOn = state === 'red' && Math.floor(clock * 2) % 2 === 0;
   const lit = state === 'amber' || redOn;
-  om.cylinder(x, y, REPAIR_MAST_H, REPAIR_MAST_H + 0.05, 0.11, '#23262b', 14);
-  const dome = state === 'amber' ? '#f5ab18' : state === 'red' ? (redOn ? '#ff2020' : '#5a1616') : '#6b5636';
-  om.cylinder(x, y, REPAIR_MAST_H + 0.05, REPAIR_MAST_H + 0.19, 0.09, dome, 14, 0, { emissive: lit });
+  const pulse = 0.78 + 0.22 * (0.5 + 0.5 * Math.sin(clock * Math.PI * 2));
+  om.cylinder(x, y, REPAIR_MAST_H, REPAIR_MAST_H + 0.05, 0.145, '#23262b', 18);
+  const dome = state === 'amber' ? shade(parseColor('#f5ab18'), pulse)
+    : state === 'red' ? (redOn ? '#ff2020' : '#5a1616') : '#6b5636';
+  const domeTop = REPAIR_MAST_H + 0.22;
+  om.cylinder(x, y, REPAIR_MAST_H + 0.05, domeTop, 0.13, dome, 18, 0, { emissive: lit });
   if (lit) {
-    // The rotating wedge inside the dome: one revolution per second.
-    const a = (g.clock || 0) * Math.PI * 2;
-    om.cuboid(x + Math.cos(a) * 0.045, y + Math.sin(a) * 0.045, a, 0.035, 0.02,
-      REPAIR_MAST_H + 0.07, REPAIR_MAST_H + 0.17, state === 'amber' ? '#ffe9b0' : '#ffb0a0', { emissive: true });
+    // The rotating wedge rides on the dome top and reaches just past its
+    // rim: one revolution per second, readable from above and the side.
+    const a = clock * Math.PI * 2;
+    om.cuboid(x + Math.cos(a) * 0.075, y + Math.sin(a) * 0.075, a, 0.065, 0.035,
+      domeTop - 0.02, domeTop + 0.035, state === 'amber' ? '#ffe9b0' : '#ffb0a0', { emissive: true });
   }
-  om.cylinder(x, y, REPAIR_MAST_H + 0.19, REPAIR_MAST_H + 0.2, 0.1, '#23262b', 14);
 }
 
 function addRevLight(tm, g) {
