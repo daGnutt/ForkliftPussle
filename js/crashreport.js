@@ -6,7 +6,7 @@ const API = 'https://gameapi.gnutt.se/api/games';
 const GAME = 'forklift';
 export const CONSENT_KEY = 'forklift-crash-reports';
 // Must match CACHE in sw.js (a test asserts it): reports carry it as `version`.
-export const VERSION = '20261229-3';
+export const VERSION = '20261229-4';
 export const MAX_STATE = 512 * 1024, MAX_DETAIL = 4 * 1024; // stay under proxy body limits
 const PER_MINUTE = 10; // server limit per IP
 
@@ -258,13 +258,35 @@ export function reportShiftStats(report, { fetchFn = globalThis.fetch, now = Dat
     Math.max(0, (sent[0] ?? now) + 60_001 - now));
 }
 
-export async function submitUserReport(report, { fetchFn = globalThis.fetch, now = Date.now() } = {}) {
+// A manual report is the one report the player typed by hand: a single
+// network hiccup (fetch rejects -- "Failed to fetch" -- or the proxy drops
+// the big state body) must not lose it. Retry once with the state, then
+// once without it: the message is the valuable part. One rate-limit slot
+// covers the attempts, so the fallback cannot be starved by its own
+// retries. A duplicate is possible if the server stored a report whose
+// response was lost; that beats losing the message.
+export async function submitUserReport(report, { fetchFn = globalThis.fetch, now = Date.now(),
+  setTimeoutFn = globalThis.setTimeout, retryDelayMs = 1_500 } = {}) {
   if (!reserveReport(now)) return false;
-  const body = JSON.stringify(report);
-  const response = await fetchFn(`${API}/${GAME}/crashes`, {
-    method: 'POST',
-    body,
-    keepalive: body.length < 60_000,
+  const attempt = async (r) => {
+    try {
+      const body = JSON.stringify(r);
+      const response = await fetchFn(`${API}/${GAME}/crashes`, {
+        method: 'POST',
+        body,
+        keepalive: body.length < 60_000,
+      });
+      return !!response?.ok;
+    } catch { return false; }
+  };
+  if (await attempt(report)) return true;
+  await new Promise((resolve) => setTimeoutFn(resolve, retryDelayMs));
+  if (await attempt(report)) return true;
+  if (!report.state) return false;
+  const { state, ...rest } = report;
+  return attempt({
+    ...rest,
+    message: `${rest.message} (game state could not be attached)`.slice(0, MAX_DETAIL),
+    detail: { ...(rest.detail || {}), stateDropped: true },
   });
-  return !!response?.ok;
 }

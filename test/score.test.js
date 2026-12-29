@@ -838,7 +838,31 @@ console.log('score tests passed');
   }), true);
   assert.equal(userPost.url, 'https://gameapi.gnutt.se/api/games/forklift/crashes');
   assert.deepEqual(JSON.parse(userPost.opts.body), feedback);
-  assert.equal(await submitUserReport(feedback, { fetchFn: async () => ({ ok: false }), now: 300_001 }), false);
+  assert.equal(await submitUserReport(feedback, { fetchFn: async () => ({ ok: false }), now: 300_001, retryDelayMs: 0 }), false);
+  // A rejected fetch ("Failed to fetch") retries with the state, then falls
+  // back to the message alone rather than losing a hand-typed report.
+  {
+    const bodies = [];
+    let calls = 0;
+    const flaky = async (url, opts) => {
+      bodies.push(JSON.parse(opts.body));
+      if (++calls < 3) throw new Error('Failed to fetch');
+      return { ok: true };
+    };
+    assert.equal(await submitUserReport(slowdown, { fetchFn: flaky, now: 300_002, retryDelayMs: 0 }), true,
+      'the stateless fallback lands after two fetch failures');
+    assert.equal(bodies.length, 3);
+    assert.ok(bodies[0].state && bodies[1].state, 'the retry keeps the state');
+    assert.equal(bodies[2].state, undefined, 'the fallback drops the state');
+    assert.match(bodies[2].message, /Slow frame rate.*state could not be attached/);
+    assert.equal(bodies[2].detail.stateDropped, true);
+    let recovered = 0;
+    assert.equal(await submitUserReport(slowdown, {
+      fetchFn: async () => { if (++recovered === 1) throw new Error('Failed to fetch'); return { ok: true }; },
+      now: 300_003, retryDelayMs: 0,
+    }), true, 'one hiccup recovers on the retry, state intact');
+    assert.equal(recovered, 2);
+  }
   // Statistics queue behind the shared rate limit instead of dropping.
   {
     const sentBodies = [];
