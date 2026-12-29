@@ -481,7 +481,6 @@ function load(n) {
   level = Math.max(1, n);
   localStorage.setItem('forklift-level', String(level));
   game = newGame(level, seed, hard);
-  game.botLevel = localStorage.getItem('forklift-bot-level') || (localStorage.getItem('forklift-calm-bots') === '1' ? 'low' : 'normal'); game.calmBots = game.botLevel !== 'normal';
   waitingForInput = false;
   gameplayInputSeen = false;
   if (!splashOn) rememberGame(localStorage, game);
@@ -520,7 +519,6 @@ function loadEndless(fresh = false) {
   }
   if (!game) waitingForInput = false;
   game ||= newEndless(seed, hard);
-  game.botLevel = localStorage.getItem('forklift-bot-level') || (localStorage.getItem('forklift-calm-bots') === '1' ? 'low' : 'normal'); game.calmBots = game.botLevel !== 'normal';
   if (!splashOn) rememberGame(localStorage, game);
   partyGameChanged();
   refreshBest();
@@ -1159,7 +1157,7 @@ function sendShiftStats() {
     shift: game.shift, derived,
     score: game.endless ? endlessScore(game.endless) : finalScore(score(game), game.scoreTime ?? game.time),
     timeSecs: game.endless ? game.time : (game.scoreTime ?? game.time),
-    hitches: { ...levelHitches }, botLevel: game.botLevel, lines: shiftReportLines,
+    hitches: { ...levelHitches }, lines: shiftReportLines,
   }, { level: game.level, seed: game.seed, mode: crashMode() });
   const sent = reportShiftStats(report); // true: sent, 'queued': retrying, false: dropped
   if (sent) statsSentGame = game; // latch only once it is actually on its way
@@ -1565,7 +1563,6 @@ document.getElementById('seedForm').addEventListener('submit', (e) => {
     stopLocal();
     dailySaveFailed = false;
     game = daily;
-  game.botLevel = localStorage.getItem('forklift-bot-level') || (localStorage.getItem('forklift-calm-bots') === '1' ? 'low' : 'normal'); game.calmBots = game.botLevel !== 'normal';
     level = game.level;
     seed = game.seed;
     hard = true;
@@ -2045,9 +2042,12 @@ function showRumbleSupport() {
 }
 setInterval(() => { if (view.menuOpen && menuEl.dataset.page === 'rumble') showRumbleSupport(); }, 1000); // the game loop is paused in the menu
 // Navigation has no option any more (roof arrows + cabin A-pillar box, always on);
-// drop the old zone/repair GPS keys.
+// drop the old zone/repair GPS keys. Bot activity levels are gone too: the
+// bots always run at full (the old Normal), so drop their saved setting.
 localStorage.removeItem('forklift-zone-gps');
 localStorage.removeItem('forklift-repair-gps');
+localStorage.removeItem('forklift-bot-level');
+localStorage.removeItem('forklift-calm-bots');
 const chaseZoomSel = document.getElementById('chaseZoom');
 const overviewRotationSel = document.getElementById('overviewRotation');
 const overviewRotationValue = document.getElementById('overviewRotationValue');
@@ -2064,10 +2064,6 @@ overviewRotationSel.addEventListener('input', () => {
 });
 setBareForks(localStorage.getItem('forklift-bare-forks') === '1');
 const beaconLightsOpt = document.getElementById('beaconLightsOpt');
-const botLevelOpt = document.getElementById('botLevelOpt');
-let botLevelPreference = localStorage.getItem('forklift-bot-level')
-  || (localStorage.getItem('forklift-calm-bots') === '1' ? 'low' : 'normal');
-if (game) { game.botLevel = botLevelPreference; game.calmBots = botLevelPreference !== 'normal'; }
 let beaconLightsPreference = localStorage.getItem('forklift-beacon-lights') !== '0';
 setBeaconLightsEnabled(beaconLightsPreference);
 setParticlesEnabled(!reduceEffectsOn);
@@ -2225,7 +2221,6 @@ function startDailyFromMenu() {
   stopLocal();
   dailySaveFailed = false;
   game = daily;
-  game.botLevel = localStorage.getItem('forklift-bot-level') || (localStorage.getItem('forklift-calm-bots') === '1' ? 'low' : 'normal'); game.calmBots = game.botLevel !== 'normal';
   level = game.level;
   seed = game.seed;
   hard = true;
@@ -2261,7 +2256,6 @@ function toggleMenu(open) {
     botChatOpt.checked = botChatOn;
     runUnfocusedOpt.checked = runUnfocused;
     beaconLightsOpt.checked = beaconLightsPreference;
-    botLevelOpt.value = botLevelPreference;
     bareOpt.checked = bareForksEnabled();
     chaseOpt.checked = view.mode === 'chase' || (view.mode === 'cabin' && view.cabReturnMode === 'chase');
     chaseZoomSel.value = view.chaseZoom ?? chaseZoomOf(Math.max(CHASE_TILES, (view.ovTiles || 14) * CHASE_DEFAULT));
@@ -2346,11 +2340,6 @@ shadowSel.addEventListener('change', () => {
 themeSel.addEventListener('change', () => {
   setThemeMode(themeSel.value);
   localStorage.setItem('forklift-theme', themeMode());
-});
-botLevelOpt.addEventListener('change', () => {
-  botLevelPreference = botLevelOpt.value;
-  localStorage.setItem('forklift-bot-level', botLevelPreference);
-  if (game) { game.botLevel = botLevelPreference; game.calmBots = botLevelPreference !== 'normal'; }
 });
 beaconLightsOpt.addEventListener('change', () => {
   beaconLightsPreference = beaconLightsOpt.checked;
@@ -2975,7 +2964,7 @@ function frame(now) {
       const counts = { ...slowCounts, worst: Math.round(slowCounts.worst), windowSecs: Math.round((tickStart - slowCounts.since) / 1000) };
       slowCounts.over25 = slowCounts.over50 = slowCounts.over100 = slowCounts.worst = 0;
       slowCounts.since = tickStart;
-      const report = buildSlowTick({ ms: tickMs, clock: game.clock, botLevel: game.botLevel, botMs: game.botTickMs, planKeys: game.botPlanKeys, counts },
+      const report = buildSlowTick({ ms: tickMs, clock: game.clock, botMs: game.botTickMs, planKeys: game.botPlanKeys, counts },
         { level: game.level, seed: game.seed, mode: crashMode(), snapshot }).catch(() => null);
       if (slowConsent === 'yes') report.then((r) => { if (r && reportCrash(r)) showReportToast('Automatic feedback sent'); });
       else queueCrashPrompt(report, 'The game stuttered');

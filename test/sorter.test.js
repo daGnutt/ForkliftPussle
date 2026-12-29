@@ -17,6 +17,9 @@ import { newEndless } from '../js/endless.js';
 import { floorDecals } from '../js/decals.js';
 import { angDiff, beaconState } from '../js/bot/common.js';
 import { setStation } from '../js/repair.js';
+import { setFlareRandom } from '../js/bot/state.js';
+
+setFlareRandom(() => 0.99); // flee timing must not depend on the 5% flare roll (see test/common.js)
 
 const source = { x: 10, y: 10, layers: [1, 2, 1, 3, 4], rots: [0, 0, 0, 0, 0], pen: [{}, {}, {}, {}, {}] };
 const g = { w: 20, h: 20, walls: [], stacks: [source], zones: [], trucks: [] };

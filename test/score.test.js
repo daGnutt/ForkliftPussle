@@ -190,7 +190,7 @@ import { stackSig } from '../js/bot/inspector.js';
   const source = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
   const send = source.match(/let statsSentGame = null;[\s\S]*?\n}\n/)[0];
   for (const consent of ['ask', 'no', 'yes']) {
-    const game = { status: 'won', level: 5, seed: 7, time: 100, scoreTime: 90, shift: {}, botLevel: 'normal' };
+    const game = { status: 'won', level: 5, seed: 7, time: 100, scoreTime: 90, shift: {} };
     let built = 0, sentStats = 0;
     const context = { game, mp: null, localOpt: { checked: false }, local: { players: 0 },
       getConsent: () => consent, localStorage: {}, ensureShiftReport() {},
@@ -208,7 +208,7 @@ import { stackSig } from '../js/bot/inspector.js';
   // Consent granted after the win (prompt answered late, menu ticked on the
   // end screen) still sends: no latch is burned before the consent gate.
   {
-    const game = { status: 'won', level: 5, seed: 7, time: 100, scoreTime: 90, shift: {}, botLevel: 'normal' };
+    const game = { status: 'won', level: 5, seed: 7, time: 100, scoreTime: 90, shift: {} };
     let consent = 'ask', sentStats = 0;
     const context = { game, mp: null, localOpt: { checked: false }, local: { players: 0 },
       getConsent: () => consent, localStorage: {}, ensureShiftReport() {},
@@ -799,7 +799,7 @@ console.log('score tests passed');
     const info = { shift, derived: { party: true, players: 2, zones: 17, photos: 19,
         camera: { cab: 100, ov: 0, chase: 0 }, parking: 'neat' },
       score: 4368, timeSecs: 1224, hitches: { over25: 12, over50: 0, over100: 0, worst: 31.4, ticks: 73_440 },
-      botLevel: 'normal', lines: [{ text: 'The tape bot has been informed.', templateId: 'tape.1' }] };
+      lines: [{ text: 'The tape bot has been informed.', templateId: 'tape.1' }] };
     const stats = buildShiftStats(info, { level: 128, seed: 7, mode: 'host-hard' });
     assert.equal(stats.category, 'shift_stats');
     assert.match(stats.category, /^[a-z][a-z0-9_]{1,31}$/);
@@ -808,6 +808,8 @@ console.log('score tests passed');
     assert.equal(stats.state.shift.barrelRepairCounts, undefined, 'unbounded id map never ships');
     assert.ok(stats.state.shift.barrelsRepairedTwice > 3000);
     assert.equal(stats.state.shift.hornCount, 7, 'party per-truck arrays aggregate');
+    assert.equal(stats.state.botLevel, undefined, 'no bot level in shift statistics');
+    assert.equal(stats.detail.botLevel, undefined);
     assert.equal(stats.state.derived.camera, undefined, 'camera time is solo-only');
     assert.equal(stats.state.shift.skidTiles, 123.457, 'floats round to 3 decimals');
     assert.ok(new TextEncoder().encode(JSON.stringify(stats.detail)).length <= MAX_DETAIL,

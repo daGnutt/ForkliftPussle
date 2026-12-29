@@ -34,9 +34,13 @@ const okPen = (p) => !!p && num(p.crash) && num(p.sq) &&
   (p.oilDropped === undefined || Number.isInteger(p.oilDropped) && p.oilDropped >= 0 && p.oilDropped <= 50) &&
   (p.oilFraction === undefined || num(p.oilFraction) && p.oilFraction >= 0 && p.oilFraction < 1) &&
   (p.dentSeed === undefined || num(p.dentSeed));
-const OLD_BOT_FIELDS = ['activity', 'scared', 'curiosity', 'observing', 'lastView', 'yieldFor', 'yieldPath'];
+const OLD_BOT_FIELDS = ['activity', 'scared', 'curiosity', 'observing', 'lastView', 'yieldFor', 'yieldPath', 'calmHome'];
 // Saves from before the unified bot state machine: drop the legacy fields and let each bot re-evaluate its jobs fresh.
 function migrateBots(g) {
+  // Bot activity levels are gone (bots always run at the old Normal):
+  // a save carrying the old setting loads with it simply dropped.
+  delete g.botLevel;
+  delete g.calmBots;
   for (const b of bots(g)) {
     if (!b) continue;
     for (const f of OLD_BOT_FIELDS) delete b[f];

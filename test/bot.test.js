@@ -20,7 +20,7 @@ import { BOT_WORK_SPACE, WORK_SPEED, FLEE_TURN_RATE, SCARE, CALM, approachGap, m
 import { laserAllCones, clearConeSpot, conePlacement, coneDoorsOpen, crashSiteContours, CONE_FORKLIFT_RETRY_SECS } from '../js/bot/conebot.js';
 import { FIX_LEAVE_DIST } from '../js/bot/fixbot.js';
 import { MAX_ROUTE_FAILURES, BOT_OIL_RADIUS, TILE_SECS, hatchBlocked, floorArrivalSpot, routeResult, explodeBot, stepBotImpacts, stepRecovery, startBotExplosions, stepBotExplosions, spawnAllBots, setBotCrashHook } from '../js/bot/recovery.js';
-import { stepHead, threatOf, settle, setState, yellIfBlocked, FLARE_CHANCE, FLARE_FIRST_DISTANCE, FLARE_SPACING } from '../js/bot/state.js';
+import { stepHead, threatOf, settle, setState, yellIfBlocked, FLARE_CHANCE, FLARE_FIRST_DISTANCE, FLARE_SPACING, setFlareRandom } from '../js/bot/state.js';
 import { goHome, sightHits, viewingSpot, stepLoiter } from '../js/bot/loiter.js';
 import { stepWorker } from '../js/bot/worker.js';
 import { stepCompanions, roomAt, markPlayerPens, playerOf } from '../js/bot/companion.js';
@@ -3170,20 +3170,19 @@ for (const attempted of [false, true]) {
   assert.ok(fleePlan(g, b).at(-1)?.y > 7.5, 'just outside the lane, the flee plan does not freeze in place');
 }
 
-// Distress flares: a rare truck flee (Normal bot activity only) fires
-// 2-7 flares with guaranteed speech and runs at least to another room,
-// even after the truck threat is gone.
+// Distress flares: a rare truck flee fires 2-7 flares with guaranteed
+// speech and runs at least to another room, even after the truck threat
+// is gone. The roll is injected (setFlareRandom) so this and every other
+// flee test stay deterministic.
 {
   assert.equal(FLARE_CHANCE, 0.05);
-  const realRandom = Math.random;
   const flareGame = (rolls) => {
     const g = solo('bot'), b = out(g.bot, { x: 8, y: 6, state: 'loiter' });
     g.rooms = [{ x: 0, y: 0, w: 9, h: 12 }, { x: 10, y: 0, w: 9, h: 12 }];
     g.doors = [{ x: 9, y: 5, w: 1, h: 2 }];
-    g.botLevel = 'normal';
     Object.assign(g.fl, { x: 5.35, y: 6, a: 0, speed: 4 });
     let i = 0;
-    Math.random = () => rolls[Math.min(i++, rolls.length - 1)];
+    setFlareRandom(() => rolls[Math.min(i++, rolls.length - 1)]);
     return { g, b };
   };
   try {
@@ -3213,7 +3212,7 @@ for (const attempted of [false, true]) {
     assert.ok(Math.hypot(b.x - startX, b.y - startY) > 0, 'the bot had started moving');
     // The truck vanishes; the bot still runs to the other room.
     Object.assign(g.fl, { x: 1, y: 1, speed: 0 });
-    Math.random = () => 0.99;
+    setFlareRandom(() => 0.99);
     for (let i = 0; i < 60 * 20 && b.x < 10; i++) { g.clock += 1 / 60; stepHead(g, b, 1 / 60, false); }
     assert.ok(b.x >= 10, `the flare bot reaches another room (x=${b.x})`);
     for (let i = 0; i < 60 * 5 && b.state === 'flee'; i++) { g.clock += 1 / 60; stepHead(g, b, 1 / 60, false); }
@@ -3222,18 +3221,20 @@ for (const attempted of [false, true]) {
     assert.equal(b.flarePending, undefined, 'no flares left pending');
     assert.equal(b.flareFlee, undefined, 'the flare flag clears');
     assert.ok(b.flareCooldownUntil > g.clock, 'the per-bot cooldown is running');
-  } finally { Math.random = realRandom; }
-  // No flare on a missed roll, in calm bot levels, or during cooldown.
-  for (const [rolls, setup] of [
-    [[0.5, 0.5], () => {}],
-    [[0, 0], (g) => { g.calmBots = true; g.botLevel = 'calm'; }],
-    [[0, 0], (g, b) => { b.flareCooldownUntil = 100; }],
+  } finally { setFlareRandom(() => 0.99); }
+  // No flare on a missed roll or during cooldown; a legacy saved bot
+  // level does not suppress one either.
+  for (const [rolls, setup, flares] of [
+    [[0.5, 0.5], () => {}, false],
+    [[0, 0], (g, b) => { b.flareCooldownUntil = 100; }, false],
+    [[0, 0], (g) => { g.calmBots = true; g.botLevel = 'minimal'; }, true],
   ]) {
     const { g, b } = flareGame(rolls);
     setup(g, b);
-    try { stepHead(g, b, 1 / 60, false); } finally { Math.random = realRandom; }
+    try { stepHead(g, b, 1 / 60, false); } finally { setFlareRandom(() => 0.99); }
     assert.equal(b.state, 'flee');
-    assert.equal(b.flareFlee, undefined, 'no flares without the roll, in calm levels, or on cooldown');
+    assert.equal(b.flareFlee, flares ? true : undefined,
+      flares ? 'legacy minimal/calm fields do not suppress flares' : 'no flares without the roll or on cooldown');
     assert.equal(g.flareEvents?.length ?? 0, 0);
   }
 }
@@ -5452,6 +5453,10 @@ for (const kind of ['wall', 'stack']) {
   const solo = coneTargets(g, [left]);
   assert.equal(solo.filter((c) => c.id.startsWith('spill:')).length, 4);
   assert.equal(solo.filter((c) => c.id.startsWith('stack:')).length, 4, 'wonky or damaged completed stacks still get marked');
+  // A saved bot activity level from before they were removed changes
+  // nothing: stack/spill cones are targeted exactly as at Normal.
+  g.botLevel = 'minimal'; g.calmBots = true;
+  assert.deepEqual(coneTargets(g, [left]), solo, 'legacy minimal/calm fields do not suppress cones');
 }
 
 // Inspected stack targets inside drop points need no cones.
@@ -7030,6 +7035,7 @@ for (const corner of [false, true]) {
   Object.assign(g.tapeBot, { mode: 'out', show: 1, state: 'working', x: 10, y: 6, a: 0, workKey: key,
     tapeJob: { key, phase: 'draw' } });
   const b = out(g.bot, { x: 5, y: 6, state: 'loiter', repath: 0 });
+  g.botLevel = 'calm'; g.calmBots = true; // legacy fields: posing/following stay Normal
   stepLoiter(g, b, 0.05);
   assert.ok(b.tapeFollow && b.goal && !inHallway(g, b.goal, BOT_R), 'tape waiting goal clears the hallway');
   Object.assign(g.inspector, { x: 4, y: 6, task: { type: 'zone-photo', key, goal: { x: 4, y: 6 } } });
@@ -8185,19 +8191,17 @@ for (const hard of [false, true]) {
 }
 
 
-// Calm bots: a scared idle bot actually drives home through the hatch. The
-// home plan must survive stepHead (it is cleared for stale retirements), or
-// the path is wiped every tick and the bot stands still until recovery.
+// Bot activity levels are gone: a scared idle bot flees normally and
+// stays out, even if legacy minimal/low/calm fields ride along.
 {
-  const g = newGame(4, 0, true);
-  g.calmBots = true; g.oil = []; g.skidMarks = [];
-  const b = Object.assign(g.coneBot, { x: 10, y: 6, show: 1, mode: 'out', state: 'loiter', path: [], planKey: null });
-  Object.assign(g.fl, { x: 7, y: 6, a: 0, speed: 0 });
-  for (let i = 0; i < 120 * 20 && b.show >= 1; i++) update(g, i < 240 ? { up: true } : {}, 1 / 120);
-  assert.ok(b.show < 1, 'the scared idle bot reaches the hatch instead of standing still');
-  b.calmHome = true;
-  stepHead(g, b, 1 / 120, true);
-  assert.equal(b.calmHome, false, 'getting a job cancels the trip home');
+  const g = solo('coneBot'), b = out(g.coneBot, { x: 8, y: 6, state: 'loiter' });
+  g.botLevel = 'low'; g.calmBots = true;
+  Object.assign(g.fl, { x: 5.35, y: 6, a: 0, speed: 4 });
+  stepHead(g, b, 1 / 60, false);
+  assert.equal(b.state, 'flee', 'the scared idle bot flees');
+  assert.equal(b.calmHome, undefined, 'no flee-home trip is started');
+  assert.notEqual(b.planKey, 'home');
+  assert.equal(b.show, 1, 'the bot stays out instead of retiring through the hatch');
 }
 
 // The stackSig cache must notice every change the fingerprint covers,
@@ -8353,17 +8357,18 @@ for (const hard of [false, true]) {
   assert.ok(hornGreeting(g, g.trucks[0]) >= 1, 'greeted again after cooldown');
   assert.equal(g.bot.say.reason, 'greet-cleaner');
   assert.equal(g.shift.botsBoosted, 5, 'botsBoosted counts distinct bots');
-  // Calm levels: idle bots are greeted/boosted but do not evacuate.
-  const calm = newGame(4, 0);
-  calm.calmBots = true; calm.botLevel = 'calm';
-  Object.assign(calm.fl, { x: 4, y: 6, a: 0, speed: 0 });
-  place(calm.coneBot, 2, 8, 'loiter');
-  for (const k of ['bot', 'inspector', 'tapeBot', 'fixBot', 'sorterBot']) calm[k].show = 0;
-  hornGreeting(calm, calm.trucks[0]);
-  assert.ok(calm.coneBot.boostUntil > calm.clock, 'calm idle bot still boosted');
-  assert.ok(calm.coneBot.greetPauseUntil > calm.clock, 'calm idle bot pauses for the greeting');
-  assert.equal(calm.coneBot.loiterAfterFleeFrom, undefined, 'no evacuation in Calm');
-  assert.equal(calm.shift.idleEvacuated || 0, 0);
+  // Legacy saved level fields change nothing: the idle bot is greeted,
+  // boosted and still evacuates the room as at Normal.
+  const legacy = newGame(4, 0);
+  legacy.calmBots = true; legacy.botLevel = 'calm';
+  Object.assign(legacy.fl, { x: 4, y: 6, a: 0, speed: 0 });
+  place(legacy.coneBot, 2, 8, 'loiter');
+  for (const k of ['bot', 'inspector', 'tapeBot', 'fixBot', 'sorterBot']) legacy[k].show = 0;
+  hornGreeting(legacy, legacy.trucks[0]);
+  assert.ok(legacy.coneBot.boostUntil > legacy.clock, 'idle bot boosted');
+  assert.ok(legacy.coneBot.greetPauseUntil > legacy.clock, 'idle bot pauses for the greeting');
+  assert.notEqual(legacy.coneBot.loiterAfterFleeFrom, undefined, 'idle bot evacuates despite legacy calm fields');
+  assert.equal(legacy.shift.idleEvacuated, 1);
 }
 
 // Horn greeting range is a union: same room at any distance, plus within
@@ -8540,14 +8545,15 @@ for (const hard of [false, true]) {
     Math.random = () => 0.01;
     maybeWorkSpeak(g, g.bot);
     assert.ok([...BOTSPEAK['work-cleaner'], ...BOTSPEAK['work-cleaner-skid']].includes(g.bot.say.text), 'work chatter fires under chance');
-    // Idle trigger: timer-gated, never in calm levels.
+    // Idle trigger: timer-gated; legacy calm fields do not silence it.
     g.bot.say = null; g.bot.canSpeakAt = 0; g.bot.idleSayAt = g.clock;
     maybeIdleSpeak(g, g.bot);
     assert.ok(BOTSPEAK['idle-cleaner'].includes(g.bot.say.text), 'idle line when timer due');
     assert.ok(g.bot.idleSayAt > g.clock + 40, 'idle timer rescheduled far out');
-    g.calmBots = true; g.bot.say = null; g.bot.canSpeakAt = 0; g.bot.idleSayAt = g.clock;
+    g.calmBots = true; g.botLevel = 'minimal';
+    g.bot.say = null; g.bot.canSpeakAt = 0; g.bot.idleSayAt = g.clock;
     maybeIdleSpeak(g, g.bot);
-    assert.equal(g.bot.say, null, 'no idle chatter in Minimal/Low/Calm');
+    assert.ok(BOTSPEAK['idle-cleaner'].includes(g.bot.say?.text), 'idle chatter despite legacy minimal/calm fields');
   } finally { Math.random = realRandom; }
   // Job-completion edge: settle working -> loiter can speak, working -> working cannot.
   const g2 = newGame(4, 0);

@@ -679,11 +679,10 @@ export function maybeWorkSpeak(g, bot) {
   if (Math.random() < WORK_SAY_CHANCE) speak(g, bot, 'work');
 }
 
-// Rare loiter chatter, Normal bot level only: Minimal/Low/Calm idle bots
-// promise stillness. Per-bot timer, staggered by position so a quiet room
-// does not chorus.
+// Rare loiter chatter. Per-bot timer, staggered by position so a quiet
+// room does not chorus.
 export function maybeIdleSpeak(g, bot) {
-  if (g.calmBots || !bot || bot.show !== 1) return;
+  if (!bot || bot.show !== 1) return;
   bot.idleSayAt ??= g.clock + 20 + hash(bot.x * 5.3 + bot.y * 9.1) * 40;
   if (g.clock < bot.idleSayAt) return;
   bot.idleSayAt = g.clock + 45 + Math.random() * 30;

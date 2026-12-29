@@ -333,7 +333,6 @@ function crashSitePoints(site) {
 
 // Targets are reconciled against stable IDs as hazards change.
 export function coneTargets(g, doneZones, stackAt = (z) => g.stacks.find((s) => Math.hypot(s.x - z.x, s.y - z.y) < 0.5), markedZones = doneZones, onlyId = null) {
-  if (g.botLevel === 'minimal') return []; // Minimal: no cones at all, existing ones get retrieved
   const targets = new Map();
   const addTarget = (id, target) => { if (!onlyId || id === onlyId) targets.set(id, target); };
   const tapedAreas = (g.tapes || []).filter((t) => !t.broken).map((t) => {
@@ -355,7 +354,7 @@ export function coneTargets(g, doneZones, stackAt = (z) => g.stacks.find((s) => 
       addTarget(id, { id, x: spill.x + Math.cos(a) * (radius + 0.35), y: spill.y + Math.sin(a) * (radius + 0.35), sourceTruck: spill.sourceTruck ?? null });
     }
   }
-  for (const z of g.calmBots ? [] : markedZones) { // calm bots: no cones around drop-zone stacks
+  for (const z of markedZones) {
     if (onlyId && !onlyId.startsWith(`stack:${zoneMarkKey(z)}:`)) continue;
     const stack = stackAt(z);
     if (!stack) continue;
@@ -386,7 +385,7 @@ export function coneTargets(g, doneZones, stackAt = (z) => g.stacks.find((s) => 
       addTarget(`${id}:${i}`, { id: `${id}:${i}`, x: cx, y: cy, sourceTruck: pen.sourceTruck ?? null, stackCenter: { x, y }, approach: { x: x + (cx - x) / d * standR, y: y + (cy - y) / d * standR } });
     }
   };
-  for (const stack of g.calmBots ? [] : g.stacks) { // calm bots: no cones around freestanding barrels
+  for (const stack of g.stacks) {
     const pen = stack.pen?.[0];
     if (!pen || stack.roll || stack.fall) continue;
     const barrelId = `barrel:${pen.barrelId || ''}:${stack.x.toFixed(1)},${stack.y.toFixed(1)}`;
@@ -555,9 +554,6 @@ function activeTapeArea(g) {
 }
 
 function protectedCone(g, cone, areas) {
-  // Calm bots: stack/barrel cones are obsolete and get retrieved, even in a completed area.
-  if (g.botLevel === 'minimal') return false;
-  if (g.calmBots && /^(stack|barrel):/.test(cone.goalId || '')) return false;
   if (cone.tipped || cone.squished || (cone.placedX != null
     && Math.hypot(cone.x - cone.placedX, cone.y - cone.placedY) >= 0.22)) return false;
   return areas.some((area) => inCompletedArea(cone, [area])
@@ -591,7 +587,7 @@ export function coneDebugTargets(g, doneZones, stackAt) {
   const stacks = g.stacks.map((s) => ({ ...s }));
   const copies = new Map(g.stacks.map((s, i) => [s, stacks[i]]));
   const targetWorld = {
-    stacks, zones: g.zones, walls: g.walls, oil: g.oil, tapes: g.tapes, clock: g.clock, calmBots: g.calmBots, botLevel: g.botLevel,
+    stacks, zones: g.zones, walls: g.walls, oil: g.oil, tapes: g.tapes, clock: g.clock,
     coneBot: { ...bot, crashSites: (bot.crashSites || []).map((s) => ({ ...s })) },
     fixBot: g.fixBot && { ...g.fixBot, carry: g.fixBot.carry && { ...g.fixBot.carry } },
   };
@@ -932,9 +928,7 @@ export function stepConeBot(g, dt, doneZones, stackAt) {
   }
 
   const photoCache = coneCache(bot), photoArea = nearbyPhotoArea(g, bot);
-  // Minimal/Low/Calm bots do not pose for area photos (see stepLoiter):
-  // the cone bot keeps retrieving instead of aborting to stand for the shot.
-  if (!g.calmBots && photoArea && bot.task?.type !== 'place') {
+  if (photoArea && bot.task?.type !== 'place') {
     if (photoCache.photoPoseKey !== photoArea || g.clock >= photoCache.photoPoseCheckAt) {
       photoCache.photoPoseKey = photoArea;
       photoCache.photoPoseCheckAt = g.clock + PHOTO_POSE_RECHECK;

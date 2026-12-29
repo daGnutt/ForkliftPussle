@@ -6,7 +6,7 @@ const API = 'https://gameapi.gnutt.se/api/games';
 const GAME = 'forklift';
 export const CONSENT_KEY = 'forklift-crash-reports';
 // Must match CACHE in sw.js (a test asserts it): reports carry it as `version`.
-export const VERSION = '20261229-7';
+export const VERSION = '20261229-8';
 export const MAX_STATE = 512 * 1024, MAX_DETAIL = 4 * 1024; // stay under proxy body limits
 const PER_MINUTE = 10; // server limit per IP
 
@@ -103,7 +103,7 @@ export async function buildSlowTick(info, { level, seed, mode, snapshot }) {
     ...(Number.isInteger(seed) && { seed }),
     ...(mode && { mode: String(mode).slice(0, 32) }),
     ...(state && { state }),
-    detail: { ms: round(info.ms), clock: round(info.clock), botsOut: info.botsOut, botLevel: info.botLevel, botMs: info.botMs, planKeys: info.planKeys, counts: info.counts, ...(snapshot && !state && { stateDropped: true }) },
+    detail: { ms: round(info.ms), clock: round(info.clock), botsOut: info.botsOut, botMs: info.botMs, planKeys: info.planKeys, counts: info.counts, ...(snapshot && !state && { stateDropped: true }) },
   };
 }
 
@@ -188,10 +188,8 @@ export function buildShiftStats(info, { level, seed, mode } = {}) {
   const templateIds = (info.lines || []).slice(0, 3).map((l) => String(l.templateId ?? '').slice(0, 64)).filter(Boolean);
   const stats = compactShiftStats(info.shift, info.derived);
   const state = { ...stats, score, timeSecs, hitches,
-    ...(info.botLevel && { botLevel: String(info.botLevel).slice(0, 32) }),
     ...(templateIds.length && { templateIds }) };
   let detail = { score, timeSecs, hitches,
-    ...(info.botLevel && { botLevel: String(info.botLevel).slice(0, 32) }),
     ...(lines.length && { lines }), ...(templateIds.length && { templateIds }) };
   if (bytes(detail) > MAX_DETAIL) detail = { score, timeSecs, hitches, truncated: true };
   const label = info.derived?.endless ? 'Endless complete'

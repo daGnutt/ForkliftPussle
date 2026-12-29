@@ -1,7 +1,7 @@
 import { BOT_R, BOT_SPACE, BOT_WORK_SPACE, FLEE_SPEED, FLEE_BOT_SPEED, SPEED, hatchExitPending, botLane, requestHatch, truckCircles, circlesOf, botHeight, approachingTrucks, truckScareDistance, truckCalmDistance, inTruckLane, bots, botKey, botByKey, outranks, emerge, retract, turnTo, tapeDeploying, photoGroupMember, BOOST_SECS, BOOST_COOLDOWN_SECS, hash, boostFactor } from './common.js';
 import { followPath, pushOut, fleePlan, flareRefugePlan, emergencySidestep, pathDistance, botAhead, stepRouteLoiter, buildGrid, hatchExitPlan, blockedAhead, watchStuck, REPLAN, requestRouteTicket, cancelRouteRequest } from './nav.js';
 import { SPOOK_SECS } from './cleanbot.js';
-import { stepLoiter, goHome, sightHits } from './loiter.js';
+import { stepLoiter, sightHits } from './loiter.js';
 import { speak, maybeWorkSpeak, maybeIdleSpeak } from './speech.js';
 import { stepRecovery, hatchBlocked, startFloorArrival, routeReady } from './recovery.js';
 import { roomAtPoint } from '../doorways.js';
@@ -34,9 +34,15 @@ export function proximityBeaconOn(g, p, key, seen) {
 }
 export const ROW_NEAR = BOT_SPACE + 0.6, YELL_SECS = 0.8, FLEE_BOT_HOLD = 0.5;
 // Rare panic: a bot fleeing a forklift sometimes fires distress flares and
-// runs at least to another room. Normal bot activity only; a per-bot
-// cooldown keeps the same bot from salving twice in a row.
+// runs at least to another room. A per-bot cooldown keeps the same bot
+// from salving twice in a row.
 export const FLARE_CHANCE = 0.05, FLARE_COOLDOWN_SECS = 30, FLARE_FLEE_SECS = 25;
+// The flare roll (and salvo size) draw from here so tests can pin them:
+// an unpinned 5% roll would make every flee-timing test flaky now that
+// flares are no longer gated behind a bot activity level. Production
+// never calls the setter; tests pin a miss and opt into rolls explicitly.
+let flareRandom = Math.random;
+export const setFlareRandom = (fn) => { flareRandom = fn ?? Math.random; };
 // Flares launch on distance travelled, not time: the first once the bot
 // has actually started moving, then one per spacing of ground covered.
 export const FLARE_FIRST_DISTANCE = 0.25, FLARE_SPACING = 0.22;
@@ -81,9 +87,8 @@ export function setState(bot, next) {
 // boost/cooldown only gets the irritated blink, no second pause). Only
 // actively fleeing/hatch bots ignore it: safety wins over manners, and a
 // real threat cancels a pause instantly. A bot sitting out its post-flee
-// cooldown (threat gone, calm timer running) answers like anyone else. Idle evacuation is off in Minimal/Low/Calm,
-// whose idle bots stand still or go home after their pause. Returns how
-// many bots were greeted (0 = nobody new to greet).
+// cooldown (threat gone, calm timer running) answers like anyone else.
+// Returns how many bots were greeted (0 = nobody new to greet).
 export function hornGreeting(g, truck) {
   if (!truck || truck.gone) return 0;
   const rooms = g.rooms || [];
@@ -119,7 +124,7 @@ export function hornGreeting(g, truck) {
     bot.greetPauseUntil = g.clock + 1 + hash(bot.x * 3.1 + bot.y * 7.7 + g.clock) * 2; // 1-3 s, staggered
     bot.greetFace = Math.atan2(centre.y - bot.y, centre.x - bot.x);
     bot.greetBlinkUntil = bot.greetPauseUntil; // purple blink for the whole pause
-    if (sameRoom && bot.state === 'loiter' && !g.calmBots && !photoGroupMember(g, bot)
+    if (sameRoom && bot.state === 'loiter' && !photoGroupMember(g, bot)
         && !bot.companion && !bot.companionRoute && !bot.tapeFollow) {
       bot.loiterAfterFleeFrom = room;
       delete bot.loiterTargetRoom;
@@ -153,13 +158,13 @@ function enterFlee(g, bot, threatKind = null) {
   bot.waiting = !!truckWait;
   bot.seq = null; bot.ghost = null;
   if (bot === g.tapeBot) bot.tapeJob = null;
-  // The flare roll: truck threat only, Normal bot activity only. Firing is
+  // The flare roll: truck threat only. Firing is
   // guaranteed speech (forced bubble, so it lands in the chat with the
   // serial number) and commits the bot to running at least one room away.
   delete bot.flareFlee; delete bot.flareFleeRoom; delete bot.flareFleeUntil;
   delete bot.flarePending; delete bot.flareTravel; delete bot.flareNextAt;
-  if (threatKind === 'truck' && g.botLevel === 'normal' && g.clock >= (bot.flareCooldownUntil ?? 0)
-      && Math.random() < FLARE_CHANCE) {
+  if (threatKind === 'truck' && g.clock >= (bot.flareCooldownUntil ?? 0)
+      && flareRandom() < FLARE_CHANCE) {
     const rooms = g.rooms || [];
     let room = roomAtPoint(rooms, bot);
     if (room < 0 && rooms.length) { // in a doorway: the nearest room is the one being left
@@ -178,7 +183,7 @@ function enterFlee(g, bot, threatKind = null) {
     // Nothing fires yet: the salvo is pending until the bot has covered
     // ground (see followFleePath), so a bot that cannot move yet does
     // not launch flares standing still.
-    bot.flarePending = 2 + Math.floor(Math.random() * 6);
+    bot.flarePending = 2 + Math.floor(flareRandom() * 6);
     bot.flareTravel = 0;
     bot.flareNextAt = FLARE_FIRST_DISTANCE;
   }
@@ -314,10 +319,8 @@ export function stepHead(g, bot, dt, hasWork) {
   const pendingWork = hasWork || !!bot.debugSpawn;
   hasWork ||= !!bot.debugSpawn;
   if (hasWork || bot.state === 'flee') { bot.companion = null; bot.companionRoute = null; }
-  // A calm bot heading home keeps its home plan; clearing it here (as for a
-  // stale cleaner retirement) would wipe the path every tick and the bot
-  // would stand still until recovery despawned it.
-  if (!hasWork && !bot.calmHome && bot.planKey === 'home' && bot.show === 1) {
+  // A stale home plan (a cancelled retirement) must not pin an idle bot.
+  if (!hasWork && bot.planKey === 'home' && bot.show === 1) {
     bot.planKey = null; bot.path = []; bot.passing = null; bot.routeLoiter = null; bot.waiting = false; bot.repath = 0;
   }
   if (bot.state === 'flee') { bot.task = null; bot.workKey = null; }
@@ -326,7 +329,7 @@ export function stepHead(g, bot, dt, hasWork) {
     if (!hasWork) return 'hatch';
     bot.mode = 'out';
   }
-  if (hasWork) { bot.leaving = false; bot.calmHome = false; } // a job cancels the trip home
+  if (hasWork) bot.leaving = false;
   if (bot.show < 1) {
     if (bot.state !== 'flee') setState(bot, hasWork ? 'going-to-work' : 'loiter');
     if (bot.leaving) retract(g, bot, dt);
@@ -357,16 +360,7 @@ export function stepHead(g, bot, dt, hasWork) {
     }
     if (bot.state !== 'flee') {
       cancelRouteRequest(g, bot);
-      if (g.calmBots && g.botLevel !== 'calm' && !hasWork) bot.calmHome = true;
       enterFlee(g, bot, threat.kind);
-    }
-    if (g.calmBots && g.botLevel !== 'calm' && bot.calmHome) {
-      bot.fleeCalmAt = g.clock + FLEE_COOLDOWN;
-      bot.fleeKind = threat.kind;
-      goHome(g, bot, dt, FLEE_SPEED);
-      if (bot.show < 1) bot.calmHome = false;
-      pushOut(g, bot);
-      return 'flee';
     }
     bot.fleeCalmAt = g.clock + FLEE_COOLDOWN;
     bot.fleeKind = threat.kind;

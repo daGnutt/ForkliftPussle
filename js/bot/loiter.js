@@ -1,7 +1,7 @@
 import { toWorld } from '../forklift.js';
 import { zoneDone } from '../game.js';
 import { BOX_HALF_X, halfY } from '../geom.js';
-import { BOT_R, FL_SPEED, SPEED, FLEE_SPEED, CELL, TURN_FIRST, turnTo, turnAfterPath, truckGap, rectDist, STACK_R, BOT_SPACE, bots, botLane, retract, requestHatch, areaMarkKey, zoneMarkKey, zonesInArea, tapeDeploying, boostFactor } from './common.js';
+import { BOT_R, FL_SPEED, SPEED, CELL, TURN_FIRST, turnTo, turnAfterPath, truckGap, rectDist, STACK_R, BOT_SPACE, bots, botLane, retract, requestHatch, areaMarkKey, zoneMarkKey, zonesInArea, tapeDeploying, boostFactor } from './common.js';
 import { buildGrid, plan, routeMaxCost, pathLength, pathDistance, botAhead, REPLAN, KEEP_ROUTE, blockedAhead, clearBotSpot, followPath, pushOut, moveBot, watchStuck, reachableWithoutTrucks, startTruckWait, waitPlan, waitingPenalty, yieldToBots, requestRouteTicket } from './nav.js';
 import { roomAt, reserveCompanionAttempt } from './companion.js';
 import { adjacentRoomIndices, doorwayConnections } from '../doorways.js';
@@ -285,7 +285,6 @@ function photoYieldPath(g, bot, allowHallway) {
 }
 
 export function stepLoiter(g, bot, dt) {
-  if (!g.calmBots || g.botLevel === 'calm') bot.calmHome = false; // toggling calm off (or up to Calm) cancels the trip home
   bot.goal = null;
   const trucks = g.trucks.filter((t) => !t.gone);
   const activeTapeArea = tapeWorkArea(g);
@@ -300,17 +299,9 @@ export function stepLoiter(g, bot, dt) {
     bot.tapePoseUntil = g.clock + 0.25;
   }
   if (!photoArea) bot.photoPoseGoal = null;
-  const posing = !g.calmBots && (!!photoArea || !!(bot.tapeFollowArea && bot.tapeFollowArea !== activeTapeArea
-    && (g.clock < (bot.tapePoseUntil || 0) || tapePosePending(g, bot.tapeFollowArea))));
-  const followTape = !g.calmBots && !!activeTapeArea && !posing;
-  if (g.calmBots && !posing && !followTape) {
-    // Calm bots: idle bots stand still. One scared while idle heads home
-    // through the hatch at flee speed (bot.calmHome, set in state.js).
-    if (bot.calmHome) { goHome(g, bot, dt, FLEE_SPEED); if (bot.show < 1) bot.calmHome = false; }
-    else { bot.path = []; bot.passing = null; bot.companion = null; bot.companionRoute = null; }
-    pushOut(g, bot);
-    return;
-  }
+  const posing = !!photoArea || !!(bot.tapeFollowArea && bot.tapeFollowArea !== activeTapeArea
+    && (g.clock < (bot.tapePoseUntil || 0) || tapePosePending(g, bot.tapeFollowArea)));
+  const followTape = !!activeTapeArea && !posing;
   if (!photoArea && bot.planKey === 'photo-yield') {
     bot.planKey = null; bot.path = []; bot.passing = null; bot.repath = 0;
   }
@@ -553,8 +544,8 @@ export function stepLoiter(g, bot, dt) {
   }
 }
 
-export function goHome(g, bot, dt, speed = SPEED) {
-  if (speed <= SPEED) speed *= boostFactor(g, bot); // calm-home flee speed exempt
+export function goHome(g, bot, dt) {
+  const speed = SPEED * boostFactor(g, bot);
   const lane = botLane(g.hatch);
   bot.goal = { x: lane.x, y: lane.y };
   if (bot.planKey !== 'home') { bot.planKey = 'home'; bot.repath = 0; }

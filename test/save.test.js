@@ -106,6 +106,25 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   }
 }
 
+// Saves from when bot activity levels existed load fine: the saved level
+// and per-bot calm-home flags are dropped, bots run at the old Normal.
+{
+  for (const endless of [false, true]) {
+    const g = endless ? newEndless(7) : newGame(4, 0);
+    const data = endless ? serializeEndless(g) : serializeGame(g);
+    data.state.botLevel = 'minimal';
+    data.state.calmBots = true;
+    data.state.bot.calmHome = true;
+    data.state.coneBot.calmHome = true;
+    const restored = endless ? deserializeEndless(JSON.parse(JSON.stringify(data)))
+      : deserializeGame(JSON.parse(JSON.stringify(data)));
+    assert.equal(restored.botLevel, undefined, 'saved bot level is dropped');
+    assert.equal(restored.calmBots, undefined);
+    assert.equal(restored.bot.calmHome, undefined, 'saved calm-home flag is dropped');
+    assert.equal(restored.coneBot.calmHome, undefined);
+  }
+}
+
 // Restored legacy recovery routes that head away from the job are replanned.
 {
   for (const endless of [false, true]) {
