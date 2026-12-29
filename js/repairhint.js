@@ -206,13 +206,22 @@ export function gpsArrowAngle(g, channel, target) {
   return pose.angle;
 }
 
-// Parking assist: hovering a stack of the right colour over its drop point turns the display
-// into a two-axis parking guide at digit strength (100%) — partial and excess loads too, since
-// the usual flow is arriving full, unloading some boxes, and carrying the rest to the next drop
-// point. Barrels still assist only as a pair (a barrel cannot be split) and wide loads only
-// over wide zones. One exception: when every carried box fits on the stack already standing on
-// that drop point — same colour, mergeable (no open top, barrel top or toppled pen, wide
-// matching wide) and the merged height within MAX_LAYERS, even past the zone's required count —
+// Parking assist: hovering any load over a drop point turns the display
+// into a two-axis parking guide at digit strength (100%), referenced to the zone
+// centre — colourblind, like building on a stack: mixed and wrong-colour loads
+// included, partial and excess too, since the usual flow is arriving full,
+// unloading some boxes, and carrying the rest to the next drop point. The
+// footprint must match the zone (wide against wide, plain against plain; a
+// barrel pair is plain-footprint and may land on boxes or a plain drop point,
+// but nothing guides onto a barrel or a barrel zone except a barrel pair on
+// its own count-1 zone, and a lone barrel half is a repair matter, never
+// guided). Finished zones are excluded. A matching zone — single-colour load
+// of the zone's colour — outranks a nearer non-matching one and is the only
+// guide that keeps the weak arrival X. One exception: when the carried load
+// physically fits on the stack already standing on that drop point — mergeable
+// (no open top, no barrel or toppled top/bottom pen, footprint matching the
+// top box) and the merged height within MAX_LAYERS, even past the zone's
+// required count, whatever the colours —
 // the height digit keeps priority while the load is still far, because the decision then is
 // "lower onto the stack", and the assist takes over only once both axes are inside the near
 // band, where the outer direction segments stop blinking and hold solid. In reverse the
@@ -225,10 +234,11 @@ export function gpsArrowAngle(g, channel, target) {
 // blinking G+L centre line foreshortens — and an axis inside the deadband lights its centre
 // line solid (N+J depth, G+L side), so both axes right is the solid cross N+J+G+L and the
 // line moves in only as the confirmation. The weak arrival X stays lit under the
-// guide at navigation strength: its diagonals share no segment with the guide, and inside the
-// engage radius the truck is always inside the arrival radius, so the X is the ordinary
-// navigation state being refined, not a new signal. Rotation gets its own signal with
-// priority over translation: when the bottom box is more than 5° from square (the square
+// guide at navigation strength, matching loads only: its diagonals share no segment with
+// the guide, and inside the engage radius the truck is always inside the arrival radius, so
+// the X is the ordinary navigation state being refined, not a new signal. A
+// non-matching load gets the cross alone, exactly like building on a stack.
+// Rotation gets its own signal with priority over translation: when the bottom box is more than 5° from square (the square
 // allowance; wide loads aim at the zone's orientation modulo 180°, barrels are round and
 // exempt) AND the placement as it stands would actually lose points — square loss, which
 // only starts at 9° after the allowance scaling, or shift loss with a corner outside the
@@ -255,23 +265,27 @@ export function gpsArrowAngle(g, channel, target) {
 // inherit from the box below, so a crooked column is fixed from the bottom up, not
 // fought at every layer. The actual-loss gate runs in the top box's frame against a
 // synthetic drop point centred on it, so it warns about breaking flush with the top
-// box, not about the wonkiness already inherited. No weak X: the X means a drop
-// point, so cross-with-X is placing on a zone and cross-without is building on a
-// stack. A qualifying unfinished drop point always wins over a stack, even a
+// box, not about the wonkiness already inherited. No weak X: the X means a
+// matching drop point, so cross-with-X is placing the right load on its zone
+// and cross-without is building, on a stack or a non-matching zone alike.
+// A qualifying unfinished drop point always wins over a stack, even a
 // nearer one — a stack on or near a zone is centred on the zone, never on
 // itself, so the guide cannot entrench an offset. The zone claims the guide
-// not only within the engage radius of its centre: a single-colour load of
-// the zone's colour hovering over the zone itself, or over a stack standing
+// not only within the engage radius of its centre: any footprint-matching
+// load hovering over the zone itself, or over a stack standing
 // on the zone (its top box within the engage radius, even when that stack
 // stands offset enough that the zone centre is farther away), is guided
 // against the drop point's centre, never against the stack under the forks.
-// Zone protections stay: a stack standing on a drop point is never a general stack-guide target —
-// that covers the stack filling a finished drop point (adding to it would unfinish
-// the zone) and a wrong-colour load over an unfinished zone's stack (the guide must
-// not help put the wrong colour on a zone stack). Barrels never take part, carried
-// or target; an open top, a toppled top/bottom pen, leaving/falling stacks and
-// stacks ghosted for this truck do not qualify. Damaged boxes may build, as on a
-// zone.
+// Zone protections stay: a stack standing on a drop point is never a general
+// stack-guide target — that covers the stack filling a finished drop point
+// (adding to it would unfinish the zone); the zone guide itself is
+// colourblind, so a wrong-colour load over an unfinished zone is centred on
+// the zone like any other. A barrel pair may be guided onto boxes, but
+// nothing stacks on a barrel: a barrel top is never a guide target. An open
+// top, a tip/loose (toppled) top/bottom pen, leaving/falling stacks and
+// stacks ghosted for this truck do not qualify as merge targets, and a
+// carried tip/loose pen gets no guide at all. Damaged boxes may build, as
+// on a zone.
 const PARK_RADIUS = 0.9; // carried-centre distance from the drop point that engages the assist
 const PARK_DEADBAND = 0.15; // per-axis centre error that still counts as right (free shift is 0.19)
 const PARK_NEAR = 0.45; // per-axis error where the outer direction segments stop blinking and hold solid (half the radius)
@@ -279,46 +293,56 @@ function parkingDecision(g) {
   if (g.status !== 'play' || !g.carried?.length) return null;
   const color = g.carried[0], pens = g.carriedPen || [];
   if (pens.some((pen) => pen?.tip || pen?.loose)) return null;
-  // The drop-point guide still wants a single-colour load of the zone's colour —
-  // a barrel only as a pair over a count-1 barrel zone; a lone half is a repair
-  // matter. The general stack guide below is colourblind, mixed loads included.
   const singleColour = g.carried.every((c) => c === color);
-  const barrelPair = color === 6 && g.carried.length === 2
-    && pens[0]?.barrelPart === 'base' && pens[1]?.barrelPart === 'top';
+  // A barrel pair in the load — at the bottom landing on boxes, or riding on
+  // top of carried boxes — is a plain-footprint unit; a barrel part outside
+  // one adjacent base+top pair (a lone half, a split barrel) is never guided.
+  const barrelPair = color === 6 && pens[0]?.barrelPart === 'base' && pens[1]?.barrelPart === 'top';
+  const pairAt = pens.findIndex((pen, i) => pen?.barrelPart === 'base' && pens[i + 1]?.barrelPart === 'top');
+  const strayBarrel = pens.some((pen, i) => pen?.barrelPart && i !== pairAt && i !== pairAt + 1);
+  if (strayBarrel) return null;
   const off = g.carriedOffs?.[0];
   const centre = toWorld(g.fl, FL.carryX + (off?.x || 0), off?.y || 0);
-  let zone = null, best = Infinity;
-  if (singleColour && (color !== 6 || barrelPair)) {
-    for (const z of g.zones || []) {
-      if (z.color !== color || (color === 6 && z.count !== 1) || !!z.wide !== !!pens[0]?.wide || zoneDone(g, z)) continue;
-      const d = dist(centre, z);
-      // On the drop point itself (centre inside its extents, wide zones
-      // included), or hovering a stack standing on it: the zone claims the
-      // guide against its own centre even when that centre is beyond the
-      // engage radius — the stack under the forks must not steal the
-      // reference and entrench its own offset.
-      const e = zoneExt(z), ca = Math.cos(z.a || 0), sa = Math.sin(z.a || 0);
-      const lx = (centre.x - z.x) * ca + (centre.y - z.y) * sa;
-      const ly = -(centre.x - z.x) * sa + (centre.y - z.y) * ca;
-      let claim = d <= PARK_RADIUS + 1e-9 || (Math.abs(lx) <= e.x && Math.abs(ly) <= e.y) ? d : Infinity;
-      if (claim === Infinity) {
-        for (const st of g.stacks || []) {
-          if (Math.abs(st.x - z.x) > e.x || Math.abs(st.y - z.y) > e.y) continue;
-          const topOff = st.offs?.[st.layers.length - 1];
-          const sd = dist(centre, { x: st.x + (topOff?.x || 0), y: st.y + (topOff?.y || 0) });
-          if (sd <= PARK_RADIUS + 1e-9) claim = Math.min(claim, sd);
-        }
+  // Colourblind zone guide: any load whose footprint matches the zone, over
+  // any unfinished drop point, referenced to the zone centre. A matching
+  // zone (single-colour load of its colour; a barrel pair on its count-1
+  // barrel zone) outranks a nearer non-matching one and alone keeps the
+  // weak X. A barrel zone is never a guide target for anything but its pair.
+  let zone = null, best = Infinity, zoneMatching = false;
+  for (const z of g.zones || []) {
+    if (zoneDone(g, z) || !!z.wide !== !!pens[0]?.wide) continue;
+    if (z.color === 6 && !(barrelPair && z.count === 1)) continue;
+    const matching = singleColour && z.color === color;
+    const d = dist(centre, z);
+    // On the drop point itself (centre inside its extents, wide zones
+    // included), or hovering a stack standing on it: the zone claims the
+    // guide against its own centre even when that centre is beyond the
+    // engage radius — the stack under the forks must not steal the
+    // reference and entrench its own offset.
+    const e = zoneExt(z), ca = Math.cos(z.a || 0), sa = Math.sin(z.a || 0);
+    const lx = (centre.x - z.x) * ca + (centre.y - z.y) * sa;
+    const ly = -(centre.x - z.x) * sa + (centre.y - z.y) * ca;
+    let claim = d <= PARK_RADIUS + 1e-9 || (Math.abs(lx) <= e.x && Math.abs(ly) <= e.y) ? d : Infinity;
+    if (claim === Infinity) {
+      for (const st of g.stacks || []) {
+        if (Math.abs(st.x - z.x) > e.x || Math.abs(st.y - z.y) > e.y) continue;
+        const topOff = st.offs?.[st.layers.length - 1];
+        const sd = dist(centre, { x: st.x + (topOff?.x || 0), y: st.y + (topOff?.y || 0) });
+        if (sd <= PARK_RADIUS + 1e-9) claim = Math.min(claim, sd);
       }
-      if (claim < best) { best = claim; zone = z; }
+    }
+    if (claim === Infinity) continue;
+    if ((matching && !zoneMatching) || (matching === zoneMatching && claim < best)) {
+      best = claim; zone = z; zoneMatching = matching;
     }
   }
-  // The guide target: a drop point (weak X kept) or, when no drop point qualifies,
+  // The guide target: a drop point (weak X only when matching) or, when none qualifies,
   // a stack to build on (no X). digitHeight is the on-zone stack height the digit
   // shows while it keeps priority, or null when the guide owns the display from
   // the engage radius in — always the case for the general stack guide.
   let target = null, digitHeight = null, arrivalX = false;
   if (zone) {
-    target = zone; arrivalX = true;
+    target = zone; arrivalX = zoneMatching;
     // The stack standing on this drop point (centre inside its extents), nearest first:
     // only it can claim the digit, never a taller neighbour the sensor happens to see.
     let stack = null, stackBest = Infinity;
@@ -328,18 +352,24 @@ function parkingDecision(g) {
       const d = dist(s, zone);
       if (d < stackBest) { stackBest = d; stack = s; }
     }
-    const blocks = stack && (topOpen(stack.pen) || stack.pen?.[stack.pen.length - 1]?.barrelPart === 'top'
-      || isToppled(stack.pen?.[stack.pen.length - 1]) || isToppled(stack.pen?.[0]));
-    const fits = stack && stack.layers.every((c) => c === color) && !blocks
-      && !!stack.pen?.[0]?.wide === !!pens[0]?.wide
+    // Physical fit only, colourblind: mergeable top (nothing stacks on a
+    // barrel, tip/loose never merges), footprint matching where the boxes
+    // meet, merged height within MAX_LAYERS.
+    const topPen = stack?.pen?.[stack.pen.length - 1];
+    const blocks = stack && (stack.leaving || stack.fall || stack.ghost?.includes(g.truck?.id)
+      || topOpen(stack.pen) || topPen?.barrelPart
+      || isToppled(topPen) || isToppled(stack.pen?.[0]));
+    const fits = stack && !blocks
+      && !!topPen?.wide === !!pens[0]?.wide
       && stack.layers.length + g.carried.length <= MAX_LAYERS;
     if (fits) digitHeight = stack.layers.length;
-  } else if (!g.carried.includes(6) && !pens.some((pen) => pen?.barrelPart)) {
+  } else {
     // General stack guide, colourblind and direct: nearest stack the carried load
     // physically fits and merges onto, whatever the colours on either side.
     // Footprint is judged where the boxes meet — carried bottom against target
     // top, wide against wide, plain against plain; layers above/below that
-    // deviate are inherited wonkiness. Barrels never take part, either side.
+    // deviate are inherited wonkiness. A barrel pair may land on boxes, but
+    // nothing stacks on a barrel: a barrel top is never a target.
     const wide = !!pens[0]?.wide;
     let stack = null;
     best = PARK_RADIUS + 1e-9;
@@ -347,12 +377,11 @@ function parkingDecision(g) {
       if (!s.layers?.length || s.layers.length + g.carried.length > MAX_LAYERS) continue;
       if (s.leaving || s.fall || s.ghost?.includes(g.truck?.id)) continue;
       const top = s.layers.length - 1;
-      if (s.layers.includes(6) || s.pen?.some((pen) => pen?.barrelPart)) continue;
+      if (s.pen?.[top]?.barrelPart) continue; // nothing stacks on a barrel
       if (!!s.pen?.[top]?.wide !== wide) continue;
       if (topOpen(s.pen) || isToppled(s.pen?.[top]) || isToppled(s.pen?.[0])) continue;
       // Zone protections: a stack standing on a drop point belongs to the zone
-      // guide or to no guide — never build generally on a finished zone's stack,
-      // and never help put a wrong-colour load on an unfinished zone's stack.
+      // guide or to no guide — never build generally on a finished zone's stack.
       if ((g.zones || []).some((z) => { const e = zoneExt(z);
         return Math.abs(s.x - z.x) <= e.x && Math.abs(s.y - z.y) <= e.y; })) continue;
       const topOff = s.offs?.[top];
@@ -378,7 +407,7 @@ function parkingDecision(g) {
   // Digit priority until both axes reach the near band: the handover is exactly where the
   // last outer segment would stop blinking and hold solid. Reverse has no sensor, so no digit.
   if (digitHeight != null && g.fl.gear !== 'R' && Math.max(Math.abs(forward), Math.abs(right)) > PARK_NEAR + 1e-9)
-    return { digit: digitHeight };
+    return { digit: digitHeight, x: arrivalX };
   const blinkOn = Math.floor(g.clock * 6) % 2 === 0; // 3 Hz, same phase for every view
   // Rotation error of the bottom box: signed deviation from square (nearest
   // right angle), or from the wide zone's orientation modulo 180° for a wide
@@ -493,10 +522,12 @@ export function roofGlyphs(g) {
     return ROOF_DIRS[sector];
   };
   // Parking assist owns the display at digit strength: no height digit, no alternative
-  // arrow — but the weak arrival X stays under the guide over a drop point. Pre-building
-  // on a stack has no drop point and no X, so the cross alone means building.
+  // arrow — but the weak arrival X stays under the guide over a matching drop point.
+  // Pre-building on a stack, or centring a non-matching load on a zone, has no X,
+  // so the cross alone means building.
   if (parking?.park != null) return { digit: null, nav: parking.x ? 'X' : null, alt: null, park: parking.park };
-  const nav = glyphFor(cached.info, 'roof-zone', 'nav');
+  let nav = glyphFor(cached.info, 'roof-zone', 'nav');
+  if (nav === 'X' && parking?.digit != null && !parking.x) nav = null; // weak X: matching loads only
   const alt = glyphFor(cached.altInfo, 'roof-alt', 'alt');
   roofSectors.set(owner, sectors);
   return { digit, nav, alt, park: null };

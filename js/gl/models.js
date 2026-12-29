@@ -359,7 +359,7 @@ function rigidForklift() {
 }
 
 // Roof display: 14-segment glyphs on the cream roof detail, three channels at once plus a
-// parking-assist mode (right-colour stack hovering over its drop point, full strength, digit and
+// parking-assist mode (any load hovering over a drop point, zone-centre guide, full strength, digit and
 // alternative arrow suppressed, weak arrival X kept — see parkingAssist in repairhint.js) — the height
 // digit (1-5, tallest stack in the sensor zone) at full strength, and under it two navigation
 // arrows (one lit inner segment each pointing the way, or an X inside the arrival radius)
