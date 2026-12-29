@@ -53,6 +53,15 @@ export const AT_JOB = 0.35;
 export const TRUCK_PHOTO_IDLE_SECS = 20;
 export const TRUCK_PHOTO_COOLDOWN_SECS = 40;
 export const TRUCK_PHOTO_MAX = 4;
+// The portrait is the group picture, so the Inspector is far more patient
+// with posing bots than for an area photo: up to twelve seconds from scan
+// start (area photos cap at AREA_MAX_SECS), and a poser still up to sixteen
+// route tiles away counts as on its way (area photos: two). At posing speed
+// sixteen tiles is about four seconds of travel, so the cap is only reached
+// by a bot that keeps replanning without arriving, and the truck driving
+// off abandons the portrait at once, so the wait cannot stall a level end.
+export const TRUCK_PHOTO_MAX_SECS = 12;
+export const TRUCK_PHOTO_POSE_ROUTE = 16;
 // The posing area around the truck is 3.4 tiles, but the photo frame is
 // smaller: photoFraming adds a 0.95 margin per side for posing bots, so a
 // 3.4 frame reaches 5.3 tiles across and its near corners land behind the
@@ -914,7 +923,8 @@ function stepTruckPhotoWork(g, bot, dt, task) {
   if (turning && !timedOut) return true;
   bot.shooting += dt * boostFactor(g, bot);
   if (!timedOut && (bot.shooting < AREA_SECS
-    || photoPoseAlmostReady(g, task.key, (candidate) => threatOf(g, candidate, true).kind))) return true;
+    || photoPoseAlmostReady(g, task.key, (candidate) => threatOf(g, candidate, true).kind,
+      TRUCK_PHOTO_POSE_ROUTE))) return true;
   photographTruck(g, bot, task);
   return false;
 }
@@ -958,7 +968,8 @@ function photographArea(g, bot, task, stack, stackAt) {
 }
 
 const areaScanTimedOut = (g, task) => task.photoScanStartedAt != null
-  && g.clock - task.photoScanStartedAt >= AREA_MAX_SECS - 1e-9;
+  && g.clock - task.photoScanStartedAt
+    >= (task.type === 'truck-photo' ? TRUCK_PHOTO_MAX_SECS : AREA_MAX_SECS) - 1e-9;
 
 function stepAreaPhotoWork(g, bot, dt, task, done, stackAt) {
   const { center } = task, stack = stackAt(task.zones[0]);

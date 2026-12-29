@@ -224,7 +224,7 @@ function photoPoseAngle(g, bot, areaKey) {
   return towardInspector + ((index + (inspector.task?.poseSeed || 0)) % 2 ? 1 : -1) * Math.PI / 6;
 }
 
-export function photoPoseAlmostReady(g, areaKey, threatened) {
+export function photoPoseAlmostReady(g, areaKey, threatened, maxRoute = 2) {
   const camera = g.inspector?.task?.goal || g.inspector;
   return photoFollowers(g, areaKey).some((bot) => {
     const goal = bot.photoPoseGoal, view = bot.photoPoseView;
@@ -235,7 +235,7 @@ export function photoPoseAlmostReady(g, areaKey, threatened) {
     if (route.length) {
       const end = route.at(-1);
       return Math.hypot(end.x - goal.x, end.y - goal.y) < 0.2
-        && pathLength(bot, route) <= 2 && clearBotSpot(g, bot, goal) && !blockedAhead(g, bot, false, route);
+        && pathLength(bot, route) <= maxRoute && clearBotSpot(g, bot, goal) && !blockedAhead(g, bot, false, route);
     }
     if (Math.hypot(bot.x - goal.x, bot.y - goal.y) >= 0.2) return false;
     const angle = photoPoseAngle(g, bot, areaKey);
