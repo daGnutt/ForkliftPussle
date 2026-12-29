@@ -436,8 +436,9 @@ export function addRepairFilm(tm, g) {
 }
 
 // Beacon on the repair mast (see repairBeaconState for the state
-// table): green/blue breathe or flash for manual service, amber
-// rotating while the sorter is on the job, red double-beat when a
+// table): green/blue breathe or flash for manual service, a wedge
+// counter-rotating against the turntable while a box is repaired
+// (blue-flash manual, amber sorter job), red double-beat when a
 // stack is the player's problem, dark when the pad is empty. It lives
 // in the dynamic mesh, which the renderer draws with wall clipping
 // off, so Overview can never clip it. The uncapped dome and the
@@ -458,7 +459,9 @@ export function addRepairBeacon(om, g) {
   if (glow.wedge) {
     // The rotating wedge rides on the dome top and reaches just past its
     // rim: one revolution per second, readable from above and the side.
-    const a = clock * Math.PI * 2;
+    // It counter-rotates against the turntable, whose box turns at
+    // +2 rad/s (repair.js SPIN), so beacon and box always spin opposite.
+    const a = -clock * Math.PI * 2;
     om.cuboid(x + Math.cos(a) * 0.075, y + Math.sin(a) * 0.075, a, 0.065, 0.035,
       domeTop - 0.02, domeTop + 0.035, '#ffe9b0', { emissive: true });
   }

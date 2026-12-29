@@ -2166,6 +2166,9 @@ const repairStack = (layers, crash = {}) => {
   const red = [0.1, 0.28, 0.45, 0.9].map((t) => repairBeaconGlow('red', t).intensity);
   assert.ok(red[0] > red[1] && red[2] > red[1] && red[2] > red[3], 'red double-beats');
   assert.equal(repairBeaconGlow('amber', 0).wedge, true, 'amber rotates');
+  assert.equal(repairBeaconGlow('blue-flash', 0).wedge, true, 'manual repair counter-rotates');
+  assert.equal(repairBeaconGlow('blue-breathe', 0).wedge, false, 'paused repair does not rotate');
+  assert.equal(repairBeaconGlow('green', 0).wedge, false, 'done does not rotate');
   assert.equal(repairBeaconGlow('red', 0.1).wedge, false, 'red does not rotate');
 }
 

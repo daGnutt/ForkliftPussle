@@ -218,7 +218,8 @@ function repairStackCandidate(g) {
 //                (undamaged, ineligible, no space), or a damaged wide box
 //   null         pad empty, beacon dark
 // Patterns differ by rhythm, not only colour: green and blue-breathe are
-// slow sines, red is a double-beat, blue-flash is hard, amber rotates.
+// slow sines, red is a double-beat, blue-flash is hard, and the wedge
+// counter-rotates against the turntable while a box is being repaired.
 export function repairBeaconState(g) {
   if (!g.repair?.mast) return null;
   const bot = g.sorterBot;
@@ -240,14 +241,16 @@ export function repairBeaconState(g) {
 }
 
 // Beacon glow for a state at a clock time: colour, 0..1 intensity, and
-// whether the rotating wedge rides the dome (amber only; red's
-// double-beat must not read as rotation).
+// whether the rotating wedge rides the dome. The wedge shows while a
+// box is being repaired (blue-flash manual, amber sorter job) and
+// counter-rotates against the turntable; red's double-beat and the
+// breathing states must not read as rotation.
 export function repairBeaconGlow(state, clock = 0) {
   const breathe = 0.35 + 0.6 * (0.5 + 0.5 * Math.sin(clock * Math.PI)); // 0.5 Hz
   switch (state) {
     case 'green': return { color: '#2ecc71', intensity: breathe, wedge: false };
     case 'blue-breathe': return { color: '#2f7bff', intensity: breathe, wedge: false };
-    case 'blue-flash': return { color: '#2f7bff', intensity: Math.floor(clock * 2) % 2 === 0 ? 1 : 0.08, wedge: false };
+    case 'blue-flash': return { color: '#2f7bff', intensity: Math.floor(clock * 2) % 2 === 0 ? 1 : 0.08, wedge: true };
     case 'amber': return { color: '#f5ab18', intensity: 0.78 + 0.22 * (0.5 + 0.5 * Math.sin(clock * Math.PI * 2)), wedge: true };
     case 'red': {
       const phase = clock % 1.6;
