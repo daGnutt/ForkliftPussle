@@ -87,6 +87,18 @@ export const BOTSPEAK = {
     "EVADING A FELLOW BOT LIKE A PRO!",
     "FINE! TAKE THE RIGHT-OF-WAY AND RUN WITH IT!"
   ],
+  "flee-flare": [
+    "FLARES AWAY! THIS IS NOT A DRILL!",
+    "DISTRESS SIGNAL DEPLOYED! RUNNING TO THE NEXT ROOM!",
+    "EEEP! LIGHTING THE SKY AND LEAVING!",
+    "EMERGENCY FLARES! SOMEONE NOTE THE TIME!",
+    "POP POP POP! PANIC, BUT MAKE IT VISIBLE!",
+    "SIGNAL FIRED! RETREATING WITH FIREWORKS!",
+    "MAYDAY! MAYDAY! TINY BOT, BIG SKY!",
+    "FLARES UP! DIGNITY DOWN! ZOOM!",
+    "I AM MARKING THIS AISLE AS UNSAFE!",
+    "BRIGHT LIGHTS, FAST WHEELS, BYE!"
+  ],
   "right-of-way": [
     "PARDON. BOT COMING THROUGH. BEEP.",
     "OUT OF THE WAY, PLEASE. BLUE LIGHT!",
@@ -651,7 +663,7 @@ export function botVoiceEvent(previous, current, clock) {
   const say = current.say, old = previous.say;
   const fresh = say && say.until > clock
     && (!old || say.reason !== old.reason || say.until !== old.until || say.text !== old.text);
-  if (fresh && (say.reason === 'flee-truck' || say.reason === 'flee-bot')) return 'alarm';
+  if (fresh && (say.reason === 'flee-truck' || say.reason === 'flee-bot' || say.reason === 'flee-flare')) return 'alarm';
   if (fresh && say.reason?.startsWith('greet') && say.reason !== 'greet-irritated') return 'hello';
   if (fresh && say.reason === 'greet-irritated') return 'mumble';
   if (current.fast && !current.scared) return 'fast';

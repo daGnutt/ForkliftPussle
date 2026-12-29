@@ -20,7 +20,7 @@ import { BOT_WORK_SPACE, WORK_SPEED, FLEE_TURN_RATE, SCARE, CALM, approachGap, m
 import { laserAllCones, clearConeSpot, conePlacement, coneDoorsOpen, crashSiteContours, CONE_FORKLIFT_RETRY_SECS } from '../js/bot/conebot.js';
 import { FIX_LEAVE_DIST } from '../js/bot/fixbot.js';
 import { MAX_ROUTE_FAILURES, BOT_OIL_RADIUS, TILE_SECS, hatchBlocked, floorArrivalSpot, routeResult, explodeBot, stepBotImpacts, stepRecovery, startBotExplosions, stepBotExplosions, spawnAllBots, setBotCrashHook } from '../js/bot/recovery.js';
-import { stepHead, threatOf, settle, setState, yellIfBlocked } from '../js/bot/state.js';
+import { stepHead, threatOf, settle, setState, yellIfBlocked, FLARE_CHANCE } from '../js/bot/state.js';
 import { goHome, sightHits, viewingSpot, stepLoiter } from '../js/bot/loiter.js';
 import { stepWorker } from '../js/bot/worker.js';
 import { stepCompanions, roomAt, markPlayerPens, playerOf } from '../js/bot/companion.js';
@@ -3145,6 +3145,58 @@ for (const attempted of [false, true]) {
   Object.assign(b, { x: 6.4, y: 7.3 });
   assert.equal(threatOf(g, b, true).kind, 'truck', 'personal space overrides re-scare protection');
   assert.ok(fleePlan(g, b).at(-1)?.y > 7.5, 'just outside the lane, the flee plan does not freeze in place');
+}
+
+// Distress flares: a rare truck flee (Normal bot activity only) fires
+// 2-7 flares with guaranteed speech and runs at least to another room,
+// even after the truck threat is gone.
+{
+  assert.equal(FLARE_CHANCE, 0.05);
+  const realRandom = Math.random;
+  const flareGame = (rolls) => {
+    const g = solo('bot'), b = out(g.bot, { x: 8, y: 6, state: 'loiter' });
+    g.rooms = [{ x: 0, y: 0, w: 9, h: 12 }, { x: 10, y: 0, w: 9, h: 12 }];
+    g.doors = [{ x: 9, y: 5, w: 1, h: 2 }];
+    g.botLevel = 'normal';
+    Object.assign(g.fl, { x: 5.35, y: 6, a: 0, speed: 4 });
+    let i = 0;
+    Math.random = () => rolls[Math.min(i++, rolls.length - 1)];
+    return { g, b };
+  };
+  try {
+    const { g, b } = flareGame([0.01, 0.99]);
+    stepHead(g, b, 1 / 60, false);
+    assert.equal(b.state, 'flee');
+    assert.equal(b.flareFlee, true, 'the 5% roll fires');
+    assert.equal(b.flareFleeRoom, 0);
+    assert.equal(g.flareEvents.length, 1, 'one flare event is queued');
+    assert.equal(g.flareEvents[0].count, 7, 'the salvo is 2-7 flares');
+    assert.equal(b.say?.reason, 'flee-flare', 'speech is guaranteed');
+    assert.equal(b.say?.bubble, true, 'the bubble is forced, so the chat sees it');
+    assert.ok(BOTSPEAK['flee-flare'].includes(b.say.text));
+    // The truck vanishes; the bot still runs to the other room.
+    Object.assign(g.fl, { x: 1, y: 1, speed: 0 });
+    Math.random = () => 0.99;
+    for (let i = 0; i < 60 * 20 && b.x < 10; i++) { g.clock += 1 / 60; stepHead(g, b, 1 / 60, false); }
+    assert.ok(b.x >= 10, `the flare bot reaches another room (x=${b.x})`);
+    for (let i = 0; i < 60 * 5 && b.state === 'flee'; i++) { g.clock += 1 / 60; stepHead(g, b, 1 / 60, false); }
+    assert.notEqual(b.state, 'flee', 'the long flee ends in the other room');
+    assert.equal(b.flareFlee, undefined, 'the flare flag clears');
+    assert.ok(b.flareCooldownUntil > g.clock, 'the per-bot cooldown is running');
+  } finally { Math.random = realRandom; }
+  // No flare on a missed roll, in calm bot levels, or during cooldown.
+  for (const [rolls, setup] of [
+    [[0.5, 0.5], () => {}],
+    [[0, 0], (g) => { g.calmBots = true; g.botLevel = 'calm'; }],
+    [[0, 0], (g, b) => { b.flareCooldownUntil = 100; }],
+  ]) {
+    const { g, b } = flareGame(rolls);
+    setup(g, b);
+    try { stepHead(g, b, 1 / 60, false); } finally { Math.random = realRandom; }
+    assert.equal(b.state, 'flee');
+    assert.equal(b.flareFlee, undefined, 'no flares without the roll, in calm levels, or on cooldown');
+    assert.equal(g.flareEvents?.length ?? 0, 0);
+  }
 }
 
 // A fast head-on truck triggers an early sidestep in the full simulation.

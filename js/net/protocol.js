@@ -61,6 +61,7 @@ export function snapshot(g, withStacks = true, withPhotoScenes = true) {
     tapeBreaks: r.tapeBreaks || [],
     fires: r.fires || [],
     cargoLandings: r.cargoLandings || [],
+    flareEvents: r.flareEvents || [],
     repair: r.repair,
     hatch: r.hatch,
     bot: r.bot,
@@ -116,6 +117,7 @@ export function applySnapshot(g, s) {
   g.tapeBreaks = s.tapeBreaks || [];
   g.fires = s.fires || [];
   g.cargoLandings = s.cargoLandings || [];
+  g.flareEvents = s.flareEvents || [];
   if (s.repair !== undefined) setStation(g, s.repair);
   if (s.hatch !== undefined) g.hatch = s.hatch;
   if (s.bot !== undefined) g.bot = s.bot;

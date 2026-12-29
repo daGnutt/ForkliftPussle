@@ -1319,8 +1319,10 @@ export function fleePlan(g, bot, threats = []) {
   }
   const grid = buildGrid(g, 0, bot === g.tapeBot, bot);
   grid.fleeing = true;
-  const adjacent = bot.fleeFromLoiter && Number.isInteger(bot.fleeFromRoom)
-    ? adjacentRoomIndices(g.rooms || [], g.doors || [], bot.fleeFromRoom) : new Set();
+  const refugeFrom = bot.flareFlee && Number.isInteger(bot.flareFleeRoom) ? bot.flareFleeRoom
+    : bot.fleeFromLoiter && Number.isInteger(bot.fleeFromRoom) ? bot.fleeFromRoom : -1;
+  const adjacent = refugeFrom >= 0
+    ? adjacentRoomIndices(g.rooms || [], g.doors || [], refugeFrom) : new Set();
   const reachable = adjacent.size ? reachableCells(grid, bot) : null;
   const refugeRooms = new Set();
   if (reachable) for (let id = 0; id < reachable.length; id++) {
@@ -1364,14 +1366,17 @@ export function fleePlan(g, bot, threats = []) {
       return -Math.min(clear, 2) + (1.5 - room) + c * 1.8 + lanePenalty
         + (Number.isFinite(refuge) && refuge === 0 ? -0.5 : 0);
     }
-    return -Math.min(clear, 4) * 3 + (1.5 - room) * 4 + c * 0.2 + lanePenalty
+    return -Math.min(clear, bot.flareFlee ? 6 : 4) * 3 + (1.5 - room) * 4 + c * 0.2 + lanePenalty
       + (Number.isFinite(refuge) ? refuge * 10 - (refuge === 0 ? 16 : 0) : 0);
   };
   const outsideLanes = (x, y) => lanes.every((lane) =>
     Math.abs((x - lane.x) * lane.dy - (y - lane.y) * lane.dx) >= lane.width);
-  const lateral = plan(grid, bot, 7, (x, y, c) => outsideLanes(x, y) ? score(x, y, c, true) : Infinity);
+  // A flare bot is running at least to another room, so its search reaches
+  // further than an ordinary sidestep; the refuge bonus above aims it there.
+  const budget = bot.flareFlee ? 11 : 7;
+  const lateral = plan(grid, bot, budget, (x, y, c) => outsideLanes(x, y) ? score(x, y, c, true) : Infinity);
   if (!lateral.length && outsideLanes(bot.x, bot.y)) return lateral;
-  const route = lateral.length ? lateral : plan(grid, bot, 7, (x, y, c) => score(x, y, c));
+  const route = lateral.length ? lateral : plan(grid, bot, budget, (x, y, c) => score(x, y, c));
   if (route.length && lanes.length) {
     const collision = fleeCollisionTime(bot, route, lanes);
     if (Number.isFinite(collision)) {
@@ -1381,12 +1386,34 @@ export function fleePlan(g, bot, threats = []) {
         const x = (i + 0.5) * CELL, y = (j + 0.5) * CELL;
         if (lanes.some((lane, k) => sides[k] && sides[k] * ((x - lane.x) * lane.dy - (y - lane.y) * lane.dx) < 0)) blocked[j * grid.nx + i] = 1;
       }
-      const fallback = plan({ ...grid, blocked }, bot, 7, (x, y, c) =>
+      const fallback = plan({ ...grid, blocked }, bot, budget, (x, y, c) =>
         -Math.min(...lanes.map((lane) => (x - bot.x) * lane.dx + (y - bot.y) * lane.dy)) + c * 0.1);
       if (fallback.length && fleeCollisionTime(bot, fallback, lanes) > collision) return fallback;
     }
   }
   return route;
+}
+
+// After the truck threat is gone, a flare bot keeps running until it is at
+// least in another room: route to the centre of a room adjacent to the one
+// it fled from (any other room when adjacency is unknown). Empty when no
+// other room exists or none is reachable, which ends the long flee.
+export function flareRefugePlan(g, bot) {
+  const rooms = g.rooms || [];
+  if (rooms.length < 2) return [];
+  const from = Number.isInteger(bot.flareFleeRoom) ? bot.flareFleeRoom : -1;
+  let targets = [...adjacentRoomIndices(rooms, g.doors || [], from)];
+  if (!targets.length) targets = rooms.map((_, i) => i).filter((i) => i !== from);
+  if (!targets.length) return [];
+  const grid = buildGrid(g, 0, bot === g.tapeBot, bot);
+  grid.fleeing = true;
+  const centres = targets.map((i) => ({ x: rooms[i].x + rooms[i].w / 2, y: rooms[i].y + rooms[i].h / 2 }));
+  const refugeDistance = (x, y) => Math.min(...targets.map((i) => rectDist(x, y, rooms[i])));
+  const route = plan(grid, bot, routeMaxCost(g),
+    (x, y, c) => refugeDistance(x, y) * 10 + c * 0.02,
+    { points: centres, radius: 1.5 });
+  const end = route.at(-1);
+  return end && roomAtPoint(rooms, end) !== from && roomAtPoint(rooms, end) >= 0 ? route : [];
 }
 
 export function pathDistance(p, from, path) {

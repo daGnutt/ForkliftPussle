@@ -24,7 +24,7 @@ export function effectsEnabled() { return particlesEnabled; }
 
 function stateFor(g) {
   let s = states.get(g.root);
-  if (!s) states.set(g.root, (s = { ps: [], flashes: [], clock: null, bonks: new Map(), carried: new Map(), hitCount: g.root.hitCount || 0, popN: Math.max(0, ...(g.root.pops || []).map((p) => p.n)), tapeBreakN: Math.max(0, ...(g.root.tapeBreaks || []).map((p) => p.n)), landingN: Math.max(0, ...(g.root.cargoLandings || []).filter((p) => p.t <= g.root.clock).map((p) => p.n)), fireN: Math.max(0, ...(g.root.fires || []).map((p) => p.n)), zones: null, acc: new Map() }));
+  if (!s) states.set(g.root, (s = { ps: [], flashes: [], clock: null, bonks: new Map(), carried: new Map(), hitCount: g.root.hitCount || 0, popN: Math.max(0, ...(g.root.pops || []).map((p) => p.n)), tapeBreakN: Math.max(0, ...(g.root.tapeBreaks || []).map((p) => p.n)), landingN: Math.max(0, ...(g.root.cargoLandings || []).filter((p) => p.t <= g.root.clock).map((p) => p.n)), fireN: Math.max(0, ...(g.root.fires || []).map((p) => p.n)), flareN: Math.max(0, ...(g.root.flareEvents || []).map((p) => p.n)), zones: null, acc: new Map() }));
   return s;
 }
 
@@ -192,6 +192,26 @@ function watchCargoLandings(s, g) {
   }
 }
 
+// Distress flares from a fleeing bot (`flareEvents`, queued by enterFlee):
+// 2-7 classic white/amber flares rise fast from the bot, staggered, each
+// trailing smoke that vanishes in well under a second (emitted in `step`).
+function watchFlares(s, g) {
+  for (const event of g.flareEvents || []) {
+    if (event.n <= s.flareN) continue;
+    s.flareN = event.n;
+    if (g.clock - event.t >= 1) continue;
+    const count = Math.max(2, Math.min(7, event.count || 2));
+    for (let i = 0; i < count; i++) {
+      const a = rnd(0, Math.PI * 2), v = rnd(0.1, 0.45);
+      emit(s, { kind: 'flare', x: event.x, y: event.y, z: 0.55,
+        vx: Math.cos(a) * v, vy: Math.sin(a) * v, vz: rnd(4.5, 6),
+        life: rnd(1, 1.3), size: 0.07, grav: 2.5, drag: 0.15,
+        delay: i * rnd(0.05, 0.1), trail: 0 });
+    }
+    s.flashes.push({ x: event.x, y: event.y, z: 0.8, age: 0, life: 0.25, k: 0.9 });
+  }
+}
+
 function watchZones(s, g) {
   const done = g.zones.map((z) => zoneDone(g, z));
   if (s.zones && s.zones.length === done.length) {
@@ -228,14 +248,24 @@ function step(s, g, dt) {
   watchTapeBreaks(s, root);
   watchFires(s, root, dt);
   watchCargoLandings(s, root);
+  watchFlares(s, root);
   watchZones(s, root);
-  for (const p of s.ps) {
+  for (const p of [...s.ps]) {
+    if (p.delay > 0) { p.delay -= dt; continue; }
     p.age += dt;
     const k = Math.exp(-p.drag * dt);
     p.vx *= k; p.vy *= k;
     if (p.kind === 'smoke') p.vz *= k; else p.vz -= p.grav * dt;
     p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
-    if (p.kind !== 'smoke' && p.z < 0.01) { p.z = 0.01; p.vz = Math.abs(p.vz) * 0.35; p.vx *= 0.6; p.vy *= 0.6; }
+    if (p.kind === 'flare') { // fast-vanishing smoke trail while it rises
+      p.trail -= dt;
+      if (p.trail <= 0 && p.vz > 0) {
+        p.trail = 0.03;
+        puff(s, p.x, p.y, p.z, { size: 0.05, grow: 0.25, a0: 0.45, life: 0.45,
+          spread: 0.3, vx: p.vx * 0.3, vy: p.vy * 0.3, col: [0.75, 0.73, 0.7] });
+      }
+    }
+    if (p.kind !== 'smoke' && p.kind !== 'flare' && p.z < 0.01) { p.z = 0.01; p.vz = Math.abs(p.vz) * 0.35; p.vx *= 0.6; p.vy *= 0.6; }
     if (p.grow) p.size += p.grow * dt;
   }
   s.ps = s.ps.filter((p) => p.age < p.life);
@@ -289,17 +319,21 @@ export function addParticles(om, tm, g, eye) {
     s.clock = null;
     s.zones = null;
     s.tapeBreakN = Math.max(s.tapeBreakN, ...(g.root.tapeBreaks || []).map((p) => p.n));
+    s.flareN = Math.max(s.flareN, ...(g.root.flareEvents || []).map((p) => p.n));
     s.landingN = Math.max(s.landingN, ...(g.root.cargoLandings || []).filter((p) => p.t <= now).map((p) => p.n));
     return [];
   }
-  if (s.clock === null || now < s.clock || now - s.clock > 1) { s.ps.length = 0; s.flashes.length = 0; s.clock = now; s.tapeBreakN = Math.max(0, ...(g.root.tapeBreaks || []).map((p) => p.n)); s.acc.clear(); s.landingN = Math.max(0, ...(g.root.cargoLandings || []).filter((p) => p.t <= now).map((p) => p.n)); if (s.zones === null) watchZones(s, g.root); }
+  if (s.clock === null || now < s.clock || now - s.clock > 1) { s.ps.length = 0; s.flashes.length = 0; s.clock = now; s.tapeBreakN = Math.max(0, ...(g.root.tapeBreaks || []).map((p) => p.n)); s.flareN = Math.max(0, ...(g.root.flareEvents || []).map((p) => p.n)); s.acc.clear(); s.landingN = Math.max(0, ...(g.root.cargoLandings || []).filter((p) => p.t <= now).map((p) => p.n)); if (s.zones === null) watchZones(s, g.root); }
   else if (now > s.clock) { const dt = Math.min(MAX_STEP, now - s.clock); s.clock = now; step(s, g, dt); }
   const dark = theme().dark ? 0.55 : 1;
   for (const p of s.ps) {
+    if (p.delay > 0) continue;
     const d = Math.hypot(p.x - eye[0], p.y - eye[1]);
     if (d > FAR) continue;
     const t = p.age / p.life;
-    if (p.kind === 'spark') {
+    if (p.kind === 'flare') { // white-hot core cooling to amber
+      billboard(om, p, eye, p.size * Math.max(1, d / 7), [1, 0.95 - 0.35 * t, 0.75 - 0.65 * t, 1], true, [p.vx, p.vy, p.vz]);
+    } else if (p.kind === 'spark') {
       const hot = 1 - t;
       billboard(om, p, eye, p.size * Math.max(1, d / 7), [1, 0.4 + 0.55 * hot, 0.1 + 0.5 * hot * hot, 1], true, [p.vx, p.vy, p.vz]);
     } else if (p.kind === 'chip' || p.kind === 'ribbon') {

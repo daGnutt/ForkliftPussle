@@ -118,7 +118,7 @@ export function drawHonk(ctx, t, clock, sx, sy, size) {
 
 
 // Botspeak: a rounded speech bubble with a tail pointing down at (sx, sy), the bot's head. `size` is the text height in px.
-const BUBBLE = { yell: '#ffe1dc', 'flee-truck': '#fff6c9', 'flee-bot': '#fff6c9' };
+const BUBBLE = { yell: '#ffe1dc', 'flee-truck': '#fff6c9', 'flee-bot': '#fff6c9', 'flee-flare': '#ffe9b8' };
 export function drawBubble(ctx, text, sx, sy, size, reason = '', alpha = 1) {
   ctx.save();
   ctx.globalAlpha = alpha;

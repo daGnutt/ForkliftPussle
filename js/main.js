@@ -43,7 +43,7 @@ import { standardPads } from './gamepad.js';
 import { createRumble, vibrateSupported, sendRumble, rumbleSupport, RUMBLE_FEATURES, RUMBLE_EFFECTS, RUMBLE_STRENGTH } from './rumble.js';
 import { pickScheme, KEYBOARD, TOUCH } from './schemepicker.js';
 import { batterySaverOption, canvasDpr, shouldDraw, createScreenWakeLock } from './power.js';
-import { startAudio, playDroid as droid, playFork, playBlocked, playBreak, playPop, playLaser, playBonk, setScrape, setSqueal, playSuccess, playSorterCall, playWonky, setEngine, setCrashAlert, setHorns, playTruckHonk, playImpatientHonk, setSilenced, setPageHidden, getVolume, setVolume, isMusicMuted, setMusicMuted, isMusicRandom, setMusicRandom, setTrackListener, MUSIC_TRACKS, getMusicTrack, setMusicTrack, isAllMuted, setAllMuted } from './audio.js';
+import { startAudio, playDroid as droid, playFork, playBlocked, playBreak, playPop, playLaser, playFlare, playBonk, setScrape, setSqueal, playSuccess, playSorterCall, playWonky, setEngine, setCrashAlert, setHorns, playTruckHonk, playImpatientHonk, setSilenced, setPageHidden, getVolume, setVolume, isMusicMuted, setMusicMuted, isMusicRandom, setMusicRandom, setTrackListener, MUSIC_TRACKS, getMusicTrack, setMusicTrack, isAllMuted, setAllMuted } from './audio.js';
 
 const canvas = document.getElementById('game');
 const resultsCanvas = document.getElementById('results'); // end-of-level panel, stacked above the gallery photos
@@ -260,6 +260,15 @@ function watchFires() {
     if (f.n <= fireN) continue;
     fireN = f.n;
     if (game.clock - f.t < 1) playLaser(hearVol(f.x, f.y));
+  }
+}
+let flareGame = null, flareN = 0;
+function watchFlares() {
+  if (flareGame !== game) { flareGame = game; flareN = Math.max(0, ...(game.flareEvents || []).map((f) => f.n)); return; }
+  for (const f of game.flareEvents || []) {
+    if (f.n <= flareN) continue;
+    flareN = f.n;
+    if (game.clock - f.t < 1) playFlare(hearVol(f.x, f.y), f.count);
   }
 }
 const hearVol = (x, y) => 1 / (1 + Math.hypot(x - game.fl.x, y - game.fl.y) / 8);
@@ -2977,6 +2986,7 @@ function frame(now) {
   watchBots();
   botChatView.render(game.clock, { landscape: innerWidth > innerHeight, visible: botChatVisible({ enabled: botChatOn, splash: splashOn, paused: view.paused, gallery: view.gallery }) });
   watchFires();
+  watchFlares();
   const done = doneSet();
   const fresh = [...done].filter((z) => !doneZones.has(z));
   if (fresh.length) (!game.hard && fresh.some((z) => zoneWonky(game, z)) ? playWonky : playSuccess)();

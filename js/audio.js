@@ -498,6 +498,21 @@ export function playLaser(vol = 1) {
   noise(sfxBus, t + 0.05, 0.5, { gain: 0.1 * vol, cutoff: 4500, type: 'bandpass' });
 }
 
+// Distress flares from a fleeing bot: a pop and a rising whistle per flare,
+// staggered like the launches.
+export function playFlare(vol = 1, count = 1) {
+  if (!ctx || ctx.state !== 'running' || vol <= 0) return;
+  const t = ctx.currentTime, n = Math.max(1, Math.min(7, count));
+  for (let i = 0; i < n; i++) {
+    const at = t + i * 0.07;
+    noise(sfxBus, at, 0.08, { gain: 0.16 * vol, cutoff: 1800, type: 'bandpass' });
+    const o = tone(sfxBus, 1, at, 0.4, { type: 'sine', gain: 0.09 * vol, attack: 0.01, release: 0.18, cutoff: 6000 });
+    o.frequency.cancelScheduledValues(at);
+    o.frequency.setValueAtTime(900 + i * 60, at);
+    o.frequency.exponentialRampToValueAtTime(2400 + i * 120, at + 0.32);
+  }
+}
+
 // Dull thud of hitting a wall head-on; power 0..1.
 export function playBonk(power = 0.5, vol = 1) {
   if (!ctx || ctx.state !== 'running' || vol <= 0) return;

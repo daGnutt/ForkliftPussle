@@ -1,5 +1,5 @@
 import { BOT_R, BOT_SPACE, BOT_WORK_SPACE, FLEE_SPEED, FLEE_BOT_SPEED, SPEED, hatchExitPending, botLane, requestHatch, truckCircles, circlesOf, botHeight, approachingTrucks, truckScareDistance, truckCalmDistance, inTruckLane, bots, botKey, botByKey, outranks, emerge, retract, turnTo, tapeDeploying, photoGroupMember, BOOST_SECS, BOOST_COOLDOWN_SECS, hash, boostFactor } from './common.js';
-import { followPath, pushOut, fleePlan, emergencySidestep, pathDistance, botAhead, stepRouteLoiter, buildGrid, hatchExitPlan, blockedAhead, watchStuck, REPLAN, requestRouteTicket, cancelRouteRequest } from './nav.js';
+import { followPath, pushOut, fleePlan, flareRefugePlan, emergencySidestep, pathDistance, botAhead, stepRouteLoiter, buildGrid, hatchExitPlan, blockedAhead, watchStuck, REPLAN, requestRouteTicket, cancelRouteRequest } from './nav.js';
 import { SPOOK_SECS } from './cleanbot.js';
 import { stepLoiter, goHome, sightHits } from './loiter.js';
 import { speak, maybeWorkSpeak, maybeIdleSpeak } from './speech.js';
@@ -33,6 +33,10 @@ export function proximityBeaconOn(g, p, key, seen) {
   return Math.floor((now - start) * 4) % 2 === 0;
 }
 export const ROW_NEAR = BOT_SPACE + 0.6, YELL_SECS = 0.8, FLEE_BOT_HOLD = 0.5;
+// Rare panic: a bot fleeing a forklift sometimes fires distress flares and
+// runs at least to another room. Normal bot activity only; a per-bot
+// cooldown keeps the same bot from salving twice in a row.
+export const FLARE_CHANCE = 0.05, FLARE_COOLDOWN_SECS = 30, FLARE_FLEE_SECS = 25;
 const ROW_SECS = 3, ROW_COOLDOWN = 1, FLEE_COOLDOWN = 0.75;
 const laneEscapeProgress = new WeakMap();
 
@@ -50,7 +54,7 @@ export function setState(bot, next) {
   if (next === 'flee') { bot.task = null; bot.workKey = null; }
   if (prev === next) return;
   bot.state = next;
-  if (prev === 'flee' && next !== 'flee') { delete bot.fleeFromLoiter; delete bot.fleeFromRoom; delete bot.fleeSpeechAttempted; }
+  if (prev === 'flee' && next !== 'flee') { delete bot.fleeFromLoiter; delete bot.fleeFromRoom; delete bot.fleeSpeechAttempted; delete bot.flareFlee; delete bot.flareFleeRoom; delete bot.flareFleeUntil; }
   if (next !== 'loiter' && next !== 'flee') { delete bot.loiterAfterFleeFrom; delete bot.loiterTargetRoom; }
   if (prev === 'flee' || prev === 'loiter' || next === 'loiter') {
     bot.path = []; bot.repath = 0; bot.planKey = null; bot.passing = null; bot.loiter = null; bot.blockWait = 0;
@@ -146,12 +150,39 @@ function enterFlee(g, bot, threatKind = null) {
   bot.waiting = !!truckWait;
   bot.seq = null; bot.ghost = null;
   if (bot === g.tapeBot) bot.tapeJob = null;
+  // The flare roll: truck threat only, Normal bot activity only. Firing is
+  // guaranteed speech (forced bubble, so it lands in the chat with the
+  // serial number) and commits the bot to running at least one room away.
+  delete bot.flareFlee; delete bot.flareFleeRoom; delete bot.flareFleeUntil;
+  if (threatKind === 'truck' && g.botLevel === 'normal' && g.clock >= (bot.flareCooldownUntil ?? 0)
+      && Math.random() < FLARE_CHANCE) {
+    const rooms = g.rooms || [];
+    let room = roomAtPoint(rooms, bot);
+    if (room < 0 && rooms.length) { // in a doorway: the nearest room is the one being left
+      let best = Infinity;
+      rooms.forEach((r, i) => {
+        const d = Math.hypot(Math.max(r.x - bot.x, 0, bot.x - r.x - r.w),
+          Math.max(r.y - bot.y, 0, bot.y - r.y - r.h));
+        if (d < best) { best = d; room = i; }
+      });
+    }
+    bot.flareFlee = true;
+    bot.flareFleeRoom = room;
+    bot.flareFleeUntil = g.clock + FLARE_FLEE_SECS;
+    bot.flareCooldownUntil = g.clock + FLARE_COOLDOWN_SECS;
+    bot.fleeSpeechAttempted = true;
+    const events = (g.flareEvents ||= []).filter((event) => g.clock - event.t < 2);
+    events.push({ n: g.flareSeq = (g.flareSeq || 0) + 1, t: g.clock,
+      x: bot.x, y: bot.y, count: 2 + Math.floor(Math.random() * 6) });
+    g.flareEvents = events;
+    speak(g, bot, 'flee-flare', true);
+  }
 }
 
 function followFleePath(g, bot, threat, dt) {
   const x = bot.x, y = bot.y;
   followPath(g, bot, threat.speed * dt, dt);
-  bot.fleeSpeechAttempted ??= bot.say?.reason === 'flee-truck' || bot.say?.reason === 'flee-bot';
+  bot.fleeSpeechAttempted ??= bot.say?.reason === 'flee-truck' || bot.say?.reason === 'flee-bot' || bot.say?.reason === 'flee-flare';
   if (!bot.fleeSpeechAttempted && dt > 0 && Math.hypot(bot.x - x, bot.y - y) / dt >= threat.speed * 0.9 - 1e-6) {
     bot.fleeSpeechAttempted = true;
     speak(g, bot, threat.kind === 'truck' ? 'flee-truck' : 'flee-bot');
@@ -188,7 +219,9 @@ export function threatOf(g, bot, preview = false, rawTruckThreat = false) {
     if (gap < 0.45) return true; // projected personal space, as above
     if (!inLane && gap > 0.3) {
       if (bot.fleeSafeFrom?.[truck.id] > g.clock) return false;
-      if (activelyFleeing && gap > truckScareDistance(bot, truck) * 0.6) {
+      // A flare bot does not take the early lane exit: it is running to
+      // another room, safely aside or not.
+      if (activelyFleeing && !bot.flareFlee && gap > truckScareDistance(bot, truck) * 0.6) {
         if (!preview) {
           (bot.fleeSafeFrom ||= {})[truck.id] = g.clock + 3;
           if (bot.fleeCalmAt) bot.fleeCalmAt = Math.min(bot.fleeCalmAt, g.clock + 0.25);
@@ -196,9 +229,10 @@ export function threatOf(g, bot, preview = false, rawTruckThreat = false) {
         return false;
       }
     }
-    return gap < (activelyFleeing ? truckCalmDistance(bot, truck) : truckScareDistance(bot, truck))
+    const calm = truckCalmDistance(bot, truck) + (bot.flareFlee ? 2 : 0);
+    return gap < (activelyFleeing ? calm : truckScareDistance(bot, truck))
       || activelyFleeing && (!progress || g.clock - progress.at < 1)
-        && gap < truckCalmDistance(bot, truck) + Math.abs(truck.fl.speed) * 1.5 && inLane;
+        && gap < calm + Math.abs(truck.fl.speed) * 1.5 && inLane;
   }))) {
     out.speed = FLEE_SPEED; out.kind = 'truck';
     if (!preview) bot.spookedUntil = g.clock + SPOOK_SECS;
@@ -330,6 +364,30 @@ export function stepHead(g, bot, dt, hasWork) {
     return 'flee';
   }
   if (bot.state === 'flee') {
+    // A flare bot keeps running after the threat is gone until it is at
+    // least in another room (or its long-flee deadline passes, or no other
+    // room is reachable -- then the ordinary calm/loiter path takes over).
+    if (bot.flareFlee) {
+      const room = roomAtPoint(g.rooms || [], bot);
+      const arrived = room >= 0 && room !== bot.flareFleeRoom;
+      if (!arrived && g.clock < (bot.flareFleeUntil ?? 0)) {
+        if (!bot.path.length && g.clock >= (bot.flarePlanAt ?? 0)) {
+          if (requestRouteTicket(g, bot)) {
+            bot.path = flareRefugePlan(g, bot);
+            bot.flarePlanAt = g.clock + 1;
+            if (!bot.path.length) bot.flareFleeUntil = g.clock; // nowhere to run to
+          }
+        }
+        if (bot.path.length) {
+          bot.fleePath = true; bot.waiting = false;
+          followFleePath(g, bot, { speed: FLEE_SPEED, kind: 'truck' }, dt);
+          pushOut(g, bot);
+          return 'flee';
+        }
+        if (g.clock < (bot.flareFleeUntil ?? 0)) { bot.waiting = true; return 'flee'; }
+      }
+      delete bot.flareFlee; delete bot.flareFleeRoom; delete bot.flareFleeUntil; delete bot.flarePlanAt;
+    }
     cancelRouteRequest(g, bot);
     if (g.clock < (bot.fleeCalmAt ?? 0)) {
       bot.path = []; bot.fleePath = false;
