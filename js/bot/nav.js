@@ -714,7 +714,7 @@ export function waitingPenalty(g, bot, p) {
   return penalty;
 }
 
-export function parkingGoalPlan(g, bot, grid, points, allowHallway) {
+export function parkingGoalPlan(g, bot, grid, points, allowHallway, maxNodes = 2500) {
   // Loiter parking is decorative: cap the search hard. At 8000 nodes a
   // failed parking plan on a big map cost ~50 ms, and several idle bots
   // retrying each second made the whole game crawl (level 111 report).
@@ -728,7 +728,7 @@ export function parkingGoalPlan(g, bot, grid, points, allowHallway) {
       else if (d2 < best) best = d2;
     }
     return ranked ? Infinity : Math.sqrt(best) * 10 + cost * 0.02;
-  }, { points, radius: 0.01, maxNodes: 2500, ranked }, null,
+  }, { points, radius: 0.01, maxNodes, ranked }, null,
   ranked ? { scoreBound: (cost) => cost * 0.4 + Math.min(...costs) } : null);
 }
 

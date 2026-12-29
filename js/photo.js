@@ -70,6 +70,24 @@ export function damageSpots(photo, proj) {
   return out;
 }
 
+// A truck portrait's caption is written on two lines: the fangirl lines are
+// far too long for the strip at verdict size, and squeezing them onto one
+// line horizontally made the text unreadable. Split at the sentence break
+// when there is one, else at the word break that balances the two lines.
+export function captionLines(text) {
+  const sentence = text.indexOf('. ');
+  if (sentence > 0 && sentence < text.length - 2)
+    return [text.slice(0, sentence + 1), text.slice(sentence + 2)];
+  const words = text.split(' ');
+  if (words.length < 2) return [text];
+  let best = 1, bestDiff = Infinity;
+  for (let i = 1; i < words.length; i++) {
+    const diff = Math.abs(words.slice(0, i).join(' ').length - words.slice(i).join(' ').length);
+    if (diff < bestDiff) { bestDiff = diff; best = i; }
+  }
+  return [words.slice(0, best).join(' '), words.slice(best).join(' ')];
+}
+
 // Polaroid: the w x h picture plus a white caption strip below it (canvas height h + STRIP), the verdict is written on the strip.
 export function drawPhoto(ctx, photo, w = W, h = H) {
   const list = issues(photo), sh = Math.round(h * stripHeight(photo) / H), k = h / H;
@@ -84,9 +102,21 @@ export function drawPhoto(ctx, photo, w = W, h = H) {
   const col = photo.caption ? '#1565c0' : photo.ok ? '#43a047' : '#e53935';
   ctx.save();
   ctx.translate(w / 2, h + (STRIP * k) / 2 + 2); ctx.rotate(-0.04);
-  ctx.font = 'bold 40px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.scale(Math.min(1, (w - 50) / ctx.measureText(text).width), 1);
-  ctx.fillStyle = col; ctx.fillText(text, 0, 0);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = col;
+  if (photo.caption) {
+    // Two lines at a readable size, scaled uniformly (never squeezed) if a
+    // line still runs wider than the strip.
+    const lines = captionLines(text);
+    ctx.font = 'bold 34px sans-serif';
+    const widest = Math.max(...lines.map((line) => ctx.measureText(line).width));
+    const scale = Math.min(1, (w - 50) / widest) * k;
+    ctx.scale(scale, scale);
+    lines.forEach((line, i) => ctx.fillText(line, 0, (i - (lines.length - 1) / 2) * 38));
+  } else {
+    ctx.font = 'bold 40px sans-serif';
+    ctx.scale(Math.min(1, (w - 50) / ctx.measureText(text).width), 1);
+    ctx.fillText(text, 0, 0);
+  }
   ctx.restore();
   ctx.save();
   ctx.font = 'bold 20px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#b71c1c';

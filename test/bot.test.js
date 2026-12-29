@@ -2623,6 +2623,26 @@ for (const { x, y, a, cones } of [
     out(g.bot, { x: 8, y: 8, state: 'loiter', repath: 0 });
     g.clock += 0.05; stepLoiter(g, g.bot, 0.05);
     assert.equal(g.bot.tapeFollowArea, key, 'an idle bot poses with the truck');
+    // Regression: every pose spot beside the truck is inside the parking
+    // truck clearance, so posers used to get no goal and never move.
+    assert.ok(g.bot.photoPoseGoal, 'the poser gets a spot beside the truck');
+    for (let i = 0; i < 400 && Math.hypot(g.bot.x - g.bot.photoPoseGoal.x, g.bot.y - g.bot.photoPoseGoal.y) >= 0.2; i++) {
+      g.clock += 0.05; stepLoiter(g, g.bot, 0.05);
+    }
+    assert.ok(Math.hypot(g.bot.x - g.bot.photoPoseGoal.x, g.bot.y - g.bot.photoPoseGoal.y) < 0.2,
+      'the poser reaches its spot beside the truck');
+  }
+
+  { // a poser far across the map is recruited, not gated at twelve tiles
+    const g = solo('inspector', 'bot');
+    Object.assign(g.fl, { x: 10, y: 6, a: 0, speed: 0 });
+    const key = 'truck-photo:0';
+    g.inspector.task = { type: 'truck-photo', key, truckId: 0, center: { x: 9.2, y: 6 },
+      area: { x: 7.5, y: 4.3, w: 3.4, h: 3.4 }, goal: { x: 13, y: 6 }, poseSeed: 0 };
+    out(g.bot, { x: 1, y: 11, state: 'loiter', repath: 0 });
+    g.clock += 0.05; stepLoiter(g, g.bot, 0.05);
+    assert.ok(g.bot.photoPoseGoal && g.bot.path.length,
+      'a distant idle bot routes to the portrait');
   }
 
   { // the portrait waits far longer for posers than an area photo does
@@ -2658,6 +2678,31 @@ for (const { x, y, a, cones } of [
       assert.equal(g.inspections.truckPhotos?.length, 1, 'the portrait is eventually taken');
       assert.ok(Math.abs(g.inspections.truckPhotos[0].t - TRUCK_PHOTO_MAX_SECS) < 0.1,
         'the longer wait still ends at its cap');
+    }
+    { // fewer than two posers in place: hold for a busy bot that may join
+      const g = solo('inspector', 'bot', 'coneBot'), key = 'truck-photo:0';
+      Object.assign(g.fl, { x: 10, y: 6, a: 0, speed: 0 });
+      g.trucks[0].input = {};
+      out(g.inspector, { x: 13, y: 6, a: Math.PI, state: 'working', shooting: 0,
+        task: { type: 'truck-photo', key, truckId: 0, center: { x: 9.225, y: 6 },
+          area: { x: 7.525, y: 4.3, w: 3.4, h: 3.4 }, target: { x: 9.225, y: 6 },
+          goal: { x: 13, y: 6 }, poseSeed: 0 },
+        job: { key, phase: 'truck-photo', truckId: 0 } });
+      out(g.bot, { x: 11.9, y: 4.2, state: 'loiter', tapeFollowArea: key,
+        photoPoseArea: key, photoPoseView: { x: 13, y: 6 },
+        photoPoseGoal: { x: 11.9, y: 4.2 }, path: [],
+        a: Math.atan2(6 - 4.2, 13 - 11.9) + Math.PI / 6 });
+      out(g.coneBot, { x: 3, y: 3, state: 'working' });
+      const step = (dt = 0.05) => {
+        g.clock += dt;
+        stepInspector(g, dt, g.zones, () => null, () => false);
+      };
+      for (let i = 0; i < (AREA_SECS + 1) / 0.05; i++) step();
+      assert.equal(g.inspections.truckPhotos?.length || 0, 0,
+        'one poser in place holds the portrait for a second to join');
+      for (let i = 0; i < TRUCK_PHOTO_MAX_SECS / 0.05 && !g.inspections.truckPhotos?.length; i++) step();
+      assert.equal(g.inspections.truckPhotos?.length, 1,
+        'the joiner wait still ends at the cap');
     }
     { // arriving and facing the Inspector releases the portrait early
       const { g, step } = poseWait();

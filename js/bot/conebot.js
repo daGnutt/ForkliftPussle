@@ -39,7 +39,7 @@ function nearbyPhotoArea(g, bot) {
   if (!area) return null;
   const dx = Math.max(area.x - bot.x, 0, bot.x - area.x - area.w);
   const dy = Math.max(area.y - bot.y, 0, bot.y - area.y - area.h);
-  return Math.hypot(dx, dy) <= PHOTO_POSE_NEAR ? task.key : null;
+  return Math.hypot(dx, dy) <= (task.type === 'truck-photo' ? 12 : PHOTO_POSE_NEAR) ? task.key : null;
 }
 
 function cleanerAtSpill(g, spill) {

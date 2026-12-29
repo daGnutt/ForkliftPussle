@@ -48,6 +48,17 @@ const parkingSpot = (g, bot, p, allowHallway = true) => (allowHallway || !inHall
   && !bots(g).some((other) => other !== bot && other.show > 0 && other.loiter && other.path?.length
     && Math.hypot(p.x - other.path.at(-1).x, p.y - other.path.at(-1).y) < BOT_SPACE + 0.6);
 
+// A truck-portrait pose spot stands beside the subject truck by design, so
+// the parking rules cannot apply: every spot on the posing ring is within
+// the 2.5-tile truck clearance, and neighbouring posers trip the waiting
+// penalty, which left every poser goalless and standing wherever it was.
+// Clear of walls/stacks/truck body (clearBotSpot) and of the next poser's
+// goal by one bot width is enough.
+const poseSpot = (g, bot, p, allowHallway = true) => (allowHallway || !inHallway(g, p, bot.navRadius ?? BOT_R))
+  && clearBotSpot(g, bot, p)
+  && !bots(g).some((other) => other !== bot && other.show > 0 && other.loiter && other.path?.length
+    && Math.hypot(p.x - other.path.at(-1).x, p.y - other.path.at(-1).y) < BOT_SPACE);
+
 function companionPath(g, bot, request, allowHallway) {
   const room = g.rooms?.[request.room], door = g.doors?.[request.door];
   if (!room || !door || roomAt(g, bot) === request.room && parkingSpot(g, bot, bot, allowHallway)) return null;
@@ -180,7 +191,7 @@ function photoTravelLeader(g, bot, areaKey) {
 // across the map; a far follower retrying it every second only burns ticks
 // and still stands still. Skip the search until the spot is plausibly in
 // reach, then plan as before.
-const parkingInReach = (bot, points) => points.some((p) => Math.hypot(p.x - bot.x, p.y - bot.y) < 12);
+const parkingInReach = (bot, points, reach = 12) => points.some((p) => Math.hypot(p.x - bot.x, p.y - bot.y) < reach);
 
 function tapePhotoPath(g, bot, areaKey, allowHallway) {
   const task = g.inspector?.task;
@@ -189,6 +200,7 @@ function tapePhotoPath(g, bot, areaKey, allowHallway) {
   if (!['zone-photo', 'truck-photo'].includes(task?.type) || task.key !== areaKey || !area) return null;
   const index = photoFollowerIndex(g, bot, areaKey);
   if (index < 0) return null;
+  const truckPhoto = task.type === 'truck-photo';
   // Pose seed rotates who fans to which side, so repeat truck portraits
   // shuffle the lineup even with the same bots present.
   const poseIndex = index + (task.poseSeed || 0);
@@ -207,12 +219,15 @@ function tapePhotoPath(g, bot, areaKey, allowHallway) {
     const forward = Math.cos(angle - cameraAngle);
     if (p.x >= area.x - clearance && p.x <= area.x + area.w + clearance
       && p.y >= area.y - clearance && p.y <= area.y + area.h + clearance) continue;
-    if (forward <= 0.1 || !parkingSpot(g, bot, p, allowHallway) || points.some((other) => Math.hypot(p.x - other.x, p.y - other.y) < 0.1)) continue;
+    if (forward <= 0.1 || !(truckPhoto ? poseSpot(g, bot, p, allowHallway) : parkingSpot(g, bot, p, allowHallway)) || points.some((other) => Math.hypot(p.x - other.x, p.y - other.y) < 0.1)) continue;
     points.push(p);
   }
-  if (!points.length || !parkingInReach(bot, points)) return null;
+  // The portrait is the group picture: posers are recruited from across the
+  // map, not just the twelve tiles a decorative parking search allows, and
+  // the search cap rises with the reach so a far poser actually gets a route.
+  if (!points.length || !parkingInReach(bot, points, truckPhoto ? 30 : 12)) return null;
   const grid = buildGrid(g, 0.45, false, bot);
-  const path = parkingGoalPlan(g, bot, grid, points, allowHallway);
+  const path = parkingGoalPlan(g, bot, grid, points, allowHallway, truckPhoto ? 8000 : 2500);
   const end = path.at(-1) || bot, goal = points.find((p) => Math.hypot(end.x - p.x, end.y - p.y) < 0.01);
   return goal ? { path, goal } : null;
 }
@@ -340,7 +355,15 @@ export function stepLoiter(g, bot, dt) {
     }
     const destination = inspector?.task?.goal || inspector;
     const traveling = photoArea && Math.hypot(inspector.x - destination.x, inspector.y - destination.y) > 2.5;
-    if (traveling) {
+    // A truck portrait's viewpoint is fixed at pick time, so posers near the
+    // truck head straight for their spots while the Inspector is still
+    // travelling, instead of trailing it in a chain and only fanning out
+    // once the scan has started. An approach leg re-picks the viewpoint on
+    // arrival, so followers keep trailing then.
+    const earlyPose = photoArea && inspector?.task?.type === 'truck-photo' && !inspector.task.approach
+      && inspector.task.center
+      && Math.hypot(bot.x - inspector.task.center.x, bot.y - inspector.task.center.y) < 18;
+    if (traveling && !earlyPose) {
       if (bot.photoPoseArea) {
         bot.path = []; bot.passing = null; bot.photoPoseArea = null; bot.photoPoseView = null; bot.photoPoseGoal = null; bot.repath = 0;
       }

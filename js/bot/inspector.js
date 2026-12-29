@@ -922,9 +922,19 @@ function stepTruckPhotoWork(g, bot, dt, task) {
   const timedOut = areaScanTimedOut(g, task);
   if (turning && !timedOut) return true;
   bot.shooting += dt * boostFactor(g, bot);
+  // A group picture with nobody in it is a missed portrait: while fewer
+  // than two posers are in place and other bots could still finish their
+  // jobs and join, hold the shot until the cap. With nobody else around
+  // (or two already posing) the portrait fires as soon as posers settle.
+  const readyPosers = bots(g).filter((other) => other !== bot && other.show === 1
+    && other.tapeFollowArea === task.key && other.photoPoseGoal
+    && Math.hypot(other.x - other.photoPoseGoal.x, other.y - other.photoPoseGoal.y) < 0.4).length;
+  const potentialPosers = bots(g).filter((other) => other !== bot && other.show === 1
+    && other.state !== 'flee').length;
   if (!timedOut && (bot.shooting < AREA_SECS
     || photoPoseAlmostReady(g, task.key, (candidate) => threatOf(g, candidate, true).kind,
-      TRUCK_PHOTO_POSE_ROUTE))) return true;
+      TRUCK_PHOTO_POSE_ROUTE)
+    || (readyPosers < 2 && potentialPosers > readyPosers))) return true;
   photographTruck(g, bot, task);
   return false;
 }

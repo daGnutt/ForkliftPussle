@@ -12,7 +12,7 @@ import { staticMeshes, dynamicMeshes, addRepairFilm, addRepairBeacon, wallCaps, 
 import { createCameraSwoop } from '../js/gl/views.js';
 import { addStack as addGLStack, addForks as addGLForks, addForklift as addGLForklift, addDriver, setBareForks, PAL, PALLET_COLOR, ROOF_LAMP_X, ROOF_LAMP_Z, TAIL_X, ROOF_GLYPHS, ROOF_NAV_STRENGTH, roofStrengthColor, CAB_DISPLAY } from '../js/gl/models.js';
 import { tapeShapes, TAPE_FILL, REPAIR_MAST_H } from '../js/repair.js';
-import { popupScale, placePhoto, drawPhoto, damageSpots, boxStatus, issues, stripHeight, scoreText } from '../js/photo.js';
+import { popupScale, placePhoto, drawPhoto, damageSpots, boxStatus, issues, stripHeight, scoreText, captionLines } from '../js/photo.js';
 import { projectPoint } from '../js/gl/mat.js';
 import { photoCamera } from '../js/gl/photoview.js';
 import { photoFraming } from '../js/photo-framing.js';
@@ -4312,6 +4312,22 @@ console.log('render tests passed');
   assert.ok(spot.c[0] > 0 && spot.c[0] < 400 && spot.c[1] > 0 && spot.c[1] < 300 && spot.r > 5, 'the symbol lands on the box inside the picture');
   const noGl = new Proxy({}, { get: (t, k) => (k === 'measureText' ? () => ({ width: 10 }) : k === 'createLinearGradient' || k === 'createRadialGradient' ? () => ({ addColorStop() {} }) : () => {}), set: () => true });
   drawPhoto(noGl, photo); // without WebGL only the frame and text are drawn
+  assert.deepEqual(captionLines('THE TRUCK HAS NOT MOVED. WE HAVE.'),
+    ['THE TRUCK HAS NOT MOVED.', 'WE HAVE.'], 'truck captions split at the sentence break');
+  assert.deepEqual(captionLines('CLOSE ENOUGH TO HEAR THE BEEP.'),
+    ['CLOSE ENOUGH TO', 'HEAR THE BEEP.'], 'a single sentence balances over two lines');
+  { // the caption is drawn as two lines, never squeezed onto one
+    const texts = [], scales = [];
+    const ctx = new Proxy({}, { get: (t, k) => (k === 'measureText' ? (s) => ({ width: s.length * 20 })
+      : k === 'fillText' ? (s) => texts.push(s)
+      : k === 'scale' ? (x, y) => scales.push([x, y])
+      : k === 'createLinearGradient' || k === 'createRadialGradient' ? () => ({ addColorStop() {} }) : () => {}),
+      set: () => true });
+    drawPhoto(ctx, { ...photo, pens: [{ crash: 0 }, { crash: 0 }], caption: 'WE ARE NOT FOLLOWING THE TRUCK. WE ARE ESCORTING IT.' });
+    assert.deepEqual(texts, ['WE ARE NOT FOLLOWING THE TRUCK.', 'WE ARE ESCORTING IT.'],
+      'the truck caption renders on two lines');
+    assert.ok(scales.every(([x, y]) => x === y), 'caption scaling is uniform, not a horizontal squeeze');
+  }
   for (const n of [1, 3, 5]) { // the camera frames the whole stack at any height
     const p = { ...photo, layers: Array(n).fill(0), dist: 1.6 }, cam = photoCamera(p, 400, 300), top = n * LEVEL_H;
     for (const z of [0, top]) for (const dx of [-0.5, 0.5]) {
