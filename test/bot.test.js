@@ -21,7 +21,7 @@ import { laserAllCones, clearConeSpot, conePlacement, coneDoorsOpen, crashSiteCo
 import { FIX_LEAVE_DIST } from '../js/bot/fixbot.js';
 import { MAX_ROUTE_FAILURES, BOT_OIL_RADIUS, TILE_SECS, hatchBlocked, floorArrivalSpot, routeResult, explodeBot, stepBotImpacts, stepRecovery, startBotExplosions, stepBotExplosions, spawnAllBots, setBotCrashHook } from '../js/bot/recovery.js';
 import { stepHead, threatOf, settle, setState, yellIfBlocked, FLARE_CHANCE, FLARE_FIRST_DISTANCE, FLARE_SPACING, setFlareRandom } from '../js/bot/state.js';
-import { goHome, sightHits, viewingSpot, stepLoiter } from '../js/bot/loiter.js';
+import { goHome, sightHits, viewingSpot, stepLoiter, truckPoseInFrame } from '../js/bot/loiter.js';
 import { stepWorker } from '../js/bot/worker.js';
 import { stepCompanions, roomAt, markPlayerPens, playerOf } from '../js/bot/companion.js';
 import { BOX_SECS, AREA_SECS, AREA_MAX_SECS, LAMP_MAX_SPEED, PHOTO_OBSCURED_MAX_ATTEMPTS, TRUCK_PHOTO_IDLE_SECS, TRUCK_PHOTO_COOLDOWN_SECS, TRUCK_PHOTO_MAX_SECS, TRUCK_PHOTO_POSE_ROUTE, TRUCK_PHOTO_CAPTIONS, TRUCK_PHOTO_DRIVER_TURN_SECS, TRUCK_PHOTO_DRIVER_TURN_MAX, findTruckPhotoJobs, truckPhotoDriverTurn, inspectorFlashlight, inspectorLampPose, scanBeam, pendingZones } from '../js/bot/inspector.js';
@@ -2643,6 +2643,29 @@ for (const { x, y, a, cones } of [
     g.clock += 0.05; stepLoiter(g, g.bot, 0.05);
     assert.ok(g.bot.photoPoseGoal && g.bot.path.length,
       'a distant idle bot routes to the portrait');
+  }
+
+  { // feedback 154754bf: posers stood on the area-photo ring, outside the
+    // 1.6-tile portrait frame, and the cone bot got no goal at all. Close
+    // frame-aware spots beside/in front of the truck fix both.
+    const g = solo('inspector', 'bot', 'coneBot');
+    const center = { x: 9.47, y: 5.128 }, camera = { x: 5.375, y: 3.625 };
+    Object.assign(g.fl, { x: center.x + 0.775, y: center.y, a: 0, speed: 0 });
+    g.stacks = [{ x: 6.28, y: 6.34, layers: [1], rots: [0], pen: [{ crash: 0, sq: 0 }] }];
+    const key = 'truck-photo:0';
+    g.inspector.task = { type: 'truck-photo', key, truckId: 0, center,
+      area: { x: center.x - 1.7, y: center.y - 1.7, w: 3.4, h: 3.4 }, goal: camera, poseSeed: 0 };
+    assert.equal(truckPoseInFrame(g, { x: 7.875, y: 2.375 }), false,
+      'the old ring spot projects outside the portrait frame');
+    out(g.bot, { x: 7.875, y: 2.375, state: 'loiter', repath: 0 });
+    out(g.coneBot, { x: 5.375, y: 10.625, state: 'loiter', repath: 0 });
+    for (const bot of [g.bot, g.coneBot]) {
+      g.clock += 0.05; stepLoiter(g, bot, 0.05);
+      assert.ok(bot.photoPoseGoal, 'every poser gets a close pose goal');
+      assert.ok(truckPoseInFrame(g, bot.photoPoseGoal), 'the pose goal is inside the frame');
+      assert.ok(Math.hypot(bot.photoPoseGoal.x - center.x, bot.photoPoseGoal.y - center.y) < 1.9,
+        'the poser stands close to the truck, obscuring it if need be');
+    }
   }
 
   { // the portrait waits far longer for posers than an area photo does

@@ -1,4 +1,5 @@
-import { toWorld } from '../forklift.js';
+import { toWorld, FL } from '../forklift.js';
+import { photoFraming } from '../photo-framing.js';
 import { zoneDone } from '../game.js';
 import { BOX_HALF_X, halfY } from '../geom.js';
 import { BOT_R, FL_SPEED, SPEED, CELL, TURN_FIRST, turnTo, turnAfterPath, truckGap, rectDist, STACK_R, BOT_SPACE, bots, botLane, retract, requestHatch, areaMarkKey, zoneMarkKey, zonesInArea, tapeDeploying, boostFactor } from './common.js';
@@ -193,6 +194,68 @@ function photoTravelLeader(g, bot, areaKey) {
 // reach, then plan as before.
 const parkingInReach = (bot, points, reach = 12) => points.some((p) => Math.hypot(p.x - bot.x, p.y - bot.y) < reach);
 
+// Truck portraits frame a 1.6-tile square (photoFraming adds its posing
+// margin), far tighter than the 3.4-tile synthetic area the pose machinery
+// fans around. Posers therefore stand close, beside or in front of the
+// truck, partly obscuring it: it is big, and a bot at the old area-photo
+// ring radius posed outside the picture entirely (feedback 154754bf).
+export const TRUCK_POSE_FRAME = 1.6;
+export function truckPoseInFrame(g, p) {
+  const task = g.inspector?.task;
+  if (task?.type !== 'truck-photo' || !task.center) return true;
+  const camera = task.goal || g.inspector, center = task.center;
+  const toCenter = Math.atan2(center.y - camera.y, center.x - camera.x);
+  const lens = { x: camera.x + Math.cos(toCenter) * 0.3, y: camera.y + Math.sin(toCenter) * 0.3 };
+  const dist = Math.hypot(center.x - lens.x, center.y - lens.y);
+  const view = Math.atan2(center.y - lens.y, center.x - lens.x);
+  const { pitch, vfov, hfov } = photoFraming({ scene: true, dist, view, frameRadius: 2.6,
+    frameArea: { w: TRUCK_POSE_FRAME, h: TRUCK_POSE_FRAME, layers: 3 } });
+  const dx = p.x - lens.x, dy = p.y - lens.y;
+  const forward = dx * Math.cos(view) + dy * Math.sin(view);
+  const side = -dx * Math.sin(view) + dy * Math.cos(view);
+  const z = 0.45 - 0.2; // bot mid-height over the lens height
+  const f2 = forward * Math.cos(pitch) + z * Math.sin(pitch);
+  const up = z * Math.cos(pitch) - forward * Math.sin(pitch);
+  return forward > 0.5 && f2 > 0
+    && Math.abs(Math.atan2(side, f2)) < hfov / 2 - 0.04
+    && Math.abs(Math.atan2(up, f2)) < vfov / 2 - 0.04;
+}
+
+function truckPosePoints(g, bot, task, center, camera, poseIndex, allowHallway) {
+  const toward = Math.atan2(camera.y - center.y, camera.x - center.x);
+  const u = { x: Math.cos(toward), y: Math.sin(toward) }; // centre -> camera
+  const v = { x: -u.y, y: u.x };
+  const truck = (g.trucks || []).find((t) => t.id === task.truckId);
+  const lens = { x: camera.x - u.x * 0.3, y: camera.y - u.y * 0.3 };
+  const rank = Math.floor(poseIndex / 2), side = poseIndex % 2 ? 1 : -1;
+  const idealU = [0.95, 1.25, 0.55, 1.45][rank % 4];
+  const idealV = [0.8, 0.55, 1.1, 0.95][rank % 4];
+  const seen = new Set(), primary = [], fallback = [];
+  for (const sgn of [side, -side]) {
+    const list = [];
+    for (const du of [1.45, 1.15, 0.85, 0.55, 0.25, -0.05, -0.45, -0.85])
+      for (const dv of [0.45, 0.75, 1.05, 1.35]) {
+        const p0 = { x: center.x + u.x * du + v.x * sgn * dv,
+          y: center.y + u.y * du + v.y * sgn * dv };
+        const p = { x: (Math.floor(p0.x / CELL) + 0.5) * CELL,
+          y: (Math.floor(p0.y / CELL) + 0.5) * CELL };
+        const key = `${p.x},${p.y}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        if (!poseSpot(g, bot, p, allowHallway) || !truckPoseInFrame(g, p)) continue;
+        // Close and obscuring is welcome; hidden behind the truck is not.
+        if (truck && sightHits(lens, p, center.x, center.y,
+          (FL.front - FL.back) / 2, FL.halfW, truck.fl.a)) continue;
+        list.push({ p, score: Math.hypot(du - idealU, dv - idealV) });
+      }
+    list.sort((a, b) => a.score - b.score);
+    if (sgn === side) primary.push(...list.slice(0, 8).map((e) => e.p)),
+      fallback.push(...list.slice(8).map((e) => e.p));
+    else fallback.push(...list.map((e) => e.p));
+  }
+  return { primary, fallback };
+}
+
 function tapePhotoPath(g, bot, areaKey, allowHallway) {
   const task = g.inspector?.task;
   const area = task?.type === 'truck-photo' ? task.area
@@ -201,6 +264,22 @@ function tapePhotoPath(g, bot, areaKey, allowHallway) {
   const index = photoFollowerIndex(g, bot, areaKey);
   if (index < 0) return null;
   const truckPhoto = task.type === 'truck-photo';
+  if (truckPhoto) {
+    const center = task.center || { x: area.x + area.w / 2, y: area.y + area.h / 2 };
+    const camera = task.goal || g.inspector;
+    const { primary, fallback } = truckPosePoints(g, bot, task, center, camera, index + (task.poseSeed || 0), allowHallway);
+    const grid = buildGrid(g, 0.45, false, bot);
+    // Assigned side first for the lineup; the wider fallback (other side,
+    // more angles/radii) only when no primary spot is reachable, so one
+    // stack on the assigned side cannot leave a poser goalless.
+    for (const points of [primary, fallback]) {
+      if (!points.length || !parkingInReach(bot, points, 30)) continue;
+      const path = parkingGoalPlan(g, bot, grid, points, allowHallway, 8000);
+      const end = path.at(-1) || bot, goal = points.find((p) => Math.hypot(end.x - p.x, end.y - p.y) < 0.01);
+      if (goal) return { path, goal };
+    }
+    return null;
+  }
   // Pose seed rotates who fans to which side, so repeat truck portraits
   // shuffle the lineup even with the same bots present.
   const poseIndex = index + (task.poseSeed || 0);
@@ -245,7 +324,8 @@ export function photoPoseAlmostReady(g, areaKey, threatened, maxRoute = 2) {
     const goal = bot.photoPoseGoal, view = bot.photoPoseView;
     if (bot.show !== 1 || bot.task || bot.workKey || bot.tapeJob || threatened(bot)
       || bot.photoPoseArea !== areaKey || !goal || !view || !camera
-      || Math.hypot(view.x - camera.x, view.y - camera.y) > 0.1 || bot.planKey === 'photo-yield') return false;
+      || Math.hypot(view.x - camera.x, view.y - camera.y) > 0.1 || bot.planKey === 'photo-yield'
+      || !truckPoseInFrame(g, goal)) return false;
     const route = [...(bot.passing ? [bot.passing, ...(bot.passing.next ? [bot.passing.next] : [])] : []), ...(bot.path || [])];
     if (route.length) {
       const end = route.at(-1);

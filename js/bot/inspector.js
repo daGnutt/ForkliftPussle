@@ -11,7 +11,7 @@ import { addBotShape, addLightbar } from './mesh.js';
 import { routeReady, routeResult } from './recovery.js';
 import { playerOf } from './companion.js';
 import { shiftBump } from '../shiftreport.js';
-import { sightHits, photoPoseAlmostReady } from './loiter.js';
+import { sightHits, photoPoseAlmostReady, truckPoseInFrame } from './loiter.js';
 
 // ============================================================================
 // 1. CONSTANTS & FACTORY
@@ -69,12 +69,11 @@ export const TRUCK_PHOTO_POSE_ROUTE = 16;
 // and positions, and the flash (or an abort) releases it with the task.
 export const TRUCK_PHOTO_DRIVER_TURN_SECS = 0.8;
 export const TRUCK_PHOTO_DRIVER_TURN_MAX = 2 * Math.PI / 3; // 120 degrees
-// The posing area around the truck is 3.4 tiles, but the photo frame is
-// smaller: photoFraming adds a 0.95 margin per side for posing bots, so a
-// 3.4 frame reaches 5.3 tiles across and its near corners land behind the
-// lens at portrait distance. A 1.6 frame plus the margin reaches 1.75
-// from the centre, exactly covering the posing ring.
-const TRUCK_FRAME = 1.6;
+// The photo frame is 1.6 tiles: photoFraming adds a 0.95 margin per side
+// for posing bots, so a wider frame's near corners land behind the lens at
+// portrait distance. Posers stand close inside this frame (loiter.js
+// truckPosePoints), beside or in front of the truck.
+const TRUCK_FRAME = 1.6; // matches TRUCK_POSE_FRAME in loiter.js
 export const TRUCK_PHOTO_CAPTIONS = [
   'THE TRUCK HAS NOT MOVED. WE HAVE.',
   'STILL LIFE, WITH FORKLIFT.',
@@ -991,6 +990,7 @@ function stepTruckPhotoWork(g, bot, dt, task) {
   // (or two already posing) the portrait fires as soon as posers settle.
   const readyPosers = bots(g).filter((other) => other !== bot && other.show === 1
     && other.tapeFollowArea === task.key && other.photoPoseGoal
+    && truckPoseInFrame(g, other.photoPoseGoal)
     && Math.hypot(other.x - other.photoPoseGoal.x, other.y - other.photoPoseGoal.y) < 0.4).length;
   // Summoned posers still emerging from the hatch count as potential:
   // the shot holds for them just as for a busy bot that may join.
