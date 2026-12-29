@@ -873,6 +873,31 @@ function pickTruckPhotoJob(g, bot, jobs) {
   return best;
 }
 
+// A portrait with nobody in it is a missed group picture, and on a clean
+// map the cleaner and cone bot stay in the hatch for want of work. At pick
+// time (so they travel while the Inspector travels) call them out, cleaner
+// first, only until two non-Inspector bots are out or on their way. They
+// are the existing roster bots, so no serial numbers are consumed; after
+// the photo they stay out loitering like normal traffic. A candidate with
+// real work waiting is not summoned: oil would claim the cleaner instead
+// of posing, and a known cone placement (a coneStatus record, a task, or
+// a work key) outranks posing for the cone bot. A hidden cone bot with
+// none of those has no placement job its own step would emerge for.
+export function summonTruckPhotoPosers(g, bot) {
+  const outOrComing = () => bots(g).filter((other) => other !== bot
+    && (other.show > 0 && !other.leaving || other.debugSpawn)).length;
+  if (outOrComing() >= 2) return;
+  const cleaner = g.bot;
+  if (cleaner && cleaner.show < 1 && !cleaner.debugSpawn && !cleaner.task
+    && !(g.oil || []).length) {
+    cleaner.debugSpawn = true;
+    if (outOrComing() >= 2) return;
+  }
+  const cone = g.coneBot;
+  if (cone && cone.show < 1 && !cone.debugSpawn && !cone.task && !cone.workKey
+    && !Object.keys(cone.coneStatus || {}).length) cone.debugSpawn = true;
+}
+
 function truckPhotoTruck(g, task) {
   const truck = (g.trucks || []).find((t) => t.id === task.truckId);
   if (!truckStill(truck)) return null;
@@ -929,7 +954,10 @@ function stepTruckPhotoWork(g, bot, dt, task) {
   const readyPosers = bots(g).filter((other) => other !== bot && other.show === 1
     && other.tapeFollowArea === task.key && other.photoPoseGoal
     && Math.hypot(other.x - other.photoPoseGoal.x, other.y - other.photoPoseGoal.y) < 0.4).length;
-  const potentialPosers = bots(g).filter((other) => other !== bot && other.show === 1
+  // Summoned posers still emerging from the hatch count as potential:
+  // the shot holds for them just as for a busy bot that may join.
+  const potentialPosers = bots(g).filter((other) => other !== bot
+    && (other.show > 0 && !other.leaving || other.debugSpawn)
     && other.state !== 'flee').length;
   if (!timedOut && (bot.shooting < AREA_SECS
     || photoPoseAlmostReady(g, task.key, (candidate) => threatOf(g, candidate, true).kind,
@@ -1264,6 +1292,10 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
     if (bot.routeFailed) return;
     if (best) {
       assignInspectorPick(bot, best);
+      // Summon posers at pick time, not scan start, so they emerge and
+      // travel while the Inspector does. An approach leg re-picks on
+      // arrival; the count then already includes anyone summoned.
+      if (best.truckId !== undefined) summonTruckPhotoPosers(g, bot);
     } else if (truckBlocked) {
       startTruckWait(g, bot, grid, truckBlocked.score, false, null, truckBlocked.scoreBound, truckBlocked.openPath);
       bot.repath = REPLAN;

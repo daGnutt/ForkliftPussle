@@ -2716,6 +2716,92 @@ for (const { x, y, a, cones } of [
         'a ready poser does not wait out the cap');
     }
   }
+
+  { // summon: fewer than two bots out calls the cleaner, then the cone bot
+    const summonSetup = (...kinds) => {
+      const g = solo('inspector', 'bot', 'coneBot', ...kinds);
+      out(g.inspector, { x: 3, y: 6, state: 'loiter', repath: 0 });
+      Object.assign(g.fl, { x: 10, y: 6, a: 0, speed: 0 });
+      g.trucks[0].input = {};
+      g.inspector.truckPhotoIdle = { 0: TRUCK_PHOTO_IDLE_SECS };
+      const step = (dt = 0.05) => {
+        g.clock += dt;
+        stepInspector(g, dt, g.zones, () => null, () => false);
+      };
+      return { g, step };
+    };
+    { // nobody out: both are summoned at pick time, and both emerge
+      const { g, step } = summonSetup();
+      assert.equal(g.bot.show, 0, 'the cleaner starts hidden on a clean map');
+      assert.equal(g.coneBot.show, 0, 'the cone bot starts hidden too');
+      step();
+      assert.equal(g.inspector.task?.type, 'truck-photo');
+      assert.ok(g.bot.debugSpawn, 'the cleaner is summoned for the portrait');
+      assert.ok(g.coneBot.debugSpawn, 'the cone bot is summoned second');
+      for (let i = 0; i < 400 && (g.bot.show < 1 || g.coneBot.show < 1); i++) {
+        g.clock += 0.05;
+        stepBot(g, 0.05, OIL_DROP_AREA);
+        stepConeBot(g, 0.05, [], () => null);
+      }
+      assert.equal(g.bot.show, 1, 'the summoned cleaner emerges');
+      assert.equal(g.coneBot.show, 1, 'the summoned cone bot emerges');
+    }
+    { // one bot already out: only the cleaner is called, to reach two
+      const { g, step } = summonSetup('tapeBot');
+      out(g.tapeBot, { x: 3, y: 10, state: 'loiter' });
+      step();
+      assert.equal(g.inspector.task?.type, 'truck-photo');
+      assert.ok(g.bot.debugSpawn, 'one more bot is summoned to reach two out');
+      assert.ok(!g.coneBot.debugSpawn, 'the cone bot is not summoned past two');
+    }
+    { // two bots already out: nobody is summoned
+      const { g, step } = summonSetup('tapeBot', 'fixBot');
+      out(g.tapeBot, { x: 3, y: 10, state: 'loiter' });
+      out(g.fixBot, { x: 3, y: 3, state: 'loiter' });
+      step();
+      assert.equal(g.inspector.task?.type, 'truck-photo');
+      assert.ok(!g.bot.debugSpawn && !g.coneBot.debugSpawn,
+        'two bots out is enough; the hatch stays shut');
+    }
+    { // oil waiting claims the cleaner: it is not summoned, the cone bot is
+      const { g, step } = summonSetup();
+      g.oil = [{ id: 1, x: 5, y: 5, r: 0.3, drops: 5 }];
+      step();
+      assert.equal(g.inspector.task?.type, 'truck-photo');
+      assert.ok(!g.bot.debugSpawn, 'oil work guards the cleaner from summoning');
+      assert.ok(g.coneBot.debugSpawn, 'the cone bot is still summoned');
+    }
+    { // a known cone placement guards the cone bot; the cleaner still comes
+      const { g, step } = summonSetup();
+      g.coneBot.coneStatus = { 'zone:1': { status: 'blocked', x: 5, y: 5 } };
+      step();
+      assert.equal(g.inspector.task?.type, 'truck-photo');
+      assert.ok(g.bot.debugSpawn, 'the cleaner is summoned');
+      assert.ok(!g.coneBot.debugSpawn,
+        'cone placement work guards the cone bot from summoning');
+    }
+    { // the hold counts a summoned bot still in the hatch as a potential poser
+      const g = solo('inspector', 'bot'), key = 'truck-photo:0';
+      Object.assign(g.fl, { x: 10, y: 6, a: 0, speed: 0 });
+      g.trucks[0].input = {};
+      out(g.inspector, { x: 13, y: 6, a: Math.PI, state: 'working', shooting: 0,
+        task: { type: 'truck-photo', key, truckId: 0, center: { x: 9.225, y: 6 },
+          area: { x: 7.525, y: 4.3, w: 3.4, h: 3.4 }, target: { x: 9.225, y: 6 },
+          goal: { x: 13, y: 6 }, poseSeed: 0 },
+        job: { key, phase: 'truck-photo', truckId: 0 } });
+      g.bot.debugSpawn = true; // summoned, not yet emerged
+      const step = (dt = 0.05) => {
+        g.clock += dt;
+        stepInspector(g, dt, g.zones, () => null, () => false);
+      };
+      for (let i = 0; i < (AREA_SECS + 1) / 0.05; i++) step();
+      assert.equal(g.inspections.truckPhotos?.length || 0, 0,
+        'a summoned poser still emerging holds the portrait');
+      for (let i = 0; i < TRUCK_PHOTO_MAX_SECS / 0.05 && !g.inspections.truckPhotos?.length; i++) step();
+      assert.equal(g.inspections.truckPhotos?.length, 1,
+        'the summoned-poser wait still ends at the cap');
+    }
+  }
 }
 
 // Level 125: an area in a pocket at the south map edge (wall north, wall
