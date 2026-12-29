@@ -2569,7 +2569,10 @@ for (const { x, y, a, cones } of [
     assert.equal(b.task?.type, 'truck-photo', '20 s still generates the lowest-priority job');
     for (let i = 0; i < 2000 && g.inspections.truckPhotos.at(-1)?.caption === 'OLD'; i++) step();
     const photo = g.inspections.truckPhotos.at(-1);
-    assert.equal(photo.caption, TRUCK_PHOTO_CAPTIONS[0], 'bot-tone caption on the portrait');
+    assert.equal(TRUCK_PHOTO_CAPTIONS.length, 12, 'four originals plus eight fangirl captions');
+    assert.equal(new Set(TRUCK_PHOTO_CAPTIONS).size, TRUCK_PHOTO_CAPTIONS.length, 'captions are unique');
+    assert.ok(TRUCK_PHOTO_CAPTIONS.every((c) => typeof c === 'string' && c.length > 0), 'caption pool is dense');
+    assert.equal(photo.caption, TRUCK_PHOTO_CAPTIONS[4], 'first portrait is seeded by level, not always caption zero');
     assert.equal(g.photo, photo, 'the portrait pops up like other inspector photos');
     assert.equal(g.inspections.truckPhotos.length, 4, 'only the latest four truck photos are kept');
     assert.ok(endPhotos(g).includes(photo), 'truck portraits join the end gallery');
@@ -2579,9 +2582,14 @@ for (const { x, y, a, cones } of [
     for (let i = 0; i < 10 && !b.task; i++) step(1);
     assert.equal(b.task?.type, 'truck-photo', 'a still truck earns another portrait after cooldown');
     assert.ok(g.clock - takenAt >= TRUCK_PHOTO_COOLDOWN_SECS - 1e-9, 'about once a minute while parked');
-    assert.equal(b.task.poseSeed, 1, 'the next portrait rotates camera/pose seed');
-    g.fl.speed = 1; step();
-    assert.equal(b.task, null, 'the truck driving off abandons the portrait');
+    assert.equal(b.task.poseSeed, 5, 'the next portrait rotates camera/pose seed');
+    b.truckPhotoSerial = 0; // a replaced inspector must not restart rotation
+    for (let i = 0; i < 2000 && g.inspections.truckPhotos.at(-1) === photo; i++) step();
+    const second = g.inspections.truckPhotos.at(-1);
+    assert.notEqual(second, photo, 'second portrait completes');
+    assert.equal(second.caption, TRUCK_PHOTO_CAPTIONS[5], 'consecutive portraits rotate captions');
+    assert.notEqual(second.caption, photo.caption, 'consecutive captions differ');
+    assert.equal(g.inspections.truckPhotoSerial, 6, 'serial persists in inspections, not on the bot');
   }
 
   { // stack and area jobs both outrank the truck portrait

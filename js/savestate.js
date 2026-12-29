@@ -81,6 +81,7 @@ function restoreInspections(g, data) {
       photos: legacy.photos || {},
       areaPhotos: legacy.areaPhotos || {},
       truckPhotos: legacy.truckPhotos || [],
+      truckPhotoSerial: legacy.truckPhotoSerial,
       checkedAreas: legacy.checkedAreas || [],
     };
   }
@@ -88,6 +89,7 @@ function restoreInspections(g, data) {
     g.inspections.areaPhotos ||= {};
     g.inspections.truckPhotos = Array.isArray(g.inspections.truckPhotos)
       ? g.inspections.truckPhotos.slice(-4) : [];
+    if (!Number.isFinite(g.inspections.truckPhotoSerial)) delete g.inspections.truckPhotoSerial;
   }
   // Perfect stack photos are forgotten after showing: prune scenes/recall
   // from saves written before that rule (the verdict stub stays).
@@ -114,7 +116,7 @@ function restoreInspections(g, data) {
     for (const p of pens) delete p.inspected;
   }
   if (g.hard && ![2, 3, INSPECTION_VERSION].includes(data.inspectionVersion)) {
-    g.inspections = { seen: [], sigs: {}, photos: {}, areaPhotos: {}, truckPhotos: [], checkedAreas: [], recall: {} };
+    g.inspections = { seen: [], sigs: {}, photos: {}, areaPhotos: {}, truckPhotos: [], truckPhotoSerial: (g.level || 0) + (g.seed || 0), checkedAreas: [], recall: {} };
     g.photo = null;
     return;
   }

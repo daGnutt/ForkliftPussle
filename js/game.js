@@ -965,7 +965,7 @@ export function gameFromLayout(lvl, levelNumber, seed = 0, hard = false, serialB
     doors: lvl.doors,
     rooms: lvl.rooms,
     stacks: lvl.stacks.map((s) => wonkyStack(s)),
-    inspections: { seen: [], sigs: {}, photos: {}, areaPhotos: {}, truckPhotos: [], checkedAreas: [], recall: {} },
+    inspections: { seen: [], sigs: {}, photos: {}, areaPhotos: {}, truckPhotos: [], truckPhotoSerial: serialBase + seed, checkedAreas: [], recall: {} },
     shift: newShiftStats(), // shift-report counters (host-counted, saved/snapshotted)
     parking: { ...toWorld(lvl.start, (FL.back + FL.front) / 2, 0), a: lvl.start.a },
     start: { x: lvl.start.x, y: lvl.start.y, a: lvl.start.a },

@@ -64,7 +64,29 @@ export const TRUCK_PHOTO_CAPTIONS = [
   'STILL LIFE, WITH FORKLIFT.',
   'WE POSED. THE TRUCK PRETENDED NOT TO NOTICE.',
   'GROUP PHOTO. THE TRUCK IS THE TALL ONE.',
+  'WE CAME. WE SAW. WE POSED WITH THE TRUCK.',
+  'THE TRUCK LOOKED AT US. PROBABLY.',
+  'AUTOGRAPHS LATER. PHOTO FIRST.',
+  'WE PRACTISED THIS POSE ALL SHIFT.',
+  'THE FORKS. THE WHEELS. THE PRESENCE.',
+  'CLOSE ENOUGH TO HEAR THE BEEP.',
+  'OUR FAVOURITE TRUCK. DO NOT TELL THE OTHERS.',
+  'WE ARE NOT FOLLOWING THE TRUCK. WE ARE ESCORTING IT.',
 ];
+
+// The portrait serial lives in inspections, not on the inspector bot: a
+// replaced inspector must not restart the caption/camera rotation, and
+// seeding it from level+seed means the first portrait of a level is not
+// always caption zero. Inspections are saved and snapshotted, so the
+// rotation survives saves, replacement and guests.
+export function truckPhotoSerial(g, bot) {
+  const insp = (g.inspections ||= {});
+  if (!Number.isFinite(insp.truckPhotoSerial)) {
+    insp.truckPhotoSerial = Number.isFinite(bot?.truckPhotoSerial)
+      ? bot.truckPhotoSerial : (g.level || 0) + (g.seed || 0);
+  }
+  return insp.truckPhotoSerial;
+}
 const LAMP_JOINT = [-0.12, 0.09, 0.65], LAMP_LENGTH = 0.23, LAMP_FRONT = LAMP_LENGTH * 2 / 3;
 export const LAMP_MAX_SPEED = 3;
 const LAMP_SPRING = 8;
@@ -769,7 +791,7 @@ export function findTruckPhotoJobs(g, bot) {
 // truck vary in camera and in who stands where.
 function pickTruckPhotoJob(g, bot, jobs) {
   const grid = buildGrid(g, 0.45, false, bot);
-  const serial = bot.truckPhotoSerial || 0;
+  const serial = truckPhotoSerial(g, bot);
   let best = null;
   for (const job of jobs) {
     const { center, truck } = job;
@@ -820,7 +842,7 @@ function photographTruck(g, bot, task) {
   const lens = { x: bot.x + Math.cos(bot.a) * 0.3, y: bot.y + Math.sin(bot.a) * 0.3 };
   const view = Math.atan2(center.y - lens.y, center.x - lens.x);
   const dist = Math.hypot(center.x - lens.x, center.y - lens.y);
-  const serial = bot.truckPhotoSerial || 0;
+  const serial = truckPhotoSerial(g, bot);
   const photo = makePhoto(null, true, view, dist, (g.photo?.n || 0) + 1, g.clock);
   photo.truckPhoto = true;
   photo.truckId = task.truckId;
@@ -835,7 +857,7 @@ function photographTruck(g, bot, task) {
   shiftBump(g, 'photosTaken');
   (g.hits ||= []).push({ x: bot.x, y: bot.y, z: 0.5, t: g.clock, owner: null, check: 'perfect' });
   bot.flash = 1; bot.lastJobType = 'truck';
-  bot.truckPhotoSerial = serial + 1;
+  g.inspections.truckPhotoSerial = serial + 1;
   (bot.truckPhotoCooldownUntil ||= {})[task.truckId] = g.clock + TRUCK_PHOTO_COOLDOWN_SECS;
   if (bot.truckPhotoIdle) bot.truckPhotoIdle[task.truckId] = 0;
   abortInspectorJob(g, bot);
