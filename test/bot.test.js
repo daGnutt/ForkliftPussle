@@ -24,7 +24,7 @@ import { stepHead, threatOf, settle, setState, yellIfBlocked, FLARE_CHANCE, FLAR
 import { goHome, sightHits, viewingSpot, stepLoiter } from '../js/bot/loiter.js';
 import { stepWorker } from '../js/bot/worker.js';
 import { stepCompanions, roomAt, markPlayerPens, playerOf } from '../js/bot/companion.js';
-import { BOX_SECS, AREA_SECS, AREA_MAX_SECS, LAMP_MAX_SPEED, PHOTO_OBSCURED_MAX_ATTEMPTS, TRUCK_PHOTO_IDLE_SECS, TRUCK_PHOTO_COOLDOWN_SECS, TRUCK_PHOTO_MAX_SECS, TRUCK_PHOTO_POSE_ROUTE, TRUCK_PHOTO_CAPTIONS, findTruckPhotoJobs, inspectorFlashlight, inspectorLampPose, scanBeam, pendingZones } from '../js/bot/inspector.js';
+import { BOX_SECS, AREA_SECS, AREA_MAX_SECS, LAMP_MAX_SPEED, PHOTO_OBSCURED_MAX_ATTEMPTS, TRUCK_PHOTO_IDLE_SECS, TRUCK_PHOTO_COOLDOWN_SECS, TRUCK_PHOTO_MAX_SECS, TRUCK_PHOTO_POSE_ROUTE, TRUCK_PHOTO_CAPTIONS, TRUCK_PHOTO_DRIVER_TURN_SECS, TRUCK_PHOTO_DRIVER_TURN_MAX, findTruckPhotoJobs, truckPhotoDriverTurn, inspectorFlashlight, inspectorLampPose, scanBeam, pendingZones } from '../js/bot/inspector.js';
 import { snapshot, applySnapshot } from '../js/net/protocol.js';
 import { SPEED, boostFactor, BOOST_SECS, BOOST_COOLDOWN_SECS } from '../js/bot/common.js';
 import { hornGreeting, stepGreetPause } from '../js/bot/state.js';
@@ -2801,6 +2801,46 @@ for (const { x, y, a, cones } of [
       assert.equal(g.inspections.truckPhotos?.length, 1,
         'the summoned-poser wait still ends at the cap');
     }
+  }
+
+  { // driver turn: eases toward the Inspector during the scan, clamped,
+    // released with the task, and baked into the captured scene only
+    const { g, b, step } = setup();
+    b.truckPhotoIdle = { 0: TRUCK_PHOTO_IDLE_SECS };
+    g.truck.cameraLook = { yaw: 0.3, pitch: 0.1, autoHead: false };
+    step();
+    assert.equal(b.task?.type, 'truck-photo');
+    assert.equal(truckPhotoDriverTurn(g, 0), null,
+      'no turn while the Inspector is still travelling');
+    // Park the Inspector behind the truck: the turn clamps at 120 degrees.
+    Object.assign(b, { x: 4, y: 6, a: 0, path: [], repath: 1e9, shooting: 0 });
+    b.task.goal = { x: 4, y: 6 };
+    b.task.approach = false;
+    b.task.photoScanStartedAt = g.clock;
+    let turn = truckPhotoDriverTurn(g, 0);
+    assert.ok(turn && Math.abs(Math.abs(turn.targetYaw) - TRUCK_PHOTO_DRIVER_TURN_MAX) < 1e-9,
+      'a viewpoint behind the truck clamps the head turn');
+    assert.equal(turn.ease, 0, 'the turn eases in from scan start');
+    g.clock += TRUCK_PHOTO_DRIVER_TURN_SECS / 2;
+    turn = truckPhotoDriverTurn(g, 0);
+    assert.ok(Math.abs(turn.ease - 0.5) < 1e-9, 'halfway through the ease at half time');
+    g.clock += TRUCK_PHOTO_DRIVER_TURN_SECS;
+    assert.equal(truckPhotoDriverTurn(g, 0).ease, 1, 'the turn completes');
+    assert.equal(truckPhotoDriverTurn(g, 99), null, 'only the subject driver turns');
+    // Finish the portrait: the scene bakes the turn, the live synced
+    // cameraLook is never overwritten, and the flash releases the pose.
+    for (let i = 0; i < 2000 && !g.inspections.truckPhotos?.length; i++) step();
+    const photo = g.inspections.truckPhotos.at(-1);
+    assert.ok(photo, 'the portrait is taken');
+    const baked = photo.scene.state.trucks.find((t) => t.id === 0).cameraLook;
+    assert.ok(Math.abs(Math.abs(baked.yaw) - TRUCK_PHOTO_DRIVER_TURN_MAX) < 1e-9
+      && baked.pitch === 0 && baked.autoHead === false,
+      'the captured scene bakes the clamped driver turn');
+    assert.deepEqual(g.truck.cameraLook, { yaw: 0.3, pitch: 0.1, autoHead: false },
+      'the live synced cameraLook is not overwritten');
+    assert.equal(truckPhotoDriverTurn(g, 0), null, 'the flash releases the turn');
+    assert.equal(photo.scene.state.inspector.task, undefined,
+      'the scene carries no task to re-derive the turn from');
   }
 }
 

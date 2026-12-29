@@ -1447,6 +1447,30 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   }
 }
 
+// Truck-portrait driver turn: live in overview, visual only (the synced
+// cameraLook is read, never written), skipped in the subject's own cabin.
+{
+  const g = newGame(4, 0);
+  Object.assign(g.fl, { x: 10, y: 6, a: 0, speed: 0, steer: 0 });
+  g.truck.cameraLook = { yaw: 0, pitch: 0, autoHead: false };
+  g.clock = 10;
+  Object.assign(g.inspector, { x: 10, y: 10, a: -Math.PI / 2, show: 1, state: 'working', task: null });
+  const eye = [10, 6];
+  const plainOv = dynamicMeshes(g, 'ov', eye).opaque.floats();
+  const plainPov = dynamicMeshes(g, 'pov', eye).opaque.floats();
+  g.inspector.task = { type: 'truck-photo', key: 'truck-photo:0', truckId: 0,
+    center: { x: 9.225, y: 6 }, goal: { x: 10, y: 10 }, photoScanStartedAt: 9 };
+  const turnedOv = dynamicMeshes(g, 'ov', eye).opaque.floats();
+  assert.notDeepEqual(turnedOv, plainOv, 'the driver turns toward the Inspector live');
+  assert.deepEqual(g.truck.cameraLook, { yaw: 0, pitch: 0, autoHead: false },
+    'the live turn does not overwrite the synced cameraLook');
+  assert.deepEqual(dynamicMeshes(g, 'pov', eye).opaque.floats(), plainPov,
+    "the subject's own cabin view skips the live turn");
+  g.inspector.task = null;
+  assert.deepEqual(dynamicMeshes(g, 'ov', eye).opaque.floats(), plainOv,
+    'the turn releases with the task');
+}
+
 // Observer and desktop driving score bars stay visible in fullscreen.
 {
   const g = newGame(1);

@@ -137,6 +137,25 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.equal(guest.truck.cameraLook, null);
 }
 
+// Truck-portrait driver turn on a guest: derived from the synced scan
+// state, with the synced cameraLook left exactly as sent.
+{
+  const host = newGame(4, 0), guest = newGame(4, 0);
+  Object.assign(host.fl, { x: 10, y: 6, a: 0, speed: 0, steer: 0 });
+  host.truck.cameraLook = { yaw: 0, pitch: 0, autoHead: false };
+  host.clock = 10;
+  Object.assign(host.inspector, { x: 10, y: 10, a: -Math.PI / 2, show: 1, state: 'working',
+    task: { type: 'truck-photo', key: 'truck-photo:0', truckId: 0,
+      center: { x: 9.225, y: 6 }, goal: { x: 10, y: 10 }, photoScanStartedAt: 9 } });
+  applySnapshot(guest, structuredClone(snapshot(host)));
+  const turned = dynamicMeshes(guest, 'ov', [10, 6]).opaque.floats();
+  assert.deepEqual(guest.truck.cameraLook, { yaw: 0, pitch: 0, autoHead: false },
+    'rendering the turn does not overwrite the synced cameraLook');
+  guest.inspector.task = null;
+  assert.notDeepEqual(dynamicMeshes(guest, 'ov', [10, 6]).opaque.floats(), turned,
+    'the guest driver turns from synced state alone');
+}
+
 // Guest prediction uses the host's current station mast instead of a regenerated one.
 {
   const g = newGame(1);

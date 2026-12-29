@@ -2,7 +2,7 @@ import { addBotMeshes } from '../bot/render.js';
 import { beaconState, bots } from '../bot/common.js';
 import { beaconPulse } from '../bot/state.js';
 import { beaconLightsOn } from '../beacon-lights.js';
-import { inspectorFlashlight } from '../bot/inspector.js';
+import { inspectorFlashlight, truckPhotoDriverTurn } from '../bot/inspector.js';
 import { repairBeaconState } from '../bot/sorterbot.js';
 import { decalsEnabled, floorDecals, floorGrateDecal, overheadDecals, skidMark } from '../decals.js';
 import { animatedDoors, BOGIE, numberRects, rampDecals, TRUCK_H, truckBays, truckFloorArt, truckGeom, truckPaint, truckRoofs, yardRects } from '../endless.js';
@@ -606,6 +606,20 @@ export function dynamicMeshes(g, mode, eye, driverCamera = null, reusable = fals
     if (look?.chase) return syncedChaseDriverCamera(t, look);
     return povCamera(t, 1, 1, look, look ? look.autoHead !== false : true);
   };
+  // Truck-portrait driver turn: visual only, derived from the synced scan
+  // state on every client. The truck's cameraLook is read for the base
+  // pose and never written, so multiplayer sync is untouched. Photo
+  // scenes carry the turn baked into their frozen cameraLook instead.
+  const portraitDriverCamera = (t, baseCamera) => {
+    if (g.photoScene) return baseCamera;
+    const turn = truckPhotoDriverTurn(g, t.truck.id);
+    if (!turn) return baseCamera;
+    const r = baseCamera?.pose?.r;
+    const baseYaw = r ? Math.atan2(-r[0], r[1]) - t.fl.a : 0;
+    const delta = Math.atan2(Math.sin(turn.targetYaw - baseYaw),
+      Math.cos(turn.targetYaw - baseYaw));
+    return povCamera(t, 1, 1, { yaw: baseYaw + delta * turn.ease, pitch: 0 }, false);
+  };
   tm.append(dirtMesh(g), 0, 0, 0, 0);
   addBotMeshes(om, tm, g);
   for (const st0 of g.stacks) {
@@ -628,7 +642,7 @@ export function dynamicMeshes(g, mode, eye, driverCamera = null, reusable = fals
     const transform = popScale < 1 ? { x: t.fl.x, y: t.fl.y, z: lift, scale: popScale } : null;
     om.transform = tm.transform = transform;
     addCarried(m, tm, t);
-    addForklift(m, t, truckCamera(t), false, mode === 'ov'); // roof display: overview/chase only, not cabin
+    addForklift(m, t, portraitDriverCamera(t, truckCamera(t)), false, mode === 'ov'); // roof display: overview/chase only, not cabin
     addCabDisplay(m, t); // A-pillar box is part of the model: on every truck, in every view
     addForks(m, t);
     om.transform = tm.transform = null;
@@ -636,7 +650,13 @@ export function dynamicMeshes(g, mode, eye, driverCamera = null, reusable = fals
   }
   const bare = mode === 'pov' && !g.photoScene && bareForksEnabled();
   if (!g.truck.gone) {
-    if (!bare) addForklift(om, g, driverCamera || truckCamera(g), mode === 'pov' && !g.photoScene, mode === 'ov');
+    // The subject's own live cabin view skips the turn (the head is hidden
+    // there and the torso must not fight the player's look); the captured
+    // photo still bakes it. Every other view turns live.
+    const ownCab = mode === 'pov' && !g.photoScene;
+    const baseCamera = driverCamera || truckCamera(g);
+    if (!bare) addForklift(om, g, ownCab ? baseCamera : portraitDriverCamera(g, baseCamera),
+      mode === 'pov' && !g.photoScene, mode === 'ov');
     addForks(om, g, bare);
     // Cabin A-pillar display: part of the model in every view (chase/overview/minimap too,
     // too small to read there), outside the body branch so bare forks keeps it (box only

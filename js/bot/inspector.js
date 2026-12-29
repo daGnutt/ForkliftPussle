@@ -62,6 +62,13 @@ export const TRUCK_PHOTO_MAX = 4;
 // off abandons the portrait at once, so the wait cannot stall a level end.
 export const TRUCK_PHOTO_MAX_SECS = 12;
 export const TRUCK_PHOTO_POSE_ROUTE = 16;
+// During the portrait scan the subject driver turns to face the Inspector:
+// a visual-only pose override (scene.js), easing over this long from scan
+// start, clamped to a believable head turn. It never writes the truck's
+// synced cameraLook; every client derives it from the synced task, clock
+// and positions, and the flash (or an abort) releases it with the task.
+export const TRUCK_PHOTO_DRIVER_TURN_SECS = 0.8;
+export const TRUCK_PHOTO_DRIVER_TURN_MAX = 2 * Math.PI / 3; // 120 degrees
 // The posing area around the truck is 3.4 tiles, but the photo frame is
 // smaller: photoFraming adds a 0.95 margin per side for posing bots, so a
 // 3.4 frame reaches 5.3 tiles across and its near corners land behind the
@@ -898,6 +905,28 @@ export function summonTruckPhotoPosers(g, bot) {
     && !Object.keys(cone.coneStatus || {}).length) cone.debugSpawn = true;
 }
 
+// The subject driver's portrait turn, or null when no scan is running for
+// this truck (travelling, flashed, aborted: the pose is released). Yaw is
+// relative to the truck heading, from the seat toward the Inspector,
+// clamped; ease is the smoothstepped 0..1 progress since scan start, so
+// renderers blend from whatever pose the driver already had.
+export function truckPhotoDriverTurn(g, truckId) {
+  const inspector = g.inspector, task = inspector?.task;
+  if (task?.type !== 'truck-photo' || task.truckId !== truckId
+    || task.photoScanStartedAt == null || inspector.show !== 1
+    || inspector.state === 'flee') return null;
+  const truck = (g.trucks || []).find((t) => t.id === truckId);
+  if (!truck || truck.gone) return null;
+  const seat = toWorld(truck.fl, -0.75, 0);
+  const bearing = Math.atan2(inspector.y - seat.y, inspector.x - seat.x) - truck.fl.a;
+  const wrapped = Math.atan2(Math.sin(bearing), Math.cos(bearing));
+  const targetYaw = Math.max(-TRUCK_PHOTO_DRIVER_TURN_MAX,
+    Math.min(TRUCK_PHOTO_DRIVER_TURN_MAX, wrapped));
+  const k = Math.max(0, Math.min(1,
+    (g.clock - task.photoScanStartedAt) / TRUCK_PHOTO_DRIVER_TURN_SECS));
+  return { targetYaw, ease: k * k * (3 - 2 * k) };
+}
+
 function truckPhotoTruck(g, task) {
   const truck = (g.trucks || []).find((t) => t.id === task.truckId);
   if (!truckStill(truck)) return null;
@@ -920,6 +949,15 @@ function photographTruck(g, bot, task) {
   photo.frameRadius = 2.6;
   photo.frameArea = { w: TRUCK_FRAME, h: TRUCK_FRAME, layers: 3 };
   photo.scene = capturePhotoScene(g, null, view, dist, inspectorFlashlight(bot, g), center);
+  // Bake the driver's turn into the frozen scene only: the live pose is a
+  // visual override that never touches the synced cameraLook, and the
+  // scene's Inspector carries no task to re-derive it from. This also
+  // covers a subject whose local cabin view skipped the live turn.
+  const turn = truckPhotoDriverTurn(g, task.truckId);
+  const sceneTruck = photo.scene.state.trucks?.find((t) => t.id === task.truckId);
+  if (turn && sceneTruck) {
+    sceneTruck.cameraLook = { yaw: turn.targetYaw * turn.ease, pitch: 0, autoHead: false };
+  }
   g.photo = photo; // popup, like every inspector picture
   const ring = (g.inspections.truckPhotos ||= []);
   ring.push(photo);
