@@ -2012,7 +2012,11 @@ const repairStack = (layers, crash = {}) => {
   const game = repairWorld(), bot = game.sorterBot;
   const stack = repairStack([0, 1, 2, 1], { 0: 2, 2: 3 });
   game.stacks = [stack];
-  for (let i = 0; i < 3000 && (i < 10 || bot.jobs.length); i++) update(game, {}, 0.1);
+  const sorterHits = new Set();
+  for (let i = 0; i < 3000 && (i < 10 || bot.jobs.length); i++) {
+    update(game, {}, 0.1);
+    for (const h of game.hits || []) if (h.repairedBySorter) sorterHits.add(h);
+  }
   assert.equal(bot.jobs.length, 0, 'the repair-stack job finishes');
   assert.equal(game.stacks.length, 1, 'one stack remains');
   const done = game.stacks[0];
@@ -2027,6 +2031,7 @@ const repairStack = (layers, crash = {}) => {
     assert.ok(turn >= 5 - 1e-9 && turn <= 12 + 1e-9, `layer ${i} sloppy rotation ${turn}`);
   }
   assert.equal(bot.event?.type, 'repair-stack-complete');
+  assert.equal(sorterHits.size, 2, 'each damaged layer is tagged sorter-repaired, banner fires once at job end');
   assert.equal(bot.lastJobType, 'repair');
   assert.ok(!done.sorterToken && !done.sorterSorted, 'tokens released, sloppy stack not marked sorted');
 }

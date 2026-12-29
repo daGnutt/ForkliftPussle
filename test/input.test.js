@@ -18,6 +18,7 @@ import { repairArrowWanted, repairHintWanted, setRepairForce, setRepairTip, setS
 import { barrelTutorialStep, nearestSorterPad, BARREL_LEAK_KEY, BARREL_REFILL_KEY, BARREL_REFILL_WATCH_KEY } from '../js/barreltutorial.js';
 import { hitRows } from '../js/gl/overlay.js';
 import { runUnfocusedEnabled, setRunUnfocusedEnabled, RUN_UNFOCUSED_KEY, shouldAutopause, pauseBannerRect, pauseBannerHit } from '../js/autopause.js';
+import { createRepairBanner, repairBannerWanted, REPAIR_BANNER_SECS } from '../js/repairbanner.js';
 import { TUTORIAL_PARTS, loadTutorialParts, partDone, allTutorialPartsDone, tutorialCheckboxChecked, markTutorialPart, setExistingTutorialParts, hasDamagedBox, hasTumbledBox } from '../js/tutorialparts.js';
 const mkPad = ({ axes = [0, 0, 0, 0], pressed = [] } = {}) => ({
   connected: true, mapping: 'standard', axes,
@@ -270,8 +271,10 @@ assert.equal(hasGameplayInput({ forkUp: true }), true, 'fork input resumes a sav
   setSorterHint(null);
   assert.equal(gpsTargets(g).sorter, null);
   const main = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
-  assert.ok(main.includes("showReportToast('✔ Repaired')"), 'repair completion is a toast');
-  assert.ok(main.includes('Math.hypot(game.fl.x - h.x, game.fl.y - h.y) > 4'), 'no repair toast within a few tiles of the station');
+  assert.ok(main.includes("repairBanner.show('✔ Repair finished'"), 'manual repair completion is a banner, not a toast');
+  assert.ok(main.includes("repairBanner.show('✔ Sorter repair finished'"), 'sorter repair completion reuses the banner');
+  assert.ok(main.includes('!h.repairedBySorter'), 'sorter layers do not banner one by one');
+  assert.ok(!main.includes("showReportToast('✔ Repaired')"), 'the repair toast is gone');
   const css = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
   const toast = css.match(/#reportToast \{[^}]*\}/)[0];
   assert.ok(toast.includes('var(--splash1)') && toast.includes('var(--border)') && toast.includes('border-radius: 10px'), 'toast uses the end-of-level panel language');
@@ -1214,4 +1217,31 @@ console.log('input tests passed');
   const small = pauseBannerRect(320, 480);
   assert.equal(small.w, 280, 'banner shrinks to fit a narrow phone');
   assert.equal(pauseBannerHit(320, 480, 160, small.y + 26), true);
+}
+
+
+// Repair banner: far-only, auto-dismiss, touch dismiss, queue behind the
+// pause banner, newer completion replaces and restarts the clock.
+{
+  assert.equal(repairBannerWanted(4), false, 'at the station you see it finish');
+  assert.equal(repairBannerWanted(4.1), true, 'far away the banner tells you');
+  const b = createRepairBanner();
+  b.show('✔ Repair finished', 1000, false);
+  assert.equal(b.frame(1000, false), '✔ Repair finished');
+  assert.equal(b.frame(1000 + REPAIR_BANNER_SECS * 1000 - 1, false), '✔ Repair finished', 'still up just before timeout');
+  assert.equal(b.frame(1000 + REPAIR_BANNER_SECS * 1000, false), null, 'disappears by itself');
+  b.show('✔ Repair finished', 20000, false);
+  b.dismiss();
+  assert.equal(b.frame(20000, false), null, 'touch dismisses at once');
+  b.show('✔ Sorter repair finished', 30000, true); // pause banner owns the screen
+  assert.equal(b.frame(30000, true), null, 'queued behind autopause, not drawn over it');
+  assert.equal(b.frame(45000, true), null, 'queued banner does not expire unseen');
+  assert.equal(b.frame(45000, false), '✔ Sorter repair finished', 'shows once the screen is free');
+  b.show('✔ Repair finished', 46000, false);
+  assert.equal(b.frame(46000 + REPAIR_BANNER_SECS * 1000 - 1, false), '✔ Repair finished', 'newer completion restarts the clock');
+  const main = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+  const dismiss = main.slice(main.indexOf('Pressing the repair banner'), main.indexOf('Pressing the pause banner'));
+  assert.ok(dismiss.includes('stopImmediatePropagation') && dismiss.includes('pauseBannerHit'), 'banner press is consumed, no gameplay leak');
+  const render = readFileSync(new URL('../js/render.js', import.meta.url), 'utf8');
+  assert.ok(render.includes('view.repairBannerText && !view.waitingForInput'), 'pause banner wins the shared rect');
 }

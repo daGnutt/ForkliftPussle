@@ -26,6 +26,7 @@ import { botSpeedAtLeast } from './bot/common.js';
 import { botVoiceEvent } from './bot/speech.js';
 import { createBotChat, createBotChatView, bubbleChatMessage, botChatEnabled, setBotChatEnabled, botChatVisible } from './botchat.js';
 import { runUnfocusedEnabled, setRunUnfocusedEnabled, shouldAutopause, pauseBannerHit } from './autopause.js';
+import { createRepairBanner, repairBannerWanted } from './repairbanner.js';
 import { getConsent, setConsent, resolveAnswer, buildBotCrash, buildSlowTick, buildUserReport, buildShiftStats, reportCrash, reportShiftStats, submitUserReport } from './crashreport.js';
 import { setBareForks, bareForksEnabled } from './gl/models.js';
 import { setParticlesEnabled } from './gl/particles.js';
@@ -298,12 +299,15 @@ const botChatView = createBotChatView(document.getElementById('botChat'), botCha
     : text.toLowerCase();
 });
 let sorterCalls = new Map();
-const repairedToasts = new Set(); // keys of repair-completion hits already toasted
+const repairedSeen = new Set(); // keys of repair-completion hits already bannered
+const sorterRepairSeen = new Set(); // repair-stack completion events already bannered
+const repairBanner = createRepairBanner();
+const repairBannerBlocked = () => waitingForInput || splashOn || view.menuOpen || !!view.gallery;
 let heldForkPhoto = null, lastHeldKey = null;
 function watchBots() {
   const playDroid = (...a) => { if (game.status !== 'won') droid(...a); }; // silent on the end-of-level screen
   const loaded = botGame !== game; // first look at this game (new level, or restored from a save): its existing photo is not news
-  if (loaded) { botGame = game; botPrev = new Map(); botSaid = new WeakSet(); sorterCalls = new Map(); botChat.clear(); botChatView.clear(); }
+  if (loaded) { botGame = game; botPrev = new Map(); botSaid = new WeakSet(); sorterCalls = new Map(); repairedSeen.clear(); sorterRepairSeen.clear(); repairBanner.dismiss(); botChat.clear(); botChatView.clear(); }
   for (const pad of game.sorterPads || []) {
     const time = pad.call?.time;
     if (!loaded && time !== undefined && time > (sorterCalls.get(pad.id) ?? -Infinity) && game.clock - time < 1.2 && game.status !== 'won') {
@@ -354,17 +358,35 @@ function watchBots() {
   if (!held && heldForkPhoto) { hidePhoto(heldForkPhoto); heldForkPhoto = null; }
   lastHeldKey = heldKey;
   for (const h of game.hits || []) {
-    if (h.repaired) { // toast, visible wherever the player is (also for guests: hits sync)
+    if (h.repaired) { // banner, visible wherever the player is (also for guests: hits sync)
       const key = `${h.t}:${h.x}:${h.y}`;
-      // Within a few tiles of the station you see it finish yourself; toast only when farther away.
-      if (!repairedToasts.has(key)) { repairedToasts.add(key); if (!loaded && Math.hypot(game.fl.x - h.x, game.fl.y - h.y) > 4) showReportToast('✔ Repaired'); }
+      // Within a few tiles of the station you see it finish yourself;
+      // banner only when farther away. Sorter layers stay silent: the
+      // job-completion banner below covers the whole stack once.
+      if (!repairedSeen.has(key)) {
+        repairedSeen.add(key);
+        if (!loaded && !h.repairedBySorter && repairBannerWanted(Math.hypot(game.fl.x - h.x, game.fl.y - h.y)))
+          repairBanner.show('✔ Repair finished', performance.now(), repairBannerBlocked());
+      }
       continue;
     }
     if (!h.check || botSaid.has(h)) continue;
     botSaid.add(h);
     playDroid(h.check === 'warn' ? 'warn' : 'perfect', botVol(h.x, h.y), 'inspector');
   }
-  for (const key of repairedToasts) if (game.clock - parseFloat(key) > 10) repairedToasts.delete(key);
+  for (const key of repairedSeen) if (game.clock - parseFloat(key) > 10) repairedSeen.delete(key);
+  // Sorter repair-stack completion: same banner, once per job (events
+  // sync with the bot, so guests see it too; first sight of a game is
+  // silent, like the manual hits above).
+  for (const e of game.sorterBot?.events || []) {
+    if (e.type !== 'repair-stack-complete') continue;
+    const key = `${e.job}:${e.time}`;
+    if (sorterRepairSeen.has(key)) continue;
+    sorterRepairSeen.add(key);
+    if (!loaded && game.repair && repairBannerWanted(Math.hypot(game.fl.x - game.repair.x, game.fl.y - game.repair.y)))
+      repairBanner.show('✔ Sorter repair finished', performance.now(), repairBannerBlocked());
+  }
+  for (const key of sorterRepairSeen) if (game.clock - parseFloat(key.split(':').at(-1)) > 30) sorterRepairSeen.delete(key);
 }
 // Delivery trucks honk (see `lorryHonks`): once before an incoming truck opens its gate, twice before a full one closes its gate (heard by distance).
 const truckHonks = new Map(), truckNags = new Map();
@@ -881,6 +903,18 @@ function springBack(dt) {
   if ((!view.orbit || view.mode === 'chase' || view.orbit.yaw === Math.round(view.orbit.yaw / (Math.PI / 2)) * (Math.PI / 2)) && !view.look) view.snap = false;
 }
 canvas.addEventListener('pointerdown', () => { if (!splashOn) view.startHidden = true; }, true);
+// Pressing the repair banner dismisses it; the press must not leak into
+// camera, horn or driving input.
+canvas.addEventListener('pointerdown', (e) => {
+  if (!view.repairBannerText || splashOn || view.menuOpen) return;
+  const r = canvas.getBoundingClientRect();
+  if (!pauseBannerHit(view.width, view.height, e.clientX - r.left, e.clientY - r.top)) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  repairBanner.dismiss();
+  view.repairBannerText = null;
+  scheduleFrame();
+}, true);
 // Pressing the pause banner resumes standing still; driving resumes too.
 canvas.addEventListener('pointerdown', (e) => {
   if (!waitingForInput || splashOn || view.menuOpen) return;
@@ -3009,6 +3043,7 @@ function frame(now) {
   }));
   honkTrucks();
   watchBots();
+  view.repairBannerText = repairBanner.frame(now, repairBannerBlocked());
   botChatView.render(game.clock, { landscape: innerWidth > innerHeight, visible: botChatVisible({ enabled: botChatOn, splash: splashOn, paused: view.paused, gallery: view.gallery }) });
   watchFires();
   watchFlares();

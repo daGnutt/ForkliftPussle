@@ -132,7 +132,10 @@ export function stepRepair(g, dt, fls) {
   pen.tape = tapeCount(pen);
   if (pens.every((q) => q.crash <= 0)) { // Keep the repaired cargo turning until its saved orientation is reached.
     if (damage > 0) { // the ongoing repair just finished: small popup at the station
-      (g.hits ||= []).push({ x: s.x, y: s.y, z: s.layers.length, t: g.clock, owner: null, repaired: true });
+      // A layer finished inside a sorter repair-stack job is not news on
+      // its own: the banner fires once when the whole job completes.
+      const bySorter = !!g.sorterBot?.jobs?.some((job) => job.kind === 'repair-stack');
+      (g.hits ||= []).push({ x: s.x, y: s.y, z: s.layers.length, t: g.clock, owner: null, repaired: true, ...(bySorter ? { repairedBySorter: true } : {}) });
       if (isBarrel(s)) {
         shiftBump(g, 'barrelsRepaired');
         const id = s.pen[0].barrelId;

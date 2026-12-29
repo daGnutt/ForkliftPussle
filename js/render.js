@@ -934,6 +934,23 @@ export function draw(ctx, g, view) {
 
   if (view.fullscreen && view.flashAt != null && ready) drawReadyFlash(ctx, width, height, (now - view.flashAt) / 1000);
   if (!view.fullMap && g.status === 'play' && !g.started && !view.startHidden && !view.paused && !view.menuOpen) drawStartBoard(ctx, g, view, width, height);
+  if (view.repairBannerText && !view.waitingForInput && !view.menuOpen) {
+    // Same rect and language as the pause banner below; the pause
+    // banner wins the screen when both could show.
+    const { x, y, w, h } = pauseBannerRect(width, height);
+    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = 'rgba(125,255,155,0.8)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x, y, w, h);
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#7dff9b';
+    ctx.font = 'bold 17px sans-serif';
+    ctx.fillText(view.repairBannerText, width / 2, y + 17, w - 16);
+    ctx.font = '13px sans-serif';
+    ctx.fillStyle = '#eee';
+    ctx.fillText('Press here to dismiss', width / 2, y + 37, w - 16);
+  }
   if (view.waitingForInput && !view.menuOpen) {
     const { x, y, w, h } = pauseBannerRect(width, height);
     ctx.fillStyle = 'rgba(0,0,0,0.55)';
