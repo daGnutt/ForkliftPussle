@@ -4563,7 +4563,7 @@ console.log('render tests passed');
 }
 
 // Repair mast beacon geometry: uncapped dynamic-mesh dome on the mast top,
-// amber for the sorter job, red blinking when blocked, dark otherwise. The
+// amber for the sorter job, red double-beat when blocked, green/blue manual, dark otherwise. The
 // dome top and rotating wedge stay visible from above; dynamic geometry is
 // never wall-clipped in Overview, even above the static clip height.
 {
@@ -4609,10 +4609,17 @@ console.log('render tests passed');
   assert.notDeepEqual(domeColorAt(0), domeColorAt(0.25), 'amber dome pulses');
   const candidate = { x: 16, y: 12, layers: [0, 1], pen: [{ crash: 2 }, { crash: 0 }] };
   const blocked = { ...base, stacks: [candidate], sorterBot: { jobs: [], repairBlocked: true } };
-  assert.ok(hasColor(beaconMesh(blocked), '#ff2020'), 'red dome in the blink on-phase');
-  assert.ok(hasColor(beaconMesh(blocked), '#ffb0a0'), 'red wedge in the blink on-phase');
-  assert.ok(hasColor(beaconMesh({ ...blocked, clock: 0.5 }), '#5a1616'), 'dark red in the off-phase');
-  assert.ok(!hasColor(beaconMesh({ ...blocked, clock: 0.5 }), '#ffb0a0'), 'no red wedge in the off-phase');
+  const redDome = topVerts(beaconMesh({ ...blocked, clock: 0.1 }), domeTop)[0];
+  assert.ok(redDome[6] > 0.8 && redDome[7] < 0.2 && redDome[8] < 0.2, 'red dome at the double-beat peak');
+  assert.ok(!hasColor(beaconMesh({ ...blocked, clock: 0.1 }), '#ffe9b0'), 'red has no rotating wedge');
+  const redOff = topVerts(beaconMesh({ ...blocked, clock: 0.9 }), domeTop)[0];
+  assert.ok(redOff[6] < redDome[6] * 0.6, 'red dims between beats');
+  const greenState = { ...base, stacks: [{ x: 16, y: 12, layers: [0], pen: [{ crash: 0 }] }] };
+  const greenDome = topVerts(beaconMesh({ ...greenState, clock: 0.5 }), domeTop)[0];
+  assert.ok(greenDome[7] > greenDome[6] && greenDome[7] > greenDome[8], 'undamaged single box breathes green');
+  const blueState = { ...base, stacks: [{ x: 16, y: 12, layers: [0], pen: [{ crash: 3 }] }] };
+  const blueDome = topVerts(beaconMesh(blueState), domeTop)[0];
+  assert.ok(blueDome[8] > blueDome[6] && blueDome[8] > blueDome[7], 'manual repair flashes blue');
   const f = amber.floats();
   let zMax = 0;
   for (let i = 2; i < f.length; i += 10) zMax = Math.max(zMax, f[i]);

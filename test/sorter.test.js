@@ -3,7 +3,7 @@ import { newGame, update, wonkyStack, forkUp, fallView } from '../js/game.js';
 import { FL } from '../js/forklift.js';
 import { makeSorterPads, sorterPadCount } from '../js/bot/sorter-pad.js';
 import { planSorterFan, SORTER_FAN_RADIUS, SORTER_SLOT_RADIUS } from '../js/bot/sorter-plan.js';
-import { stepSorterBot, onDropOffLoaded, abortSorterJob, sorterBotShape, addSorterBotMeshes, SORTER_TRANSPORT_REACH, repairBeaconState } from '../js/bot/sorterbot.js';
+import { stepSorterBot, onDropOffLoaded, abortSorterJob, sorterBotShape, addSorterBotMeshes, SORTER_TRANSPORT_REACH, repairBeaconState, repairBeaconGlow } from '../js/bot/sorterbot.js';
 import { coneTargets, makeConeBot, stepConeCollisions } from '../js/bot/conebot.js';
 import { buildGrid, cellOf, moveBot, blockedAhead } from '../js/bot/nav.js';
 import { drawBotDebug } from '../js/debug.js';
@@ -2123,4 +2123,85 @@ const repairStack = (layers, crash = {}) => {
   assert.equal(repairBeaconState(game), 'red', 'blocked candidate blinks red');
   game.stacks = [];
   assert.equal(repairBeaconState(game), null, 'candidate gone, beacon dark again');
+}
+
+
+// Repair beacon state table: green single done, blue manual flash/breathe,
+// amber sorter, red stack the sorter will not touch, dark empty pad.
+// Rhythms differ, not only colours (red/green must not read the same).
+{
+  const game = repairWorld(), bot = game.sorterBot;
+  const set = (stack, truckAt = [1, 1]) => {
+    game.stacks = stack ? [stack] : []; bot.jobs = []; bot.repairBlocked = false;
+    delete bot.repairAbandoned; game.repair.on = false;
+    Object.assign(game.fl, { x: truckAt[0], y: truckAt[1], a: 0 });
+    if (game.trucks?.[0]) Object.assign(game.trucks[0].fl, { x: truckAt[0], y: truckAt[1], a: 0 });
+  };
+  set(null); assert.equal(repairBeaconState(game), null, 'empty pad dark');
+  set(repairStack([0])); assert.equal(repairBeaconState(game), 'green', 'undamaged single green');
+  set(repairStack([0], { 0: 3 })); assert.equal(repairBeaconState(game), 'blue-flash', 'manual repairing blue flash');
+  set(repairStack([0], { 0: 3 }), [14.8, 12]); assert.equal(repairBeaconState(game), 'blue-breathe', 'truck near pauses: blue breathe');
+  set(repairStack([0])); game.repair.on = true;
+  assert.equal(repairBeaconState(game), 'blue-flash', 'settling spin stays blue until it stops');
+  const barrel = repairStack([6, 6]);
+  barrel.pen[0].barrelPart = 'base'; barrel.pen[1].barrelPart = 'top';
+  barrel.pen[0].barrelId = barrel.pen[1].barrelId = 'barrel:beacon';
+  set(barrel); assert.equal(repairBeaconState(game), 'green', 'barrel pair counts as a single box');
+  barrel.pen[0].crash = 2; set(barrel);
+  assert.equal(repairBeaconState(game), 'blue-flash', 'damaged barrel pair manual blue');
+  const wide = repairStack([0]); wide.pen[0].wide = true;
+  set(wide); assert.equal(repairBeaconState(game), 'green', 'undamaged wide green');
+  wide.pen[0].crash = 3; set(wide);
+  assert.equal(repairBeaconState(game), 'red', 'damaged wide unrepairable red');
+  set(repairStack([0, 1])); assert.equal(repairBeaconState(game), 'red', 'undamaged stack red, sorter will not touch it');
+  const open = repairStack([0, 1], { 0: 2 }); open.pen[1].open = true;
+  set(open); assert.equal(repairBeaconState(game), 'red', 'ineligible damaged stack red');
+  set(repairStack([0, 1], { 0: 2 })); assert.equal(repairBeaconState(game), 'amber', 'eligible candidate amber before scan');
+  bot.repairBlocked = true;
+  assert.equal(repairBeaconState(game), 'red', 'statically blocked candidate red');
+  // Patterns: green/blue-breathe sine, blue-flash hard, red double-beat, amber wedge.
+  assert.ok(repairBeaconGlow('green', 0.5).intensity > repairBeaconGlow('green', 1.5).intensity, 'green breathes');
+  assert.equal(repairBeaconGlow('blue-flash', 0).intensity, 1);
+  assert.ok(repairBeaconGlow('blue-flash', 0.5).intensity < 0.2, 'blue flash is hard on/off');
+  const red = [0.1, 0.28, 0.45, 0.9].map((t) => repairBeaconGlow('red', t).intensity);
+  assert.ok(red[0] > red[1] && red[2] > red[1] && red[2] > red[3], 'red double-beats');
+  assert.equal(repairBeaconGlow('amber', 0).wedge, true, 'amber rotates');
+  assert.equal(repairBeaconGlow('red', 0.1).wedge, false, 'red does not rotate');
+}
+
+// Dynamic blocker: a bot standing on the pad does not stop the job
+// queueing; the sorter comes over, chases it, beacon amber throughout.
+{
+  const game = repairWorld(), bot = game.sorterBot;
+  game.stacks = [repairStack([0, 1], { 0: 2 })];
+  game.bot = { x: 16, y: 12, a: 0, show: 1, state: 'loiter', path: [] };
+  assert.ok(advance(game, () => bot.jobs.some((job) => job.kind === 'repair-stack'), 100),
+    'job queues despite the bot on the pad');
+  assert.equal(repairBeaconState(game), 'amber', 'dynamic blocker amber, not red');
+  assert.ok(advance(game, () => game.bot.yelledUntil > game.clock, 200), 'sorter chases the blocking bot');
+  const startX = bot.x;
+  advance(game, () => Math.hypot(bot.x - 16, bot.y - 12) < 4, 600);
+  assert.ok(bot.x > startX + 2, 'sorter travels to the station to wait/chase');
+  assert.equal(repairBeaconState(game), 'amber', 'still amber while waiting forever');
+}
+
+// Static blocker mid-job: sorter abandons after the grace second, cargo
+// is preserved, tokens released, lone box on the pad is manual again,
+// and it does not immediately requeue into the same mess.
+{
+  const game = repairWorld(), bot = game.sorterBot;
+  game.stacks = [repairStack([0, 1, 2], { 0: 5 })];
+  assert.ok(advance(game, () => bot.jobs[0]?.stage === 'wait', 2000), 'stack stripped to the lone bottom box first');
+  const job = bot.jobs[0];
+  const blocker = box(job.slots[1].x, job.slots[1].y, [3]);
+  game.stacks.push(blocker);
+  const layers = total(game);
+  assert.equal(repairBeaconState(game), 'red', 'static blocker mid-job reads red');
+  assert.ok(advance(game, () => !bot.jobs.includes(job), 300), 'sorter leaves the job');
+  assert.equal(total(game), layers, 'no cargo lost or duplicated in the mess');
+  assert.ok(game.stacks.every((s) => !s.sorterToken), 'tokens released');
+  assert.ok(bot.events.some((e) => e.type === 'repair-obstructed'), 'abandonment is recorded');
+  assert.equal(repairBeaconState(game), 'blue-flash', 'lone damaged box left on pad is manual');
+  advance(game, () => false, 50);
+  assert.ok(!bot.jobs.some((item) => item.kind === 'repair-stack'), 'no immediate requeue');
 }

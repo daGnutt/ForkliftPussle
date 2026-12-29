@@ -66,17 +66,31 @@ export function setStation(g, station) {
 
 // The cargo on the pad: a lone 1×1 box, or a lone oil barrel (base+top),
 // resting on its middle.
-const isBarrel = (s) => s.layers.length === 2 && s.pen?.[0]?.barrelPart === 'base' && s.pen?.[1]?.barrelPart === 'top'
+export const isBarrelPair = (s) => s.layers.length === 2 && s.pen?.[0]?.barrelPart === 'base' && s.pen?.[1]?.barrelPart === 'top'
   && !s.pen.some((q) => q.tip || q.loose);
-const boxOnPad = (g) => g.stacks.find((s) => s.pen?.[0] && !s.pen[0].wide
-  && (s.layers.length === 1 || isBarrel(s)) && Math.hypot(s.x - g.repair.x, s.y - g.repair.y) < 0.5);
+export const boxOnPad = (g) => g.stacks.find((s) => s.pen?.[0] && !s.pen[0].wide
+  && (s.layers.length === 1 || isBarrelPair(s)) && Math.hypot(s.x - g.repair.x, s.y - g.repair.y) < 0.5);
+
+// Whatever stack is centred on the pad, serviceable or not: the beacon
+// reads it. Falling/rolling/ghosted cargo is transient and ignored, so
+// the beacon does not flicker while something lands.
+export function repairPadStack(g) {
+  if (!g.repair) return null;
+  let best = null, bd = 0.5;
+  for (const s of g.stacks || []) {
+    if (!s.layers?.length || s.roll || s.fall || s.leaving || s.ghost?.length) continue;
+    const d = Math.hypot(s.x - g.repair.x, s.y - g.repair.y);
+    if (d < bd) { best = s; bd = d; }
+  }
+  return best;
+}
 
 export function recordDropAngle(g, x, y, a) {
   if (g.repair && Math.hypot(x - g.repair.x, y - g.repair.y) < 0.5) g.repair.dropA = a;
 }
 
 // `fls`: the forklift frames of all trucks in play.
-const truckNearPad = (r, fls) => fls.some((f) => {
+export const truckNearPad = (r, fls) => fls.some((f) => {
   const p = toLocal(f, r.x, r.y);
   return TINE_RECTS.some((t) => pointRectDist(p.x, p.y, t) <= BOX_SWEEP_RADIUS)
     || [-1.9, -1.4, -0.9, -0.4, 0, 0.35].some((u) => { const q = toWorld(f, u, 0); return Math.hypot(q.x - r.x, q.y - r.y) < PAUSE_DIST; });
@@ -99,7 +113,7 @@ export function stepRepair(g, dt, fls) {
   if (!pen || truckNearPad(r, fls)) { r.on = false; r.acc = 0; return; }
   s.rots ||= s.layers.map(() => s.a || 0);
   // A barrel's damage is the pair's total; repairing it tapes the leak shut.
-  const pens = isBarrel(s) ? s.pen : [pen];
+  const pens = isBarrelPair(s) ? s.pen : [pen];
   const damage = pens.reduce((n, q) => n + (q.crash || 0), 0);
   const remaining = remainingRotation(s.rots[0], r.dropA);
   const settling = damage <= 0 && remaining > 1e-9;
@@ -136,7 +150,7 @@ export function stepRepair(g, dt, fls) {
       // its own: the banner fires once when the whole job completes.
       const bySorter = !!g.sorterBot?.jobs?.some((job) => job.kind === 'repair-stack');
       (g.hits ||= []).push({ x: s.x, y: s.y, z: s.layers.length, t: g.clock, owner: null, repaired: true, ...(bySorter ? { repairedBySorter: true } : {}) });
-      if (isBarrel(s)) {
+      if (isBarrelPair(s)) {
         shiftBump(g, 'barrelsRepaired');
         const id = s.pen[0].barrelId;
         if (id) { const counts = ensureShift(g).barrelRepairCounts; counts[id] = (counts[id] || 0) + 1; }

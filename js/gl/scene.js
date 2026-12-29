@@ -3,7 +3,7 @@ import { beaconState, bots } from '../bot/common.js';
 import { beaconPulse } from '../bot/state.js';
 import { beaconLightsOn } from '../beacon-lights.js';
 import { inspectorFlashlight, truckPhotoDriverTurn } from '../bot/inspector.js';
-import { repairBeaconState } from '../bot/sorterbot.js';
+import { repairBeaconState, repairBeaconGlow } from '../bot/sorterbot.js';
 import { decalsEnabled, floorDecals, floorGrateDecal, overheadDecals, skidMark } from '../decals.js';
 import { animatedDoors, BOGIE, numberRects, rampDecals, TRUCK_H, truckBays, truckFloorArt, truckGeom, truckPaint, truckRoofs, yardRects } from '../endless.js';
 import { FL, toWorld } from '../forklift.js';
@@ -435,33 +435,32 @@ export function addRepairFilm(tm, g) {
   if (!box.pen[0].tape && !box.pen[0].barrelPart) addFilmWrap(tm, box.x, box.y, rot, PAL);
 }
 
-// Rotating beacon on the repair mast: amber while the sorter has a
-// repair-stack job (heading there or working), red-blinking when a
-// candidate stack is blocked for want of a holding-spot plan, dark
-// otherwise. It lives in the dynamic mesh, which the renderer draws with
-// wall clipping off, so Overview can never clip it. The uncapped dome and
-// the rotating wedge on its top stay fully visible from above as well as
-// from the side. One tempo for the whole job.
+// Beacon on the repair mast (see repairBeaconState for the state
+// table): green/blue breathe or flash for manual service, amber
+// rotating while the sorter is on the job, red double-beat when a
+// stack is the player's problem, dark when the pad is empty. It lives
+// in the dynamic mesh, which the renderer draws with wall clipping
+// off, so Overview can never clip it. The uncapped dome and the
+// rotating wedge on its top stay fully visible from above as well as
+// from the side.
 export function addRepairBeacon(om, g) {
   const r = g.repair;
   if (!r?.mast) return;
   const x = r.mast.x + r.mast.w / 2, y = r.mast.y + r.mast.h / 2;
   const state = repairBeaconState(g);
   const clock = g.clock || 0;
-  const redOn = state === 'red' && Math.floor(clock * 2) % 2 === 0;
-  const lit = state === 'amber' || redOn;
-  const pulse = 0.78 + 0.22 * (0.5 + 0.5 * Math.sin(clock * Math.PI * 2));
+  const glow = repairBeaconGlow(state, clock);
+  const lit = glow.intensity > 0.25;
   om.cylinder(x, y, REPAIR_MAST_H, REPAIR_MAST_H + 0.05, 0.145, '#23262b', 18);
-  const dome = state === 'amber' ? shade(parseColor('#f5ab18'), pulse)
-    : state === 'red' ? (redOn ? '#ff2020' : '#5a1616') : '#6b5636';
+  const dome = state ? shade(parseColor(glow.color), 0.35 + 0.65 * glow.intensity) : '#6b5636';
   const domeTop = REPAIR_MAST_H + 0.22;
   om.cylinder(x, y, REPAIR_MAST_H + 0.05, domeTop, 0.13, dome, 18, 0, { emissive: lit });
-  if (lit) {
+  if (glow.wedge) {
     // The rotating wedge rides on the dome top and reaches just past its
     // rim: one revolution per second, readable from above and the side.
     const a = clock * Math.PI * 2;
     om.cuboid(x + Math.cos(a) * 0.075, y + Math.sin(a) * 0.075, a, 0.065, 0.035,
-      domeTop - 0.02, domeTop + 0.035, state === 'amber' ? '#ffe9b0' : '#ffb0a0', { emissive: true });
+      domeTop - 0.02, domeTop + 0.035, '#ffe9b0', { emissive: true });
   }
 }
 
@@ -554,9 +553,9 @@ function beaconLights(g, eye) {
   const mastState = repairBeaconState(g);
   if (mastState && g.repair?.mast) {
     const x = g.repair.mast.x + g.repair.mast.w / 2, y = g.repair.mast.y + g.repair.mast.h / 2;
-    const redOn = mastState === 'red' && Math.floor((g.clock || 0) * 2) % 2 === 0;
-    if (mastState === 'amber' || redOn) {
-      const col = parseColor(mastState === 'amber' ? '#f5ab18' : '#ff2020').slice(0, 3).map((v) => v * 0.55);
+    const glow = repairBeaconGlow(mastState, g.clock || 0);
+    if (glow.intensity > 0.25) {
+      const col = parseColor(glow.color).slice(0, 3).map((v) => v * 0.55 * glow.intensity);
       out.push({ x, y, z: REPAIR_MAST_H + 0.12, r: 3.2, col, d: Math.hypot(x - eye[0], y - eye[1]), noShadow: true, decay: 1.4 });
     }
   }

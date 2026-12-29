@@ -10,7 +10,7 @@ import { clearSorterPoint, clearSorterSweep, planSorterFan, planSorterAlignment,
 import { RESPAWN_SECS } from './recovery.js';
 import { BARREL_COLOR } from '../level.js';
 import { dropSorterCargo } from '../game.js';
-import { REPAIR_MAST_H, repairable } from '../repair.js';
+import { REPAIR_MAST_H, repairable, repairPadStack, isBarrelPair, truckNearPad } from '../repair.js';
 import { clearReportedWonky } from '../inspection-findings.js';
 import { shiftBump } from '../shiftreport.js';
 
@@ -207,18 +207,70 @@ function repairStackCandidate(g) {
     && s.pen.some((pen) => (pen.crash || 0) > 0)) || null;
 }
 
-// Mast beacon state for the repair station: amber while a repair-stack
-// job is queued or active (the sorter is on it), red when a candidate
-// stack waits but no holding-spot plan fits. Derived from synced bot
-// state, so guests and saves agree; the blocked flag is set by scanJobs.
+// Mast beacon state for the repair station, derived from synced state
+// so guests and saves agree:
+//   green        single box / barrel pair / wide box, nothing to repair
+//   blue-flash   manual repair running (or settling to drop orientation)
+//   blue-breathe manual repair paused by a nearby truck
+//   amber        sorter queued/travelling/working, or called over for a
+//                blocker that can move (bot or truck: chase / glare)
+//   red          a stack the sorter will not work on for a static reason
+//                (undamaged, ineligible, no space), or a damaged wide box
+//   null         pad empty, beacon dark
+// Patterns differ by rhythm, not only colour: green and blue-breathe are
+// slow sines, red is a double-beat, blue-flash is hard, amber rotates.
 export function repairBeaconState(g) {
+  if (!g.repair?.mast) return null;
   const bot = g.sorterBot;
-  if (!bot || !g.repair?.mast) return null;
-  if (bot.jobs?.some((job) => job.kind === 'repair-stack')) return 'amber';
-  return bot.repairBlocked && repairStackCandidate(g) ? 'red' : null;
+  const job = bot?.jobs?.find((item) => item.kind === 'repair-stack');
+  if (job) return job.plan && !jobClearStatic(g, job) ? 'red' : 'amber';
+  const stack = repairPadStack(g);
+  if (!stack) return null;
+  const single = stack.layers.length === 1 || isBarrelPair(stack);
+  if (!single) {
+    if (!bot || bot.repairBlocked || repairAbandoned(g, bot, stack)) return 'red';
+    return repairStackCandidate(g) === stack ? 'amber' : 'red';
+  }
+  const damage = (stack.pen || []).reduce((n, pen) => n + (pen?.crash || 0), 0);
+  const settling = !!g.repair.on && damage <= 0;
+  if (damage <= 0 && !settling) return 'green';
+  if (stack.pen?.[0]?.wide) return 'red'; // wide boxes are unrepairable
+  const frames = (g.trucks?.length ? g.trucks.filter((t) => !t.gone).map((t) => t.fl) : [g.fl]).filter(Boolean);
+  return truckNearPad(g.repair, frames) ? 'blue-breathe' : 'blue-flash';
 }
 
-function planRepairStack(g, bot, stack) {
+// Beacon glow for a state at a clock time: colour, 0..1 intensity, and
+// whether the rotating wedge rides the dome (amber only; red's
+// double-beat must not read as rotation).
+export function repairBeaconGlow(state, clock = 0) {
+  const breathe = 0.35 + 0.6 * (0.5 + 0.5 * Math.sin(clock * Math.PI)); // 0.5 Hz
+  switch (state) {
+    case 'green': return { color: '#2ecc71', intensity: breathe, wedge: false };
+    case 'blue-breathe': return { color: '#2f7bff', intensity: breathe, wedge: false };
+    case 'blue-flash': return { color: '#2f7bff', intensity: Math.floor(clock * 2) % 2 === 0 ? 1 : 0.08, wedge: false };
+    case 'amber': return { color: '#f5ab18', intensity: 0.78 + 0.22 * (0.5 + 0.5 * Math.sin(clock * Math.PI * 2)), wedge: true };
+    case 'red': {
+      const phase = clock % 1.6;
+      const beat = (at) => Math.exp(-((phase - at) ** 2) / 0.02);
+      return { color: '#ff2020', intensity: 0.15 + 0.85 * Math.max(beat(0.1), beat(0.45)), wedge: false };
+    }
+    default: return { color: '#6b5636', intensity: 0, wedge: false };
+  }
+}
+
+const repairAbandoned = (g, bot, stack) => {
+  const a = bot?.repairAbandoned;
+  return !!a && g.clock < a.until && Math.hypot(stack.x - a.x, stack.y - a.y) < 0.5
+    && JSON.stringify(stack.layers) === a.layers;
+};
+
+// The world with bots and trucks removed: what remains blocking a plan
+// is static (walls, zones, stacks) and only the player can change it.
+const withoutDynamic = (g) => ({ ...g, trucks: [], bot: null, inspector: null,
+  coneBot: null, tapeBot: null, fixBot: null, extraCleaners: [] });
+
+function planRepairStack(g, bot, stack, ignoreDynamic = false) {
+  if (ignoreDynamic) g = withoutDynamic(g);
   const anchor = { x: g.repair.x, y: g.repair.y };
   const angles = Array.from({ length: 16 }, (_, i) => i * Math.PI / 8).sort((a, b) => {
     const d = (angle) => Math.hypot(anchor.x - Math.cos(angle) * SORTER_FAN_RADIUS - bot.x,
@@ -528,12 +580,14 @@ function jobClear(g, job) {
     && (job.alignOnly || clearSorterSweep(g, job.plan.center, job.plan.anchor, owned));
 }
 
+const jobClearStatic = (g, job) => jobClear(withoutDynamic(g), job);
+
 // Chase other bots out of the sorting station: the fan sweep needs the whole
 // disc around the centre clear, and a loitering bot in it suspends the job
 // forever. Yell at anyone inside (except higher-priority workers and the
 // tape bot mid-draw, who outrank the sorter anyway).
 function chaseStation(g, bot, job) {
-  if (!g.hard || !job?.plan) return;
+  if ((!g.hard && job?.kind !== 'repair-stack') || !job?.plan) return;
   for (const o of bots(g)) {
     if (o === bot || o.show !== 1 || o.state === 'flee') continue;
     if (o.state === 'working' && outranks(g, o, bot)) continue;
@@ -546,7 +600,7 @@ function chaseStation(g, bot, job) {
 
 function forkliftWait(g, job) {
   if (!job.plan || job.phase === 'plan' || !g.trucks.some((t) => !t.gone)
-    || !jobClear({ ...g, trucks: [] }, job)) return null;
+    || !jobClearStatic(g, job)) return null;
   const source = tagged(g, job.source) || tagged(g, job.assembled) || job.sourceAt;
   const truck = g.trucks.filter((t) => !t.gone && !jobClear({ ...g, trucks: [t] }, job))
     .sort((a, b) => sorterDistance(source, a.fl) - sorterDistance(source, b.fl))[0];
@@ -558,6 +612,21 @@ function forkliftWait(g, job) {
     if (clearSorterPoint(g, p, BOT_R + 0.15)) { goal = p; break; }
   }
   return { truck, goal };
+}
+
+// Where the sorter waits out a dynamic blocker on a repair job: a clear
+// point near its fan centre, so it is visibly on station chasing bots
+// (chaseStation) instead of loitering at home. Truck blockers use the
+// glare point from forkliftWait instead.
+function repairWaitGoal(g, bot, job) {
+  if (job.kind !== 'repair-stack' || !job.plan || jobClear(g, job) || !jobClearStatic(g, job)) return null;
+  const c = job.plan.center;
+  if (clearSorterPoint(g, c, BOT_R + 0.15)) return c;
+  for (let r = 0.5; r <= 2.5; r += 0.5) for (let i = 0; i < 16; i++) {
+    const a = i * Math.PI / 8, p = { x: c.x + Math.cos(a) * r, y: c.y + Math.sin(a) * r };
+    if (clearSorterPoint(g, p, BOT_R + 0.15)) return p;
+  }
+  return null;
 }
 
 function planSorterJob(g, source, job, anchor = source) {
@@ -590,8 +659,11 @@ function scanJobs(g, bot) {
   if (!bot.jobs.some((job) => job.kind === 'repair-stack')) {
     const stack = repairStackCandidate(g);
     bot.repairBlocked = false;
-    if (stack) {
-      const plan = planRepairStack(g, bot, stack);
+    if (stack && repairAbandoned(g, bot, stack)) bot.repairBlocked = true;
+    else if (stack) {
+      // A plan blocked only by bots/trucks still queues: the sorter
+      // comes over, chases bots and glares at trucks until it clears.
+      const plan = planRepairStack(g, bot, stack) || planRepairStack(g, bot, stack, true);
       if (plan) createRepairJob(g, bot, stack, plan);
       else {
         bot.repairBlocked = true;
@@ -1019,6 +1091,20 @@ function sorterStep(g, dt) {
     bot.nextScan = g.clock + SORTER_SCAN_SECS;
     scanJobs(g, bot);
   }
+  // A static blocker mid-job (a stack dropped on a slot or in the arc)
+  // ends the repair job: the sorter leaves and the mess is the player's
+  // to manage. One second of grace so a landing stack does not abort
+  // the job on a transient frame. Carried cargo is put back first by
+  // abortSorterJob; a lone box left on the pad falls back to manual.
+  for (const item of [...bot.jobs]) {
+    if (item.kind !== 'repair-stack' || !item.plan) continue;
+    if (jobClearStatic(g, item)) { delete item.staticBlockedSince; continue; }
+    item.staticBlockedSince ??= g.clock;
+    if (g.clock - item.staticBlockedSince < 1) continue;
+    const pad = repairPadStack(g);
+    if (pad) bot.repairAbandoned = { until: g.clock + 30, x: pad.x, y: pad.y, layers: JSON.stringify(pad.layers) };
+    abortSorterJob(g, bot, item, 'repair-obstructed');
+  }
   let job = bot.jobs.find((item) => item.id === bot.active), suspended = null;
   // Highest priority: a ready repair-stack job preempts any other job the
   // sorter is not physically carrying cargo for; the other job resumes later.
@@ -1061,11 +1147,13 @@ function sorterStep(g, dt) {
   if (!job) {
     for (const item of bot.jobs) chaseStation(g, bot, item);
     const waiting = bot.jobs.map((item) => forkliftWait(g, item)).find(Boolean);
+    const repairWait = !waiting && bot.jobs.map((item) => repairWaitGoal(g, bot, item)).find(Boolean);
     bot.debugTask = bot.jobs.length ? 'waiting for a clear sorting station' : null;
     const wasFleeing = bot.state === 'flee';
-    const goal = waiting?.goal && sorterDistance(bot, waiting.goal) >= 0.35 ? waiting.goal : null;
+    const goal = waiting?.goal && sorterDistance(bot, waiting.goal) >= 0.35 ? waiting.goal
+      : repairWait && sorterDistance(bot, repairWait) >= 0.35 ? repairWait : null;
     const routeFailures = bot.routeFailures || 0, stuckFailures = bot.stuckFailures || 0, routeFailed = bot.routeFailed;
-    stepWorker(g, bot, dt, !!waiting, goal, waiting ? 'sorter-forklift-wait' : null, SPEED, goal ? null : true);
+    stepWorker(g, bot, dt, !!waiting || !!repairWait, goal, waiting ? 'sorter-forklift-wait' : repairWait ? 'sorter-repair-wait' : null, SPEED, goal ? null : true);
     if (waiting && bot.planKey === 'sorter-forklift-wait' && !routeFailed) {
       if ((bot.routeFailures || 0) > routeFailures) bot.routeFailures = routeFailures;
       if ((bot.stuckFailures || 0) > stuckFailures) bot.stuckFailures = stuckFailures;
