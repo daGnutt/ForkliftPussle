@@ -3690,9 +3690,29 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     'stack guide far: direct guide, outer blink, no digit phase');
   assert.deepEqual(roofGlyphs(mk({ zones: farZone, stacks: [targetStack(11.45)] })),
     { digit: null, nav: null, alt: null, park: 'AGL' },
-    'stack guide near band: outer segment solid, no weak X without a drop point');
+    'stack guide at 0.45: far band now, outer segment blinking, no weak X without a drop point');
   assert.equal(park({ zones: farZone, stacks: [targetStack(11)] }), 'NJGL',
     'stack guide centred on the target stack top box: the cross, sum exactly five fits');
+  // Building translation is fussier than placing: deadband 0.075, near 0.30,
+  // because each layer measures from the one below and errors compound. The
+  // zone bands above (0.15 / 0.45) and the 0.9 engage radius are unchanged.
+  assert.equal(park({ zones: farZone, stacks: [targetStack(11.075)] }), 'NJGL',
+    'prebuild depth error exactly 0.075: inside the halved deadband, cross');
+  assert.equal(park({ zones: farZone, stacks: [targetStack(11.1)] }), 'AGL',
+    'prebuild depth error 0.1: near outer solid, where a zone would already show the cross');
+  assert.equal(park({ zones: farZone, clock: 0.17, stacks: [targetStack(11.3)] }), 'AGL',
+    'prebuild depth error exactly 0.30: near outer solid in the blink off-phase');
+  assert.equal(park({ zones: farZone, clock: 0.17, stacks: [targetStack(11.31)] }), 'GL',
+    'prebuild depth error beyond 0.30: far, blink off-phase darkens it');
+  assert.equal(park({ zones: farZone, clock: 0.17, stacks: [targetStack(11.45)] }), 'GL',
+    'prebuild depth error 0.45 blinks, where a zone holds solid');
+  assert.equal(park({ zones: farZone, stacks: [targetStack(11, [1, 1],
+    { offs: [{ x: 0, y: 0 }, { x: 0, y: 0.1 }] })] }), 'NJBC',
+    'prebuild side error 0.1: near outer pair solid, depth centre line solid');
+  assert.equal(park({ zones: farZone, stacks: [targetStack(11.9)] }), 'AGL',
+    'prebuild engage radius still 0.9 tiles');
+  assert.equal(park({ zones: farZone, stacks: [targetStack(11.91)] }), null,
+    'prebuild beyond 0.9 tiles: no guide');
   assert.deepEqual(roofGlyphs(mk({ zones: farZone, stacks: [targetStack(11.6)],
     fl: { x: 10, y: 10, a: 0, speed: 0, steer: 0, gear: 'R' } })),
     { digit: null, nav: null, alt: null, park: 'AGL' },
@@ -3833,17 +3853,17 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   // drop point on the target stack, exactly as on a real one.
   assert.equal(park({ zones: farZone, stacks: [targetStack(11)], carriedRots: [10 * deg] }), 'NJGLA',
     'stack guide rotation: running light over the cross');
-  assert.equal(park({ zones: farZone, stacks: [targetStack(11.125)], carriedRots: [-5.73 * deg] }), 'NJGL',
-    'stack guide 5.73° crooked but well centred: full points, no light');
+  assert.equal(park({ zones: farZone, stacks: [targetStack(11.125)], carriedRots: [-5.73 * deg] }), 'AGL',
+    'stack guide 5.73° crooked, centre 0.125 off: near outer solid, rotation still full points, no light');
   // Relative to a crooked top box: flush with it is silent however wonky the
   // column already is; only breaking flush (relative square/shift loss) lights.
   const crookedTop = (x) => targetStack(x, [1, 1], { rots: [0, 12 * deg] });
   assert.equal(park({ zones: farZone, stacks: [crookedTop(11)], carriedRots: [12 * deg] }), 'NJGL',
     'flush with a top box 12° crooked: inherited wonkiness, no running light');
-  assert.equal(park({ zones: farZone, stacks: [crookedTop(11.125)], carriedRots: [(12 - 5.73) * deg] }), 'NJGL',
-    '5.73° off a crooked top box, centre 0.125 off: relative loss zero, no light');
-  assert.equal(park({ zones: farZone, stacks: [crookedTop(11.15)], carriedRots: [(12 - 5.73) * deg] }), 'NJGLA',
-    'same relative angle at the deadband edge: corner leaves the top box frame, light runs');
+  assert.equal(park({ zones: farZone, stacks: [crookedTop(11.125)], carriedRots: [(12 - 5.73) * deg] }), 'AGL',
+    '5.73° off a crooked top box, centre 0.125 off: near outer solid, relative loss zero, no light');
+  assert.equal(park({ zones: farZone, stacks: [crookedTop(11.15)], carriedRots: [(12 - 5.73) * deg] }), 'AGL',
+    'same relative angle, corner leaves the top box frame: light runs onto the near outer A, deduplicated');
   assert.equal(park({ zones: farZone, stacks: [crookedTop(11)], carriedRots: [21 * deg] }), 'NJGLA',
     '9° off the top box: first relative square-loss step lights it');
   assert.equal(park({ carried: [5], carriedPen: [{ crash: 0, wide: true }],

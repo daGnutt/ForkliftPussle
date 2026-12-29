@@ -268,6 +268,13 @@ export function gpsArrowAngle(g, channel, target) {
 // box, not about the wonkiness already inherited. No weak X: the X means a
 // matching drop point, so cross-with-X is placing the right load on its zone
 // and cross-without is building, on a stack or a non-matching zone alike.
+// Translation is fussier when building than when placing: the reference is
+// the top box, so a deadband-edge stop compounds layer by layer and the
+// accumulated offset is what the finished stack pays shift loss on when it
+// is finally dropped on a zone (free shift there is only 0.19). The general
+// guide therefore halves the deadband and pulls the near band in with it;
+// the engage radius, the zone bands (absolute reference, no compounding)
+// and the rotation signal are unchanged.
 // A qualifying unfinished drop point always wins over a stack, even a
 // nearer one — a stack on or near a zone is centred on the zone, never on
 // itself, so the guide cannot entrench an offset. The zone claims the guide
@@ -289,6 +296,8 @@ export function gpsArrowAngle(g, channel, target) {
 const PARK_RADIUS = 0.9; // carried-centre distance from the drop point that engages the assist
 const PARK_DEADBAND = 0.15; // per-axis centre error that still counts as right (free shift is 0.19)
 const PARK_NEAR = 0.45; // per-axis error where the outer direction segments stop blinking and hold solid (half the radius)
+const PREBUILD_DEADBAND = 0.075; // building on a stack: half the zone deadband, errors compound per layer
+const PREBUILD_NEAR = 0.30; // building near band, pulled in with the deadband so the cross does not arrive suddenly
 function parkingDecision(g) {
   if (g.status !== 'play' || !g.carried?.length) return null;
   const color = g.carried[0], pens = g.carriedPen || [];
@@ -450,8 +459,10 @@ function parkingDecision(g) {
   }
   // Nobody may extinguish a segment, both may light one: translation bands and
   // the rotation running light union, deduplicated on overlap.
-  const axis = (error, line, positive, negative) => Math.abs(error) <= PARK_DEADBAND + 1e-9 ? line
-    : Math.abs(error) <= PARK_NEAR + 1e-9 ? (error > 0 ? positive : negative)
+  const deadband = target.prebuild ? PREBUILD_DEADBAND : PARK_DEADBAND;
+  const near = target.prebuild ? PREBUILD_NEAR : PARK_NEAR;
+  const axis = (error, line, positive, negative) => Math.abs(error) <= deadband + 1e-9 ? line
+    : Math.abs(error) <= near + 1e-9 ? (error > 0 ? positive : negative)
     : blinkOn ? (error > 0 ? positive : negative) : '';
   const depth = axis(forward, 'NJ', 'A', 'D');
   const side = axis(right, 'GL', 'BC', 'FE');
