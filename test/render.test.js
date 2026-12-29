@@ -2121,6 +2121,32 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.equal(muted.count, 0, 'suppressed landings do not replay');
 }
 
+// Firework bursts are emissive starbursts with a light flash in both
+// themes; the flash alternates blue/orange, never red vs green.
+{
+  const cols = [];
+  for (const n of [1, 2]) {
+    const g = newGame(1), eye = [8, 5, 3];
+    addParticles(new Mesh(), new Mesh(), g, eye);
+    g.fireworkEvents = [{ n, t: g.clock, x: 8, y: 8, round: 0, color: 0 }];
+    const om = new Mesh(), tm = new Mesh();
+    setThemeMode('light');
+    try {
+      let lights = [];
+      for (let i = 0; i < 6; i++) { g.clock += 0.1; lights = addParticles(om, tm, g, eye); } // past the 0.55 s rise
+      assert.equal(lights.length, 1, 'burst flash lights even in the light theme');
+      assert.equal(lights[0].r, 6, 'burst flash reaches wide');
+      cols.push(lights[0].col);
+    } finally { setThemeMode('auto'); }
+    assert.ok(om.count >= 16 * 6, 'starburst rays render emissive');
+    let bright = 0;
+    for (let i = 0; i < om.n; i += 10) if (Math.max(om.a[i + 6], om.a[i + 7], om.a[i + 8]) > 1) bright++;
+    assert.ok(bright >= 16, 'rays are brighter than lit surfaces');
+  }
+  assert.ok(cols[0][2] > cols[0][0], 'odd launch flashes blue');
+  assert.ok(cols[1][0] > cols[1][2], 'even launch flashes orange');
+}
+
 // Releasing a stack exercises the particle watcher for both local and other trucks without WebGL.
 {
   for (const other of [false, true]) {

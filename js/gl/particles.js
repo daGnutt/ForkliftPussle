@@ -214,8 +214,11 @@ function watchFlares(s, g) {
 }
 
 // Tape-post fireworks (`fireworkEvents`, queued by stepTapeFireworks): a
-// rocket rises from the post top and bursts half a second later in the
-// tape's colour with white and gold. Burst particles carry the delay.
+// rocket rises from the post top and bursts half a second later as an
+// emissive starburst with a light flash. Burst particles carry the delay.
+// The burst reads by shape and brightness, never red-vs-green: white-hot
+// rays alternate Okabe–Ito blue and orange, with the tape colour only as
+// an accent, and the flash alternates blue/orange per launch.
 function watchFireworks(s, g) {
   for (const event of g.fireworkEvents || []) {
     if (event.n <= s.fireworkN) continue;
@@ -228,7 +231,18 @@ function watchFireworks(s, g) {
       puff(s, event.x, event.y, z0 + i * 0.35, { size: 0.05, grow: 0.2, a0: 0.35, life: 0.5,
         spread: 0.2, col: [0.78, 0.76, 0.72] });
     const c = parseColor(COLORS[event.color] || '#ffffff'), bz = z0 + 4 * rise - 1.5 * rise * rise;
-    for (let i = 0; i < 26; i++) {
+    const BLUE = [0.35, 0.65, 1.6, 1], ORANGE = [1.6, 0.85, 0.2, 1], WHITE = [1.6, 1.55, 1.4, 1];
+    // Starburst rays: even golden-angle directions over a sphere, drawn as
+    // emissive velocity streaks so the star shape carries the burst.
+    for (let i = 0; i < 16; i++) {
+      const a = i * 2.39996, zz = 1 - (i + 0.5) / 8, rr = Math.sqrt(Math.max(0, 1 - zz * zz)), v = rnd(1.6, 2.4);
+      const col = i % 4 === 0 ? WHITE : i % 4 === 1 ? BLUE : i % 4 === 2 ? ORANGE : [c[0] * 1.3, c[1] * 1.3, c[2] * 1.3, 1];
+      emit(s, { kind: 'star', x: event.x, y: event.y, z: bz,
+        vx: Math.cos(a) * rr * v, vy: Math.sin(a) * rr * v, vz: zz * v * 0.7,
+        life: rnd(0.45, 0.7), size: rnd(0.045, 0.065), grav: 1.2, drag: 1.1,
+        col, delay: rise });
+    }
+    for (let i = 0; i < 18; i++) {
       const a = rnd(0, Math.PI * 2), v = rnd(0.7, 2.1);
       const col = i % 3 === 0 ? [1, 1, 1, 1] : i % 3 === 1 ? [c[0], c[1], c[2], 1] : [1, 0.8, 0.3, 1];
       emit(s, { kind: 'chip', x: event.x, y: event.y, z: bz,
@@ -236,7 +250,10 @@ function watchFireworks(s, g) {
         life: rnd(0.7, 1.15), size: rnd(0.035, 0.06), grav: 2.6, drag: 0.7,
         col, lit: true, delay: rise });
     }
-    s.flashes.push({ x: event.x, y: event.y, z: bz, age: -rise, life: 0.22, k: 1.1 });
+    // Emissive light flash at the burst, in both themes: blue and orange
+    // alternate per launch, so no burst is told apart by red vs green.
+    const flashCol = event.n % 2 ? [0.45, 0.8, 1.9] : [1.9, 1.0, 0.25];
+    s.flashes.push({ x: event.x, y: event.y, z: bz, age: -rise, life: 0.38, k: 1, r: 6, col: flashCol, always: true });
   }
 }
 
@@ -339,7 +356,7 @@ function quad(m, o, a, b, color, emissive) {
 }
 
 // Steps the particle system to `g.clock` (once per clock value) and adds the particles to the meshes. Returns the extra
-// point lights (sparks flashes, dark mode only).
+// point lights (spark flashes in dark mode; firework burst flashes in both themes).
 export function addParticles(om, tm, g, eye) {
   const s = stateFor(g), now = g.root.clock;
   if (!particlesEnabled) {
@@ -361,7 +378,10 @@ export function addParticles(om, tm, g, eye) {
     const d = Math.hypot(p.x - eye[0], p.y - eye[1]);
     if (d > FAR) continue;
     const t = p.age / p.life;
-    if (p.kind === 'flare') { // white-hot core cooling to amber
+    if (p.kind === 'star') { // emissive starburst ray, bright then fading
+      const fade = 1 - t * t;
+      billboard(om, p, eye, p.size * Math.max(1, d / 7), [p.col[0] * fade, p.col[1] * fade, p.col[2] * fade, 1], true, [p.vx, p.vy, p.vz]);
+    } else if (p.kind === 'flare') { // white-hot core cooling to amber
       billboard(om, p, eye, p.size * Math.max(1, d / 7), [1, 0.95 - 0.35 * t, 0.75 - 0.65 * t, 1], true, [p.vx, p.vy, p.vz]);
     } else if (p.kind === 'spark') {
       const hot = 1 - t;
@@ -373,6 +393,9 @@ export function addParticles(om, tm, g, eye) {
       billboard(tm, p, eye, p.size, [p.col[0] * dark, p.col[1] * dark, p.col[2] * dark, a], true);
     }
   }
-  if (!theme().dark) return [];
-  return s.flashes.filter((f) => f.age >= 0).map((f) => ({ x: f.x, y: f.y, z: f.z, r: 3.2, col: [1.4 * f.k * (1 - f.age / f.life), 0.7 * f.k * (1 - f.age / f.life), 0.2 * f.k * (1 - f.age / f.life)], d: Math.hypot(f.x - eye[0], f.y - eye[1]) }));
+  const darkTheme = theme().dark;
+  return s.flashes.filter((f) => f.age >= 0 && (darkTheme || f.always)).map((f) => {
+    const fade = 1 - f.age / f.life, base = f.col || [1.4, 0.7, 0.2];
+    return { x: f.x, y: f.y, z: f.z, r: f.r || 3.2, col: base.map((v) => v * f.k * fade), d: Math.hypot(f.x - eye[0], f.y - eye[1]), noShadow: true, decay: 1.4 };
+  });
 }
