@@ -1,7 +1,7 @@
 import { toWorld } from '../forklift.js';
 import { rectPoly, sat } from '../geom.js';
 import { BOT_R, CELL, SPEED, WORK_SPEED, MOVING_SPEED, botHome, zoneMarkKey, areaMarkKey, zonesInArea, truckCircles, circlesOf, botHeight, clearOfTrucks, beaconState, updateTracks, tapeDeploying } from './common.js';
-import { currentInspection } from './inspector.js';
+import { currentInspection, currentAreaPhoto } from './inspector.js';
 import { stepWorker } from './worker.js';
 import { startSpawn, startDespawn, stepSeq, registerCommit } from './spawn.js';
 import { buildGrid, routeDistance, plan, cellOf, skipped, SKIP_SECS, requestRouteTicket } from './nav.js';
@@ -141,6 +141,7 @@ export function tapeWallSides(g, t) {
 
 export function initTape(t, g) {
   if (!Array.isArray(t.posts)) t.posts = [true, true, true, true];
+  if (!Array.isArray(t.postBorn)) t.postBorn = [null, null, null, null]; // install clock per corner post (firework age order)
   if (!Array.isArray(t.edges)) t.edges = Array(4).fill(!t.broken);
   t.postRevision ??= 0;
   t.wallSides = tapeWallSides(g, t);
@@ -263,6 +264,7 @@ export function stepTapeCollisions(g, shapes, sources = []) {
         t.sourceTruck = sources[nearIndex[hit]] ?? null;
         record('post', corners[i]);
         t.posts[i] = false;
+        if (t.postBorn) t.postBorn[i] = null;
         postChanged(t);
         if (t.postPoints?.[i]) (t.recheckPosts ||= [false, false, false, false])[i] = true;
         breakAt(corners[i]);
@@ -273,7 +275,7 @@ export function stepTapeCollisions(g, shapes, sources = []) {
       if (hit !== false && hit >= 0) {
         t.sourceTruck = sources[nearIndex[hit]] ?? null;
         record('post', p);
-        p.present = false;
+        p.present = false; p.born = null;
         postChanged(t);
         breakAt(p);
       }
@@ -479,7 +481,7 @@ registerCommit('post', (g, bot, s, phase) => {
   if (d.mode === 'bend') {
     const routes = tape.detours ||= [null, null, null, null];
     const route = routes[d.edge] ||= { from: d.from, points: [], endLink: false };
-    route.points.push({ x: s.at.x, y: s.at.y, present: true, link: true });
+    route.points.push({ x: s.at.x, y: s.at.y, present: true, link: true, born: g.clock });
     shiftBump(g, 'tapeDetours');
     postChanged(tape);
     bot.path = []; bot.planKey = null; bot.repath = 0;
@@ -488,7 +490,7 @@ registerCommit('post', (g, bot, s, phase) => {
   if (d.mode === 'remove-bend') {
     const route = tape.detours?.[d.edge], point = route?.points[d.index];
     if (!point) return;
-    point.present = false; point.link = false;
+    point.present = false; point.link = false; point.born = null;
     shiftBump(g, 'tapeHeals');
     postChanged(tape);
     if (route.points[d.index + 1]) route.points[d.index + 1].link = false;
@@ -499,6 +501,7 @@ registerCommit('post', (g, bot, s, phase) => {
   }
   if (phase === 'despawn') {
     tape.posts[d.from] = false;
+    if (tape.postBorn) tape.postBorn[d.from] = null;
     postChanged(tape);
     tape.edges[d.from] = false;
     tape.edges[(d.from + 3) % 4] = false;
@@ -509,11 +512,13 @@ registerCommit('post', (g, bot, s, phase) => {
   }
   if (d.mode === 'start') {
     tape.posts[d.from] = true;
+    (tape.postBorn ||= [null, null, null, null])[d.from] = g.clock;
     postChanged(tape);
     if (bot.tapeJob?.key === d.key) bot.tapeJob.phase = 'draw';
     return;
   }
   tape.posts[d.mode === 'end' ? d.to : d.from] = true;
+  (tape.postBorn ||= [null, null, null, null])[d.mode === 'end' ? d.to : d.from] = g.clock;
   postChanged(tape);
   if (d.mode === 'end') {
     tape.edges[d.edge] = true;
@@ -640,7 +645,63 @@ function stepTapeWork(g, bot, dt, doneZones, stackAt, shapes, grid) {
 }
 
 // ============================================================================
-// 5. MAIN LOOP
+// 5. TAPE-POST FIREWORKS
+// ============================================================================
+
+// When every area is taped complete and currently photographed, the tape
+// posts celebrate: one firework per post in three rounds, oldest post
+// first in every round, ten launches a second (three per post in total).
+// The show is latched once per level; the queue snapshots post positions,
+// so a post broken mid-show still gets its rounds. Events are synced like
+// flareEvents and rendered as particles; main.js plays the sound.
+export const FIREWORK_ROUNDS = 3;
+export const FIREWORK_RATE = 10; // launches per second
+export function tapeFireworkPosts(g) {
+  const posts = [];
+  (g.tapes || []).forEach((t, tapeIndex) => {
+    const corners = tapeCorners(t);
+    corners.forEach((p, i) => {
+      if (!t.posts || t.posts[i]) posts.push({ x: p.x, y: p.y, color: t.color,
+        born: t.postBorn?.[i] ?? -Infinity, order: tapeIndex * 100 + i });
+    });
+    (t.detours || []).forEach((route, edge) => (route?.points || []).forEach((p, i) => {
+      if (p.present) posts.push({ x: p.x, y: p.y, color: t.color,
+        born: p.born ?? -Infinity, order: tapeIndex * 100 + 10 + edge * 10 + i });
+    }));
+  });
+  return posts.sort((a, b) => a.born - b.born || a.order - b.order);
+}
+export function stepTapeFireworks(g, stackAt) {
+  const root = g.root || g;
+  if (root.fireworkEvents?.length)
+    root.fireworkEvents = root.fireworkEvents.filter((e) => root.clock - e.t < 2);
+  let show = root.tapeFireworks;
+  if (!show) {
+    const areas = root.areas || [];
+    if (!areas.length) return;
+    const ready = areas.every((area) => {
+      const tape = (root.tapes || []).find((t) => t.key === areaMarkKey(area));
+      return tape && tapeComplete(tape) && currentAreaPhoto(root, area, stackAt);
+    });
+    if (!ready) return;
+    const posts = tapeFireworkPosts(root);
+    if (!posts.length) return;
+    const queue = [];
+    for (let round = 0; round < FIREWORK_ROUNDS; round++)
+      for (const p of posts) queue.push({ x: p.x, y: p.y, color: p.color, round });
+    show = root.tapeFireworks = { queue, nextAt: root.clock, n: 0, done: false };
+  }
+  if (show.done) return;
+  while (show.queue.length && root.clock >= show.nextAt) {
+    const p = show.queue.shift();
+    (root.fireworkEvents ||= []).push({ n: ++show.n, x: p.x, y: p.y, t: root.clock, round: p.round, color: p.color });
+    show.nextAt += 1 / FIREWORK_RATE;
+  }
+  if (!show.queue.length) show.done = true;
+}
+
+// ============================================================================
+// 6. MAIN LOOP
 // ============================================================================
 
 export function stepTapeBot(g, dt, doneZones, stackAt, wonky, shapes = []) {

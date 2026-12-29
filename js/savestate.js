@@ -62,7 +62,7 @@ function migrateHatch(g, data) {
   }
 }
 
-const DYNAMIC = ['stacks', 'fl', 'carried', 'carriedRel', 'carriedRots', 'carriedPen', 'carriedOffs', 'carriedRest', 'oil', 'skidMarks', 'cones', 'tapes', 'repair', 'bot', 'extraCleaners', 'botSerialNext', 'inspector', 'inspections', 'shift', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot', 'sorterPads', 'botArrivalTile', 'photo', 'bonks', 'H', 'hy', 'hf', 'dropH', 'status', 'time', 'scoreTime', 'scoreSigs', 'scoreOil', 'started', 'clock'];
+const DYNAMIC = ['stacks', 'fl', 'carried', 'carriedRel', 'carriedRots', 'carriedPen', 'carriedOffs', 'carriedRest', 'oil', 'skidMarks', 'cones', 'tapes', 'repair', 'bot', 'extraCleaners', 'botSerialNext', 'inspector', 'inspections', 'shift', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot', 'sorterPads', 'botArrivalTile', 'tapeFireworks', 'photo', 'bonks', 'H', 'hy', 'hf', 'dropH', 'status', 'time', 'scoreTime', 'scoreSigs', 'scoreOil', 'started', 'clock'];
 
 // Plain-JSON snapshot of a level in progress; the static layout is regenerated from (level, seed, hard).
 export function serializeGame(g, seedText = '') {
@@ -148,13 +148,15 @@ function checkState(s) {
   const okTapes = s.tapes === undefined || (Array.isArray(s.tapes) && s.tapes.every((t) => t && typeof t.key === 'string' && Number.isInteger(t.color)
     && num(t.x) && num(t.y) && num(t.w) && num(t.h) && typeof t.sig === 'string' && typeof t.broken === 'boolean'
     && (t.posts === undefined || arr(t.posts, 4, (v) => typeof v === 'boolean'))
+    && (t.postBorn === undefined || arr(t.postBorn, 4, (v) => v === null || num(v)))
     && (t.edges === undefined || arr(t.edges, 4, (v) => typeof v === 'boolean'))
     && (t.wallSides === undefined || arr(t.wallSides, 4, (v) => v === null || num(v)))
     && (t.postPoints === undefined || arr(t.postPoints, 4, (p) => p === null || p && num(p.x) && num(p.y)))
     && (t.recheckPosts === undefined || arr(t.recheckPosts, 4, (v) => typeof v === 'boolean'))
     && (t.detours === undefined || arr(t.detours, 4, (route, edge) => route === null || route
       && (route.from === edge || route.from === (edge + 1) % 4) && typeof route.endLink === 'boolean' && Array.isArray(route.points)
-      && route.points.every((p) => p && num(p.x) && num(p.y) && typeof p.present === 'boolean' && typeof p.link === 'boolean')))));
+      && route.points.every((p) => p && num(p.x) && num(p.y) && typeof p.present === 'boolean' && typeof p.link === 'boolean'
+        && (p.born === undefined || p.born === null || num(p.born)))))));
   const okBotArrivalTile = s.botArrivalTile === undefined || okOff(s.botArrivalTile);
   const okBotSerialNext = s.botSerialNext === undefined || (!!s.botSerialNext && typeof s.botSerialNext === 'object' && !Array.isArray(s.botSerialNext)
     && Object.values(s.botSerialNext).every((n) => Number.isInteger(n) && n >= 0));

@@ -513,6 +513,23 @@ export function playFlare(vol = 1, count = 1) {
   }
 }
 
+// Tape-post firework: a soft launch whistle, then the burst pop half a
+// second later. Ten launches a second overlap, so gains stay modest.
+export function playFirework(vol = 1) {
+  if (!ctx || ctx.state !== 'running' || vol <= 0) return;
+  const t = ctx.currentTime;
+  noise(sfxBus, t, 0.07, { gain: 0.08 * vol, cutoff: 2200, type: 'bandpass' });
+  const o = tone(sfxBus, 1, t, 0.45, { type: 'sine', gain: 0.045 * vol, attack: 0.01, release: 0.2, cutoff: 6000 });
+  o.frequency.cancelScheduledValues(t);
+  o.frequency.setValueAtTime(1100, t);
+  o.frequency.exponentialRampToValueAtTime(2600, t + 0.4);
+  noise(sfxBus, t + 0.55, 0.22, { gain: 0.16 * vol, cutoff: 1600, type: 'bandpass' });
+  const thump = tone(sfxBus, 1, t + 0.55, 0.25, { type: 'sine', gain: 0.22 * vol, attack: 0.003, release: 0.18 });
+  thump.frequency.cancelScheduledValues(t + 0.55);
+  thump.frequency.setValueAtTime(140, t + 0.55);
+  thump.frequency.exponentialRampToValueAtTime(50, t + 0.75);
+}
+
 // Dull thud of hitting a wall head-on; power 0..1.
 export function playBonk(power = 0.5, vol = 1) {
   if (!ctx || ctx.state !== 'running' || vol <= 0) return;

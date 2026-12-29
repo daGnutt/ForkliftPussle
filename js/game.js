@@ -6,7 +6,7 @@ import { addDent, dentIndex, toLocalDir } from './dents.js';
 import { BARREL_COLOR, OIL_DRAIN_SIZE, generateLevel } from './level.js';
 import { makeStation, stepRepair, repairable, recordDropAngle, REPAIR_MAST_H } from './repair.js';
 import { clearReportedWonky } from './inspection-findings.js';
-import { BOT_R, botDrawPos, botHeight, bots, botKey, ensureBotSerials, circlesOf, makeHatch, makeBot, makeInspector, makeConeBot, makeTapeBot, makeFixBot, makeSorterBot, makeSorterPads, scaleCleaners, stepBot, stepInspector, stepConeBot, stepTapeBot, stepFixBot, stepSorterBot, hornGreeting, stepConeCollisions, stepTapeCollisions, stackSig, makePhoto, currentInspection, currentAreaPhoto } from './bot.js';
+import { BOT_R, botDrawPos, botHeight, bots, botKey, ensureBotSerials, circlesOf, makeHatch, makeBot, makeInspector, makeConeBot, makeTapeBot, makeFixBot, makeSorterBot, makeSorterPads, scaleCleaners, stepBot, stepInspector, stepConeBot, stepTapeBot, stepTapeFireworks, stepFixBot, stepSorterBot, hornGreeting, stepConeCollisions, stepTapeCollisions, stackSig, makePhoto, currentInspection, currentAreaPhoto } from './bot.js';
 import { newShiftStats, ensureShift, shiftBump, shiftTruckBump, shiftKindBump, botKindForKey, noteShiftContact, noteWrongWay } from './shiftreport.js';
 import { closingSpeed, contactCorrection, palletSupported, solveContacts, tinesInPallet, supported } from './hard-physics.js';
 import { capturePhotoScene } from './photo-scene.js';
@@ -2183,6 +2183,7 @@ function updateStep(g, input, dt) {
   timedBot('inspector', () => stepInspector(root, dt, doneZones, stackAt, wonky));
   timedBot('coneBot', () => stepConeBot(root, dt, doneZones, stackAt));
   timedBot('tapeBot', () => stepTapeBot(root, dt, doneZones, stackAt, wonky, tapeShapes));
+  stepTapeFireworks(root, stackAt);
   timedBot('fixBot', () => stepFixBot(root, dt));
   timedBot('sorterBot', () => stepSorterBot(root, dt));
   root.botPlanKeys = { cleaner: root.bot?.planKey, inspector: root.inspector?.planKey, coneBot: root.coneBot?.planKey, tapeBot: root.tapeBot?.planKey, fixBot: root.fixBot?.planKey, sorterBot: root.sorterBot?.planKey };

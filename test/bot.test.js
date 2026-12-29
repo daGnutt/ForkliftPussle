@@ -10,7 +10,7 @@ import { drive } from '../js/forklift.js';
 import { newGame, update, addTruck, removeTruck, truckView, forkUp, forkDown, zoneDone, zoneWonky, flaggedStacks, flagSymbol, endPhotos, score, OIL_DROP_AREA } from '../js/game.js';
 import { issues } from '../js/photo.js';
 import { buildGrid, plan, simplifyTapePath, fleePlan, pathLength, blockedAhead, routeDistance, routeDistances, reachableCells, moveBot, followPath, pushOut, watchStuck, STUCK_SECS, waitPlan, hatchExitPlan, pathDistance, BOT_TRAFFIC_SECS, beginRouteTick, endRouteTick, requestRouteTicket, goalPlan, hasPendingGoalPlan } from '../js/bot/nav.js';
-import { BOT_R, CLEAN_SECS, JOB_TRUCK_CLEARANCE, clearOfTrucks, truckGap, botDrawPos, TURN_RATE, scaleCleaners, pickSpill, stepBot, stepInspector, stepConeBot, stepFixBot, coneTargets, areaComplete, areaMarkKey, stackSig, stepConeCollisions, stepTapeBot, stepTapeCollisions, tapeCorners, tapeLines, tapeSegment, tapeCrossesInterior, tapeDetourCrossesInterior, trailingTape, stepSeq, startSpawn, startDespawn, addTapeBotMeshes } from '../js/bot.js';
+import { BOT_R, CLEAN_SECS, JOB_TRUCK_CLEARANCE, clearOfTrucks, truckGap, botDrawPos, TURN_RATE, scaleCleaners, pickSpill, stepBot, stepInspector, stepConeBot, stepFixBot, coneTargets, areaComplete, areaMarkKey, stackSig, stepConeCollisions, stepTapeBot, stepTapeFireworks, tapeFireworkPosts, stepTapeCollisions, tapeCorners, tapeLines, tapeSegment, tapeCrossesInterior, tapeDetourCrossesInterior, trailingTape, stepSeq, startSpawn, startDespawn, addTapeBotMeshes } from '../js/bot.js';
 import { serializeGame, deserializeGame } from '../js/savestate.js';
 import { BOX_HALF_X, halfY, zoneExt, rectPoly, sat } from '../js/geom.js';
 import { FL } from '../js/forklift.js';
@@ -8572,6 +8572,49 @@ for (const hard of [false, true]) {
   };
   const plain = measure(false), boosted = measure(true);
   assert.ok(boosted > plain * 1.4, `boosted transport ${boosted.toFixed(2)} vs plain ${plain.toFixed(2)} tiles/s`);
+}
+
+// Tape-post fireworks: once every area is taped complete and currently
+// photographed, one firework per post in three rounds, oldest post first
+// each round, ten launches a second.
+{
+  const area = { color: 0, x: 8, y: 4, w: 4, h: 4 }, key = areaMarkKey(area);
+  const zone = { x: 10, y: 6, color: 0, count: 1 };
+  const stack = { x: 10, y: 6, layers: [0], rots: [0], pen: [{ crash: 0, sq: 0 }] };
+  const tape = { ...area, key, sig: '', broken: false, posts: [true, true, true, true],
+    postBorn: [30, 10, 20, 40], edges: [true, true, true, true], wallSides: [null, null, null, null],
+    postRevision: 7, detours: [{ from: 0, endLink: true,
+      points: [{ x: 9, y: 3.7, present: true, link: true, born: 15 }] }, null, null, null] };
+  const g = { clock: 100, areas: [area], zones: [zone], stacks: [stack], tapes: [tape],
+    inspections: { seen: ['10,6,0'], sigs: { '10,6,0': stackSig(stack) },
+      photos: { '10,6,0': { ok: true } }, areaPhotos: {} } };
+  g.root = g;
+  const stackAt = () => stack;
+  stepTapeFireworks(g, stackAt);
+  assert.equal(g.tapeFireworks, undefined, 'no show before the area photo exists');
+  g.inspections.areaPhotos[key] = { postRevision: 7, stackSigs: { '10,6,0': stackSig(stack) } };
+  // Oldest first: corner1 (10), detour (15), corner2 (20), corner0 (30), corner3 (40).
+  assert.deepEqual(tapeFireworkPosts(g).map((p) => p.born), [10, 15, 20, 30, 40]);
+  const launches = [];
+  for (let i = 0; i <= 200 && !g.tapeFireworks?.done; i++) {
+    g.clock = 100 + i * 0.01;
+    const before = g.fireworkEvents?.length || 0;
+    stepTapeFireworks(g, stackAt);
+    for (const e of (g.fireworkEvents || []).slice(before)) launches.push(e);
+  }
+  assert.equal(launches.length, 15, 'three rounds of five posts');
+  assert.deepEqual(launches.map((e) => e.round), [0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2]);
+  const round0 = launches.slice(0, 5).map((e) => `${e.x},${e.y}`);
+  assert.deepEqual(launches.slice(5, 10).map((e) => `${e.x},${e.y}`), round0, 'round two repeats age order');
+  assert.deepEqual(launches.slice(10).map((e) => `${e.x},${e.y}`), round0, 'round three repeats age order');
+  for (let i = 1; i < launches.length; i++)
+    assert.ok(Math.abs(launches[i].t - launches[i - 1].t - 0.1) < 0.011,
+      `ten launches a second (${launches[i].t - launches[i - 1].t})`);
+  const total = launches.length;
+  g.clock += 5;
+  stepTapeFireworks(g, stackAt);
+  assert.equal(g.tapeFireworks.done, true, 'show latched once');
+  assert.equal((g.fireworkEvents || []).length <= total, true, 'no relaunch after the show');
 }
 
 console.log('bot tests passed');

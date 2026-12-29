@@ -24,7 +24,7 @@ export function effectsEnabled() { return particlesEnabled; }
 
 function stateFor(g) {
   let s = states.get(g.root);
-  if (!s) states.set(g.root, (s = { ps: [], flashes: [], clock: null, bonks: new Map(), carried: new Map(), hitCount: g.root.hitCount || 0, popN: Math.max(0, ...(g.root.pops || []).map((p) => p.n)), tapeBreakN: Math.max(0, ...(g.root.tapeBreaks || []).map((p) => p.n)), landingN: Math.max(0, ...(g.root.cargoLandings || []).filter((p) => p.t <= g.root.clock).map((p) => p.n)), fireN: Math.max(0, ...(g.root.fires || []).map((p) => p.n)), flareN: Math.max(0, ...(g.root.flareEvents || []).map((p) => p.n)), zones: null, acc: new Map() }));
+  if (!s) states.set(g.root, (s = { ps: [], flashes: [], clock: null, bonks: new Map(), carried: new Map(), hitCount: g.root.hitCount || 0, popN: Math.max(0, ...(g.root.pops || []).map((p) => p.n)), tapeBreakN: Math.max(0, ...(g.root.tapeBreaks || []).map((p) => p.n)), landingN: Math.max(0, ...(g.root.cargoLandings || []).filter((p) => p.t <= g.root.clock).map((p) => p.n)), fireN: Math.max(0, ...(g.root.fires || []).map((p) => p.n)), flareN: Math.max(0, ...(g.root.flareEvents || []).map((p) => p.n)), fireworkN: Math.max(0, ...(g.root.fireworkEvents || []).map((p) => p.n)), zones: null, acc: new Map() }));
   return s;
 }
 
@@ -212,6 +212,33 @@ function watchFlares(s, g) {
   }
 }
 
+// Tape-post fireworks (`fireworkEvents`, queued by stepTapeFireworks): a
+// rocket rises from the post top and bursts half a second later in the
+// tape's colour with white and gold. Burst particles carry the delay.
+function watchFireworks(s, g) {
+  for (const event of g.fireworkEvents || []) {
+    if (event.n <= s.fireworkN) continue;
+    s.fireworkN = event.n;
+    if (g.clock - event.t >= 1) continue;
+    const z0 = 1.5 * LEVEL_H + 0.04, rise = 0.55;
+    emit(s, { kind: 'chip', x: event.x, y: event.y, z: z0, vx: rnd(-0.08, 0.08), vy: rnd(-0.08, 0.08),
+      vz: 4, life: rise, size: 0.055, grav: 3, col: [1, 0.85, 0.45, 1], lit: true });
+    for (let i = 0; i < 5; i++)
+      puff(s, event.x, event.y, z0 + i * 0.35, { size: 0.05, grow: 0.2, a0: 0.35, life: 0.5,
+        spread: 0.2, col: [0.78, 0.76, 0.72] });
+    const c = parseColor(COLORS[event.color] || '#ffffff'), bz = z0 + 4 * rise - 1.5 * rise * rise;
+    for (let i = 0; i < 26; i++) {
+      const a = rnd(0, Math.PI * 2), v = rnd(0.7, 2.1);
+      const col = i % 3 === 0 ? [1, 1, 1, 1] : i % 3 === 1 ? [c[0], c[1], c[2], 1] : [1, 0.8, 0.3, 1];
+      emit(s, { kind: 'chip', x: event.x, y: event.y, z: bz,
+        vx: Math.cos(a) * v, vy: Math.sin(a) * v, vz: rnd(-0.4, 1.1),
+        life: rnd(0.7, 1.15), size: rnd(0.035, 0.06), grav: 2.6, drag: 0.7,
+        col, lit: true, delay: rise });
+    }
+    s.flashes.push({ x: event.x, y: event.y, z: bz, age: -rise, life: 0.22, k: 1.1 });
+  }
+}
+
 function watchZones(s, g) {
   const done = g.zones.map((z) => zoneDone(g, z));
   if (s.zones && s.zones.length === done.length) {
@@ -249,6 +276,7 @@ function step(s, g, dt) {
   watchFires(s, root, dt);
   watchCargoLandings(s, root);
   watchFlares(s, root);
+  watchFireworks(s, root);
   watchZones(s, root);
   for (const p of [...s.ps]) {
     if (p.delay > 0) { p.delay -= dt; continue; }
@@ -270,7 +298,7 @@ function step(s, g, dt) {
   }
   s.ps = s.ps.filter((p) => p.age < p.life);
   for (const fl of s.flashes) fl.age += dt;
-  s.flashes = s.flashes.filter((fl) => fl.age < fl.life);
+  s.flashes = s.flashes.filter((fl) => fl.age < fl.life); // negative age = delayed burst flash
 }
 
 // Camera-facing quad at (x, y, z) with half-size `r` (`stretch` lengthens it along the screen-space direction of motion).
@@ -320,10 +348,11 @@ export function addParticles(om, tm, g, eye) {
     s.zones = null;
     s.tapeBreakN = Math.max(s.tapeBreakN, ...(g.root.tapeBreaks || []).map((p) => p.n));
     s.flareN = Math.max(s.flareN, ...(g.root.flareEvents || []).map((p) => p.n));
+    s.fireworkN = Math.max(s.fireworkN, ...(g.root.fireworkEvents || []).map((p) => p.n));
     s.landingN = Math.max(s.landingN, ...(g.root.cargoLandings || []).filter((p) => p.t <= now).map((p) => p.n));
     return [];
   }
-  if (s.clock === null || now < s.clock || now - s.clock > 1) { s.ps.length = 0; s.flashes.length = 0; s.clock = now; s.tapeBreakN = Math.max(0, ...(g.root.tapeBreaks || []).map((p) => p.n)); s.flareN = Math.max(0, ...(g.root.flareEvents || []).map((p) => p.n)); s.acc.clear(); s.landingN = Math.max(0, ...(g.root.cargoLandings || []).filter((p) => p.t <= now).map((p) => p.n)); if (s.zones === null) watchZones(s, g.root); }
+  if (s.clock === null || now < s.clock || now - s.clock > 1) { s.ps.length = 0; s.flashes.length = 0; s.clock = now; s.tapeBreakN = Math.max(0, ...(g.root.tapeBreaks || []).map((p) => p.n)); s.flareN = Math.max(0, ...(g.root.flareEvents || []).map((p) => p.n)); s.fireworkN = Math.max(0, ...(g.root.fireworkEvents || []).map((p) => p.n)); s.acc.clear(); s.landingN = Math.max(0, ...(g.root.cargoLandings || []).filter((p) => p.t <= now).map((p) => p.n)); if (s.zones === null) watchZones(s, g.root); }
   else if (now > s.clock) { const dt = Math.min(MAX_STEP, now - s.clock); s.clock = now; step(s, g, dt); }
   const dark = theme().dark ? 0.55 : 1;
   for (const p of s.ps) {
@@ -344,5 +373,5 @@ export function addParticles(om, tm, g, eye) {
     }
   }
   if (!theme().dark) return [];
-  return s.flashes.map((f) => ({ x: f.x, y: f.y, z: f.z, r: 3.2, col: [1.4 * f.k * (1 - f.age / f.life), 0.7 * f.k * (1 - f.age / f.life), 0.2 * f.k * (1 - f.age / f.life)], d: Math.hypot(f.x - eye[0], f.y - eye[1]) }));
+  return s.flashes.filter((f) => f.age >= 0).map((f) => ({ x: f.x, y: f.y, z: f.z, r: 3.2, col: [1.4 * f.k * (1 - f.age / f.life), 0.7 * f.k * (1 - f.age / f.life), 0.2 * f.k * (1 - f.age / f.life)], d: Math.hypot(f.x - eye[0], f.y - eye[1]) }));
 }
