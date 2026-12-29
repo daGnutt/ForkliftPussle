@@ -2036,7 +2036,8 @@ const repairStack = (layers, crash = {}) => {
   assert.ok(!done.sorterToken && !done.sorterSorted, 'tokens released, sloppy stack not marked sorted');
 }
 
-// No job for undamaged, wide, barrel, open-top, lone or off-centre stacks.
+// No job for undamaged, wide, barrel, lone or off-centre stacks. (Open top
+// is eligible now: buffer slot, fed and collected last — tested below.)
 {
   const variants = [
     repairStack([0, 1]),
@@ -2044,7 +2045,6 @@ const repairStack = (layers, crash = {}) => {
     Object.assign(repairStack([0, 1], { 0: 3 }), { x: 16.6 }),
   ];
   const wide = repairStack([0, 1], { 0: 3 }); wide.pen[1].wide = true; variants.push(wide);
-  const open = repairStack([0, 1], { 0: 3 }); open.pen[1].open = true; variants.push(open);
   const barrel = repairStack([6, 6], { 0: 3 });
   barrel.pen[0].barrelPart = 'base'; barrel.pen[1].barrelPart = 'top';
   barrel.pen[0].barrelId = barrel.pen[1].barrelId = 'barrel:repair';
@@ -2056,6 +2056,58 @@ const repairStack = (layers, crash = {}) => {
     assert.ok(!bot.jobs.some((job) => job.kind === 'repair-stack'),
       `no repair-stack job for ${JSON.stringify(stack.layers)}`);
   }
+}
+
+// Open top at any height (feedback cd448451e438b65a: open top was the sole
+// rejection): the open layer is buffered aside, fed and collected last,
+// order and open top preserved, beacon amber while eligible.
+for (const [layers, crash] of [[[0, 1, 2], { 2: 3 }], [[0, 1, 2, 3], { 0: 2 }],
+  [[0, 1, 2, 3, 4], { 1: 2, 4: 3 }]]) {
+  const game = repairWorld(), bot = game.sorterBot;
+  const stack = repairStack(layers, crash);
+  stack.pen.at(-1).open = true;
+  game.stacks = [stack];
+  assert.equal(repairBeaconState(game), 'amber',
+    `open-top ${layers.length}-stack is eligible: beacon amber`);
+  let buffered = false;
+  for (let i = 0; i < 4000 && (i < 10 || bot.jobs.length); i++) {
+    update(game, {}, 0.1);
+    const job = bot.jobs.find((item) => item.kind === 'repair-stack');
+    if (job?.slots[2]?.token) {
+      buffered = true;
+      assert.equal(job.slots.length, 3, 'separate buffer slot planned');
+      assert.ok(Math.abs(Math.hypot(job.slots[2].x - job.plan.center.x,
+        job.slots[2].y - job.plan.center.y) - SORTER_FAN_RADIUS) < 1e-9,
+        'buffer slot on the fan circle');
+      const held = game.stacks.find((st) => st.sorterToken === job.slots[2].token);
+      if (held) assert.ok(held.pen.at(-1).open && held.layers.length === 1,
+        'buffer holds the lone open layer, nothing stacked into it');
+    }
+  }
+  assert.ok(buffered, `open layer was buffered (${layers.length} layers)`);
+  assert.equal(bot.jobs.length, 0, 'open-top repair job finishes');
+  assert.equal(game.stacks.length, 1, 'one stack remains');
+  const done = game.stacks[0];
+  assert.deepEqual(done.layers, layers, 'layer order preserved, open layer last');
+  assert.ok(done.pen.at(-1).open, 'open top still on top');
+  assert.ok(done.pen.every((pen) => !(pen.crash > 0)), 'every layer repaired, open included');
+  assert.ok(Math.hypot(done.x - 16, done.y - 12) < 0.01, 'stack returns to the turntable');
+  assert.ok(!done.sorterToken, 'tokens released');
+  assert.equal(bot.event?.type, 'repair-stack-complete');
+}
+// Stealing the buffered open layer aborts cleanly: tokens released, the
+// rest of the split stack preserved as the player's mess.
+{
+  const game = repairWorld(), bot = game.sorterBot;
+  const stack = repairStack([0, 1, 2], { 0: 5 });
+  stack.pen.at(-1).open = true;
+  game.stacks = [stack];
+  assert.ok(advance(game, () => bot.jobs[0]?.slots[2]?.token, 1000), 'open layer buffered');
+  const job = bot.jobs[0];
+  const held = game.stacks.find((st) => st.sorterToken === job.slots[2].token);
+  game.stacks.splice(game.stacks.indexOf(held), 1); // stolen
+  assert.ok(advance(game, () => !bot.jobs.includes(job), 200), 'job aborts');
+  assert.ok(game.stacks.every((st) => !st.sorterToken), 'tokens released after buffer theft');
 }
 
 // Repair-stack outranks a refill, and preempts a sorting job in progress.
@@ -2155,7 +2207,9 @@ const repairStack = (layers, crash = {}) => {
   assert.equal(repairBeaconState(game), 'red', 'damaged wide unrepairable red');
   set(repairStack([0, 1])); assert.equal(repairBeaconState(game), 'red', 'undamaged stack red, sorter will not touch it');
   const open = repairStack([0, 1], { 0: 2 }); open.pen[1].open = true;
-  set(open); assert.equal(repairBeaconState(game), 'red', 'ineligible damaged stack red');
+  set(open); assert.equal(repairBeaconState(game), 'amber', 'open-top stack eligible: amber, buffer slot');
+  const tipped = repairStack([0, 1], { 0: 2 }); tipped.pen[1].tip = 1;
+  set(tipped); assert.equal(repairBeaconState(game), 'red', 'ineligible damaged stack red');
   set(repairStack([0, 1], { 0: 2 })); assert.equal(repairBeaconState(game), 'amber', 'eligible candidate amber before scan');
   bot.repairBlocked = true;
   assert.equal(repairBeaconState(game), 'red', 'statically blocked candidate red');

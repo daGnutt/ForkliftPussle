@@ -195,15 +195,19 @@ function createRefillJob(g, bot, stack, pad) {
 // sorter's highest-priority job: it strips every layer but the bottom to a
 // queue slot, lets the turntable repair the lone bottom, then feeds each
 // queued layer through the station alone and restacks it sloppily on the
-// assembled slot, preserving the original layer order. The finished stack
-// is returned to the turntable for the player to straighten or sort.
+// assembled slot, preserving the original layer order. An open top layer
+// (any height) is set aside in its own buffer slot instead of the queue —
+// nothing may be stacked into it — and is fed and collected last, so it
+// ends the stack open-side up as it started. The finished stack is
+// returned to the turntable for the player to straighten or sort.
 function repairStackCandidate(g) {
   if (!g.repair) return null;
   return g.stacks.find((s) => !s.sorterToken && s.layers.length >= 2 && s.layers.length <= 5
     && !s.roll && !s.fall && !s.leaving && !s.ghost?.length
     && Math.hypot(s.x - g.repair.x, s.y - g.repair.y) < 0.5
     && s.pen?.length === s.layers.length
-    && s.pen.every((pen) => pen && !pen.wide && !pen.barrelPart && !pen.open && !pen.tip && !pen.loose)
+    && s.pen.every((pen, i) => pen && !pen.wide && !pen.barrelPart && !pen.tip && !pen.loose
+      && (!pen.open || i === s.pen.length - 1))
     && s.pen.some((pen) => (pen.crash || 0) > 0)) || null;
 }
 
@@ -285,18 +289,25 @@ function planRepairStack(g, bot, stack, ignoreDynamic = false) {
       y: anchor.y - Math.sin(a) * SORTER_FAN_RADIUS };
     const slotAt = (offset) => ({ x: center.x + Math.cos(a + offset) * SORTER_FAN_RADIUS,
       y: center.y + Math.sin(a + offset) * SORTER_FAN_RADIUS });
-    const slots = [slotAt(Math.PI / 3), slotAt(-Math.PI / 3)];
     if (!clearSorterPoint(g, anchor, SORTER_SLOT_RADIUS, [stack])
-      || !clearSorterPoint(g, center, BOT_R + 0.1, [stack])
-      || slots.some((slot) => !clearSorterPoint(g, slot, SORTER_SLOT_RADIUS, [stack]))) continue;
-    // The carried layer sweeps the sector between the two slots over the
-    // turntable; that arc must be clear of everything but the stack itself.
-    let arcClear = true;
-    for (let k = -4; k <= 4 && arcClear; k++) {
-      const p = slotAt(k * Math.PI / 12);
-      arcClear = clearSorterPoint(g, p, SORTER_SLOT_RADIUS, [stack]);
+      || !clearSorterPoint(g, center, BOT_R + 0.1, [stack])) continue;
+    // Queue and assembled slots sit at ±60° on the fan circle; an open top
+    // layer needs a third, buffer slot at ±120° (either side), and the
+    // swept arc extends to it. The carried layer sweeps that sector over
+    // the turntable; it must be clear of everything but the stack itself.
+    const bufferSigns = stack.pen?.at(-1)?.open ? [1, -1] : [0];
+    for (const sign of bufferSigns) {
+      const slots = [slotAt(Math.PI / 3), slotAt(-Math.PI / 3),
+        ...(sign ? [slotAt(sign * 2 * Math.PI / 3)] : [])];
+      if (slots.some((slot) => !clearSorterPoint(g, slot, SORTER_SLOT_RADIUS, [stack]))) continue;
+      let arcClear = true;
+      for (let k = sign > 0 ? -4 : -8; k <= (sign < 0 ? 4 : 8) && arcClear; k++) {
+        if (!sign && (k < -4 || k > 4)) continue;
+        const p = slotAt(k * Math.PI / 12);
+        arcClear = clearSorterPoint(g, p, SORTER_SLOT_RADIUS, [stack]);
+      }
+      if (arcClear) return { center, anchor, slots, cargoRadius: SORTER_SLOT_RADIUS };
     }
-    if (arcClear) return { center, anchor, slots, cargoRadius: SORTER_SLOT_RADIUS };
   }
   return null;
 }
@@ -411,22 +422,28 @@ function putWholeBack(g, bot, job) {
 function putRepairPieceBack(g, bot, job) {
   const piece = bot.carry;
   if (!piece) return true;
-  const queue = job.slots[0];
+  const queue = job.slots[0], buffer = job.slots[2];
   const target = job.pickFrom === 'queue' ? queue.token && tagged(g, queue.token)
+    : job.pickFrom === 'buffer' ? buffer?.token && tagged(g, buffer.token)
     : job.pickFrom === 'assembled' ? job.assembled && tagged(g, job.assembled)
       : tagged(g, job.source);
   if (target) {
     for (const k of ['layers', 'rots', 'offs', 'pen']) target[k].push(...piece[k]);
     if (job.pickFrom === 'queue') queue.height = target.layers.length;
+    else if (job.pickFrom === 'buffer') buffer.height = target.layers.length;
     else if (job.pickFrom === 'assembled') job.assembledExpected = signature(target);
     else job.expected = signature(target);
   } else {
     const at = job.pickFrom === 'queue' ? queue
+      : job.pickFrom === 'buffer' ? buffer
       : job.pickFrom === 'assembled' ? job.slots[1] : job.sourceAt;
     Object.assign(piece, { x: at.x, y: at.y });
     if (job.pickFrom === 'queue') {
       queue.token = `${job.id}:queue`; queue.height = piece.layers.length;
       piece.sorterToken = queue.token;
+    } else if (job.pickFrom === 'buffer') {
+      buffer.token = `${job.id}:buffer`; buffer.height = piece.layers.length;
+      piece.sorterToken = buffer.token;
     } else if (job.pickFrom === 'assembled') {
       job.assembled = `${job.id}:assembled`; job.assembledAt = { x: at.x, y: at.y };
       job.assembledExpected = signature(piece); piece.sorterToken = job.assembled;
@@ -440,12 +457,16 @@ function putRepairPieceBack(g, bot, job) {
 }
 
 const repairQueue = (g, job) => job.slots[0].token ? tagged(g, job.slots[0].token) : null;
+const repairBuffer = (g, job) => job.slots[2]?.token ? tagged(g, job.slots[2].token) : null;
 
 function repairNext(g, bot, job) {
   const source = tagged(g, job.source);
   if (job.stage === 'strip') {
     if (source && source.layers.length > 1) {
-      job.pickFrom = 'source'; job.pickWhole = false; job.dropTo = 'queue';
+      // The open top layer goes to its buffer slot, never into the queue
+      // where the next stripped layer would land inside it.
+      job.pickFrom = 'source'; job.pickWhole = false;
+      job.dropTo = source.pen?.at(-1)?.open && job.slots[2] && !job.slots[2].token ? 'buffer' : 'queue';
       job.phase = 'repair-pick';
     } else {
       job.stage = 'wait'; job.afterWait = 'collect'; job.phase = 'repair-wait';
@@ -454,7 +475,10 @@ function repairNext(g, bot, job) {
     job.pickFrom = 'source'; job.pickWhole = true; job.dropTo = 'assembled';
     job.phase = 'repair-pick';
   } else if (job.stage === 'feed') {
-    job.pickFrom = 'queue'; job.pickWhole = false; job.dropTo = 'pad';
+    // Queue first; the buffered open layer is fed last, once the queue is
+    // empty, so it is collected onto the assembled stack's top.
+    job.pickFrom = repairQueue(g, job) ? 'queue' : 'buffer';
+    job.pickWhole = false; job.dropTo = 'pad';
     job.phase = 'repair-pick';
   } else if (job.stage === 'return') {
     job.pickFrom = 'assembled'; job.pickWhole = true; job.dropTo = 'pad-return';
@@ -474,6 +498,12 @@ function deliverRepairPiece(g, bot, job) {
     }
     for (const k of ['layers', 'rots', 'offs', 'pen']) target[k].push(...piece[k]);
     queue.height = target.layers.length;
+    job.stage = 'strip';
+  } else if (job.dropTo === 'buffer') {
+    const buffer = job.slots[2];
+    buffer.token = `${job.id}:buffer`; buffer.height = piece.layers.length;
+    Object.assign(piece, { x: buffer.x, y: buffer.y, sorterToken: buffer.token });
+    placeCargo(g, piece);
     job.stage = 'strip';
   } else if (job.dropTo === 'assembled') {
     const assembled = job.assembled && tagged(g, job.assembled);
@@ -552,6 +582,11 @@ function validJob(g, bot, job) {
     if (queue.token) {
       const queued = tagged(g, queue.token);
       if (!queued || sorterDistance(queued, queue) > 0.2 || queued.layers.length !== queue.height) return false;
+    }
+    const buffer = job.slots[2];
+    if (buffer?.token) {
+      const buffered = tagged(g, buffer.token);
+      if (!buffered || sorterDistance(buffered, buffer) > 0.2 || buffered.layers.length !== buffer.height) return false;
     }
     return true;
   }
@@ -1033,9 +1068,11 @@ function stepFleeCarry(g, bot, job, dt, holdBlocked = false) {
   if (returnPiece) {
     const slot = job.carryKind === 'open' ? job.slots[job.openSlot]
       : job.carryKind === 'restack' ? job.slots[job.returnSlot]
-        : job.carryKind === 'repair-piece' && job.pickFrom === 'queue' ? job.slots[0] : null;
+        : job.carryKind === 'repair-piece' && job.pickFrom === 'queue' ? job.slots[0]
+        : job.carryKind === 'repair-piece' && job.pickFrom === 'buffer' ? job.slots[2] : null;
     const stack = job.carryKind === 'repair-piece'
       ? job.pickFrom === 'queue' ? repairQueue(g, job)
+        : job.pickFrom === 'buffer' ? repairBuffer(g, job)
         : job.pickFrom === 'assembled' ? job.assembled && tagged(g, job.assembled)
           : tagged(g, job.source)
       : slot ? tagged(g, slot.token) : tagged(g, job.source);
@@ -1214,9 +1251,11 @@ function sorterStep(g, dt) {
   if (job.kind === 'repair-stack') {
     const queue = job.slots[0];
     const pickTarget = () => job.pickFrom === 'queue' ? repairQueue(g, job)
+      : job.pickFrom === 'buffer' ? repairBuffer(g, job)
       : job.pickFrom === 'assembled' ? job.assembled && tagged(g, job.assembled)
         : tagged(g, job.source);
     const dropPoint = () => job.dropTo === 'queue' ? queue
+      : job.dropTo === 'buffer' ? job.slots[2]
       : job.dropTo === 'assembled' ? job.slots[1] : job.sourceAt;
     const dropHeight = () => (job.dropTo === 'queue' ? repairQueue(g, job)?.layers.length || 0
       : job.dropTo === 'assembled' ? (job.assembled && tagged(g, job.assembled)?.layers.length) || 0
@@ -1252,11 +1291,12 @@ function sorterStep(g, dt) {
           for (const k of ['layers', 'rots', 'offs', 'pen']) piece[k].push(...target[k].splice(index));
           bot.carry = piece; bot.carryZ = index * LEVEL_H;
           if (job.pickFrom === 'source') job.expected = signature(target);
-          else if (job.pickFrom === 'queue') {
-            queue.height = target.layers.length;
+          else if (job.pickFrom === 'queue' || job.pickFrom === 'buffer') {
+            const slot = job.pickFrom === 'queue' ? queue : job.slots[2];
+            slot.height = target.layers.length;
             if (!target.layers.length) {
               g.stacks.splice(g.stacks.indexOf(target), 1);
-              queue.token = null; queue.height = 0;
+              slot.token = null; slot.height = 0;
             }
           }
         }
