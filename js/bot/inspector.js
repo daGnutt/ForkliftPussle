@@ -367,11 +367,14 @@ export function currentAreaPhoto(g, area, stackAt = (z) => g.stacks.find((s) => 
     }) ? photo : null;
 }
 
-// Sight obstacles near a photo subject: walls and stack layers, as rects.
-// Stacks whose centre lies in `exclude` (the area being photographed, or the
-// stack itself) are the subject, not obstacles. Trucks and bots are left
-// out: they move, and posing bots belong in the frame.
-function sightObstacles(g, center, range, exclude = null) {
+// Sight obstacles near a photo subject: walls, stack layers and trucks, as
+// rects. Stacks whose centre lies in `exclude` (the area being photographed,
+// or the stack itself) are the subject, not obstacles. Bots are left out:
+// posing bots belong in the frame. Trucks are obstacles (level 2: a parked
+// truck broadside between lens and area filled the whole frame with one
+// solid colour, and the shoot revalidation never saw it); the truck being
+// photographed itself is passed as `excludeTruck`.
+function sightObstacles(g, center, range, exclude = null, excludeTruck = null) {
   const out = [];
   for (const w of g.walls) {
     const cx = w.x + w.w / 2, cy = w.y + w.h / 2;
@@ -389,8 +392,31 @@ function sightObstacles(g, center, range, exclude = null) {
         out.push({ cx, cy, hx: BOX_HALF_X, hy, rot: s.rots?.[i] ?? s.a ?? 0 });
     }
   }
+  for (const t of g.trucks || []) {
+    if (t.gone || t === excludeTruck) continue;
+    const body = toWorld(t.fl, (FL.back + FL.front) / 2, 0);
+    const hx = (FL.front - FL.back) / 2;
+    if (Math.hypot(body.x - center.x, body.y - center.y) <= range + Math.hypot(hx, FL.halfW))
+      out.push({ cx: body.x, cy: body.y, hx, hy: FL.halfW, rot: t.fl.a, truck: true });
+    if (t.carried) {
+      const off = t.carriedOffs?.[0] || { x: 0, y: 0 };
+      const load = toWorld(t.fl, FL.carryX + off.x, off.y), hy = halfY(t.carriedPen?.[0]);
+      if (Math.hypot(load.x - center.x, load.y - center.y) <= range + Math.hypot(BOX_HALF_X, hy))
+        out.push({ cx: load.x, cy: load.y, hx: BOX_HALF_X, hy,
+          rot: t.fl.a + (t.carriedRots?.[0] ?? t.carriedRel ?? 0), truck: true });
+    }
+  }
   return out;
 }
+
+// The photo camera's eye sits 0.3 behind the bot (lens at bot + 0.3 facing,
+// eye at subject - view * lens distance), so sight lines are measured from
+// the eye: an obstacle the eye is inside fills the frame solid even when
+// the lens point itself is clear of it.
+const photoEye = (bot, center) => {
+  const d = Math.hypot(center.x - bot.x, center.y - bot.y) || 1;
+  return { x: bot.x - (center.x - bot.x) / d * 0.3, y: bot.y - (center.y - bot.y) / d * 0.3 };
+};
 
 // Share of sample points whose sight line from `p` is blocked. Counting
 // stops once the share exceeds `cap`, so a fully blocked viewpoint costs
@@ -434,8 +460,8 @@ function clearPhotoObscured(bot, key) {
 // The shoot moment found the sight blocked: count the attempt and skip the
 // job briefly so the re-pick starts from a fresh base angle (and stack
 // photos can proceed meanwhile) instead of looping on the same goal.
-function abortObscuredPhoto(g, bot, key) {
-  (bot.photoObscured ||= {})[key] = photoObscuredAttempts(bot, key) + 1;
+function abortObscuredPhoto(g, bot, key, count = true) {
+  if (count) (bot.photoObscured ||= {})[key] = photoObscuredAttempts(bot, key) + 1;
   notePhotoWait(g, bot, key);
   abortInspectorJob(g, bot, PHOTO_OBSCURED_SKIP_SECS);
   settle(g, bot, false, false);
@@ -523,9 +549,12 @@ function pickAreaPhotoJob(g, bot, jobs) {
       if (best) continue;
     }
     notePhotoWait(g, bot, job.key);
-    // Sight is measured against walls and the stacks in between, not walls
-    // alone: a viewpoint behind another row photographs that row (level
-    // 129). The least-obscured candidate is kept as the starvation fallback.
+    // Sight is measured against walls, the stacks in between and trucks,
+    // not walls alone: a viewpoint behind another row photographs that row
+    // (level 129), and one behind a parked truck photographs the truck
+    // (level 2). The least-obscured candidate is kept as the starvation
+    // fallback, but a truck-blocked candidate never becomes the fallback:
+    // a truck is transient, so starvation must not accept photographing it.
     const obstacles = sightObstacles(g, center, radius + 12, area);
     const samples = areaSamplePoints(area);
     const starved = photoStarved(g, bot, job.key);
@@ -542,10 +571,14 @@ function pickAreaPhotoJob(g, bot, jobs) {
         const angle = base + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * Math.PI / 8;
         const p = { x: center.x + Math.cos(angle) * (radius + extra), y: center.y + Math.sin(angle) * (radius + extra) };
         if (!clearBotSpot(g, bot, p)) continue;
-        const share = obscuredShare(obstacles, p, samples,
+        const eye = photoEye(p, center);
+        const share = obscuredShare(obstacles, eye, samples,
           Math.max(PHOTO_OBSCURED_MAX_SHARE, Math.min(fallbackShare, 1)));
         if (share <= PHOTO_OBSCURED_MAX_SHARE) viewpoint = p;
-        else if (share < fallbackShare) { fallback = p; fallbackShare = share; }
+        else if (share < fallbackShare
+          && !obscuredShare(obstacles.filter((o) => o.truck), eye, samples, 0)) {
+          fallback = p; fallbackShare = share;
+        }
       }
       if (viewpoint) break;
     }
@@ -684,12 +717,15 @@ function pickInspectorJob(g, bot, jobs) {
       }
     }
     // Viewpoint quality without travel: sight, clearance and corner terms.
+    const nearTrucks = sightObstacles(g, zone, sightRange, stack).filter((o) => o.truck);
     const quality = (x, y) => {
       const a = Math.atan2(zone.y - y, zone.x - x);
       const lens = { x: x + Math.cos(a) * 0.3, y: y + Math.sin(a) * 0.3 };
+      const eye = photoEye({ x, y }, zone);
       const clearance = cameraClearance(stack, lens), preferred = PHOTO_CLEARANCE + 0.05;
-      const blocked = nearWalls.some((w) => sightHits(lens, stack, w.cx, w.cy, w.hw, w.hh))
-        || nearLayers.some((l) => sightHits(lens, stack, l.cx, l.cy, BOX_HALF_X, l.hy, l.rot));
+      const blocked = nearWalls.some((w) => sightHits(eye, stack, w.cx, w.cy, w.hw, w.hh))
+        || nearLayers.some((l) => sightHits(eye, stack, l.cx, l.cy, BOX_HALF_X, l.hy, l.rot))
+        || nearTrucks.some((o) => sightHits(eye, stack, o.cx, o.cy, o.hx, o.hy, o.rot));
       return (blocked ? 10000 : 0) + (clearance < preferred ? 1000 + (preferred - clearance) * 100 : (clearance - preferred) * 10)
         + corner(x, y);
     };
@@ -795,7 +831,7 @@ function pickTruckPhotoJob(g, bot, jobs) {
   let best = null;
   for (const job of jobs) {
     const { center, truck } = job;
-    const obstacles = sightObstacles(g, center, 7, null);
+    const obstacles = sightObstacles(g, center, 7, null, truck);
     const preferred = truck.fl.a + Math.PI / 4 + serial * Math.PI / 6;
     let planned = 0;
     for (let k = 0; k < 16 && !best && planned < 4; k++) {
@@ -803,7 +839,7 @@ function pickTruckPhotoJob(g, bot, jobs) {
       for (const radius of [4.4, 3.8, 5.2]) {
         const p = { x: center.x + Math.cos(angle) * radius, y: center.y + Math.sin(angle) * radius };
         if (!clearBotSpot(g, bot, p)) continue;
-        if (obstacles.some((o) => sightHits(p, center, o.cx, o.cy, o.hx, o.hy, o.rot))) continue;
+        if (obstacles.some((o) => sightHits(photoEye(p, center), center, o.cx, o.cy, o.hx, o.hy, o.rot))) continue;
         planned++;
         const path = plan(grid, bot, 80, (x, y) => Math.hypot(x - p.x, y - p.y),
           { ...p, radius: AT_JOB }, null, { maxNodes: 6000 });
@@ -945,12 +981,19 @@ function stepAreaPhotoWork(g, bot, dt, task, done, stackAt) {
   // the travel and pose wait — would otherwise be photographed instead of
   // the area. Abort and re-pick; the starvation guard eventually accepts
   // the least-bad viewpoint so the photo is never waited on forever.
-  if (!photoStarved(g, bot, task.key)) {
-    const lens = { x: bot.x + Math.cos(bot.a) * 0.3, y: bot.y + Math.sin(bot.a) * 0.3 };
-    const share = obscuredShare(
-      sightObstacles(g, task.center, Math.hypot(bot.x - task.center.x, bot.y - task.center.y) + 2, task.area),
-      lens, areaSamplePoints(task.area), PHOTO_OBSCURED_MAX_SHARE);
-    if (share > PHOTO_OBSCURED_MAX_SHARE) return abortObscuredPhoto(g, bot, task.key);
+  {
+    const eye = photoEye(bot, task.center);
+    const obstacles = sightObstacles(g, task.center,
+      Math.hypot(bot.x - task.center.x, bot.y - task.center.y) + 2, task.area);
+    const samples = areaSamplePoints(task.area);
+    // A truck in the sight line aborts without counting toward starvation:
+    // it can move, and the re-pick finds another side. Walls/stacks keep
+    // the starvation acceptance, since they may never move.
+    if (obscuredShare(obstacles.filter((o) => o.truck), eye, samples, 0) > 0)
+      return abortObscuredPhoto(g, bot, task.key, false);
+    if (!photoStarved(g, bot, task.key)
+      && obscuredShare(obstacles, eye, samples, PHOTO_OBSCURED_MAX_SHARE) > PHOTO_OBSCURED_MAX_SHARE)
+      return abortObscuredPhoto(g, bot, task.key);
   }
   clearPhotoObscured(bot, task.key);
   photographArea(g, bot, task, stack, stackAt);
@@ -1036,10 +1079,12 @@ function stepInspectorWork(g, bot, dt, task, done, stackAt, wonky) {
   // blocked sight line but never rejected it, and the goal froze at pick
   // time. Abort and re-pick from a fresh angle; starvation accepts anyway.
   notePhotoWait(g, bot, key);
-  if (!photoStarved(g, bot, key)) {
-    const blocked = sightObstacles(g, stack, PHOTO_MAX_DIST + 1, stack)
-      .some((o) => sightHits(lens, stack, o.cx, o.cy, o.hx, o.hy, o.rot));
-    if (blocked) return abortObscuredPhoto(g, bot, key);
+  {
+    const eye = photoEye(bot, stack);
+    const obstacles = sightObstacles(g, stack, PHOTO_MAX_DIST + 1, stack);
+    const hits = (list) => list.some((o) => sightHits(eye, stack, o.cx, o.cy, o.hx, o.hy, o.rot));
+    if (hits(obstacles.filter((o) => o.truck))) return abortObscuredPhoto(g, bot, key, false);
+    if (!photoStarved(g, bot, key) && hits(obstacles)) return abortObscuredPhoto(g, bot, key);
   }
   clearPhotoObscured(bot, key);
   const photo = stack && complete && makePhoto(

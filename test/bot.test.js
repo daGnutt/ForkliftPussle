@@ -2777,6 +2777,29 @@ for (const { x, y, a, cones } of [
     for (let i = 0; i < 6000 && !g.inspections.areaPhotos[key]; i++) step(ctx);
     assert.ok(g.inspections.areaPhotos[key], 'starvation accepts the least-bad viewpoint');
   }
+
+  // Level 2: a parked truck broadside between lens and area filled the
+  // frame with one solid colour. Trucks are sight obstacles now, and a
+  // truck blockage never counts toward (or is accepted by) starvation.
+  {
+    const ctx = setup(), { g, b, area } = ctx, key = areaMarkKey(area);
+    const center = { x: area.x + area.w / 2, y: area.y + area.h / 2 };
+    g.stacks = g.stacks.filter((s) => s.y < 10); // no stack row, only the truck
+    Object.assign(g.fl, { x: center.x + 0.775, y: 10.5, a: 0, speed: 0 });
+    b.photoObscured = { [key]: PHOTO_OBSCURED_MAX_ATTEMPTS };
+    Object.assign(b, { state: 'working', shooting: 0, repath: 1e9,
+      task: { type: 'zone-photo', key, area, zones: g.zones, center, target: center, goal: { x: b.x, y: b.y } },
+      job: { key, area, phase: 'zone-photo' } });
+    for (let i = 0; i < 200 && b.task; i++) step(ctx);
+    assert.equal(g.inspections.areaPhotos[key], undefined,
+      'no area photo is taken through a parked truck, even when starved');
+    assert.equal(b.photoObscured?.[key], PHOTO_OBSCURED_MAX_ATTEMPTS,
+      'a truck blockage does not count toward starvation');
+    Object.assign(g.fl, { x: 14, y: 16 }); // the truck moves away
+    b.repath = 0;
+    for (let i = 0; i < 6000 && !g.inspections.areaPhotos[key]; i++) step(ctx);
+    assert.ok(g.inspections.areaPhotos[key], 'the area photo is taken once the truck moves');
+  }
 }
 
 // Level 126: the stack pick ran a score-only Dijkstra over the whole
