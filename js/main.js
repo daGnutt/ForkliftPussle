@@ -25,6 +25,7 @@ import { startBotExplosions, spawnAllBots, setBotCrashHook } from './bot/recover
 import { botSpeedAtLeast } from './bot/common.js';
 import { botVoiceEvent } from './bot/speech.js';
 import { createBotChat, createBotChatView, bubbleChatMessage, botChatEnabled, setBotChatEnabled, botChatVisible } from './botchat.js';
+import { runUnfocusedEnabled, setRunUnfocusedEnabled, shouldAutopause, pauseBannerHit } from './autopause.js';
 import { getConsent, setConsent, resolveAnswer, buildBotCrash, buildSlowTick, buildUserReport, buildShiftStats, reportCrash, reportShiftStats, submitUserReport } from './crashreport.js';
 import { setBareForks, bareForksEnabled } from './gl/models.js';
 import { setParticlesEnabled } from './gl/particles.js';
@@ -93,7 +94,7 @@ let hard = localStorage.getItem('forklift-hard') === '1';
 let game = newGame(level, seed, hard);
 const MIN_SAVE_TIME = 10;
 let waitingForInput = false;
-let focusMenuOpen = false; // menu was opened by losing focus, not by the player
+let runUnfocused = runUnfocusedEnabled(localStorage); // opt-in: keep running when the window loses focus
 let gameplayInputSeen = false;
 function loadSaved() {
   try {
@@ -879,6 +880,19 @@ function springBack(dt) {
   if ((!view.orbit || view.mode === 'chase' || view.orbit.yaw === Math.round(view.orbit.yaw / (Math.PI / 2)) * (Math.PI / 2)) && !view.look) view.snap = false;
 }
 canvas.addEventListener('pointerdown', () => { if (!splashOn) view.startHidden = true; }, true);
+// Pressing the pause banner resumes standing still; driving resumes too.
+canvas.addEventListener('pointerdown', (e) => {
+  if (!waitingForInput || splashOn || view.menuOpen) return;
+  const r = canvas.getBoundingClientRect();
+  if (!pauseBannerHit(view.width, view.height, e.clientX - r.left, e.clientY - r.top)) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  waitingForInput = false;
+  gameplayInputSeen = false;
+  input.clear();
+  applyPause();
+  scheduleFrame();
+}, true);
 // The parking banner dismisses only when tapped itself, not via the controls.
 document.addEventListener('touchstart', (e) => {
   if (view.flashAt == null) return;
@@ -1950,6 +1964,7 @@ const menuLevel = document.getElementById('menuLevel');
 const menuEndRun = document.getElementById('menuEndRun');
 const decalOpt = document.getElementById('decalOpt');
 const botChatOpt = document.getElementById('botChatOpt');
+const runUnfocusedOpt = document.getElementById('runUnfocusedOpt');
 const batteryResolutionOpt = document.getElementById('batteryResolutionOpt');
 const batteryFrameRateOpt = document.getElementById('batteryFrameRateOpt');
 const batteryEffectsOpt = document.getElementById('batteryEffectsOpt');
@@ -2244,6 +2259,7 @@ function toggleMenu(open) {
     batteryEffectsOpt.checked = reduceEffectsOn;
     decalOpt.checked = decalsPreference;
     botChatOpt.checked = botChatOn;
+    runUnfocusedOpt.checked = runUnfocused;
     beaconLightsOpt.checked = beaconLightsPreference;
     botLevelOpt.value = botLevelPreference;
     bareOpt.checked = bareForksEnabled();
@@ -2277,13 +2293,6 @@ function toggleMenu(open) {
     showPage('main');
   } else {
     document.activeElement?.blur();
-    // After a focus-loss menu, hold the clock until the player drives,
-    // exactly like a resumed save.
-    if (focusMenuOpen && !mp && !localOpt.checked && game.status === 'play') {
-      waitingForInput = true;
-      gameplayInputSeen = false;
-    }
-    focusMenuOpen = false;
   }
   input.clear();
   applyPause();
@@ -2293,6 +2302,10 @@ muteOpt.addEventListener('change', () => {
   if (muteOpt.checked) setHapticsEnabled(false);
 });
 for (const el of volSliders) el.addEventListener('input', () => { setVolume(el.dataset.vol, Number(el.value) / 100); startAudio(); });
+runUnfocusedOpt.addEventListener('change', () => {
+  runUnfocused = runUnfocusedOpt.checked;
+  setRunUnfocusedEnabled(localStorage, runUnfocused);
+});
 botChatOpt.addEventListener('change', () => {
   botChatOn = botChatOpt.checked;
   setBotChatEnabled(localStorage, botChatOn);
@@ -2636,11 +2649,21 @@ function applyPause() {
   const p = dailySaveFailed || ((!!view.menuOpen || crashOpen) && !mp && !localOpt.checked); // multiplayer keeps running in menus
   if (!p && view.paused) last = performance.now();
   view.paused = p;
-  setSilenced(!!view.menuOpen || splashOn); // the splash diorama stays quiet
+  setSilenced(!!view.menuOpen || splashOn || waitingForInput); // splash diorama and pause banner stay quiet
   if (!p) scheduleFrame();
 }
-// Losing focus opens the same pause menu as Esc/P; the player must click Resume (or press Esc/P) to continue, just like any other pause.
-const pauseOnBlur = () => { if (!splashOn && !recordOpen && !crashOpen && !mp && lostFocus()) { focusMenuOpen = true; toggleMenu(true); } };
+// Losing focus pauses behind the banner, not the menu: the clock holds
+// (waitingForInput, like a resumed save) until the player drives or presses
+// the banner to resume standing still. Opting into running without focus
+// (Play submenu) skips the pause entirely.
+const pauseOnBlur = () => {
+  if (!shouldAutopause({ runUnfocused, splash: splashOn, recordOpen, crashOpen, menuOpen: view.menuOpen, gallery: !!view.gallery || !!galleryPhase, multiplayer: !!mp, localMultiplayer: localOpt.checked, status: game.status, lostFocus: lostFocus() })) return;
+  if (!waitingForInput) saveState();
+  waitingForInput = true;
+  gameplayInputSeen = false;
+  input.clear();
+  applyPause();
+};
 window.addEventListener('blur', pauseOnBlur);
 window.addEventListener('focus', applyPause);
 document.addEventListener('visibilitychange', () => {
@@ -2979,6 +3002,7 @@ function frame(now) {
     gameplayInputSeen = false;
     acc = 0;
     last = now;
+    applyPause();
   }
   const won = game.status === 'won'; // end-of-level screen: continuous sfx are cut (jingle and music go on)
   setCrashAlert(!mp?.observer && crashAlert(game) && !splashOn && !view.paused && !won);

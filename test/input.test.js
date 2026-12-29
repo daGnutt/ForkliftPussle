@@ -17,6 +17,7 @@ import { CHASE_TILT, CHASE_TILES, CHASE_DEFAULT, chaseTiles, chaseZoom, overview
 import { repairArrowWanted, repairHintWanted, setRepairForce, setRepairTip, setSorterHint, gpsTargets, repairForceOn, repairTipVisible } from '../js/repairhint.js';
 import { barrelTutorialStep, nearestSorterPad, BARREL_LEAK_KEY, BARREL_REFILL_KEY, BARREL_REFILL_WATCH_KEY } from '../js/barreltutorial.js';
 import { hitRows } from '../js/gl/overlay.js';
+import { runUnfocusedEnabled, setRunUnfocusedEnabled, RUN_UNFOCUSED_KEY, shouldAutopause, pauseBannerRect, pauseBannerHit } from '../js/autopause.js';
 import { TUTORIAL_PARTS, loadTutorialParts, partDone, allTutorialPartsDone, tutorialCheckboxChecked, markTutorialPart, setExistingTutorialParts, hasDamagedBox, hasTumbledBox } from '../js/tutorialparts.js';
 const mkPad = ({ axes = [0, 0, 0, 0], pressed = [] } = {}) => ({
   connected: true, mapping: 'standard', axes,
@@ -1183,4 +1184,34 @@ console.log('input tests passed');
   pad = null;
   inp.state();
   assert.deepEqual(calls, []);
+}
+
+// Autopause: losing focus pauses behind the banner, not the menu; running
+// without focus is opt-in; the banner press resumes standing still.
+{
+  const store = new Map();
+  const storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
+  assert.equal(runUnfocusedEnabled(storage), false, 'running without focus is opt-in, default off');
+  setRunUnfocusedEnabled(storage, true);
+  assert.equal(store.get(RUN_UNFOCUSED_KEY), '1');
+  assert.equal(runUnfocusedEnabled(storage), true);
+  setRunUnfocusedEnabled(storage, false);
+  assert.equal(runUnfocusedEnabled(storage), false);
+
+  const live = { runUnfocused: false, splash: false, recordOpen: false, crashOpen: false, menuOpen: false, gallery: false, multiplayer: false, localMultiplayer: false, status: 'play', lostFocus: true };
+  assert.equal(shouldAutopause(live), true, 'tabbing out of a live solo game autopauses');
+  assert.equal(shouldAutopause({ ...live, runUnfocused: true }), false, 'opt-in keeps running without focus');
+  assert.equal(shouldAutopause({ ...live, lostFocus: false }), false, 'focused game never autopauses');
+  for (const key of ['splash', 'recordOpen', 'crashOpen', 'menuOpen', 'gallery', 'multiplayer', 'localMultiplayer'])
+    assert.equal(shouldAutopause({ ...live, [key]: true }), false, `no autopause over ${key}`);
+  assert.equal(shouldAutopause({ ...live, status: 'won' }), false, 'no autopause over the gallery-bound win');
+
+  const r = pauseBannerRect(800, 600);
+  assert.deepEqual(r, { x: 220, y: 372, w: 360, h: 52 }, 'banner rect matches the drawn banner');
+  assert.equal(pauseBannerHit(800, 600, 400, 398), true, 'pressing the banner centre resumes');
+  assert.equal(pauseBannerHit(800, 600, 400, 100), false, 'pressing above the banner does not resume');
+  assert.equal(pauseBannerHit(800, 600, 100, 398), false, 'pressing beside the banner does not resume');
+  const small = pauseBannerRect(320, 480);
+  assert.equal(small.w, 280, 'banner shrinks to fit a narrow phone');
+  assert.equal(pauseBannerHit(320, 480, 160, small.y + 26), true);
 }

@@ -13,6 +13,7 @@ import { theme } from './theme.js';
 import { qrMatrix } from './qr.js';
 import { liftedHf, carriedDrawH, carriedWorldOffs, forkHeight, zoneExt, zoneDone, flaggedStacks, stackInZone, score, maxScore, lostBreakdown, isSolved, otherTrucksShown, dropLift, stackZ, fallView, truckView } from './game.js';
 import { BOX_HALF_X, halfY, LEVEL_H } from './geom.js';
+import { pauseBannerRect } from './autopause.js';
 
 // Draws the top-down overview scaled into the screen rect (rx, ry, rw, rh).
 // With `follow`, a map that would be drawn smaller than MIN_FOLLOW_SCALE px/tile is shown at that scale instead,
@@ -934,7 +935,7 @@ export function draw(ctx, g, view) {
   if (view.fullscreen && view.flashAt != null && ready) drawReadyFlash(ctx, width, height, (now - view.flashAt) / 1000);
   if (!view.fullMap && g.status === 'play' && !g.started && !view.startHidden && !view.paused && !view.menuOpen) drawStartBoard(ctx, g, view, width, height);
   if (view.waitingForInput && !view.menuOpen) {
-    const w = Math.min(width - 40, 360), h = 52, x = (width - w) / 2, y = height * 0.62;
+    const { x, y, w, h } = pauseBannerRect(width, height);
     ctx.fillStyle = 'rgba(0,0,0,0.55)';
     ctx.fillRect(x, y, w, h);
     ctx.strokeStyle = 'rgba(255,224,130,0.8)';
@@ -943,7 +944,7 @@ export function draw(ctx, g, view) {
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillStyle = '#ffe082';
     ctx.font = 'bold 17px sans-serif';
-    ctx.fillText('Paused – start driving to resume', width / 2, y + 17, w - 16);
+    ctx.fillText('Paused – press here or start driving', width / 2, y + 17, w - 16);
     ctx.font = '13px sans-serif';
     ctx.fillStyle = '#eee';
     ctx.fillText('The clock starts when you move', width / 2, y + 37, w - 16);
