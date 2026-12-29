@@ -1220,9 +1220,10 @@ console.log('input tests passed');
 }
 
 
-// Repair banner: far-only, auto-dismiss, touch dismiss, queue behind the
-// pause banner, newer completion replaces and restarts the clock.
+// Repair banner: far-only, 5 s auto-dismiss, touch dismiss, queue behind
+// the pause banner, newer completion replaces and restarts the clock.
 {
+  assert.equal(REPAIR_BANNER_SECS, 5, 'banner auto-dismisses after five seconds');
   assert.equal(repairBannerWanted(4), false, 'at the station you see it finish');
   assert.equal(repairBannerWanted(4.1), true, 'far away the banner tells you');
   const b = createRepairBanner();
@@ -1239,9 +1240,34 @@ console.log('input tests passed');
   assert.equal(b.frame(45000, false), '✔ Sorter repair finished', 'shows once the screen is free');
   b.show('✔ Repair finished', 46000, false);
   assert.equal(b.frame(46000 + REPAIR_BANNER_SECS * 1000 - 1, false), '✔ Repair finished', 'newer completion restarts the clock');
+  // Pad latch: removing the finished stack, or putting a new stack on the
+  // pad, clears the banner instead of greeting the next stack with it.
+  const finished = {}, next = {};
+  b.pad(finished);
+  b.show('✔ Sorter repair finished', 50000, false);
+  assert.equal(b.frame(50000, false), '✔ Sorter repair finished');
+  b.pad(null);
+  assert.equal(b.frame(50000, false), null, 'pad emptied: banner clears');
+  b.show('✔ Sorter repair finished', 51000, false);
+  b.pad(next);
+  assert.equal(b.frame(51000, false), null, 'new stack on the pad: stale banner clears');
+  b.show('✔ Sorter repair finished', 60000, true);
+  assert.equal(b.pending, '✔ Sorter repair finished', 'queued banner is poke-dismissable before promotion');
+  b.dismiss();
+  assert.equal(b.frame(60000, false), null, 'dismissed queued banner never resurrects');
   const main = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
   const dismiss = main.slice(main.indexOf('Pressing the repair banner'), main.indexOf('Pressing the pause banner'));
   assert.ok(dismiss.includes('stopImmediatePropagation') && dismiss.includes('pauseBannerHit'), 'banner press is consumed, no gameplay leak');
+  assert.ok(dismiss.includes("window.addEventListener('pointerdown'"), 'poke handler on window: no overlay can swallow it');
+  assert.ok(dismiss.includes('waitingForInput'), 'poke never steals the pause banner resume press');
+  // Resurrection regression: bot.events persists in saves, so the seen set
+  // must not expire by age, and a stale event first seen after a reload is
+  // history, not news. Loaded games also dismiss any banner outright.
+  assert.ok(!main.includes('sorterRepairSeen.delete'), 'seen set never pruned: completion cannot replay');
+  assert.ok(main.includes('game.clock - e.time <= 10'), 'stale completion event does not banner');
+  assert.ok(main.includes('repairBanner.dismiss()'), 'loading a game clears any stuck banner');
+  assert.ok(main.indexOf('repairBanner.pad(') < main.indexOf('watchBots();'),
+    'pad latch runs before completion events, so a fresh finish is not cleared by its own stack arriving');
   const render = readFileSync(new URL('../js/render.js', import.meta.url), 'utf8');
   assert.ok(render.includes('view.repairBannerText && !view.waitingForInput'), 'pause banner wins the shared rect');
 }

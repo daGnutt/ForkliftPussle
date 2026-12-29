@@ -27,6 +27,7 @@ import { botVoiceEvent } from './bot/speech.js';
 import { createBotChat, createBotChatView, bubbleChatMessage, botChatEnabled, setBotChatEnabled, botChatVisible } from './botchat.js';
 import { runUnfocusedEnabled, setRunUnfocusedEnabled, shouldAutopause, pauseBannerHit } from './autopause.js';
 import { createRepairBanner, repairBannerWanted } from './repairbanner.js';
+import { repairPadStack } from './repair.js';
 import { getConsent, setConsent, resolveAnswer, buildBotCrash, buildSlowTick, buildUserReport, buildShiftStats, reportCrash, reportShiftStats, submitUserReport } from './crashreport.js';
 import { setBareForks, bareForksEnabled } from './gl/models.js';
 import { setParticlesEnabled } from './gl/particles.js';
@@ -383,10 +384,13 @@ function watchBots() {
     const key = `${e.job}:${e.time}`;
     if (sorterRepairSeen.has(key)) continue;
     sorterRepairSeen.add(key);
-    if (!loaded && game.repair && repairBannerWanted(Math.hypot(game.fl.x - game.repair.x, game.fl.y - game.repair.y)))
+    // Freshness gate: an event first seen long after it happened (restored
+    // save, stale snapshot) is history, not news. The seen set itself never
+    // expires by age: bot.events persists (last 16, saved with the bot), so
+    // pruning it replayed the banner every cycle and on every reload.
+    if (!loaded && game.clock - e.time <= 10 && game.repair && repairBannerWanted(Math.hypot(game.fl.x - game.repair.x, game.fl.y - game.repair.y)))
       repairBanner.show('✔ Sorter repair finished', performance.now(), repairBannerBlocked());
   }
-  for (const key of sorterRepairSeen) if (game.clock - parseFloat(key.split(':').at(-1)) > 30) sorterRepairSeen.delete(key);
 }
 // Delivery trucks honk (see `lorryHonks`): once before an incoming truck opens its gate, twice before a full one closes its gate (heard by distance).
 const truckHonks = new Map(), truckNags = new Map();
@@ -905,8 +909,8 @@ function springBack(dt) {
 canvas.addEventListener('pointerdown', () => { if (!splashOn) view.startHidden = true; }, true);
 // Pressing the repair banner dismisses it; the press must not leak into
 // camera, horn or driving input.
-canvas.addEventListener('pointerdown', (e) => {
-  if (!view.repairBannerText || splashOn || view.menuOpen) return;
+window.addEventListener('pointerdown', (e) => {
+  if ((!view.repairBannerText && !repairBanner.pending) || waitingForInput || splashOn || view.menuOpen) return;
   const r = canvas.getBoundingClientRect();
   if (!pauseBannerHit(view.width, view.height, e.clientX - r.left, e.clientY - r.top)) return;
   e.preventDefault();
@@ -2691,9 +2695,10 @@ const pauseOnBlur = () => {
   applyPause();
 };
 window.addEventListener('blur', pauseOnBlur);
-window.addEventListener('focus', applyPause);
+window.addEventListener('focus', () => { resize(); applyPause(); });
 document.addEventListener('visibilitychange', () => {
   setPageHidden(document.hidden);
+  if (!document.hidden) resize();
   pauseOnBlur();
 });
 setPageHidden(document.hidden);
@@ -3042,6 +3047,7 @@ function frame(now) {
     return { id: t.id, on: !won && !t.gone && !splashOn && !view.paused && (own ? !!st.horn : !!t.horn), vol: own ? 1 : hearVol(t.fl.x, t.fl.y) };
   }));
   honkTrucks();
+  repairBanner.pad(repairPadStack(game)); // pad empty / new stack: stale banner clears, before new completions show
   watchBots();
   view.repairBannerText = repairBanner.frame(now, repairBannerBlocked());
   botChatView.render(game.clock, { landscape: innerWidth > innerHeight, visible: botChatVisible({ enabled: botChatOn, splash: splashOn, paused: view.paused, gallery: view.gallery }) });
