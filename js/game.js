@@ -2183,7 +2183,13 @@ function updateStep(g, input, dt) {
   timedBot('inspector', () => stepInspector(root, dt, doneZones, stackAt, wonky));
   timedBot('coneBot', () => stepConeBot(root, dt, doneZones, stackAt));
   timedBot('tapeBot', () => stepTapeBot(root, dt, doneZones, stackAt, wonky, tapeShapes));
-  stepTapeFireworks(root, stackAt);
+  // Fireworks continue while the level is solved and nobody has parked
+  // yet (the drive home); parking or winning ends the show. Endless has
+  // no parking finish, so it gets the initial rounds only.
+  stepTapeFireworks(root, stackAt, {
+    continuation: !root.endless && root.status === 'play' && isSolved(root) && !isFinished(root),
+    terminal: root.status === 'won' || (!root.endless && isFinished(root)),
+  });
   timedBot('fixBot', () => stepFixBot(root, dt));
   timedBot('sorterBot', () => stepSorterBot(root, dt));
   root.botPlanKeys = { cleaner: root.bot?.planKey, inspector: root.inspector?.planKey, coneBot: root.coneBot?.planKey, tapeBot: root.tapeBot?.planKey, fixBot: root.fixBot?.planKey, sorterBot: root.sorterBot?.planKey };

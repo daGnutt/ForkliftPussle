@@ -280,7 +280,7 @@ function watchFireworks() {
   for (const f of game.fireworkEvents || []) {
     if (f.n <= fireworkN) continue;
     fireworkN = f.n;
-    if (game.clock - f.t < 1) playFirework(hearVol(f.x, f.y));
+    if (!reduceEffectsOn && game.clock - f.t < 1) playFirework(hearVol(f.x, f.y));
   }
 }
 const hearVol = (x, y) => 1 / (1 + Math.hypot(x - game.fl.x, y - game.fl.y) / 8);

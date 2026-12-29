@@ -651,11 +651,24 @@ function stepTapeWork(g, bot, dt, doneZones, stackAt, shapes, grid) {
 // When every area is taped complete and currently photographed, the tape
 // posts celebrate: one firework per post in three rounds, oldest post
 // first in every round, ten launches a second (three per post in total).
-// The show is latched once per level; the queue snapshots post positions,
-// so a post broken mid-show still gets its rounds. Events are synced like
+// The initial show is latched once per level; its queue snapshots post
+// positions, so a post broken mid-show still gets its rounds. Once the
+// level is solved but no truck is parked yet, the show continues at five
+// launches a second until parking: shuffle bags in which every live post
+// fires exactly once, re-snapshotted per bag so broken posts drop out.
+// A gate keeps any post from repeating until at least three other
+// fireworks have launched (repeat distance four), repaired across bag
+// boundaries and seeded from the initial rounds' last launches; with
+// fewer posts the gate shrinks to posts-1 so the show never stalls.
+// Unsolving drops the queued continuation; parking (or winning) ends the
+// show for good. There is no time cap. Events are synced like
 // flareEvents and rendered as particles; main.js plays the sound.
 export const FIREWORK_ROUNDS = 3;
-export const FIREWORK_RATE = 10; // launches per second
+export const FIREWORK_RATE = 10; // initial launches per second
+export const FIREWORK_CONTINUE_RATE = 5; // continuation launches per second
+export const FIREWORK_GATE = 3; // other launches before a post may repeat
+let fireworkRandom = Math.random;
+export const setFireworkRandom = (fn) => { fireworkRandom = fn ?? Math.random; };
 export function tapeFireworkPosts(g) {
   const posts = [];
   (g.tapes || []).forEach((t, tapeIndex) => {
@@ -671,7 +684,45 @@ export function tapeFireworkPosts(g) {
   });
   return posts.sort((a, b) => a.born - b.born || a.order - b.order);
 }
-export function stepTapeFireworks(g, stackAt) {
+// One shuffle bag: every post exactly once, order random, with the first
+// `gate` positions constrained so no post repeats within the gate of its
+// previous launch. `recent` is the launch history (post orders, oldest
+// first); position i may not use any of the last gate-i of them.
+function fireworkBag(posts, recent, round) {
+  const gate = Math.min(FIREWORK_GATE, posts.length - 1);
+  const shuffled = (list) => {
+    const out = [...list];
+    for (let i = out.length - 1; i > 0; i--) {
+      const j = Math.floor(fireworkRandom() * (i + 1));
+      [out[i], out[j]] = [out[j], out[i]];
+    }
+    return out;
+  };
+  const head = [];
+  const rest = [...posts];
+  const pickHead = (i) => {
+    if (i >= gate) return true;
+    const forbidden = new Set(recent.slice(-(gate - i)));
+    for (const p of shuffled(rest)) {
+      if (forbidden.has(p.order)) continue;
+      head.push(p);
+      rest.splice(rest.indexOf(p), 1);
+      if (pickHead(i + 1)) return true;
+      head.pop();
+      rest.push(p);
+    }
+    return false;
+  };
+  pickHead(0);
+  return [...head, ...shuffled(rest)]
+    .map((p) => ({ x: p.x, y: p.y, color: p.color, round, order: p.order, cont: true }));
+}
+
+// `opts.continuation`: the level is solved and no truck is parked yet, so
+// the show may continue past the initial rounds. `opts.terminal`: a truck
+// has parked or the level is won; launching stops for good. Endless mode
+// passes neither, so it gets the initial show only.
+export function stepTapeFireworks(g, stackAt, opts = {}) {
   const root = g.root || g;
   if (root.fireworkEvents?.length)
     root.fireworkEvents = root.fireworkEvents.filter((e) => root.clock - e.t < 2);
@@ -688,16 +739,59 @@ export function stepTapeFireworks(g, stackAt) {
     if (!posts.length) return;
     const queue = [];
     for (let round = 0; round < FIREWORK_ROUNDS; round++)
-      for (const p of posts) queue.push({ x: p.x, y: p.y, color: p.color, round });
-    show = root.tapeFireworks = { queue, nextAt: root.clock, n: 0, done: false };
+      for (const p of posts)
+        queue.push({ x: p.x, y: p.y, color: p.color, round, order: p.order });
+    show = root.tapeFireworks = { queue, nextAt: root.clock, n: 0, done: false,
+      phase: 'initial', recent: [], bagRound: FIREWORK_ROUNDS };
   }
-  if (show.done) return;
-  while (show.queue.length && root.clock >= show.nextAt) {
+  // Migrate a show saved before the continuation existed: its queue items
+  // carry no post order, so recover it by position for the gate history,
+  // and a latched-done show may still resume into the continuation.
+  show.queue ||= [];
+  show.recent ||= [];
+  show.bagRound ??= FIREWORK_ROUNDS;
+  if (show.queue.some((p) => p.order === undefined)) {
+    const posts = tapeFireworkPosts(root);
+    for (const p of show.queue)
+      p.order = posts.find((q) => q.x === p.x && q.y === p.y && q.color === p.color)?.order;
+  }
+  if (show.finished) return;
+  if (opts.terminal) {
+    show.queue = [];
+    show.done = true;
+    show.finished = true;
+    return;
+  }
+  if (!show.phase) show.phase = show.done ? 'waiting' : 'initial';
+  if (!opts.continuation && show.phase === 'continue') {
+    // Unsolved (or endless): drop the queued continuation. The initial
+    // rounds already fired are history; solving again resumes the show.
+    show.queue = [];
+    show.phase = 'waiting';
+  }
+  for (;;) {
+    if (!show.queue.length) {
+      if (show.phase === 'initial') show.phase = 'waiting';
+      if (!opts.continuation) { show.done = true; return; }
+      const posts = tapeFireworkPosts(root);
+      if (!posts.length) { show.done = true; return; }
+      show.queue = fireworkBag(posts, show.recent, show.bagRound++);
+      show.phase = 'continue';
+      show.done = false;
+      // Resuming after a pause launches now, never a catch-up burst.
+      if (show.nextAt < root.clock) show.nextAt = root.clock;
+    }
+    if (root.clock < show.nextAt) return;
     const p = show.queue.shift();
-    (root.fireworkEvents ||= []).push({ n: ++show.n, x: p.x, y: p.y, t: root.clock, round: p.round, color: p.color });
-    show.nextAt += 1 / FIREWORK_RATE;
+    (root.fireworkEvents ||= []).push({ n: ++show.n, x: p.x, y: p.y, t: root.clock,
+      round: p.round, color: p.color, order: p.order });
+    if (p.order !== undefined) show.recent = [...show.recent, p.order].slice(-FIREWORK_GATE);
+    show.nextAt += 1 / (p.cont ? FIREWORK_CONTINUE_RATE : FIREWORK_RATE);
+    // The launch that empties the initial rounds hands over at the slower
+    // continuation spacing, not the initial 10/s spacing.
+    if (!show.queue.length && show.phase === 'initial' && opts.continuation)
+      show.nextAt += 1 / FIREWORK_CONTINUE_RATE - 1 / FIREWORK_RATE;
   }
-  if (!show.queue.length) show.done = true;
 }
 
 // ============================================================================

@@ -10,7 +10,7 @@ import { drive } from '../js/forklift.js';
 import { newGame, update, addTruck, removeTruck, truckView, forkUp, forkDown, zoneDone, zoneWonky, flaggedStacks, flagSymbol, endPhotos, score, OIL_DROP_AREA } from '../js/game.js';
 import { issues } from '../js/photo.js';
 import { buildGrid, plan, simplifyTapePath, fleePlan, pathLength, blockedAhead, routeDistance, routeDistances, reachableCells, moveBot, followPath, pushOut, watchStuck, STUCK_SECS, waitPlan, hatchExitPlan, pathDistance, BOT_TRAFFIC_SECS, beginRouteTick, endRouteTick, requestRouteTicket, goalPlan, hasPendingGoalPlan } from '../js/bot/nav.js';
-import { BOT_R, CLEAN_SECS, JOB_TRUCK_CLEARANCE, clearOfTrucks, truckGap, botDrawPos, TURN_RATE, scaleCleaners, pickSpill, stepBot, stepInspector, stepConeBot, stepFixBot, coneTargets, areaComplete, areaMarkKey, stackSig, stepConeCollisions, stepTapeBot, stepTapeFireworks, tapeFireworkPosts, stepTapeCollisions, tapeCorners, tapeLines, tapeSegment, tapeCrossesInterior, tapeDetourCrossesInterior, trailingTape, stepSeq, startSpawn, startDespawn, addTapeBotMeshes } from '../js/bot.js';
+import { BOT_R, CLEAN_SECS, JOB_TRUCK_CLEARANCE, clearOfTrucks, truckGap, botDrawPos, TURN_RATE, scaleCleaners, pickSpill, stepBot, stepInspector, stepConeBot, stepFixBot, coneTargets, areaComplete, areaMarkKey, stackSig, stepConeCollisions, stepTapeBot, stepTapeFireworks, tapeFireworkPosts, setFireworkRandom, stepTapeCollisions, tapeCorners, tapeLines, tapeSegment, tapeCrossesInterior, tapeDetourCrossesInterior, trailingTape, stepSeq, startSpawn, startDespawn, addTapeBotMeshes } from '../js/bot.js';
 import { serializeGame, deserializeGame } from '../js/savestate.js';
 import { BOX_HALF_X, halfY, zoneExt, rectPoly, sat } from '../js/geom.js';
 import { FL } from '../js/forklift.js';
@@ -8901,6 +8901,113 @@ for (const hard of [false, true]) {
   stepTapeFireworks(g, stackAt);
   assert.equal(g.tapeFireworks.done, true, 'show latched once');
   assert.equal((g.fireworkEvents || []).length <= total, true, 'no relaunch after the show');
+}
+
+// Fireworks continuation: solved and unparked, the show keeps going at
+// five launches a second in shuffle bags — every live post exactly once
+// per bag, no post repeating until three other fireworks have launched —
+// until parking ends it. No time cap.
+{
+  let seed = 123456789;
+  setFireworkRandom(() => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+  const makeShow = (posts) => {
+    const area = { color: 0, x: 8, y: 4, w: 4, h: 4 }, key = areaMarkKey(area);
+    const stack = { x: 10, y: 6, layers: [0], rots: [0], pen: [{ crash: 0, sq: 0 }] };
+    const tape = { ...area, key, sig: '', broken: false, posts,
+      postBorn: [30, 10, 20, 40], edges: [true, true, true, true],
+      wallSides: [null, null, null, null], postRevision: 7,
+      detours: [{ from: 0, endLink: true,
+        points: [{ x: 9, y: 3.7, present: true, link: true, born: 15 }] }, null, null, null] };
+    const g = { clock: 100, areas: [area], zones: [{ x: 10, y: 6, color: 0, count: 1 }],
+      stacks: [stack], tapes: [tape],
+      inspections: { seen: ['10,6,0'], sigs: { '10,6,0': stackSig(stack) },
+        photos: { '10,6,0': { ok: true } },
+        areaPhotos: { [key]: { postRevision: 7, stackSigs: { '10,6,0': stackSig(stack) } } } } };
+    g.root = g;
+    return { g, tape, stackAt: () => stack };
+  };
+  const run = (g, stackAt, opts, until) => {
+    const launches = [];
+    let lastN = g.tapeFireworks?.n || 0;
+    while (g.clock < until) {
+      g.clock = Math.round((g.clock + 0.01) * 100) / 100;
+      stepTapeFireworks(g, stackAt, opts);
+      for (const e of g.fireworkEvents || [])
+        if (e.n > lastN) { launches.push(e); lastN = e.n; }
+    }
+    return launches;
+  };
+
+  const { g, tape, stackAt } = makeShow([true, true, true, true]);
+  const launches = run(g, stackAt, { continuation: true }, 112);
+  assert.ok(launches.length > 15 + 25, `continuation launches (${launches.length})`);
+  assert.deepEqual(launches.slice(0, 15).map((e) => e.order),
+    [1, 10, 2, 0, 3, 1, 10, 2, 0, 3, 1, 10, 2, 0, 3], 'initial rounds stay age-ordered');
+  const cont = launches.slice(15);
+  for (let i = 1; i < cont.length; i++)
+    assert.ok(Math.abs(cont[i].t - cont[i - 1].t - 0.2) < 0.011,
+      `five launches a second (${cont[i].t - cont[i - 1].t})`);
+  assert.ok(Math.abs(cont[0].t - launches[14].t - 0.2) < 0.011, 'handover at continuation spacing');
+  for (let bag = 0; bag + 5 <= cont.length; bag += 5)
+    assert.deepEqual([...cont.slice(bag, bag + 5).map((e) => e.order)].sort((a, b) => a - b),
+      [0, 1, 2, 3, 10], 'every post exactly once per bag');
+  for (let i = 15; i < launches.length; i++) {
+    const prev = launches.slice(0, i).map((e) => e.order).lastIndexOf(launches[i].order);
+    assert.ok(prev < 0 || i - prev >= 4,
+      `gate: post ${launches[i].order} repeats after ${i - prev} launches`);
+  }
+
+  // A post broken mid-bag drops out of the next bag (re-snapshot per bag).
+  const queueAtBreak = g.tapeFireworks.queue.length;
+  tape.posts[3] = false; // corner3, order 3
+  tape.detours[0].points[0].present = false; // detour, order 10
+  const afterBreak = run(g, stackAt, { continuation: true }, g.clock + 4);
+  const nextBag = afterBreak.slice(queueAtBreak, queueAtBreak + 3);
+  assert.deepEqual([...nextBag.map((e) => e.order)].sort((a, b) => a - b), [0, 1, 2],
+    'broken posts drop out of the next bag');
+
+  // Unsolving drops the queued continuation; solving again resumes with
+  // one launch, not a catch-up burst for the idle time.
+  stepTapeFireworks(g, stackAt, { continuation: false });
+  assert.equal(g.tapeFireworks.queue.length, 0, 'unsolved drops the queue');
+  const idle = run(g, stackAt, { continuation: false }, g.clock + 3);
+  assert.equal(idle.length, 0, 'no launches while unsolved');
+  g.clock += 100;
+  const beforeResume = g.tapeFireworks.n;
+  stepTapeFireworks(g, stackAt, { continuation: true });
+  assert.equal(g.tapeFireworks.n - beforeResume, 1, 'resume launches once, no burst');
+
+  // Parking ends the show for good, even if continuation is offered again.
+  run(g, stackAt, { continuation: true }, g.clock + 1);
+  stepTapeFireworks(g, stackAt, { terminal: true });
+  assert.equal(g.tapeFireworks.finished, true, 'parked finishes the show');
+  const afterPark = run(g, stackAt, { continuation: true }, g.clock + 3);
+  assert.equal(afterPark.length, 0, 'no launches after parking');
+
+  // No cap: ten simulated minutes of continuation keep launching.
+  const long = makeShow([true, true, true, true]);
+  run(long.g, long.stackAt, { continuation: true }, 100 + 600);
+  assert.ok(long.g.tapeFireworks.n > 2900, `still firing after 600 s (${long.g.tapeFireworks.n})`);
+  assert.equal(long.g.tapeFireworks.done, false, 'continuation never latches done');
+
+  // Small post counts shrink the gate instead of stalling: two posts
+  // strictly alternate, one post fires every launch.
+  const two = makeShow([true, true, true, true]);
+  two.tape.detours[0].points[0].present = false;
+  run(two.g, two.stackAt, { continuation: false }, 101.3); // initial rounds
+  two.tape.posts = [true, true, false, false];
+  const twoCont = run(two.g, two.stackAt, { continuation: true }, 108).map((e) => e.order);
+  assert.ok(twoCont.length >= 8, 'two-post continuation launches');
+  for (let i = 1; i < twoCont.length; i++)
+    assert.notEqual(twoCont[i], twoCont[i - 1], 'two posts alternate');
+  const one = makeShow([true, true, true, true]);
+  one.tape.detours[0].points[0].present = false;
+  run(one.g, one.stackAt, { continuation: false }, 101.3);
+  one.tape.posts = [true, false, false, false];
+  const oneLaunches = run(one.g, one.stackAt, { continuation: true }, 106);
+  assert.ok(oneLaunches.length > 8, 'one post keeps firing');
+  assert.ok(oneLaunches.every((e) => e.order === 0), 'the one post is the only launcher');
+  setFireworkRandom(null);
 }
 
 console.log('bot tests passed');
