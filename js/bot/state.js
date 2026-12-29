@@ -37,6 +37,9 @@ export const ROW_NEAR = BOT_SPACE + 0.6, YELL_SECS = 0.8, FLEE_BOT_HOLD = 0.5;
 // runs at least to another room. Normal bot activity only; a per-bot
 // cooldown keeps the same bot from salving twice in a row.
 export const FLARE_CHANCE = 0.05, FLARE_COOLDOWN_SECS = 30, FLARE_FLEE_SECS = 25;
+// Flares launch on distance travelled, not time: the first once the bot
+// has actually started moving, then one per spacing of ground covered.
+export const FLARE_FIRST_DISTANCE = 0.25, FLARE_SPACING = 0.22;
 const ROW_SECS = 3, ROW_COOLDOWN = 1, FLEE_COOLDOWN = 0.75;
 const laneEscapeProgress = new WeakMap();
 
@@ -54,7 +57,7 @@ export function setState(bot, next) {
   if (next === 'flee') { bot.task = null; bot.workKey = null; }
   if (prev === next) return;
   bot.state = next;
-  if (prev === 'flee' && next !== 'flee') { delete bot.fleeFromLoiter; delete bot.fleeFromRoom; delete bot.fleeSpeechAttempted; delete bot.flareFlee; delete bot.flareFleeRoom; delete bot.flareFleeUntil; }
+  if (prev === 'flee' && next !== 'flee') { delete bot.fleeFromLoiter; delete bot.fleeFromRoom; delete bot.fleeSpeechAttempted; delete bot.flareFlee; delete bot.flareFleeRoom; delete bot.flareFleeUntil; delete bot.flarePending; delete bot.flareTravel; delete bot.flareNextAt; }
   if (next !== 'loiter' && next !== 'flee') { delete bot.loiterAfterFleeFrom; delete bot.loiterTargetRoom; }
   if (prev === 'flee' || prev === 'loiter' || next === 'loiter') {
     bot.path = []; bot.repath = 0; bot.planKey = null; bot.passing = null; bot.loiter = null; bot.blockWait = 0;
@@ -154,6 +157,7 @@ function enterFlee(g, bot, threatKind = null) {
   // guaranteed speech (forced bubble, so it lands in the chat with the
   // serial number) and commits the bot to running at least one room away.
   delete bot.flareFlee; delete bot.flareFleeRoom; delete bot.flareFleeUntil;
+  delete bot.flarePending; delete bot.flareTravel; delete bot.flareNextAt;
   if (threatKind === 'truck' && g.botLevel === 'normal' && g.clock >= (bot.flareCooldownUntil ?? 0)
       && Math.random() < FLARE_CHANCE) {
     const rooms = g.rooms || [];
@@ -170,18 +174,37 @@ function enterFlee(g, bot, threatKind = null) {
     bot.flareFleeRoom = room;
     bot.flareFleeUntil = g.clock + FLARE_FLEE_SECS;
     bot.flareCooldownUntil = g.clock + FLARE_COOLDOWN_SECS;
-    bot.fleeSpeechAttempted = true;
-    const events = (g.flareEvents ||= []).filter((event) => g.clock - event.t < 2);
-    events.push({ n: g.flareSeq = (g.flareSeq || 0) + 1, t: g.clock,
-      x: bot.x, y: bot.y, count: 2 + Math.floor(Math.random() * 6) });
-    g.flareEvents = events;
-    speak(g, bot, 'flee-flare', true);
+    bot.fleeSpeechAttempted = true; // the flare line replaces the ordinary flee line
+    // Nothing fires yet: the salvo is pending until the bot has covered
+    // ground (see followFleePath), so a bot that cannot move yet does
+    // not launch flares standing still.
+    bot.flarePending = 2 + Math.floor(Math.random() * 6);
+    bot.flareTravel = 0;
+    bot.flareNextAt = FLARE_FIRST_DISTANCE;
   }
 }
 
 function followFleePath(g, bot, threat, dt) {
   const x = bot.x, y = bot.y;
   followPath(g, bot, threat.speed * dt, dt);
+  // Distance-launched flares: accumulate the ground actually covered
+  // while fleeing and fire one flare per spacing. A bot that is stuck
+  // or waiting covers no ground and launches nothing; the guaranteed
+  // speech lands with the first flare.
+  if (bot.flarePending > 0) {
+    bot.flareTravel = (bot.flareTravel || 0) + Math.hypot(bot.x - x, bot.y - y);
+    while (bot.flarePending > 0 && bot.flareTravel >= (bot.flareNextAt ?? FLARE_FIRST_DISTANCE)) {
+      const first = bot.flareNextAt <= FLARE_FIRST_DISTANCE;
+      bot.flarePending--;
+      bot.flareNextAt = (bot.flareNextAt ?? FLARE_FIRST_DISTANCE) + FLARE_SPACING;
+      const events = (g.flareEvents ||= []).filter((event) => g.clock - event.t < 2);
+      events.push({ n: g.flareSeq = (g.flareSeq || 0) + 1, t: g.clock,
+        x: bot.x, y: bot.y, count: 1 });
+      g.flareEvents = events;
+      if (first) speak(g, bot, 'flee-flare', true);
+    }
+    if (!bot.flarePending) { delete bot.flarePending; delete bot.flareTravel; delete bot.flareNextAt; }
+  }
   bot.fleeSpeechAttempted ??= bot.say?.reason === 'flee-truck' || bot.say?.reason === 'flee-bot' || bot.say?.reason === 'flee-flare';
   if (!bot.fleeSpeechAttempted && dt > 0 && Math.hypot(bot.x - x, bot.y - y) / dt >= threat.speed * 0.9 - 1e-6) {
     bot.fleeSpeechAttempted = true;
@@ -387,6 +410,7 @@ export function stepHead(g, bot, dt, hasWork) {
         if (g.clock < (bot.flareFleeUntil ?? 0)) { bot.waiting = true; return 'flee'; }
       }
       delete bot.flareFlee; delete bot.flareFleeRoom; delete bot.flareFleeUntil; delete bot.flarePlanAt;
+      delete bot.flarePending; delete bot.flareTravel; delete bot.flareNextAt;
     }
     cancelRouteRequest(g, bot);
     if (g.clock < (bot.fleeCalmAt ?? 0)) {

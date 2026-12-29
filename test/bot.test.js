@@ -20,7 +20,7 @@ import { BOT_WORK_SPACE, WORK_SPEED, FLEE_TURN_RATE, SCARE, CALM, approachGap, m
 import { laserAllCones, clearConeSpot, conePlacement, coneDoorsOpen, crashSiteContours, CONE_FORKLIFT_RETRY_SECS } from '../js/bot/conebot.js';
 import { FIX_LEAVE_DIST } from '../js/bot/fixbot.js';
 import { MAX_ROUTE_FAILURES, BOT_OIL_RADIUS, TILE_SECS, hatchBlocked, floorArrivalSpot, routeResult, explodeBot, stepBotImpacts, stepRecovery, startBotExplosions, stepBotExplosions, spawnAllBots, setBotCrashHook } from '../js/bot/recovery.js';
-import { stepHead, threatOf, settle, setState, yellIfBlocked, FLARE_CHANCE } from '../js/bot/state.js';
+import { stepHead, threatOf, settle, setState, yellIfBlocked, FLARE_CHANCE, FLARE_FIRST_DISTANCE, FLARE_SPACING } from '../js/bot/state.js';
 import { goHome, sightHits, viewingSpot, stepLoiter } from '../js/bot/loiter.js';
 import { stepWorker } from '../js/bot/worker.js';
 import { stepCompanions, roomAt, markPlayerPens, playerOf } from '../js/bot/companion.js';
@@ -3169,11 +3169,25 @@ for (const attempted of [false, true]) {
     assert.equal(b.state, 'flee');
     assert.equal(b.flareFlee, true, 'the 5% roll fires');
     assert.equal(b.flareFleeRoom, 0);
-    assert.equal(g.flareEvents.length, 1, 'one flare event is queued');
-    assert.equal(g.flareEvents[0].count, 7, 'the salvo is 2-7 flares');
-    assert.equal(b.say?.reason, 'flee-flare', 'speech is guaranteed');
+    // Launches are on distance, not time: nothing fires until the bot
+    // has actually covered ground, however long it stands there.
+    assert.equal(b.flarePending, 7, 'the salvo of 2-7 flares is pending');
+    assert.equal(g.flareEvents?.length ?? 0, 0, 'no flare before the bot moves');
+    assert.notEqual(b.say?.reason, 'flee-flare', 'no flare speech before the first launch');
+    const startX = b.x, startY = b.y;
+    let travelled = 0, px = b.x, py = b.y, firstAt = null;
+    for (let i = 0; i < 60 * 5 && !(g.flareEvents?.length); i++) {
+      g.clock += 1 / 60; stepHead(g, b, 1 / 60, false);
+      travelled += Math.hypot(b.x - px, b.y - py); px = b.x; py = b.y;
+      if (g.flareEvents?.length && firstAt === null) firstAt = travelled;
+    }
+    assert.ok(firstAt >= FLARE_FIRST_DISTANCE - 0.05,
+      `the first flare waits for ${FLARE_FIRST_DISTANCE} tiles of travel (got ${firstAt})`);
+    assert.equal(g.flareEvents[0].count, 1, 'flares launch one at a time');
+    assert.equal(b.say?.reason, 'flee-flare', 'speech is guaranteed with the first flare');
     assert.equal(b.say?.bubble, true, 'the bubble is forced, so the chat sees it');
     assert.ok(BOTSPEAK['flee-flare'].includes(b.say.text));
+    assert.ok(Math.hypot(b.x - startX, b.y - startY) > 0, 'the bot had started moving');
     // The truck vanishes; the bot still runs to the other room.
     Object.assign(g.fl, { x: 1, y: 1, speed: 0 });
     Math.random = () => 0.99;
@@ -3181,6 +3195,8 @@ for (const attempted of [false, true]) {
     assert.ok(b.x >= 10, `the flare bot reaches another room (x=${b.x})`);
     for (let i = 0; i < 60 * 5 && b.state === 'flee'; i++) { g.clock += 1 / 60; stepHead(g, b, 1 / 60, false); }
     assert.notEqual(b.state, 'flee', 'the long flee ends in the other room');
+    assert.equal(g.flareSeq, 7, 'all seven flares launched over the run, spaced by distance');
+    assert.equal(b.flarePending, undefined, 'no flares left pending');
     assert.equal(b.flareFlee, undefined, 'the flare flag clears');
     assert.ok(b.flareCooldownUntil > g.clock, 'the per-bot cooldown is running');
   } finally { Math.random = realRandom; }

@@ -192,21 +192,22 @@ function watchCargoLandings(s, g) {
   }
 }
 
-// Distress flares from a fleeing bot (`flareEvents`, queued by enterFlee):
-// 2-7 classic white/amber flares rise fast from the bot, staggered, each
-// trailing smoke that vanishes in well under a second (emitted in `step`).
+// Distress flares from a fleeing bot (`flareEvents`, queued one per
+// launch by followFleePath as the bot covers ground): each classic
+// white/amber flare rises fast from the bot, trailing smoke that
+// vanishes in well under a second (emitted in `step`).
 function watchFlares(s, g) {
   for (const event of g.flareEvents || []) {
     if (event.n <= s.flareN) continue;
     s.flareN = event.n;
     if (g.clock - event.t >= 1) continue;
-    const count = Math.max(2, Math.min(7, event.count || 2));
+    const count = Math.max(1, Math.min(7, event.count || 1));
     for (let i = 0; i < count; i++) {
       const a = rnd(0, Math.PI * 2), v = rnd(0.1, 0.45);
       emit(s, { kind: 'flare', x: event.x, y: event.y, z: 0.55,
         vx: Math.cos(a) * v, vy: Math.sin(a) * v, vz: rnd(4.5, 6),
         life: rnd(1, 1.3), size: 0.07, grav: 2.5, drag: 0.15,
-        delay: i * rnd(0.05, 0.1), trail: 0 });
+        delay: 0, trail: 0 });
     }
     s.flashes.push({ x: event.x, y: event.y, z: 0.8, age: 0, life: 0.25, k: 0.9 });
   }

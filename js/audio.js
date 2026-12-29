@@ -498,8 +498,8 @@ export function playLaser(vol = 1) {
   noise(sfxBus, t + 0.05, 0.5, { gain: 0.1 * vol, cutoff: 4500, type: 'bandpass' });
 }
 
-// Distress flares from a fleeing bot: a pop and a rising whistle per flare,
-// staggered like the launches.
+// Distress flare from a fleeing bot: a pop and a rising whistle. Launches
+// are spaced by the bot's travel, so each event is a single flare.
 export function playFlare(vol = 1, count = 1) {
   if (!ctx || ctx.state !== 'running' || vol <= 0) return;
   const t = ctx.currentTime, n = Math.max(1, Math.min(7, count));
