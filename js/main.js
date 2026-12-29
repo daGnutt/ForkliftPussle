@@ -44,7 +44,7 @@ import { standardPads } from './gamepad.js';
 import { createRumble, vibrateSupported, sendRumble, rumbleSupport, RUMBLE_FEATURES, RUMBLE_EFFECTS, RUMBLE_STRENGTH } from './rumble.js';
 import { pickScheme, KEYBOARD, TOUCH } from './schemepicker.js';
 import { batterySaverOption, canvasDpr, shouldDraw, createScreenWakeLock } from './power.js';
-import { startAudio, playDroid as droid, playFork, playBlocked, playBreak, playPop, playLaser, playFlare, playFirework, playBonk, setScrape, setSqueal, playSuccess, playSorterCall, playWonky, setEngine, setCrashAlert, setHorns, playTruckHonk, playImpatientHonk, setSilenced, setPageHidden, getVolume, setVolume, isMusicMuted, setMusicMuted, isMusicRandom, setMusicRandom, setTrackListener, MUSIC_TRACKS, getMusicTrack, setMusicTrack, isAllMuted, setAllMuted } from './audio.js';
+import { startAudio, playDroid as droid, botSpeechVolume, playFork, playBlocked, playBreak, playPop, playLaser, playFlare, playFirework, playBonk, setScrape, setSqueal, playSuccess, playSorterCall, playWonky, setEngine, setCrashAlert, setHorns, playTruckHonk, playImpatientHonk, setSilenced, setPageHidden, getVolume, setVolume, isMusicMuted, setMusicMuted, isMusicRandom, setMusicRandom, setTrackListener, MUSIC_TRACKS, getMusicTrack, setMusicTrack, isAllMuted, setAllMuted } from './audio.js';
 
 const canvas = document.getElementById('game');
 const resultsCanvas = document.getElementById('results'); // end-of-level panel, stacked above the gallery photos
@@ -282,6 +282,9 @@ function watchFireworks() {
   }
 }
 const hearVol = (x, y) => 1 / (1 + Math.hypot(x - game.fl.x, y - game.fl.y) / 8);
+// Botspeak falls off harder than other effects (see botSpeechVolume), except in local
+// multiplayer where every listener shares the screen: there it is always full volume.
+const botVol = (x, y) => botSpeechVolume(Math.hypot(x - game.fl.x, y - game.fl.y), !mp && localOpt.checked && local.players > 0);
 // The maintenance bots talk in droidspeak, triggered by state changes (first sight of a game is silent): hello on emerging, bye on going home,
 // alarm when fleeing at speed, mumble while mopping, a scanning trill, and the inspector's verdict (perfect / warn).
 let galleryGame = null;
@@ -310,7 +313,7 @@ function watchBots() {
   }
   for (const [key, b] of [['cleaner', game.bot], ...(game.extraCleaners || []).map((b, i) => [`cleaner-${i}`, b]), ['inspector', game.inspector], ['cone', game.coneBot], ['tape', game.tapeBot], ['fix', game.fixBot], ['sorter', game.sorterBot]]) {
     if (!b) continue;
-    const p = botPrev.get(key), vol = hearVol(b.x, b.y);
+    const p = botPrev.get(key), vol = botVol(b.x, b.y);
     const now = { show: b.show > 0, scared: b.state === 'flee', say: b.say, serialNo: b.serialNo, shoot: (b.shooting || 0) > 0, clean: !!b.cleaning,
       fast: b.show === 1 && botSpeedAtLeast(b, 1), loiter: b.state === 'loiter', nextTalk: p?.nextTalk ?? game.clock + 3,
       nextFastTalk: p?.nextFastTalk ?? 0 };
@@ -359,7 +362,7 @@ function watchBots() {
     }
     if (!h.check || botSaid.has(h)) continue;
     botSaid.add(h);
-    playDroid(h.check === 'warn' ? 'warn' : 'perfect', hearVol(h.x, h.y), 'inspector');
+    playDroid(h.check === 'warn' ? 'warn' : 'perfect', botVol(h.x, h.y), 'inspector');
   }
   for (const key of repairedToasts) if (game.clock - parseFloat(key) > 10) repairedToasts.delete(key);
 }

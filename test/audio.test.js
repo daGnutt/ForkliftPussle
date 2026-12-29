@@ -102,7 +102,7 @@ const intervals = [], cleared = [];
 globalThis.setInterval = (fn) => { intervals.push(fn); return intervals.length; };
 globalThis.clearInterval = (id) => cleared.push(id);
 
-const { startAudio, setSilenced, setPageHidden, isMusicMuted, playDroid, playSorterCall, getVolume, setVolume, setAllMuted } = await import('../js/audio.js');
+const { startAudio, setSilenced, setPageHidden, isMusicMuted, playDroid, botSpeechVolume, playSorterCall, getVolume, setVolume, setAllMuted } = await import('../js/audio.js');
 
 // Existing effects settings are migrated once, without overriding an explicit Botspeak setting.
 {
@@ -209,6 +209,20 @@ const { startAudio, setSilenced, setPageHidden, isMusicMuted, playDroid, playSor
   assert.equal(sfx.gain.events.at(-1)[1], 0.6);
   setVolume('botspeak', 1);
   setVolume('sfx', 1);
+}
+
+// Botspeak volume falls off with distance from the local truck; local multiplayer
+// shares one screen and several listeners, so it gets no distance falloff at all.
+{
+  assert.equal(botSpeechVolume(0), 1, 'a bot at the truck is full volume');
+  assert.equal(botSpeechVolume(2), 1, 'full volume within 2 tiles');
+  const near = botSpeechVolume(5), mid = botSpeechVolume(12), far = botSpeechVolume(30);
+  assert.ok(near > 0.6 && near < 0.75, `5 tiles is clearly present (${near})`);
+  assert.ok(mid > 0.2 && mid < 0.32, `12 tiles is quiet (${mid})`);
+  assert.ok(far > 0 && far < 0.1, `30 tiles is a faint murmur (${far})`);
+  assert.ok(near > mid && mid > far, 'volume only falls with distance');
+  assert.equal(botSpeechVolume(30, true), 1, 'local multiplayer: no distance falloff');
+  assert.equal(botSpeechVolume(0, true), 1);
 }
 
 // Each bot has a recognisable timbre and dialect, independent of random phrasing and mood.

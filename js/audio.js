@@ -686,6 +686,16 @@ function droidChirp(t, dur, f0, f1, gain, wobble, voice) {
   lfo.connect(depth); depth.connect(o.frequency);
   lfo.start(t); lfo.stop(t + dur + 0.05);
 }
+// Botspeak loudness by distance (tiles) from the local truck: full within 2 tiles, then a
+// 1/(1+((d-2)/5)^1.5) falloff — about 0.68 at 5 tiles, 0.43 at 8, 0.26 at 12, 0.13 at 20,
+// 0.07 at 30 — so a bot across the map is a faint murmur, not a conversation. Local
+// multiplayer has several listeners on one screen and no single ear, so no distance at all.
+export function botSpeechVolume(distance, localMultiplayer = false) {
+  if (localMultiplayer) return 1;
+  const d = Math.max(0, distance || 0);
+  return d <= 2 ? 1 : 1 / (1 + Math.pow((d - 2) / 5, 1.5));
+}
+
 export function playDroid(mood = 'hello', vol = 1, name = 'inspector', boosted = false) {
   if (!ctx || ctx.state !== 'running' || silenced || vol <= 0) return;
   const baseVoice = typeof name === 'number' ? { ...DROID_VOICES.inspector, pitch: name } : DROID_VOICES[name] || DROID_VOICES.inspector;
