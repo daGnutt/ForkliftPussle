@@ -5,7 +5,7 @@ import { generateLevel, parseSeed, isReachable } from '../js/level.js';
 import { pointRectDist } from '../js/geom.js';
 import { FL, toLocal, toWorld, maxSteerFor } from '../js/forklift.js';
 import { reverseLight, REV_RADIUS } from '../js/revlight.js';
-import { serializeGame, deserializeGame, encodeState, decodeState, serializeEndless, deserializeEndless, slimSaveForStorage, writeSaveToStorage, slimStoredSaves, SAVE_STORAGE_BUDGET } from '../js/savestate.js';
+import { serializeGame, deserializeGame, encodeState, decodeState, serializeEndless, deserializeEndless, slimSaveForStorage, writeSaveToStorage, slimStoredSaves, stripVerifiedPhotoScenes, verifiedSceneKey, photoSceneSlots, SAVE_STORAGE_BUDGET } from '../js/savestate.js';
 import { createStateHistory } from '../js/state-history.js';
 import { chaseOrbit } from '../js/gl/camera.js';
 import { chaseDrift, povCamera, overviewCamera, chaseCamera, chaseRig, chaseTiles, chaseZoom, clearChaseTilt, groundFootprint, CHASE_TILT } from '../js/gl/camera.js';
@@ -39,6 +39,7 @@ import { ensurePhotoRun } from '../js/photoreel.js';
       game, mp: null, seedText: '', ENDLESS_KEY: 'forklift-endless-state',
       localStorage: { setItem: (k, v) => data.set(k, v), removeItem: (k) => data.delete(k) },
       serializeGame, serializeEndless, writeSaveToStorage, slimStoredSaves,
+      photoArchive: { verifiedSceneKeys: new Set() },
     };
     runInNewContext(`${minTime}\n${save}`, context);
     game.time = 9.99;
@@ -53,7 +54,7 @@ import { ensurePhotoRun } from '../js/photoreel.js';
     assert.equal(JSON.parse(data.get(key)).state.time, 10, 'online parties never overwrite solo checkpoints');
   }
   let dailySaves = 0;
-  const dailyContext = { game: { daily: '2026-12-08', time: 0 }, mp: null, dailySaveFailed: false, localStorage: {}, saveDaily() { dailySaves++; } };
+  const dailyContext = { game: { daily: '2026-12-08', time: 0 }, mp: null, dailySaveFailed: false, localStorage: {}, photoArchive: { verifiedSceneKeys: new Set() }, saveDaily() { dailySaves++; } };
   runInNewContext(`${minTime}\n${save}\nsaveState();`, dailyContext);
   assert.equal(dailySaves, 1, 'daily attempts save immediately');
 
@@ -79,14 +80,15 @@ import { ensurePhotoRun } from '../js/photoreel.js';
       recordOpen: false, recorded: false, manualEnd: false, splashOn: true,
       waitingForInput: false, gameplayInputSeen: false, seed: 1, ENDLESS_KEY: 'forklift-endless-state',
       localStorage: { getItem: () => JSON.stringify({ seed: 1, hard: false, state: { time } }) },
-      deserializeEndless: (data) => ({ time: data.state.time, endless: {} }), newEndless: () => ({ time: 0, endless: {} }),
+      deserializeEndless: (data) => ({ time: data.state.time, seed: 1, endless: {} }), newEndless: () => ({ time: 0, seed: 1, endless: {} }),
       partyGameChanged() {}, refreshBest() {}, saveState() {}, doneSet: () => new Set(), ensurePhotoRun,
+      photoArchive: { reattachGame() {} },
       doneZones: null, hitCount: 0, bonkCount: 0, otherBonks: new Map(), otherH: new Map(),
     };
     runInNewContext(`${minTime}\n${loadEndless}\nloadEndless();`, context);
     assert.equal(context.game.time, time >= 10 ? time : 0, 'short endless checkpoints start a fresh run');
     assert.equal(context.waitingForInput, time >= 10);
-    assert.match(context.game.photoRunId, /^endless:/, 'endless load carries a photo run id');
+    assert.match(context.game.photoRunId, /^(legacy:)?endless:/, 'endless load carries a photo run id');
   }
 }
 
@@ -506,12 +508,13 @@ import { ensurePhotoRun } from '../js/photoreel.js';
   console.log('old bot save ok');
 }
 
-// Storage quota: photo scenes must not make a save unwritable. Perfect stack
-// photos are forgotten after showing (verdict stub only, no recall), recall
-// scenes are duplicates, and the rest strip oldest-first to a budget; a quota
+// Storage quota and phase-3 migration: a scene leaves localStorage only
+// once that exact capture is verified in the IndexedDB archive. Unverified
+// scenes stay, subject to the old budget slimming oldest-first; a quota
 // throw degrades further instead of losing the save.
 {
   const g = newGame(22, 20261227, true);
+  g.photoRunId = 'normal:phase3';
   const scene = () => ({ blob: 'x'.repeat(30000) });
   g.inspections = { seen: [], sigs: {}, photos: {}, areaPhotos: {}, recall: {}, checkedAreas: [] };
   for (let i = 0; i < 17; i++) {
@@ -524,19 +527,50 @@ import { ensurePhotoRun } from '../js/photoreel.js';
   g.skidMarks = Array.from({ length: 1000 }, (_, i) => ({ id: `s${i}`, x: i % 30, y: i % 20, a: 1, left: 0.5 }));
   const raw = serializeGame(g);
   assert.ok(JSON.stringify(raw).length > SAVE_STORAGE_BUDGET, 'the raw save is oversized');
+
+  // Unverified: budget slimming only, newest scenes kept longest.
   const slim = slimSaveForStorage(raw);
   assert.ok(JSON.stringify(slim).length <= SAVE_STORAGE_BUDGET, 'the slimmed save fits the budget');
-  assert.ok(Object.values(slim.state.inspections.photos).every((photo) => !photo.ok || !photo.scene),
-    'perfect stack scenes never reach storage');
-  assert.ok(Object.values(slim.state.inspections.recall).every((entry) => !entry.photo.scene),
-    'recall duplicate scenes never reach storage');
+  assert.ok(!slim.state.inspections.photos.z0.scene, 'oldest unverified scene strips first');
+  assert.ok(slim.state.inspections.photos.z16.scene, 'newest unverified scene stays in localStorage');
   assert.ok(raw.state.inspections.photos.z0.scene, 'the input save is not mutated');
-  const back = deserializeGame(JSON.parse(JSON.stringify(slim)));
+
+  // Verified: every scene goes, whatever the budget, metadata stays.
+  const verifiedSceneKeys = new Set();
+  for (let i = 0; i < 17; i++)
+    verifiedSceneKeys.add(verifiedSceneKey(g.photoRunId, `z${i}`, g.inspections.photos[`z${i}`]));
+  for (let i = 0; i < 7; i++)
+    verifiedSceneKeys.add(verifiedSceneKey(g.photoRunId, `area:a${i}`, g.inspections.areaPhotos[`a${i}`]));
+  const migrated = slimSaveForStorage(raw, SAVE_STORAGE_BUDGET, { verifiedSceneKeys });
+  assert.equal(photoSceneSlots(migrated.state).length, 0, 'verified scenes all leave localStorage');
+  assert.equal(migrated.state.inspections.photos.z0.ok, true, 'the perfect verdict stub survives');
+  assert.equal(migrated.state.inspections.photos.z0.pens[0].shift, 0, 'the stub keeps the shift finding');
+  const back = deserializeGame(JSON.parse(JSON.stringify(migrated)));
   assert.ok(Object.values(back.inspections.recall).every((entry) => !entry.photo.ok),
     'perfect recall entries are pruned on load');
-  assert.ok(back.inspections.recall.z16.photo.scene, 'imperfect recall scene reattaches from the photos copy');
-  assert.equal(back.inspections.photos.z0.ok, true, 'the perfect verdict stub survives');
-  assert.equal(back.inspections.photos.z0.pens[0].shift, 0, 'the stub keeps the shift finding');
+  assert.ok(!back.inspections.recall.z16.photo.scene,
+    'scene-less recall loads clean; the archive reattaches it');
+
+  // Exact capture only: verification of an older retake does not strip the
+  // newer picture under the same key. A verified area photo does strip the
+  // stack picture it replaced, and a recall duplicate of a verified capture.
+  const retake = JSON.parse(JSON.stringify(raw));
+  retake.state.inspections.photos.z16 = { ...retake.state.inspections.photos.z16, n: 99, t: 9999 };
+  stripVerifiedPhotoScenes(retake, verifiedSceneKeys);
+  assert.ok(retake.state.inspections.photos.z16.scene, 'a retake is not covered by the old verification');
+  const superseded = JSON.parse(JSON.stringify(raw));
+  superseded.state.inspections.areaPhotos.a0.stackSigs = { z0: 'sig' };
+  delete superseded.state.inspections.recall.z0;
+  const areaOnly = new Set([verifiedSceneKey(g.photoRunId, 'area:a0', g.inspections.areaPhotos.a0)]);
+  stripVerifiedPhotoScenes(superseded, areaOnly);
+  assert.ok(!superseded.state.inspections.photos.z0.scene,
+    'stack scene replaced by a verified area photo leaves too');
+  const recalled = JSON.parse(JSON.stringify(raw));
+  recalled.state.inspections.areaPhotos.a0.stackSigs = { z0: 'sig' };
+  stripVerifiedPhotoScenes(recalled, areaOnly);
+  assert.ok(recalled.state.inspections.photos.z0.scene && recalled.state.inspections.recall.z0.photo.scene,
+    'a recall-remembered stack scene stays until its own capture verifies');
+  assert.ok(superseded.state.inspections.photos.z1.scene, 'unverified neighbours stay');
 
   const quotaStore = (limit) => ({
     data: new Map(),
@@ -552,12 +586,15 @@ import { ensurePhotoRun } from '../js/photoreel.js';
   const tight = quotaStore(200000);
   assert.equal(writeSaveToStorage(tight, 'forklift-state', raw), true, 'a degraded save still writes under quota');
   assert.ok(deserializeGame(JSON.parse(tight.data.get('forklift-state'))), 'the degraded save loads');
-  const hog = quotaStore(900000);
+  const hog = quotaStore(9000000);
   hog.data.set('forklift-state', JSON.stringify(raw));
   slimStoredSaves(hog, ['forklift-state']);
-  assert.ok(hog.data.get('forklift-state').length < JSON.stringify(raw).length / 4,
-    'stored legacy saves slim in place, freeing quota');
-  assert.ok(deserializeGame(JSON.parse(hog.data.get('forklift-state'))), 'the slimmed legacy save still loads');
+  assert.equal(hog.data.get('forklift-state'), JSON.stringify(raw),
+    'stored saves keep unverified scenes; quota alone does not strip them here');
+  slimStoredSaves(hog, ['forklift-state'], { verifiedSceneKeys });
+  assert.equal(photoSceneSlots(JSON.parse(hog.data.get('forklift-state')).state).length, 0,
+    'stored saves drop verified scenes in place');
+  assert.ok(deserializeGame(JSON.parse(hog.data.get('forklift-state'))), 'the migrated save still loads');
 }
 
 console.log('save tests passed');

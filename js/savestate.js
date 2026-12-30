@@ -257,35 +257,88 @@ export function deserializeGame(data, serialBase = undefined) {
 // Photo scenes are render snapshots duplicated across photos/recall/areaPhotos;
 // a finished level's save can pass a megabyte, and normal + endless + two
 // daily records together exceed the localStorage quota (the daily save then
-// fails and the game pauses to protect the attempt). Storage writes therefore
-// slim proactively: recall scenes always go (duplicates, reattached on load
-// from the photos copy), then oldest photo scenes until the save fits a
-// budget, newest kept longest. A stripped photo still renders (synthetic
-// room) with its verdict text; only the frozen warehouse backdrop is lost.
+// fails and the game pauses to protect the attempt). Phase 3 of the photo
+// reel: a scene leaves localStorage once that exact capture is verified in
+// the IndexedDB archive (verifiedSceneKeys, below), and is reattached from
+// there on load. Scenes not yet verified stay in the save, subject only to
+// the old budget slimming (oldest first) and quota degradation, so an
+// unavailable or failing archive loses nothing. A stripped photo still
+// renders (synthetic room) with its verdict text if reattachment misses.
 // Report snapshots keep using serializeGame untouched: fitState slims those.
 export const SAVE_STORAGE_BUDGET = 384 * 1024;
 
+// Identity of one archived capture, as the photo archive verifies it:
+// run, archive key, and the capture's own n/t. A retake under the same key
+// is a different capture and is not covered by the old verification.
+export const verifiedSceneKey = (runId, key, photo) =>
+  `${runId}\u0000${key}\u0000${Number.isFinite(photo?.n) ? photo.n : ''}:${Number.isFinite(photo?.t) ? photo.t : ''}`;
+
 // Scene slots oldest first: recall copies before photos copies of the same
-// age, the latest picture (state.photo) last of all. Shared with crashreport.
+// age, the latest picture (state.photo) last of all. Each slot carries the
+// archive key the photo reel stores it under. Shared with crashreport.
 export function photoSceneSlots(st) {
   const insp = st?.inspections || {}, slots = [];
   let order = 0;
-  const add = (photo, rank, kind) => {
-    if (photo && typeof photo === 'object' && 'scene' in photo)
-      slots.push({ photo, rank, kind, order: order++, t: Number.isFinite(photo.t) ? photo.t : -Infinity,
+  const add = (photo, rank, kind, key) => {
+    if (photo && typeof photo === 'object' && photo.scene)
+      slots.push({ photo, rank, kind, key, order: order++, t: Number.isFinite(photo.t) ? photo.t : -Infinity,
         n: Number.isFinite(photo.n) ? photo.n : 0 });
   };
-  for (const entry of Object.values(insp.recall || {})) add(entry?.photo, 0, 'recall');
-  for (const photo of Object.values(insp.photos || {})) add(photo, 1, 'stack');
-  for (const photo of Object.values(insp.areaPhotos || {})) add(photo, 1, 'area');
-  for (const photo of insp.truckPhotos || []) add(photo, 1, 'truck');
-  add(st?.photo, 2, 'latest');
+  for (const [key, entry] of Object.entries(insp.recall || {})) add(entry?.photo, 0, 'recall', key);
+  for (const [key, photo] of Object.entries(insp.photos || {})) add(photo, 1, 'stack', key);
+  for (const [key, photo] of Object.entries(insp.areaPhotos || {})) add(photo, 1, 'area', `area:${key}`);
+  for (const photo of insp.truckPhotos || []) add(photo, 1, 'truck', `truck:${photo?.n}:${photo?.t}`);
+  const latest = st?.photo;
+  if (latest) {
+    let key = null, kind = 'latest';
+    if (latest.truckPhoto) { key = `truck:${latest.n}:${latest.t}`; kind = 'truck'; }
+    else if (latest.areaKey) { key = `area:${latest.areaKey}`; kind = 'area'; }
+    else {
+      const match = [...Object.entries(insp.photos || {}), ...Object.entries(insp.recall || {})
+        .map(([k, entry]) => [k, entry?.photo])]
+        .find(([, photo]) => photo && photo.n === latest.n && Math.abs((photo.t || 0) - (latest.t || 0)) < 1e-9);
+      key = match ? match[0] : `stack:${latest.n}:${latest.t}`;
+      kind = 'stack';
+    }
+    add(latest, 2, kind, key);
+  }
   return slots.sort((a, b) => a.t - b.t || a.n - b.n || a.rank - b.rank || a.order - b.order);
 }
 
 export function stripPhotoScenes(save) {
   for (const slot of photoSceneSlots(save?.state)) delete slot.photo.scene;
   return save;
+}
+
+// Remove exactly the scenes whose capture is verified in the IndexedDB
+// archive. Two duplicates may also go without their own verification: a
+// recall copy whose inspections twin (same capture) keeps or verified its
+// scene, and a stack picture an area photo later replaced (the end gallery
+// never shows it) once that area capture is verified. Mutates `save`;
+// returns how many scenes were removed.
+export function stripVerifiedPhotoScenes(save, verifiedSceneKeys = null, runId = save?.state?.photoRunId) {
+  const st = save?.state;
+  if (!st || !verifiedSceneKeys?.size) return 0;
+  const verified = (key, photo) => verifiedSceneKeys.has(verifiedSceneKey(runId, key, photo));
+  const slots = photoSceneSlots(st);
+  const insp = st.inspections || {};
+  const areas = Object.entries(insp.areaPhotos || {});
+  let removed = 0;
+  for (const slot of slots) {
+    if (!slot.photo.scene) continue;
+    let strip = verified(slot.key, slot.photo);
+    // A stack picture an area photo replaced may go once the area capture
+    // is verified — unless a recall entry still remembers it, in which
+    // case its own capture must verify (the archive keeps recall records).
+    if (!strip && slot.kind === 'stack' && !insp.recall?.[slot.key]) {
+      strip = areas.some(([areaKey, area]) => area?.stackSigs
+        && Object.hasOwn(area.stackSigs, slot.key)
+        && (area.t || 0) >= (slot.photo.t || 0)
+        && verified(`area:${areaKey}`, area));
+    }
+    if (strip) { delete slot.photo.scene; removed++; }
+  }
+  return removed;
 }
 
 // Last-resort trims that cost cosmetics/navigation, never progress.
@@ -298,17 +351,14 @@ export function stripSaveExtras(save) {
   return save;
 }
 
-// A storage-bound copy of `save` within `budget` JSON chars when scenes alone
+// A storage-bound copy of `save`: verified scenes stripped outright, the
+// rest budget-slimmed oldest-first to `budget` JSON chars when scenes alone
 // can get it there. The input is not mutated.
-export function slimSaveForStorage(save, budget = SAVE_STORAGE_BUDGET) {
+export function slimSaveForStorage(save, budget = SAVE_STORAGE_BUDGET, { verifiedSceneKeys = null, runId = undefined } = {}) {
   const slim = clone(save), st = slim?.state;
   if (!st) return slim;
+  stripVerifiedPhotoScenes(slim, verifiedSceneKeys, runId);
   const slots = photoSceneSlots(st);
-  for (const slot of slots) {
-    // Recall duplicates, and perfect stack photos (no improvement potential:
-    // shown at the shoot, then forgotten) never reach storage with a scene.
-    if (slot.rank === 0 || (slot.kind === 'stack' && slot.photo.ok)) delete slot.photo.scene;
-  }
   let size = JSON.stringify(slim).length;
   for (const slot of slots) {
     if (size <= budget) break;
@@ -319,11 +369,11 @@ export function slimSaveForStorage(save, budget = SAVE_STORAGE_BUDGET) {
   return slim;
 }
 
-// Write one save, degrading instead of throwing: budget-slimmed, then all
-// scenes stripped, then cosmetic extras too. Returns false only when even
-// the fully degraded save cannot be stored.
-export function writeSaveToStorage(store, key, save) {
-  const attempts = [() => slimSaveForStorage(save),
+// Write one save, degrading instead of throwing: verified scenes stripped
+// and budget-slimmed, then all scenes stripped, then cosmetic extras too.
+// Returns false only when even the fully degraded save cannot be stored.
+export function writeSaveToStorage(store, key, save, { verifiedSceneKeys = null } = {}) {
+  const attempts = [() => slimSaveForStorage(save, SAVE_STORAGE_BUDGET, { verifiedSceneKeys }),
     () => stripPhotoScenes(clone(save)),
     () => stripSaveExtras(stripPhotoScenes(clone(save)))];
   for (const attempt of attempts) {
@@ -333,18 +383,28 @@ export function writeSaveToStorage(store, key, save) {
   return false;
 }
 
-// Shrink already-stored saves in place (scenes stripped, progress untouched)
-// to free quota for the save that matters now. Handles the daily list shape.
-export function slimStoredSaves(store, keys) {
+// Shrink already-stored saves in place to free quota for the save that
+// matters now: only scenes verified in the archive are removed, progress
+// and unverified scenes untouched. Handles the daily list shape.
+export function slimStoredSaves(store, keys, { verifiedSceneKeys = null } = {}) {
+  if (!verifiedSceneKeys?.size) return;
   for (const key of keys) {
     try {
       const text = store.getItem(key);
-      if (!text || text.length <= SAVE_STORAGE_BUDGET) continue;
+      if (!text) continue;
       const data = JSON.parse(text);
-      if (Array.isArray(data)) { for (const entry of data) if (entry?.save) stripPhotoScenes(entry.save); }
-      else stripPhotoScenes(data);
-      const slimmed = JSON.stringify(data);
-      if (slimmed.length < text.length) store.setItem(key, slimmed);
+      let removed = 0;
+      if (Array.isArray(data)) {
+        for (const entry of data) if (entry?.save)
+          removed += stripVerifiedPhotoScenes(entry.save, verifiedSceneKeys,
+            entry.save.state?.photoRunId || (entry.date ? `daily:${entry.date}` : undefined));
+      } else {
+        const legacyRunId = key.includes('endless')
+          ? `legacy:endless:null:${data.seed}` : `legacy:normal:${data.level}:${data.seed}`;
+        removed = stripVerifiedPhotoScenes(data, verifiedSceneKeys,
+          data.state?.photoRunId || legacyRunId);
+      }
+      if (removed) store.setItem(key, JSON.stringify(data));
     } catch { /* leave unreadable saves to their normal handling */ }
   }
 }

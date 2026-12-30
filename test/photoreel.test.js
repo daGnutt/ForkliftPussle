@@ -83,6 +83,10 @@ const gameWith = (runId, photos, extra = {}) => ({
   const daily = { level: 22, seed: 20261230, hard: true, daily: '2026-12-30' };
   assert.equal(ensurePhotoRun(daily, { fresh: true }), 'daily:2026-12-30');
   assert.equal(ensurePhotoRun(daily), 'daily:2026-12-30', 'daily resume lands in the same run');
+  // A resumed save from before photoRunId gets the same legacy id migration
+  // assigned it, so its migrated scenes reattach instead of orphaning.
+  assert.equal(ensurePhotoRun({ level: 144, seed: 7, hard: true }), 'legacy:normal:144:7');
+  assert.equal(ensurePhotoRun({ level: 0, seed: 7, hard: true, endless: {} }), 'legacy:endless:null:7');
 }
 
 { // collection: perfect stack scene comes from game.photo, keys match net code
@@ -109,7 +113,9 @@ const gameWith = (runId, photos, extra = {}) => ({
   })));
   const plan = retentionPlan(runs, photos, { protectRunId: 'n3', maxPerRun: 2, maxBytes: 1000 });
   assert.deepEqual(plan.deleteRuns, ['n1'], 'only the oldest normal run goes; daily/endless untouched');
-  assert.ok(plan.deletePhotos.includes('n3:0'), 'per-run cap drops the oldest photo');
+  assert.ok(!plan.deletePhotos.includes('n3:0'),
+    'protected current run is exempt from the per-run cap: its scenes may live only here');
+  assert.ok(plan.deletePhotos.includes('n2:0'), 'per-run cap drops the oldest unprotected photo');
   const bytePlan = retentionPlan(runs.slice(1), photos.filter((p) => p.runId !== 'n1'),
     { protectRunId: 'n3', maxPerRun: 64, maxBytes: 25 });
   assert.ok(bytePlan.deleteRuns.includes('n2'), 'byte cap drops the previous run before current photos');
@@ -392,6 +398,181 @@ const gameWith = (runId, photos, extra = {}) => ({
     'reel grid has a top Back to the menu');
   assert.match(html, /id="photoReelBack" class="back"/,
     'bottom Back is the context-aware reel Back');
+}
+
+
+{ // phase 3 migration: scenes verified in IndexedDB leave localStorage,
+  // existing photos remain, and reattachment restores them on load
+  const storeFrom = (entries) => {
+    const data = new Map(entries);
+    return {
+      data,
+      get length() { return data.size; },
+      key(i) { return [...data.keys()][i] ?? null; },
+      getItem(key) { return data.get(key) ?? null; },
+      setItem(key, value) { data.set(key, value); },
+      removeItem(key) { data.delete(key); },
+    };
+  };
+  const saveWith = (inspections, extra = {}) => JSON.stringify({
+    level: 144, seed: 0, hard: true,
+    state: { status: 'play', time: 100, inspections, photo: null, ...extra },
+  });
+  const normalInspections = {
+    photos: {
+      z1: photo(1, 10, { ok: false, scene: { state: { stack: 1 } } }),
+      p1: photo(3, 30), // perfect stub; its scene is on the latest picture
+      s1: photo(5, 50, { ok: false, scene: { state: { replaced: true } } }),
+    },
+    areaPhotos: {
+      a0: photo(2, 20, { areaKey: 'a0', scene: { state: { area: 1 } } }),
+      a1: photo(6, 60, { areaKey: 'a1', scene: { state: { area: 2 } }, stackSigs: { s1: 'sig' } }),
+    },
+    truckPhotos: [photo(7, 70, { truckPhoto: true, caption: 'WE POSED.', scene: { state: { truck: 1 } } })],
+    recall: { r1: { key: 'r1', photo: photo(4, 40, { ok: false, scene: { state: { recallOnly: true } } }) } },
+  };
+  const store = storeFrom([
+    ['forklift-state', saveWith(normalInspections, {
+      photoRunId: 'normal:mig', photoRunStartedAt: 1000,
+      photo: photo(3, 30, { scene: { state: { perfect: true } }, at: { x: 1, y: 1 } }),
+    })],
+    ['forklift-endless-state', JSON.stringify({
+      seed: 0, hard: true,
+      state: { status: 'play', time: 100, photo: null, inspections: {
+        photos: { e1: photo(1, 10, { ok: false, scene: { state: { endless: true } } }) },
+        areaPhotos: {}, truckPhotos: [],
+      } },
+    })],
+    ['forklift-daily', JSON.stringify([
+      { date: '2026-12-30', save: JSON.parse(saveWith({
+        photos: { d1: photo(1, 10, { ok: false, scene: { state: { daily: true } } }) },
+        areaPhotos: {}, truckPhotos: [],
+      })) },
+      { date: '2026-12-29', save: JSON.parse(saveWith({
+        photos: {}, areaPhotos: {},
+        truckPhotos: [photo(2, 20, { truckPhoto: true, caption: 'X.', scene: { state: { yesterday: true } } })],
+      })) },
+    ])],
+    ['forklift-daily-2026-12-28', saveWith({
+      photos: { old: photo(1, 10, { ok: false, scene: { state: { legacy: true } } }) },
+      areaPhotos: {}, truckPhotos: [],
+    })],
+  ]);
+  const idb = fakeIndexedDB();
+  const makePreview = async () => new Blob(['p'], { type: 'image/webp' });
+  const archive = createPhotoArchive({ indexedDB: idb, dbName: 'test-phase3', makePreview });
+  const status = await archive.migrateSaved(store);
+  assert.equal(status.persistent, true, 'migration used IndexedDB');
+  assert.equal(status.remainingScenes, 0, 'no scenes remain in localStorage after migration');
+  assert.ok(status.stripped >= 8, 'verified scenes were stripped from every stored save');
+  for (const [key, value] of store.data)
+    assert.ok(!value.includes('"scene"'), `${key} holds no photo scene`);
+  assert.ok(JSON.parse(store.getItem('forklift-state')).state.inspections.photos.z1,
+    'photo metadata stays in the save for recall and scoring');
+
+  let groups = await archive.list();
+  const normal = groups.find((g) => g.run.runId === 'normal:mig');
+  assert.deepEqual(normal.photos.map((r) => r.key),
+    ['z1', 'area:a0', 'p1', 'r1', 'area:a1', 'truck:7:70'],
+    'stack, area, perfect, recall-only and truck photos archived; replaced stack purged');
+  assert.ok(normal.photos.every((r) => r.scene), 'every migrated record kept its scene in IndexedDB');
+  assert.ok(groups.some((g) => g.run.mode === 'endless' && g.photos[0].scene), 'endless scene migrated');
+  assert.equal(groups.filter((g) => g.run.mode === 'daily').length, 3,
+    'today, yesterday and legacy daily runs migrated');
+
+  // A fresh archive instance (next session) still has the photos, and a
+  // second migration over the now scene-less saves removes nothing.
+  const second = createPhotoArchive({ indexedDB: idb, dbName: 'test-phase3', makePreview });
+  const again = await second.migrateSaved(store);
+  assert.equal(again.remainingScenes, 0);
+  groups = await second.list();
+  assert.ok(groups.find((g) => g.run.runId === 'normal:mig').photos.length === 6,
+    'existing photos remain in IndexedDB after migration');
+
+  // Reattachment: exact captures get their scenes back for recall, popup
+  // and gallery; a retake under the same key does not inherit the old one.
+  const loaded = gameWith('normal:mig', {
+    z1: photo(1, 10, { ok: false }), p1: photo(3, 30),
+  });
+  loaded.inspections.areaPhotos = { a0: photo(2, 20, { areaKey: 'a0' }) };
+  loaded.inspections.truckPhotos = [photo(7, 70, { truckPhoto: true, caption: 'WE POSED.' })];
+  loaded.inspections.recall = { r1: { key: 'r1', photo: photo(4, 40, { ok: false }) } };
+  loaded.photo = photo(3, 30, { at: { x: 1, y: 1 } });
+  assert.equal(await second.reattachGame(loaded), 6, 'all six scenes reattach');
+  assert.deepEqual(loaded.inspections.recall.r1.photo.scene, { state: { recallOnly: true } });
+  assert.deepEqual(loaded.photo.scene, { state: { perfect: true } });
+  const retaken = gameWith('normal:mig', { z1: photo(99, 990, { ok: false }) });
+  assert.equal(await second.reattachGame(retaken), 0, 'a retake does not inherit the old scene');
+  assert.ok(!retaken.inspections.photos.z1.scene, 'missing scene falls back to the synthetic room');
+
+  // Archive unavailable: migration leaves every scene in localStorage and
+  // verifies nothing, so saves keep their old behaviour.
+  const offlineStore = storeFrom([['forklift-state', saveWith({
+    photos: { z1: photo(1, 10, { ok: false, scene: { state: {} } }) },
+    areaPhotos: {}, truckPhotos: [],
+  }, { photoRunId: 'normal:offline' })]]);
+  const offline = createPhotoArchive({ indexedDB: null, makePreview });
+  const offlineStatus = await offline.migrateSaved(offlineStore);
+  assert.equal(offlineStatus.persistent, false);
+  assert.equal(offlineStatus.stripped, 0, 'nothing stripped without a persistent archive');
+  assert.ok(offlineStore.getItem('forklift-state').includes('"scene"'),
+    'scene stays in localStorage when IndexedDB is unavailable');
+  assert.equal(offline.verifiedSceneKeys.size, 0, 'memory fallback never verifies');
+
+  // Archive write failure (quota): same no-loss rule.
+  const failingIdb = {
+    open() {
+      const req = {};
+      queueMicrotask(() => {
+        req.result = {
+          objectStoreNames: { contains: () => true },
+          transaction(names, mode) {
+            if (mode === 'readwrite') throw new Error('quota exceeded');
+            const tx = { objectStore: () => ({ getAll: () => {
+              const r = {}; queueMicrotask(() => { r.result = []; r.onsuccess?.(); }); return r;
+            } }) };
+            return tx;
+          },
+        };
+        req.onsuccess?.();
+      });
+      return req;
+    },
+  };
+  const failingStore = storeFrom([['forklift-state', saveWith({
+    photos: { z1: photo(1, 10, { ok: false, scene: { state: {} } }) },
+    areaPhotos: {}, truckPhotos: [],
+  }, { photoRunId: 'normal:failing' })]]);
+  const failing = createPhotoArchive({ indexedDB: failingIdb, dbName: 'test-failing', makePreview });
+  assert.equal(await failing.migrateSaved(failingStore), null, 'failed migration reports no success');
+  assert.ok(failingStore.getItem('forklift-state').includes('"scene"'),
+    'scene stays in localStorage when the archive write fails');
+  assert.equal(failing.verifiedSceneKeys.size, 0);
+}
+
+
+{ // recall picture covered by an area photo still archives its exact scene;
+  // an older snapshot never downgrades a newer archived retake
+  const archive = createPhotoArchive({
+    indexedDB: null, makePreview: async () => new Blob(['p'], { type: 'image/webp' }),
+  });
+  const game = gameWith('normal:recall', {
+    s1: photo(5, 50, { ok: false, scene: { state: { stack: true } } }),
+  });
+  game.inspections.recall = { s1: { key: 's1', photo: game.inspections.photos.s1 } };
+  game.inspections.areaPhotos = {
+    a1: photo(6, 60, { areaKey: 'a1', scene: { state: {} }, stackSigs: { s1: 'sig' } }),
+  };
+  await archive.archiveGame(game);
+  let groups = await archive.list();
+  assert.deepEqual(groups[0].photos.map((r) => r.key), ['s1', 'area:a1'],
+    'recall record survives the area-photo purge');
+  game.inspections.photos.s1 = photo(4, 40, { ok: false, scene: { state: { older: true } } });
+  game.inspections.recall.s1.photo = game.inspections.photos.s1;
+  await archive.archiveGame(game);
+  groups = await archive.list();
+  assert.deepEqual(groups[0].photos.find((r) => r.key === 's1').scene, { state: { stack: true } },
+    'older snapshot does not downgrade the archived capture');
 }
 
 console.log('photoreel tests passed');

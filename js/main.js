@@ -115,18 +115,31 @@ function loadSaved() {
     localStorage.removeItem('forklift-state');
   }
 }
-if (levelParam >= 1) localStorage.removeItem('forklift-state'); // ?level always starts fresh
-else loadSaved();
-ensurePhotoRun(game, { fresh: !waitingForInput });
 // Photo reel archive (js/photoreel.js): write-through at capture, current +
 // previous run per mode. ?firstplay gets its own database so a first-run
-// simulation never sees the real reel.
+// simulation never sees the real reel. Created before the saved game loads
+// so migration snapshots stored saves before load code can prune them:
+// scenes move to IndexedDB and leave localStorage only once verified there,
+// then reattach to the loaded game. When a capture verifies, re-save so its
+// scene leaves localStorage promptly instead of at the next checkpoint.
+let verifiedSaveTimer = null;
 const photoArchive = createPhotoArchive({
   dbName: firstPlay ? `${PHOTO_DB_NAME}-firstplay` : PHOTO_DB_NAME,
   makePreview: (photo) => makePhotoPreview(photo),
   synthesizeScene: (game, key, photo) => stackPhotoScene(game, key, photo),
+  onVerified: () => {
+    if (verifiedSaveTimer) return;
+    verifiedSaveTimer = setTimeout(() => {
+      verifiedSaveTimer = null;
+      if (!mp && game && (game.daily || game.time >= MIN_SAVE_TIME)) saveState();
+    }, 0);
+  },
 });
-photoArchive.importSaved(localStorage);
+photoArchive.migrateSaved(localStorage);
+if (levelParam >= 1) localStorage.removeItem('forklift-state'); // ?level always starts fresh
+else loadSaved();
+ensurePhotoRun(game, { fresh: !waitingForInput });
+photoArchive.reattachGame(game);
 // Local best now; global top fetched in the background (stale replies are ignored).
 // Endless scores live on level 0 of the seed's boards.
 const boardLevel = () => (game.daily ? DAILY_BOARD : game.endless ? 0 : level);
@@ -148,6 +161,7 @@ function refreshBest() {
 // Party state: null when playing alone, else { role: 'host' | 'guest', code, name, host | guest, go }. A guest mirrors the host's game and never steps it.
 let mp = null;
 let galleryPhase = null, gallerySeen = null, galleryReadyGame = null, galleryPadPrev = new Map(), galleryPadBlocked = false;
+let guestInspectionsSeen = null;
 const screenWakeLock = createScreenWakeLock(navigator, document);
 const installedPwa = () => matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches;
 let wakeObserver = false, wakePlay = false;
@@ -207,16 +221,17 @@ const ENDLESS_KEY = 'forklift-endless-state';
 let dailySaveFailed = false;
 function saveState() {
   if (mp) return;
+  const verifiedSceneKeys = photoArchive.verifiedSceneKeys;
   if (game.daily) {
     if (dailySaveFailed) return false;
-    try { saveDaily(localStorage, game); return true; }
+    try { saveDaily(localStorage, game, { verifiedSceneKeys }); return true; }
     catch (err) {
       // Quota is shared: legacy normal/endless saves may be hogging it with
       // photo scenes. Slim those in place (progress untouched) and retry
       // before giving up on the attempt.
       try {
-        slimStoredSaves(localStorage, ['forklift-state', ENDLESS_KEY]);
-        saveDaily(localStorage, game);
+        slimStoredSaves(localStorage, ['forklift-state', ENDLESS_KEY], { verifiedSceneKeys });
+        saveDaily(localStorage, game, { verifiedSceneKeys });
         return true;
       } catch { /* fall through to the protective pause */ }
       dailySaveFailed = true;
@@ -231,15 +246,15 @@ function saveState() {
   }
   if (game.endless) {
     if (game.status === 'over') localStorage.removeItem(ENDLESS_KEY);
-    else if (!writeSaveToStorage(localStorage, ENDLESS_KEY, serializeEndless(game))) {
-      slimStoredSaves(localStorage, ['forklift-state', 'forklift-daily']);
-      writeSaveToStorage(localStorage, ENDLESS_KEY, serializeEndless(game));
+    else if (!writeSaveToStorage(localStorage, ENDLESS_KEY, serializeEndless(game), { verifiedSceneKeys })) {
+      slimStoredSaves(localStorage, ['forklift-state', 'forklift-daily'], { verifiedSceneKeys });
+      writeSaveToStorage(localStorage, ENDLESS_KEY, serializeEndless(game), { verifiedSceneKeys });
     }
     return;
   }
-  if (!writeSaveToStorage(localStorage, 'forklift-state', serializeGame(game, seedText))) {
-    slimStoredSaves(localStorage, [ENDLESS_KEY, 'forklift-daily']);
-    writeSaveToStorage(localStorage, 'forklift-state', serializeGame(game, seedText));
+  if (!writeSaveToStorage(localStorage, 'forklift-state', serializeGame(game, seedText), { verifiedSceneKeys })) {
+    slimStoredSaves(localStorage, [ENDLESS_KEY, 'forklift-daily'], { verifiedSceneKeys });
+    writeSaveToStorage(localStorage, 'forklift-state', serializeGame(game, seedText), { verifiedSceneKeys });
   }
 }
 const countDone = () => game.zones.filter((z) => zoneDone(game, z)).length;
@@ -355,6 +370,10 @@ function watchBots() {
       if (now.loiter && !p.loiter) say('curious');
       else if (b.state === 'working') say('mumble');
     }
+  }
+  if (mp?.role === 'guest' && game.inspections !== guestInspectionsSeen) {
+    guestInspectionsSeen = game.inspections; // snapshots replace it; reattach this client's archived scenes
+    photoArchive.reattachGame(game);
   }
   photoArchive.archiveGame(game); // write-through: new/changed inspector photos only
   if (game.photo && !botSaid.has(game.photo)) { botSaid.add(game.photo); if (!reduceEffectsOn && !loaded && game.status !== 'won') showPhoto(game.photo); } // after the level the gallery shows them
@@ -563,6 +582,7 @@ function loadEndless(fresh = false) {
   const resumedEndless = !!game;
   game ||= newEndless(seed, hard);
   ensurePhotoRun(game, { fresh: !resumedEndless });
+  if (resumedEndless) photoArchive.reattachGame(game);
   if (!splashOn) rememberGame(localStorage, game);
   partyGameChanged();
   refreshBest();
@@ -1641,6 +1661,7 @@ document.getElementById('seedForm').addEventListener('submit', (e) => {
     stopLocal();
     dailySaveFailed = false;
     ensurePhotoRun(daily);
+    if (continuing) photoArchive.reattachGame(daily);
     game = daily;
     level = game.level;
     seed = game.seed;
@@ -2013,6 +2034,7 @@ function onGuestGame(m) {
   game.self = m.slot;
   applySnapshot(game, m.snap);
   ensurePhotoRun(game); // host's run id rides the snapshot; mint locally only if absent
+  photoArchive.reattachGame(game); // scenes this client archived in an earlier session
   mp.guest.predictor.reset(game);
   doneZones = doneSet();
   hitCount = game.hitCount;
@@ -2326,6 +2348,7 @@ function startDailyFromMenu() {
   stopLocal();
   dailySaveFailed = false;
   ensurePhotoRun(daily);
+  if (continuing) photoArchive.reattachGame(daily);
   game = daily;
   level = game.level;
   seed = game.seed;
@@ -2728,6 +2751,8 @@ document.getElementById('stateImport').addEventListener('click', async () => {
   easyOpt.checked = !hard;
   game = g;
   ensurePhotoRun(game);
+  photoArchive.archiveGame(game); // imported scenes verify, then leave localStorage on the re-save
+  photoArchive.reattachGame(game); // scene-less import: exact scenes may already be archived
   ensureHitches(game).partial = true; // imported state: provenance unknown, totals may not cover this device/level
   rememberGame(localStorage, game);
   recorded = g.status === 'won';

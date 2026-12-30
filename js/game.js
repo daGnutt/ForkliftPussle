@@ -3124,6 +3124,7 @@ export function endPhotos(g) {
     const score = ['base', 'crash', 'oil', 'square', 'total'].reduce((sum, key) =>
       ({ ...sum, [key]: scores.reduce((n, item) => n + item[key], 0) }), {});
     if (!endCache.has(photo)) endCache.set(photo, { ...photo, score });
+    else if (photo.scene && endCache.get(photo).scene !== photo.scene) endCache.get(photo).scene = photo.scene; // exact scene reattached from the archive after load
     out.push(endCache.get(photo));
     zones.forEach((z) => grouped.add(inspectionKey(z)));
   }
@@ -3139,6 +3140,8 @@ export function endPhotos(g) {
       // picture from the final stack instead of the synthetic room.
       if (!base.scene) base.scene = capturePhotoScene(g, S, base.view, base.dist);
       endCache.set(src, { ...base, score: { base: pts.base, crash: pts.crash, oil: pts.oil, square: pts.square, total: pts.total } }); // one object per picture, so the gallery can tell which are up
+    } else if (photo?.scene && endCache.get(src).scene !== photo.scene) {
+      endCache.get(src).scene = photo.scene; // exact scene replaces the synthesised stand-in
     }
     out.push(endCache.get(src));
   }

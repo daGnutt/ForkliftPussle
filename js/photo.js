@@ -410,13 +410,17 @@ export function showPhoto(photo, ms = SHOW_MS, old = false, heap = false) {
     }
     el.style.visibility = 'hidden'; // until dodgePhoto has picked its spot
     document.body.append(el);
-    q = { el, photo, scale: 1, k: gallery ? 1 : popupScale(old, matchMedia('(pointer: coarse)').matches), entering: true, corner: 0, timer: 0, fade: 0 };
+    q = { el, photo, sceneDrawn: photo.scene || null, scale: 1, k: gallery ? 1 : popupScale(old, matchMedia('(pointer: coarse)').matches), entering: true, corner: 0, timer: 0, fade: 0 };
     if (old) el.classList.add('old');
     el.style.width = `calc(min(45vw, 60vh) * ${q.k})`;
     if (!heap) el.addEventListener('pointerdown', () => hidePopup(q));
     popups.push(q);
   }
   if (heap) return q;
+  if ((photo.scene || null) !== q.sceneDrawn) { // scene reattached after the card was drawn
+    q.sceneDrawn = photo.scene || null;
+    drawPhoto(q.el.getContext('2d'), photo);
+  }
   clearTimeout(q.timer); clearTimeout(q.fade);
   q.el.classList.remove('fade');
   if (Number.isFinite(ms)) {

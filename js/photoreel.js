@@ -1,4 +1,5 @@
 import { drawPhoto, drawCleanPhoto, stripHeight } from './photo.js';
+import { photoSceneSlots, stripVerifiedPhotoScenes, verifiedSceneKey } from './savestate.js';
 
 // Photo reel: a local archive of inspector photos, separate from gameplay
 // state. Gameplay photos stay in `game.inspections` (popups, recall, scoring
@@ -6,8 +7,9 @@ import { drawPhoto, drawCleanPhoto, stripHeight } from './photo.js';
 // each capture into IndexedDB with a small preview Blob, the frozen scene and
 // metadata, retaining the current and previous run per mode. Nothing here is
 // synchronised: every client archives the photos it already holds locally.
-// Phase 3 (stripping scenes from localStorage saves) is deliberately not
-// done: saves keep their scenes exactly as before.
+// Phase 3: a scene leaves localStorage only once that exact capture is
+// verified in this archive, and is reattached from here on load. When the
+// archive is unavailable or a write fails, scenes stay in the save.
 export const PHOTO_DB_NAME = 'pallet-polka-photos';
 export const PHOTO_DB_VERSION = 1;
 export const PHOTO_SCENE_VERSION = 1;
@@ -32,12 +34,23 @@ export function mintPhotoRunId(mode = 'normal', now = Date.now(), random = Math.
 // A fresh level mints a run id; a resumed save keeps the one stored in it.
 // Daily attempts are one per date, so their id is deterministic and a resume
 // after upgrade lands in the same archive run as the import of its save.
+// Run id for a save written before photoRunId existed. Migration assigns
+// the same id, so a resumed legacy save reattaches its migrated scenes.
+export function legacyPhotoRunId(mode, level, seed, dailyDate = null) {
+  if (mode === 'daily') return `daily:${dailyDate}`;
+  if (mode === 'endless') return `legacy:endless:null:${seed}`;
+  return `legacy:normal:${level}:${seed}`;
+}
+
 export function ensurePhotoRun(game, { fresh = false, now = Date.now(), random = Math.random } = {}) {
   if (!game) return null;
   const mode = photoRunMode(game);
   if (fresh || typeof game.photoRunId !== 'string' || !game.photoRunId) {
     game.photoRunId = mode === 'daily' && game.daily
-      ? `daily:${game.daily}` : mintPhotoRunId(mode, now, random);
+      ? `daily:${game.daily}`
+      : fresh ? mintPhotoRunId(mode, now, random)
+        : legacyPhotoRunId(mode, finite(game.level) ? game.level : null,
+          finite(game.seed) ? game.seed : null, game.daily);
     game.photoRunStartedAt = now;
   } else if (!finite(game.photoRunStartedAt)) {
     game.photoRunStartedAt = now;
@@ -72,7 +85,7 @@ const sameCapture = (a, b) => a && b && a.n === b.n && Math.abs((a.t || 0) - (b.
 // ({ runId, key, kind, t, photo }) so existing archives clean themselves.
 export function supersededStackPhotoIds(photos) {
   const areas = (photos || []).filter((photo) => photo?.kind === 'area' && photo.photo?.stackSigs);
-  return (photos || []).filter((photo) => photo?.kind === 'stack' && areas.some((area) =>
+  return (photos || []).filter((photo) => photo?.kind === 'stack' && !photo.recall && areas.some((area) =>
     area.runId === photo.runId && (area.t || 0) >= (photo.t || 0)
     && Object.hasOwn(area.photo.stackSigs, photo.key))).map((photo) => photo.id);
 }
@@ -86,12 +99,16 @@ export function supersededStackPhotoIds(photos) {
 export function collectGamePhotos(game) {
   const insp = game?.inspections || {};
   const byKey = new Map();
-  const add = (key, kind, photo) => {
+  const add = (key, kind, photo, recall = false) => {
     if (!photo || typeof photo !== 'object') return;
     const old = byKey.get(key);
     if (!old || (photo.scene && !old.photo.scene) || (photo.n || 0) > (old.photo.n || 0))
-      byKey.set(key, { key, kind, photo });
+      byKey.set(key, { key, kind, photo, recall: recall || !!old?.recall });
+    else if (recall) old.recall = true;
   };
+  // Recall may hold the only copy: inspections.photos is deleted when the
+  // stack is touched, the remembered picture is not.
+  for (const [key, entry] of Object.entries(insp.recall || {})) add(key, 'stack', entry?.photo, true);
   for (const [key, photo] of Object.entries(insp.photos || {})) add(key, 'stack', photo);
   for (const [key, photo] of Object.entries(insp.areaPhotos || {})) add(`area:${key}`, 'area', photo);
   for (const photo of insp.truckPhotos || []) add(`truck:${photo.n}:${photo.t}`, 'truck', photo);
@@ -106,7 +123,7 @@ export function collectGamePhotos(game) {
   }
   const entries = [...byKey.values()];
   const superseded = new Set(supersededStackPhotoIds(entries.map((entry) => ({
-    id: entry.key, runId: '', key: entry.key, kind: entry.kind,
+    id: entry.key, runId: '', key: entry.key, kind: entry.kind, recall: entry.recall,
     t: entry.photo.t || 0, photo: entry.photo,
   }))));
   return entries.filter((entry) => !superseded.has(entry.key))
@@ -125,7 +142,7 @@ export function photoRecordBytes(record) {
 // being archived is always kept), cap photos per run, then enforce the total
 // byte cap by dropping oldest previous runs, then oldest photos. Pure, so
 // the policy is testable without IndexedDB.
-export function retentionPlan(runs, photos, { protectRunId = null, runsPerMode = PHOTO_RUNS_PER_MODE,
+export function retentionPlan(runs, photos, { protectRunId = null, protectRunIds = null, runsPerMode = PHOTO_RUNS_PER_MODE,
   maxPerRun = PHOTO_MAX_PER_RUN, maxBytes = PHOTO_MAX_BYTES } = {}) {
   const byMode = new Map();
   for (const run of runs) {
@@ -137,7 +154,9 @@ export function retentionPlan(runs, photos, { protectRunId = null, runsPerMode =
     list.sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0));
     list.slice(0, runsPerMode).forEach((run) => keepRuns.add(run.runId));
   }
-  if (protectRunId) keepRuns.add(protectRunId);
+  const protectedRuns = new Set(protectRunIds || []);
+  if (protectRunId) protectedRuns.add(protectRunId);
+  for (const runId of protectedRuns) keepRuns.add(runId);
   const deleteRuns = runs.filter((run) => !keepRuns.has(run.runId)).map((run) => run.runId);
   const deleteRunSet = new Set(deleteRuns);
   let kept = photos.filter((photo) => !deleteRunSet.has(photo.runId));
@@ -148,7 +167,8 @@ export function retentionPlan(runs, photos, { protectRunId = null, runsPerMode =
     if (!byRun.has(photo.runId)) byRun.set(photo.runId, []);
     byRun.get(photo.runId).push(photo);
   }
-  for (const list of byRun.values()) {
+  for (const [runId, list] of byRun) {
+    if (protectedRuns.has(runId)) continue; // stored/current run: its scenes may exist only here
     list.sort((a, b) => (a.t || 0) - (b.t || 0) || (a.capturedAt || 0) - (b.capturedAt || 0));
     while (list.length > maxPerRun) deletePhotos.add(list.shift().id);
   }
@@ -158,7 +178,7 @@ export function retentionPlan(runs, photos, { protectRunId = null, runsPerMode =
   if (bytes > maxBytes) {
     const newestPerMode = new Set([...byMode.values()].map((list) => list[0]?.runId));
     const previousRuns = runs.filter((run) => keepRuns.has(run.runId)
-      && run.runId !== protectRunId && !newestPerMode.has(run.runId))
+      && !protectedRuns.has(run.runId) && !newestPerMode.has(run.runId))
       .sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0));
     for (const run of previousRuns) {
       if (bytes <= maxBytes) break;
@@ -169,9 +189,8 @@ export function retentionPlan(runs, photos, { protectRunId = null, runsPerMode =
       }
       kept = kept.filter((p) => p.runId !== run.runId);
     }
-    const oldest = [...kept].sort((a, b) =>
-      (a.runId === protectRunId) - (b.runId === protectRunId)
-      || (a.capturedAt || 0) - (b.capturedAt || 0) || (a.t || 0) - (b.t || 0));
+    const oldest = kept.filter((photo) => !protectedRuns.has(photo.runId)).sort((a, b) =>
+      (a.capturedAt || 0) - (b.capturedAt || 0) || (a.t || 0) - (b.t || 0));
     for (const photo of oldest) {
       if (bytes <= maxBytes) break;
       deletePhotos.add(photo.id);
@@ -204,23 +223,29 @@ export function photoFilename(run, record, polaroid = true) {
 }
 
 // Saved games already on this device, as pseudo-games the archive can import
-// on first open: normal, endless and the retained daily records. Scenes the
-// storage slimming already stripped import scene-less and re-render from the
-// synthetic room; nothing is deleted from localStorage.
-export function extractSavedPhotoGames(store) {
+// and migrate: normal, endless, the retained daily records, and any legacy
+// per-date daily keys still around. The snapshot is taken synchronously by
+// the caller, before load code can delete or prune a save; rewriting after
+// verification re-reads the store, so a save written meanwhile is never
+// overwritten with this older snapshot.
+export function extractSavedPhotoGames(store, now = Date.now()) {
   const out = [];
   const add = (save, mode, dailyDate = null) => {
     const state = save?.state;
     if (!state?.inspections) return;
     const level = finite(save.level) ? save.level : mode === 'daily' ? 22 : null;
     const seed = finite(save.seed) ? save.seed : null;
+    const dailyStart = dailyDate ? Date.parse(`${dailyDate}T00:00:00Z`) : NaN;
     out.push({
       game: {
         level, seed, hard: !!save.hard, daily: dailyDate, endless: mode === 'endless' ? {} : null,
         status: state.status, inspections: state.inspections, photo: state.photo || null,
         photoRunId: typeof state.photoRunId === 'string' && state.photoRunId ? state.photoRunId
-          : mode === 'daily' && dailyDate ? `daily:${dailyDate}` : `legacy:${mode}:${level}:${seed}`,
-        photoRunStartedAt: finite(state.photoRunStartedAt) ? state.photoRunStartedAt : 0,
+          : legacyPhotoRunId(mode, level, seed, dailyDate),
+        // A stored save is that mode's resumable run: without a stored start
+        // it counts as current for retention, not as the oldest run ever.
+        photoRunStartedAt: finite(state.photoRunStartedAt) ? state.photoRunStartedAt
+          : finite(dailyStart) ? dailyStart : now,
       },
       imported: true,
     });
@@ -231,6 +256,14 @@ export function extractSavedPhotoGames(store) {
     const daily = JSON.parse(store.getItem('forklift-daily'));
     if (Array.isArray(daily)) for (const entry of daily) add(entry?.save, 'daily', entry?.date || null);
   } catch { /* as above */ }
+  try {
+    for (let i = 0; i < (store.length || 0); i++) {
+      const key = store.key?.(i);
+      const date = key?.match(/^forklift-daily-(\d{4}-\d{2}-\d{2})$/)?.[1];
+      if (!date) continue;
+      try { add(JSON.parse(store.getItem(key)), 'daily', date); } catch { /* as above */ }
+    }
+  } catch { /* store cannot be enumerated: the list above still migrates */ }
   return out;
 }
 
@@ -247,14 +280,17 @@ const transactionDone = (tx) => new Promise((resolve, reject) => {
 // The archive. IndexedDB when available; an in-memory store with the same
 // shape when it is not (private mode, blocked, old browser), so the reel
 // still shows this session's photos and save/share still works. All writes
-// run through one queue off the frame loop: a failed archive write loses a
-// souvenir, never progress, and never throws into gameplay.
+// run through one queue off the frame loop and never throw into gameplay.
+// A capture counts as verified only after a read-back from a persistent
+// IndexedDB shows its scene stored; only then may localStorage drop it.
 export function createPhotoArchive({ indexedDB = globalThis.indexedDB, dbName = PHOTO_DB_NAME,
-  now = () => Date.now(), makePreview = null, synthesizeScene = null } = {}) {
+  now = () => Date.now(), makePreview = null, synthesizeScene = null, onVerified = null } = {}) {
   let dbPromise = null;
   let memory = null; // { runs: Map, photos: Map, meta: Map } when IndexedDB is unavailable
   let queue = Promise.resolve();
-  const seen = new Map(); // photo id -> signature last archived this session
+  let verified = new Set(); // verifiedSceneKey() of every scene read back from IndexedDB
+  let sceneCache = new Map(); // verifiedSceneKey() -> scene, for synchronous reattachment
+  const seen = new Map(); // photo id -> { signature, retryAt } last archived this session
   const registered = new Map(); // runId -> finishedAt last written, so idle frames enqueue nothing
 
   const open = () => {
@@ -286,6 +322,7 @@ export function createPhotoArchive({ indexedDB = globalThis.indexedDB, dbName = 
   async function readAll() {
     const db = await open();
     if (!db) return {
+      persistent: false,
       runs: [...memory.runs.values()], photos: [...memory.photos.values()],
       meta: Object.fromEntries(memory.meta),
     };
@@ -295,7 +332,7 @@ export function createPhotoArchive({ indexedDB = globalThis.indexedDB, dbName = 
       requestDone(tx.objectStore('photos').getAll()),
       requestDone(tx.objectStore('meta').getAll()),
     ]);
-    return { runs, photos, meta: Object.fromEntries(meta.map((entry) => [entry.key, entry.value])) };
+    return { persistent: true, runs, photos, meta: Object.fromEntries(meta.map((entry) => [entry.key, entry.value])) };
   }
 
   async function write({ runs = [], photos = [], deleteRuns = [], deletePhotos = [], meta = {} }) {
@@ -309,7 +346,7 @@ export function createPhotoArchive({ indexedDB = globalThis.indexedDB, dbName = 
         for (const [id, photo] of memory.photos) if (photo.runId === runId) memory.photos.delete(id);
       }
       for (const [key, value] of Object.entries(meta)) memory.meta.set(key, value);
-      return;
+      return false;
     }
     const tx = db.transaction(['runs', 'photos', 'meta'], 'readwrite');
     const done = transactionDone(tx);
@@ -326,21 +363,43 @@ export function createPhotoArchive({ indexedDB = globalThis.indexedDB, dbName = 
     }
     for (const [key, value] of Object.entries(meta)) tx.objectStore('meta').put({ key, value });
     await done;
+    return true;
+  }
+
+  // Rebuild the verified set from a read-back. The in-memory fallback never
+  // verifies: its scenes must stay in localStorage.
+  function rebuildVerified({ persistent, photos }) {
+    sceneCache = new Map(photos
+      .filter((record) => record.scene && record.sceneVersion === PHOTO_SCENE_VERSION)
+      .map((record) => [verifiedSceneKey(record.runId, record.key, record), record.scene]));
+    const next = persistent ? new Set(sceneCache.keys()) : new Set();
+    const changed = next.size !== verified.size || [...next].some((key) => !verified.has(key));
+    verified = next;
+    if (changed) { try { onVerified?.(new Set(verified)); } catch { /* listener errors stay out of the queue */ } }
+    return verified;
   }
 
   const enqueue = (job) => {
-    queue = queue.then(job, job).catch(() => { /* archive failures stay silent */ });
-    return queue;
+    const result = queue.then(job, job);
+    queue = result.catch(() => { /* archive failures stay silent */ });
+    return result.catch(() => null);
   };
 
-  async function prune(protectRunId = null) {
-    const { runs, photos } = await readAll();
-    const plan = retentionPlan(runs, photos, { protectRunId });
+  async function prune(protectRunId = null, protectRunIds = null) {
+    const all = await readAll();
+    const { runs, photos } = all;
+    const storedRuns = Array.isArray(all.meta.protectedRunIds) ? all.meta.protectedRunIds : [];
+    const plan = retentionPlan(runs, photos,
+      { protectRunId, protectRunIds: [...storedRuns, ...(protectRunIds || [])] });
     // Stack photos an area photo later replaced never reach the end
     // gallery; purge ones archived before the area picture existed (or
     // before this rule did) from existing archives too.
     plan.deletePhotos = [...new Set([...plan.deletePhotos, ...supersededStackPhotoIds(photos)])];
-    if (plan.deleteRuns.length || plan.deletePhotos.length) await write(plan);
+    if (plan.deleteRuns.length || plan.deletePhotos.length) {
+      await write(plan);
+      verified = new Set(); // until the read-back lands, nothing is verified
+      rebuildVerified(await readAll());
+    } else rebuildVerified(all);
     return plan;
   }
 
@@ -350,7 +409,7 @@ export function createPhotoArchive({ indexedDB = globalThis.indexedDB, dbName = 
   // to the synthetic room: keep the existing scene/preview for the same
   // capture, or re-synthesise from the stack still standing on its zone
   // (what the end gallery does) when no scene was ever stored.
-  async function buildRecord(context, { key, kind, photo }, existing, game = null) {
+  async function buildRecord(context, { key, kind, photo, recall = false }, existing, game = null) {
     const { scene: ownScene, ...rest } = photo;
     const metadata = clone(rest);
     const sameCapture = existing && existing.n === (finite(photo.n) ? photo.n : null)
@@ -370,89 +429,243 @@ export function createPhotoArchive({ indexedDB = globalThis.indexedDB, dbName = 
       t: finite(photo.t) ? photo.t : 0,
       ok: !!photo.ok, caption: photo.caption || null,
       score: photo.score ? clone(photo.score) : null,
-      photo: metadata, scene: scene ? clone(scene) : null,
+      photo: metadata, scene: scene ? clone(scene) : null, ...(recall ? { recall: true } : {}),
       sceneVersion: PHOTO_SCENE_VERSION, preview, capturedAt: now(),
     };
   }
 
+  async function archiveEntries(context, entries, game = null, protectRunIds = null) {
+    const { runs, photos } = await readAll();
+    const existingById = new Map(photos.map((photo) => [photo.id, photo]));
+    const records = [];
+    for (const entry of entries) {
+      const existing = existingById.get(`${context.runId}\u0000${entry.key}`);
+      // Never downgrade a newer archived retake with an older snapshot of
+      // the same run (imported save, guest rejoining an older host state).
+      if (existing && ((existing.t || 0) > (entry.photo.t || 0)
+        || (existing.t || 0) === (entry.photo.t || 0) && (existing.n || 0) > (entry.photo.n || 0)))
+        continue;
+      records.push(await buildRecord(context, entry, existing, game));
+    }
+    const oldRun = runs.find((run) => run.runId === context.runId);
+    const combined = [...photos.filter((photo) => !records.some((record) => record.id === photo.id)), ...records];
+    const superseded = new Set(supersededStackPhotoIds(combined));
+    const photoCount = combined.filter((photo) =>
+      photo.runId === context.runId && !superseded.has(photo.id)).length;
+    const run = {
+      ...oldRun, ...context,
+      startedAt: oldRun?.startedAt || context.startedAt || now(),
+      finishedAt: context.finishedAt || oldRun?.finishedAt || null,
+      photoCount,
+    };
+    const persistent = await write({ runs: [run], photos: records });
+    await prune(context.runId, protectRunIds);
+    return { persistent, records };
+  }
+
   // Archive every new/changed photo of a game. Changed means a retake under
   // the same key, or a scene arriving late (guest scene chunks). The photo
-  // is cloned synchronously; preview rendering happens in the queue.
+  // is cloned synchronously; preview rendering happens in the queue. A
+  // failed write is retried after a pause, not every frame; until it lands
+  // and reads back, the scene stays in localStorage.
   function archiveGame(game, { imported = false } = {}) {
-    if (!game) return queue;
+    if (!game) return Promise.resolve(null);
     const context = photoRunContext(game, now());
-    const entries = collectGamePhotos(game).map(({ key, kind, photo }) => {
+    const at = now();
+    const entries = collectGamePhotos(game).map(({ key, kind, photo, recall }) => {
       const id = `${context.runId}\u0000${key}`;
       const signature = `${photo.n}:${photo.t}:${photo.scene ? 1 : 0}:${photo.caption || ''}:${photo.ok ? 1 : 0}`;
-      return { id, key, kind, signature, photo: clone(photo) };
-    }).filter((entry) => seen.get(entry.id) !== entry.signature);
+      return { id, key, kind, recall, signature, photo: clone(photo) };
+    }).filter((entry) => {
+      const last = seen.get(entry.id);
+      return !last || last.signature !== entry.signature || at >= last.retryAt;
+    });
     const register = game.started || entries.length > 0 || imported;
-    if (!register && !entries.length) return queue;
+    if (!register && !entries.length) return Promise.resolve(null);
     if (!entries.length && registered.has(context.runId)
-      && registered.get(context.runId) === context.finishedAt) return queue;
+      && registered.get(context.runId) === context.finishedAt) return Promise.resolve(null);
     registered.set(context.runId, context.finishedAt);
-    for (const entry of entries) seen.set(entry.id, entry.signature);
+    for (const entry of entries) seen.set(entry.id, { signature: entry.signature, retryAt: Infinity });
     return enqueue(async () => {
-      const { runs, photos } = await readAll();
-      const existingById = new Map(photos.map((photo) => [photo.id, photo]));
-      const records = [];
-      for (const entry of entries)
-        records.push(await buildRecord(context, entry, existingById.get(entry.id), game));
-      const oldRun = runs.find((run) => run.runId === context.runId);
-      const combined = [...photos.filter((photo) => !records.some((record) => record.id === photo.id)), ...records];
-      const superseded = new Set(supersededStackPhotoIds(combined));
-      const photoCount = combined.filter((photo) =>
-        photo.runId === context.runId && !superseded.has(photo.id)).length;
-      const run = {
-        ...oldRun, ...context,
-        startedAt: oldRun?.startedAt || context.startedAt || now(),
-        finishedAt: context.finishedAt || oldRun?.finishedAt || null,
-        photoCount,
-      };
-      await write({ runs: [run], photos: records });
-      await prune(context.runId);
-    });
-  }
-
-  // First-open import of photos still held by localStorage saves. Runs once
-  // per archive (meta flag); importing is keyed, so a current run already
-  // archived write-through merges instead of duplicating.
-  function importSaved(store) {
-    return enqueue(async () => {
-      const { meta } = await readAll();
-      if (meta.importedV1) return;
-      for (const { game } of extractSavedPhotoGames(store)) {
-        // Bypass the session signature cache: these may predate this session.
-        const context = photoRunContext(game, now());
-        const entries = collectGamePhotos(game);
-        const { runs, photos } = await readAll();
-        const existingById = new Map(photos.map((photo) => [photo.id, photo]));
-        const records = [];
-        for (const entry of entries)
-          records.push(await buildRecord(context, entry,
-            existingById.get(`${context.runId}\u0000${entry.key}`)));
-        const oldRun = runs.find((run) => run.runId === context.runId);
-        const combined = [...photos.filter((photo) => !records.some((record) => record.id === photo.id)), ...records];
-        const superseded = new Set(supersededStackPhotoIds(combined));
-        const photoCount = combined.filter((photo) =>
-          photo.runId === context.runId && !superseded.has(photo.id)).length;
-        registered.set(context.runId, context.finishedAt);
-        await write({
-          runs: [{ ...oldRun, ...context, startedAt: oldRun?.startedAt || context.startedAt || 0, photoCount }],
-          photos: records,
-        });
+      try {
+        const result = await archiveEntries(context, entries, game);
+        return { ...result, verifiedSceneKeys: new Set(verified) };
+      } catch (err) {
+        registered.delete(context.runId);
+        for (const entry of entries) {
+          const last = seen.get(entry.id);
+          if (last?.signature === entry.signature) last.retryAt = now() + 30000;
+        }
+        throw err;
       }
-      await write({ meta: { importedV1: true } });
-      await prune();
-      try { await navigator.storage?.persist?.(); } catch { /* best effort */ }
     });
   }
 
-  async function list() {
-    await queue;
+  // Reattach archived scenes to a loaded game's scene-less photos (recall,
+  // popups and the end gallery read them synchronously). Exact capture
+  // match only; a missing or drifted record leaves the synthetic room.
+  // Scenes already read back this session attach synchronously (guest
+  // snapshots replace inspections often); otherwise the queue reads them.
+  function attachScenes(game, runId, sceneFor) {
+    const insp = game.inspections || {};
+    const targets = [];
+    for (const [key, entry] of Object.entries(insp.recall || {})) targets.push([key, entry?.photo]);
+    for (const [key, photo] of Object.entries(insp.photos || {})) targets.push([key, photo]);
+    for (const [key, photo] of Object.entries(insp.areaPhotos || {})) targets.push([`area:${key}`, photo]);
+    for (const photo of insp.truckPhotos || []) targets.push([`truck:${photo?.n}:${photo?.t}`, photo]);
+    const latest = game.photo;
+    if (latest) {
+      if (latest.truckPhoto) targets.push([`truck:${latest.n}:${latest.t}`, latest]);
+      else if (latest.areaKey) targets.push([`area:${latest.areaKey}`, latest]);
+      else {
+        const match = targets.find(([, photo]) => photo && photo.n === latest.n
+          && Math.abs((photo.t || 0) - (latest.t || 0)) < 1e-9);
+        targets.push([match ? match[0] : `stack:${latest.n}:${latest.t}`, latest]);
+      }
+    }
+    let attached = 0;
+    for (const [key, photo] of targets) {
+      if (!photo || photo.scene) continue;
+      const scene = sceneFor(key, photo);
+      if (!scene) continue;
+      photo.scene = clone(scene);
+      attached++;
+    }
+    return attached;
+  }
+
+  function reattachGame(game) {
+    if (!game) return Promise.resolve(0);
+    const runId = ensurePhotoRun(game, { now: now() });
+    const cached = attachScenes(game, runId,
+      (key, photo) => sceneCache.get(verifiedSceneKey(runId, key, photo)));
+    if (cached) return Promise.resolve(cached);
+    return enqueue(async () => {
+      const all = await readAll();
+      rebuildVerified(all);
+      if (game.photoRunId !== runId) return 0;
+      const byKey = new Map(all.photos.filter((record) => record.runId === runId)
+        .map((record) => [record.key, record]));
+      return attachScenes(game, runId, (key, photo) => {
+        const record = byKey.get(key);
+        return record?.scene && record.sceneVersion === PHOTO_SCENE_VERSION
+          && record.n === (finite(photo.n) ? photo.n : null)
+          && Math.abs((record.t || 0) - (photo.t || 0)) < 1e-9 ? record.scene : null;
+      });
+    });
+  }
+
+  // Rewrite the saves currently in the store, dropping verified scenes.
+  // Re-reads the store: a save written since the migration snapshot (the
+  // player started playing) keeps its progress and any unverified scenes.
+  function stripStoredSaves(store) {
+    let stripped = 0, remaining = 0;
+    const stripSave = (save, runId) => {
+      stripped += stripVerifiedPhotoScenes(save, verified, runId);
+      remaining += photoSceneSlots(save?.state).length;
+    };
+    for (const key of ['forklift-state', 'forklift-endless-state']) {
+      try {
+        const text = store.getItem(key);
+        if (!text) continue;
+        const data = JSON.parse(text);
+        const before = stripped;
+        stripSave(data, data.state?.photoRunId || (key.includes('endless')
+          ? `legacy:endless:null:${data.seed}` : `legacy:normal:${data.level}:${data.seed}`));
+        if (stripped > before) store.setItem(key, JSON.stringify(data));
+      } catch { /* unreadable or unwritable: leave it for normal handling */ }
+    }
+    try {
+      const text = store.getItem('forklift-daily');
+      const daily = text ? JSON.parse(text) : null;
+      if (Array.isArray(daily)) {
+        const before = stripped;
+        for (const entry of daily) if (entry?.save) stripSave(entry.save,
+          entry.save.state?.photoRunId || (entry.date ? `daily:${entry.date}` : undefined));
+        if (stripped > before) store.setItem('forklift-daily', JSON.stringify(daily));
+      }
+    } catch { /* as above */ }
+    try {
+      for (let i = 0; i < (store.length || 0); i++) {
+        const key = store.key?.(i);
+        if (!/^forklift-daily-\d{4}-\d{2}-\d{2}$/.test(key || '')) continue;
+        try {
+          const data = JSON.parse(store.getItem(key));
+          const before = stripped;
+          stripSave(data, data.state?.photoRunId || `daily:${key.slice('forklift-daily-'.length)}`);
+          if (stripped > before) store.setItem(key, JSON.stringify(data));
+        } catch { /* as above */ }
+      }
+    } catch { /* store cannot be enumerated */ }
+    return { stripped, remaining };
+  }
+
+  // Phase-3 migration, run at startup and safe to run again: import the
+  // photos localStorage saves still hold (once, meta flag), archive any
+  // scene a stored save carries that the archive cannot yet verify, then —
+  // only for captures read back from IndexedDB — remove those scenes from
+  // the stored saves. Existing archive photos are untouched; an unavailable
+  // or failing archive leaves every scene where it was.
+  function migrateSaved(store) {
+    const saved = extractSavedPhotoGames(store, now()); // snapshot before load code prunes saves
+    return enqueue(async () => {
+      const before = await readAll();
+      rebuildVerified(before);
+      const firstImport = !before.meta.importedV1;
+      const protectRunIds = saved.map(({ game }) => game.photoRunId);
+      let archived = 0;
+      for (const { game } of saved) {
+        const context = photoRunContext(game, now());
+        const { photos } = await readAll();
+        const existingById = new Map(photos.map((photo) => [photo.id, photo]));
+        const entries = collectGamePhotos(game).filter(({ key, photo }) => {
+          const existing = existingById.get(`${context.runId}\u0000${key}`);
+          const exact = existing && existing.n === (finite(photo.n) ? photo.n : null)
+            && Math.abs((existing.t || 0) - (photo.t || 0)) < 1e-9;
+          if (exact && existing.scene && existing.sceneVersion === PHOTO_SCENE_VERSION && existing.preview
+            && (!photo.scene || JSON.stringify(existing.scene) === JSON.stringify(photo.scene)))
+            return false; // already archived and verified; nothing to redo
+          if (existing && !exact && ((existing.t || 0) > (photo.t || 0)
+            || (existing.t || 0) === (photo.t || 0) && (existing.n || 0) > (photo.n || 0)))
+            return false; // the archive holds a newer retake; do not downgrade it
+          // After the first import, only scenes still in a save (or a
+          // record missing its scene/preview) need work; scene-less
+          // metadata already imported stays as it is.
+          return firstImport || !!photo.scene
+            || (exact && !!existing.scene && !existing.preview);
+        });
+        if (!entries.length && !firstImport) continue;
+        registered.set(context.runId, context.finishedAt);
+        const result = await archiveEntries(context, entries, game, protectRunIds);
+        archived += result.records.length;
+      }
+      // Runs with a stored save stay retention-protected while that save
+      // exists: their scenes may now live only in the archive.
+      await write({ meta: {
+        ...(firstImport && before.persistent ? { importedV1: true } : {}),
+        protectedRunIds: protectRunIds,
+      } });
+      await prune(null, protectRunIds);
+      const after = await readAll();
+      rebuildVerified(after);
+      const { stripped, remaining } = after.persistent
+        ? stripStoredSaves(store) : { stripped: 0, remaining: null };
+      try { await navigator.storage?.persist?.(); } catch { /* best effort */ }
+      return {
+        persistent: after.persistent, firstImport, archived, stripped,
+        remainingScenes: remaining, verifiedSceneKeys: new Set(verified),
+      };
+    });
+  }
+
+  function list() {
+    return enqueue(listNow).then((groups) => groups || []);
+  }
+
+  async function listNow() {
     // Existing archives clean themselves on reel open: stack photos an
     // area photo replaced are deleted, not merely hidden.
-    let { runs, photos } = await readAll();
+    let { runs, photos, persistent } = await readAll();
     const superseded = supersededStackPhotoIds(photos);
     if (superseded.length) {
       const gone = new Set(superseded);
@@ -461,6 +674,7 @@ export function createPhotoArchive({ indexedDB = globalThis.indexedDB, dbName = 
         photoCount: photos.filter((photo) => photo.runId === run.runId).length }));
       await write({ runs, deletePhotos: superseded });
     }
+    rebuildVerified({ persistent, photos });
     const grouped = runs.map((run) => ({
       run,
       photos: photos.filter((photo) => photo.runId === run.runId)
@@ -473,8 +687,10 @@ export function createPhotoArchive({ indexedDB = globalThis.indexedDB, dbName = 
   }
 
   return {
-    archiveGame, importSaved, list, prune,
+    archiveGame, reattachGame, migrateSaved, importSaved: migrateSaved, list,
+    prune: (protectRunId = null) => enqueue(() => prune(protectRunId)),
     get persistent() { return !memory; },
+    get verifiedSceneKeys() { return new Set(verified); },
     get settled() { return queue; },
   };
 }
