@@ -3147,6 +3147,19 @@ export function endPhotos(g) {
   return out.sort((a, b) => (a.t ?? 0) - (b.t ?? 0));
 }
 
+// Re-synthesise the scene of a perfect stack photo from the stack still
+// standing on its zone, as the end gallery does: the inspections entry is
+// only a scene-less verdict stub, so the photo reel archives this instead
+// of the synthetic room. Null unless that exact capture is still current.
+export function stackPhotoScene(g, key, photo) {
+  const z = (g.zones || []).find((zone) => inspectionKey(zone) === key);
+  const S = z && stackForZone(g, z);
+  const current = S && currentInspection(g, z, S);
+  if (!current?.ok || current.n !== photo?.n || Math.abs((current.t || 0) - (photo?.t || 0)) >= 1e-9)
+    return null;
+  return capturePhotoScene(g, S, photo.view, photo.dist);
+}
+
 // Stacks the inspector judged "could be better": photographed and still crooked or damaged. Each `{x, y, h, key, wonky, damaged}` (h = boxes high, wonky = crooked boxes, damaged = repairable crash damage, key = the drop point's key in `inspections.seen`/`inspections.photos`).
 export function flaggedStacks(g) {
   const out = [];

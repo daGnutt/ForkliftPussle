@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {
   createPhotoArchive, collectGamePhotos, ensurePhotoRun, extractSavedPhotoGames,
-  photoFilename, retentionPlan, renderPhotoExport, shareOrDownload,
+  photoFilename, retentionPlan, renderPhotoExport, shareOrDownload, supersededStackPhotoIds,
 } from '../js/photoreel.js';
 
 // Minimal IndexedDB fake: enough of open/upgrade/transaction/store/index for
@@ -188,6 +188,88 @@ const gameWith = (runId, photos, extra = {}) => ({
   await importing.importSaved(store);
   imported = await importing.list();
   assert.equal(imported.length, 2, 'import is once-only; later saves are not re-imported');
+}
+
+
+{ // superseded stack photos: area photo replaces them, newer retake survives
+  const area = photo(9, 90, { areaKey: 'area-key', scene: { state: {} },
+    stackSigs: { '1,1,0': 'sig-a', '2,1,0': 'sig-b' } });
+  const game = gameWith('normal:1:a', {
+    '1,1,0': photo(3, 30), // perfect stub, grouped under the area photo
+    '2,1,0': photo(12, 120, { ok: false, scene: { state: {} } }), // retaken after it failed
+    '3,1,0': photo(4, 40), // genuine gallery stack photo, no area covers it
+  });
+  game.inspections.areaPhotos = { 'area-key': area };
+  assert.deepEqual(collectGamePhotos(game).map((e) => [e.key, e.kind]),
+    [['3,1,0', 'stack'], ['area:area-key', 'area'], ['2,1,0', 'stack']],
+    'stack photo replaced by the zone photo is not collected; genuine and newer survive');
+  assert.deepEqual(supersededStackPhotoIds([
+    { id: 'r\0' + '1,1,0', runId: 'r', key: '1,1,0', kind: 'stack', t: 30, photo: {} },
+    { id: 'r\0area:k', runId: 'r', key: 'area:k', kind: 'area', t: 90,
+      photo: { stackSigs: { '1,1,0': 'sig-a' } } },
+    { id: 'x\0' + '1,1,0', runId: 'x', key: '1,1,0', kind: 'stack', t: 30, photo: {} },
+  ]), ['r\0' + '1,1,0'], 'purge rule is per run');
+}
+
+{ // archive: area arrival purges the stack photo; stub never downgrades scene
+  const previews = [];
+  const archive = createPhotoArchive({
+    indexedDB: null,
+    makePreview: async (photo) => {
+      const blob = new Blob([photo.scene ? 'scene' : 'bland'], { type: 'image/webp' });
+      previews.push(blob);
+      return blob;
+    },
+    synthesizeScene: (game, key) => key === '3,1,0' ? { state: { synth: true } } : null,
+  });
+  const game = gameWith('normal:1:a', {
+    '1,1,0': photo(3, 30), '3,1,0': photo(4, 40),
+  });
+  game.photo = photo(3, 30, { scene: { state: { real: true } }, at: { x: 1, y: 1 } });
+  await archive.archiveGame(game);
+  let groups = await archive.list();
+  assert.deepEqual(groups[0].photos.map((r) => [r.key, !!r.scene]),
+    [['1,1,0', true], ['3,1,0', true]],
+    'latest picture scene archived; genuine perfect stack scene re-synthesised');
+  assert.equal(await groups[0].photos[1].preview.text(), 'scene',
+    'preview renders from the synthesised scene, not the synthetic room');
+
+  // The popup picture moves on: only the scene-less stub remains in
+  // inspections. Re-archiving it must not overwrite scene or preview.
+  game.photo = photo(5, 50, { truckPhoto: true, caption: 'WE POSED.', scene: { state: {} } });
+  game.inspections.truckPhotos = [game.photo];
+  await archive.archiveGame(game);
+  groups = await archive.list();
+  const stack = groups[0].photos.find((r) => r.key === '1,1,0');
+  assert.deepEqual(stack.scene, { state: { real: true } }, 'stub re-archive keeps the stored scene');
+  assert.equal(await stack.preview.text(), 'scene', 'stub re-archive keeps the stored preview');
+
+  // The zone photo arrives later and replaces the grouped stack photo.
+  game.inspections.areaPhotos = { 'area-key': photo(9, 90, {
+    areaKey: 'area-key', scene: { state: {} }, stackSigs: { '1,1,0': 'sig-a' } }) };
+  await archive.archiveGame(game);
+  groups = await archive.list();
+  assert.deepEqual(groups[0].photos.map((r) => r.key),
+    ['3,1,0', 'truck:5:50', 'area:area-key'],
+    'replaced stack photo purged; genuine stack, truck and area photos remain');
+}
+
+{ // existing archive: list() purges superseded stack photos already stored
+  const idb = fakeIndexedDB();
+  const archive = createPhotoArchive({ indexedDB: idb, dbName: 'test-purge',
+    makePreview: async () => new Blob(['p'], { type: 'image/webp' }) });
+  await archive.archiveGame(gameWith('normal:1:a', { '1,1,0': photo(3, 30), '3,1,0': photo(4, 40) }));
+  const rows = idb.databases.get('test-purge').stores.get('photos').rows;
+  rows.set('normal:1:a\0area:area-key', {
+    id: 'normal:1:a\0area:area-key', runId: 'normal:1:a', key: 'area:area-key', kind: 'area',
+    n: 9, t: 90, ok: true, caption: null, score: null,
+    photo: { stackSigs: { '1,1,0': 'sig-a' } }, scene: { state: {} },
+    sceneVersion: 1, preview: null, capturedAt: 1,
+  });
+  const groups = await archive.list();
+  assert.deepEqual(groups[0].photos.map((r) => r.key), ['3,1,0', 'area:area-key'],
+    'reel open deletes the replaced stack photo from an existing archive');
+  assert.equal(rows.has('normal:1:a\0' + '1,1,0'), false, 'purged record is gone from storage');
 }
 
 { // export dimensions and filenames; share sheet preferred, download fallback

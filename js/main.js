@@ -1,5 +1,5 @@
 import { firstPlay } from './firstplay.js';
-import { newGame, update, endPhotos, forkUp, forkDown, zoneDone, zoneWonky, score, liveTrucks, topOpen, truckPopChanges, crashAlert, removeTruck, truckView, recallPhotoFor, lostBreakdown, isParked } from './game.js';
+import { newGame, update, endPhotos, stackPhotoScene, forkUp, forkDown, zoneDone, zoneWonky, score, liveTrucks, topOpen, truckPopChanges, crashAlert, removeTruck, truckView, recallPhotoFor, lostBreakdown, isParked } from './game.js';
 import { buildShiftReport, readShiftMemory, recordShiftReport, ensureHitches, COLOUR_NAMES } from './shiftreport.js';
 import { newEndless, stepEndless, endEndless, endlessScore } from './endless.js';
 import { createInput, createCameraPointerInput, inTouchControlZone, hasGameplayInput } from './input.js';
@@ -124,6 +124,7 @@ ensurePhotoRun(game, { fresh: !waitingForInput });
 const photoArchive = createPhotoArchive({
   dbName: firstPlay ? `${PHOTO_DB_NAME}-firstplay` : PHOTO_DB_NAME,
   makePreview: (photo) => makePhotoPreview(photo),
+  synthesizeScene: (game, key, photo) => stackPhotoScene(game, key, photo),
 });
 photoArchive.importSaved(localStorage);
 // Local best now; global top fetched in the background (stale replies are ignored).

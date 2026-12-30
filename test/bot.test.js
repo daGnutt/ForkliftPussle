@@ -7,7 +7,7 @@ import { safeDoorwayPassing } from '../js/bot/common.js';
 import { doorwayFrame, pairedDoorDirections, doorwayArrows, doorwayFlowArrow } from '../js/doorways.js';
 import { hallwayOverlap } from '../js/hallways.js';
 import { drive } from '../js/forklift.js';
-import { newGame, update, addTruck, removeTruck, truckView, forkUp, forkDown, zoneDone, zoneWonky, flaggedStacks, flagSymbol, endPhotos, score, OIL_DROP_AREA } from '../js/game.js';
+import { newGame, update, addTruck, removeTruck, truckView, forkUp, forkDown, zoneDone, zoneWonky, flaggedStacks, flagSymbol, endPhotos, stackPhotoScene, score, OIL_DROP_AREA } from '../js/game.js';
 import { issues } from '../js/photo.js';
 import { buildGrid, plan, simplifyTapePath, fleePlan, pathLength, blockedAhead, routeDistance, routeDistances, reachableCells, costFieldPath, moveBot, followPath, pushOut, watchStuck, STUCK_SECS, waitPlan, hatchExitPlan, pathDistance, BOT_TRAFFIC_SECS, beginRouteTick, endRouteTick, requestRouteTicket, goalPlan, hasPendingGoalPlan } from '../js/bot/nav.js';
 import { BOT_R, CLEAN_SECS, JOB_TRUCK_CLEARANCE, clearOfTrucks, truckGap, botDrawPos, TURN_RATE, scaleCleaners, pickSpill, stepBot, stepInspector, stepConeBot, stepFixBot, coneTargets, areaComplete, areaMarkKey, stackSig, stepConeCollisions, stepTapeBot, stepTapeFireworks, tapeFireworkPosts, setFireworkRandom, stepTapeCollisions, tapeCorners, tapeLines, tapeSegment, tapeCrossesInterior, tapeDetourCrossesInterior, trailingTape, stepSeq, startSpawn, startDespawn, addTapeBotMeshes } from '../js/bot.js';
@@ -5672,6 +5672,17 @@ for (const kind of ['wall', 'stack']) {
   assert.equal(fake.layers.length, g.stacks[0].layers.length);
   assert.equal(list[0].score.total, list[0].score.base, 'a perfect stack scores its full points');
   assert.equal(endPhotos(g)[0], list[0], 'one stable object per picture');
+
+  // The reel re-synthesises a perfect stack photo's scene from the stack
+  // still on its zone (its inspections entry is only a verdict stub).
+  const key = `${z1.x},${z1.y},${z1.color}`;
+  g.inspections.seen = [key];
+  g.inspections.sigs = { [key]: stackSig(g.stacks[1]) };
+  const stub = { ...g.inspections.photos[key], view: 0.5, dist: 2 };
+  assert.ok(stackPhotoScene(g, key, stub)?.state, 'current perfect stub gets a real scene');
+  assert.equal(stackPhotoScene(g, key, { ...stub, t: 21 }), null, 'a different capture gets none');
+  g.stacks[1].touched = true;
+  assert.equal(stackPhotoScene(g, key, stub), null, 'a touched stack gets none');
 }
 
 // Emergence is a straight line square to the hatch wall.

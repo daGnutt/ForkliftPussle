@@ -63,6 +63,20 @@ export function photoRunContext(game, now = Date.now()) {
 
 const sameCapture = (a, b) => a && b && a.n === b.n && Math.abs((a.t || 0) - (b.t || 0)) < 1e-9;
 
+// Stack photos an area (zone) photo later replaced: the end-of-level
+// gallery groups those zones under the area picture and never shows the
+// individual stack pictures, so the reel purges them too. An area photo
+// records the zones it covers in `stackSigs`; a stack retaken after the
+// area picture (newer `t`, e.g. it failed and the area expanded) is a
+// genuine gallery candidate again and survives. Works on archive records
+// ({ runId, key, kind, t, photo }) so existing archives clean themselves.
+export function supersededStackPhotoIds(photos) {
+  const areas = (photos || []).filter((photo) => photo?.kind === 'area' && photo.photo?.stackSigs);
+  return (photos || []).filter((photo) => photo?.kind === 'stack' && areas.some((area) =>
+    area.runId === photo.runId && (area.t || 0) >= (photo.t || 0)
+    && Object.hasOwn(area.photo.stackSigs, photo.key))).map((photo) => photo.id);
+}
+
 // Every archivable photo currently held by a game, keyed the way the net
 // code keys them: stack photos by drop-point key, area photos `area:<key>`,
 // truck portraits `truck:<n>:<t>`. A perfect stack photo's scene lives only
@@ -90,7 +104,13 @@ export function collectGamePhotos(game) {
       add(stub ? stub[0] : `stack:${latest.n}:${latest.t}`, 'stack', latest);
     }
   }
-  return [...byKey.values()].sort((a, b) => (a.photo.t || 0) - (b.photo.t || 0) || (a.photo.n || 0) - (b.photo.n || 0));
+  const entries = [...byKey.values()];
+  const superseded = new Set(supersededStackPhotoIds(entries.map((entry) => ({
+    id: entry.key, runId: '', key: entry.key, kind: entry.kind,
+    t: entry.photo.t || 0, photo: entry.photo,
+  }))));
+  return entries.filter((entry) => !superseded.has(entry.key))
+    .sort((a, b) => (a.photo.t || 0) - (b.photo.t || 0) || (a.photo.n || 0) - (b.photo.n || 0));
 }
 
 export function photoRecordBytes(record) {
@@ -230,7 +250,7 @@ const transactionDone = (tx) => new Promise((resolve, reject) => {
 // run through one queue off the frame loop: a failed archive write loses a
 // souvenir, never progress, and never throws into gameplay.
 export function createPhotoArchive({ indexedDB = globalThis.indexedDB, dbName = PHOTO_DB_NAME,
-  now = () => Date.now(), makePreview = null } = {}) {
+  now = () => Date.now(), makePreview = null, synthesizeScene = null } = {}) {
   let dbPromise = null;
   let memory = null; // { runs: Map, photos: Map, meta: Map } when IndexedDB is unavailable
   let queue = Promise.resolve();
@@ -316,8 +336,43 @@ export function createPhotoArchive({ indexedDB = globalThis.indexedDB, dbName = 
   async function prune(protectRunId = null) {
     const { runs, photos } = await readAll();
     const plan = retentionPlan(runs, photos, { protectRunId });
+    // Stack photos an area photo later replaced never reach the end
+    // gallery; purge ones archived before the area picture existed (or
+    // before this rule did) from existing archives too.
+    plan.deletePhotos = [...new Set([...plan.deletePhotos, ...supersededStackPhotoIds(photos)])];
     if (plan.deleteRuns.length || plan.deletePhotos.length) await write(plan);
     return plan;
+  }
+
+  // One archive record for a capture. A perfect stack photo's inspections
+  // entry is a scene-less verdict stub (the scene lives only on the popup
+  // picture), so re-archiving the stub must never downgrade a stored scene
+  // to the synthetic room: keep the existing scene/preview for the same
+  // capture, or re-synthesise from the stack still standing on its zone
+  // (what the end gallery does) when no scene was ever stored.
+  async function buildRecord(context, { key, kind, photo }, existing, game = null) {
+    const { scene: ownScene, ...rest } = photo;
+    const metadata = clone(rest);
+    const sameCapture = existing && existing.n === (finite(photo.n) ? photo.n : null)
+      && Math.abs((existing.t || 0) - (photo.t || 0)) < 1e-9;
+    let scene = ownScene || (sameCapture ? existing.scene : null);
+    if (!scene && kind === 'stack' && photo.ok && synthesizeScene && game) {
+      try { scene = synthesizeScene(game, key, clone(photo)) || null; } catch { scene = null; }
+    }
+    let preview = sameCapture && !ownScene && existing.scene ? existing.preview : null;
+    if (!preview && makePreview) {
+      try { preview = await makePreview(clone(scene ? { ...photo, scene } : photo)); }
+      catch { preview = null; }
+    }
+    return {
+      id: `${context.runId}\u0000${key}`, runId: context.runId, key, kind,
+      n: finite(photo.n) ? photo.n : null,
+      t: finite(photo.t) ? photo.t : 0,
+      ok: !!photo.ok, caption: photo.caption || null,
+      score: photo.score ? clone(photo.score) : null,
+      photo: metadata, scene: scene ? clone(scene) : null,
+      sceneVersion: PHOTO_SCENE_VERSION, preview, capturedAt: now(),
+    };
   }
 
   // Archive every new/changed photo of a game. Changed means a retake under
@@ -338,29 +393,16 @@ export function createPhotoArchive({ indexedDB = globalThis.indexedDB, dbName = 
     registered.set(context.runId, context.finishedAt);
     for (const entry of entries) seen.set(entry.id, entry.signature);
     return enqueue(async () => {
-      const records = [];
-      for (const entry of entries) {
-        const { scene, ...metadata } = entry.photo;
-        let preview = null;
-        if (makePreview) {
-          try { preview = await makePreview(clone(entry.photo)); } catch { preview = null; }
-        }
-        records.push({
-          id: entry.id, runId: context.runId, key: entry.key, kind: entry.kind,
-          n: finite(entry.photo.n) ? entry.photo.n : null,
-          t: finite(entry.photo.t) ? entry.photo.t : 0,
-          ok: !!entry.photo.ok, caption: entry.photo.caption || null,
-          score: entry.photo.score ? clone(entry.photo.score) : null,
-          photo: metadata, scene: scene ? clone(scene) : null,
-          sceneVersion: PHOTO_SCENE_VERSION, preview, capturedAt: now(),
-        });
-      }
       const { runs, photos } = await readAll();
+      const existingById = new Map(photos.map((photo) => [photo.id, photo]));
+      const records = [];
+      for (const entry of entries)
+        records.push(await buildRecord(context, entry, existingById.get(entry.id), game));
       const oldRun = runs.find((run) => run.runId === context.runId);
-      const photoCount = new Set([
-        ...photos.filter((photo) => photo.runId === context.runId).map((photo) => photo.id),
-        ...records.map((record) => record.id),
-      ]).size;
+      const combined = [...photos.filter((photo) => !records.some((record) => record.id === photo.id)), ...records];
+      const superseded = new Set(supersededStackPhotoIds(combined));
+      const photoCount = combined.filter((photo) =>
+        photo.runId === context.runId && !superseded.has(photo.id)).length;
       const run = {
         ...oldRun, ...context,
         startedAt: oldRun?.startedAt || context.startedAt || now(),
@@ -383,28 +425,17 @@ export function createPhotoArchive({ indexedDB = globalThis.indexedDB, dbName = 
         // Bypass the session signature cache: these may predate this session.
         const context = photoRunContext(game, now());
         const entries = collectGamePhotos(game);
-        const records = [];
-        for (const { key, kind, photo } of entries) {
-          const { scene, ...metadata } = clone(photo);
-          let preview = null;
-          if (makePreview) {
-            try { preview = await makePreview(clone(photo)); } catch { preview = null; }
-          }
-          records.push({
-            id: `${context.runId}\u0000${key}`, runId: context.runId, key, kind,
-            n: finite(photo.n) ? photo.n : null, t: finite(photo.t) ? photo.t : 0,
-            ok: !!photo.ok, caption: photo.caption || null,
-            score: photo.score ? clone(photo.score) : null,
-            photo: metadata, scene: scene || null,
-            sceneVersion: PHOTO_SCENE_VERSION, preview, capturedAt: now(),
-          });
-        }
         const { runs, photos } = await readAll();
+        const existingById = new Map(photos.map((photo) => [photo.id, photo]));
+        const records = [];
+        for (const entry of entries)
+          records.push(await buildRecord(context, entry,
+            existingById.get(`${context.runId}\u0000${entry.key}`)));
         const oldRun = runs.find((run) => run.runId === context.runId);
-        const photoCount = new Set([
-          ...photos.filter((photo) => photo.runId === context.runId).map((photo) => photo.id),
-          ...records.map((record) => record.id),
-        ]).size;
+        const combined = [...photos.filter((photo) => !records.some((record) => record.id === photo.id)), ...records];
+        const superseded = new Set(supersededStackPhotoIds(combined));
+        const photoCount = combined.filter((photo) =>
+          photo.runId === context.runId && !superseded.has(photo.id)).length;
         registered.set(context.runId, context.finishedAt);
         await write({
           runs: [{ ...oldRun, ...context, startedAt: oldRun?.startedAt || context.startedAt || 0, photoCount }],
@@ -419,7 +450,17 @@ export function createPhotoArchive({ indexedDB = globalThis.indexedDB, dbName = 
 
   async function list() {
     await queue;
-    const { runs, photos } = await readAll();
+    // Existing archives clean themselves on reel open: stack photos an
+    // area photo replaced are deleted, not merely hidden.
+    let { runs, photos } = await readAll();
+    const superseded = supersededStackPhotoIds(photos);
+    if (superseded.length) {
+      const gone = new Set(superseded);
+      photos = photos.filter((photo) => !gone.has(photo.id));
+      runs = runs.map((run) => ({ ...run,
+        photoCount: photos.filter((photo) => photo.runId === run.runId).length }));
+      await write({ runs, deletePhotos: superseded });
+    }
     const grouped = runs.map((run) => ({
       run,
       photos: photos.filter((photo) => photo.runId === run.runId)
