@@ -153,22 +153,28 @@ export function addBotHatch(mesh, g, lift = hatchDoorLift(g)) {
   if (!h) return;
   const at = (out, side = 0) => [h.x + h.nx * out - h.ny * side, h.y + h.ny * out + h.nx * side];
   const [ox, oy] = at(0.015);
-  mesh.cuboid(ox, oy, h.a, 0.015, 0.45, 0, 1.65, '#15181b'); // dark opening
+  // Opening/rail tops stop below the header top plane: coplanar top
+  // faces under the header z-fight in overview/chase views.
+  mesh.cuboid(ox, oy, h.a, 0.015, 0.45, 0, 1.63, '#15181b'); // dark opening
   for (const side of [-1, 1]) {
     const [rx, ry] = at(0.04, side * 0.44);
-    mesh.cuboid(rx, ry, h.a, 0.04, 0.035, 0, 1.65, '#3b4048'); // side rail
+    mesh.cuboid(rx, ry, h.a, 0.04, 0.035, 0, 1.64, '#3b4048'); // side rail
     mesh.cuboid(rx, ry, h.a, 0.045, 0.036, 0, 0.18, '#e8c52e'); // hazard foot
   }
   const bar = 0.12, header = 1.56, z0 = lift * (header - bar);
   const [bx, by] = at(0.045);
   mesh.cuboid(bx, by, h.a, 0.03, 0.42, z0, z0 + bar, '#f4c414'); // bottom bar
   const n = 8, slat = (header - z0 - bar) / n;
-  for (let i = 0; i < n; i++)
+  // Fully open, the slats have bunched to nothing; drawing zero-height
+  // slats stacks coplanar faces that z-fight.
+  for (let i = 0; slat > 0.001 && i < n; i++)
     mesh.cuboid(bx, by, h.a, 0.025, 0.42, z0 + bar + i * slat, z0 + bar + (i + 1) * slat,
       i & 1 ? '#aeb5bd' : '#c9cfd6');
   const [hx, hy] = at(0.05);
   mesh.cuboid(hx, hy, h.a, 0.05, 0.48, header, 1.65, '#3b4048'); // header box
-  mesh.cuboid(hx, hy, h.a, 0.055, 0.48, 1.6, 1.65, '#e8c52e');
+  // Yellow stripe stands clearly proud of the header front and top:
+  // sharing either plane z-fights in overview/chase views.
+  mesh.cuboid(hx, hy, h.a, 0.062, 0.48, 1.6, 1.657, '#e8c52e');
 }
 
 // A bot drives straight out of its hatch and straight back in, always forwards: `show` (0..1) is how far along that

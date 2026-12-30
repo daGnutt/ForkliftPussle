@@ -435,6 +435,12 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     return ps.find((a) => a[7] === '#f4c414'); };
   assert.equal(barAt(0)[5], 0, 'bottom bar on the floor when shut');
   assert.ok(barAt(1)[5] > 1.4 && barAt(1)[6] <= header, 'bottom bar rises to the header when open');
+  // The yellow header stripe shares no plane with the header box, or the
+  // overlapping faces z-fight in overview/chase views.
+  const headerBox = parts.find((a) => a[7] === '#3b4048' && a[5] === header);
+  const stripe = parts.find((a) => a[7] === '#e8c52e' && a[5] > header);
+  assert.ok(stripe[3] > headerBox[3] + 0.01, 'stripe stands proud of the header front');
+  assert.ok(stripe[6] > headerBox[6] + 0.005, 'stripe stands proud of the header top');
   // Lift derives from the bots using the hatch.
   for (const k of BOT_KEYS) if (g[k]) g[k].show = 0;
   g.extraCleaners = [];
