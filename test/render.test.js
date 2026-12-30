@@ -3746,6 +3746,23 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.equal(rot(10, { fl: { x: 10, y: 10, a: 0, speed: 0, steer: 0, gear: 'R' }, clock: 1 / 6 }), 'NJGLF',
     'rotation direction is the box direction, also in reverse');
   assert.equal(park({ ...barrel, carriedRots: [20 * deg] }), 'NJGL', 'a barrel is round: no rotation assist');
+  // A drop point scores every carried layer, so the advice judges the whole
+  // load, not only the bottom box: a square bottom under a crooked top box
+  // warns, the light stops at the best compromise between layers, and
+  // opposite crooked layers no turn can improve stay dark.
+  const twoLayers = (rots) => ({ carried: [1, 1], carriedPen: [{ crash: 0 }, { crash: 0 }],
+    carriedOffs: [{ x: 0, y: 0 }, { x: 0, y: 0 }], carriedRots: rots.map((r) => r * deg), clock: 1 / 6 });
+  assert.equal(park(twoLayers([0, 20])), 'NJGLF',
+    'bottom square, top 20° crooked: running light turns the load back');
+  assert.equal(park(twoLayers([20, 0])), 'NJGLF',
+    'bottom 20° crooked, top square: same compromise direction');
+  assert.equal(park(twoLayers([-12, 12])), 'NJGL',
+    'opposite crooked layers at their best compromise: placement still loses points, but no turn improves it');
+  assert.equal(park({ carried: [1, 6, 6],
+    carriedPen: [{ crash: 0 }, { crash: 0, barrelPart: 'base' }, { crash: 0, barrelPart: 'top' }],
+    carriedOffs: [{ x: 0, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 0 }],
+    carriedRots: [0, 20 * deg, 20 * deg], clock: 1 / 6 }), 'NJGL',
+    'a barrel pair riding on a square box adds no rotation advice');
   // Wide loads aim at the zone orientation modulo 180°, not the nearest right angle.
   const wideRot = (degrees, zoneA) => park({ carried: [5], carriedPen: [{ crash: 0, wide: true }],
     carriedOffs: [{ x: 0, y: 0 }], carriedRots: [degrees * deg],

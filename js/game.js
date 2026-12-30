@@ -779,7 +779,7 @@ const carriedRotsWorld = (g) => g.carriedRots.map((r) => r + g.fl.a);
 
 // Deduction (0..SQUARE_POINTS) for a box whose world angle is a: free within
 // SQUARE_ALLOWANCE of square, then scaled and floored to steps of 5 points.
-function squareLoss(a) {
+export function squareLoss(a) {
   const q = Math.PI / 2;
   const m = ((a % q) + q) % q;
   const dev = Math.min(m, q - m);
