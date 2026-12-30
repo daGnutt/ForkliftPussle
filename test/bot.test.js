@@ -6,7 +6,7 @@ import { parkingGoalPlan } from '../js/bot/nav.js';
 import { safeDoorwayPassing } from '../js/bot/common.js';
 import { doorwayFrame, pairedDoorDirections, doorwayArrows, doorwayFlowArrow } from '../js/doorways.js';
 import { hallwayOverlap } from '../js/hallways.js';
-import { drive } from '../js/forklift.js';
+import { drive, maxSteerFor } from '../js/forklift.js';
 import { newGame, update, addTruck, removeTruck, truckView, forkUp, forkDown, zoneDone, zoneWonky, flaggedStacks, flagSymbol, endPhotos, stackPhotoScene, score, OIL_DROP_AREA } from '../js/game.js';
 import { issues } from '../js/photo.js';
 import { buildGrid, plan, simplifyTapePath, fleePlan, pathLength, blockedAhead, routeDistance, routeDistances, reachableCells, costFieldPath, moveBot, followPath, pushOut, watchStuck, STUCK_SECS, waitPlan, hatchExitPlan, pathDistance, BOT_TRAFFIC_SECS, beginRouteTick, endRouteTick, requestRouteTicket, goalPlan, hasPendingGoalPlan } from '../js/bot/nav.js';
@@ -638,9 +638,9 @@ for (const kind of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterB
 {
   const g = botGame(), bot = g.bot;
   Object.assign(bot, { x: 10, y: 8, show: 1, mode: 'out' });
-  Object.assign(g.fl, { x: 8.5, y: 8, a: 0, speed: 2.0 });
+  Object.assign(g.fl, { x: 8.5, y: 8, a: 0, speed: 2.3 });
   stepBotImpacts(g);
-  assert.equal(bot.generation || 0, 0, 'head-on contact at the 2.0 threshold is not destructive');
+  assert.equal(bot.generation || 0, 0, 'head-on contact at the 2.3 threshold is not destructive');
   g.fl.speed = 3;
   bot.show = 0.5;
   stepBotImpacts(g);
@@ -659,7 +659,8 @@ for (const kind of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterB
 }
 
 // Impact lethality is truck point velocity along the footprint contact
-// normal, not absolute drive speed: sideswipes survive, oil drift kills.
+// normal, not absolute drive speed: sideswipes and dry tail sweeps
+// survive (rotation discounted), oil drift kills.
 {
   const scenario = (botAt, fl, truck = {}) => {
     const g = botGame(), bot = g.bot;
@@ -676,21 +677,32 @@ for (const kind of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterB
   // Fleeing into the side of a moving truck: bot motion never counts.
   r = scenario({ x: 9.5, y: 8.8 }, { speed: 3 });
   assert.ok(!r.exploded, 'bot fleeing into the side survives');
-  // Head-on just over the threshold, and reverse at its 2.5 maximum.
-  r = scenario({ x: 10.6, y: 8 }, { speed: 2.01 });
-  assert.ok(r.normal > 2 && r.exploded, 'head-on over 2.0 explodes');
+  // Head-on at and just over the 2.3 threshold; reverse needs a committed
+  // run (its 2.5 maximum explodes, 2.3 does not).
+  r = scenario({ x: 10.6, y: 8 }, { speed: 2.3 });
+  assert.ok(Math.abs(r.normal - 2.3) < 1e-9 && !r.exploded, 'head-on at 2.3 survives');
+  r = scenario({ x: 10.6, y: 8 }, { speed: 2.31 });
+  assert.ok(r.normal > 2.3 && r.exploded, 'head-on over 2.3 explodes');
   r = scenario({ x: 7.9, y: 8 }, { speed: -2.5 });
-  assert.ok(Math.abs(r.normal - 2.5) < 1e-9 && r.exploded, 'reversing into a bot explodes');
-  // Oil drift: skid alone, no drive speed, sideways into the bot.
-  r = scenario({ x: 9.5, y: 8.8 }, { sy: 2.1 });
-  assert.ok(Math.abs(r.normal - 2.1) < 1e-9 && r.exploded, 'oil skid into a bot explodes');
+  assert.ok(Math.abs(r.normal - 2.5) < 1e-9 && r.exploded, 'reversing at maximum into a bot explodes');
+  r = scenario({ x: 7.9, y: 8 }, { speed: -2.3 });
+  assert.ok(!r.exploded, 'reversing at the threshold survives');
+  // Oil drift: skid counts in full, so a full-steer drift sideways into
+  // the bot explodes with no drive speed at all; a gentler drift survives.
+  r = scenario({ x: 9.5, y: 8.8 }, { sy: 2.9 });
+  assert.ok(Math.abs(r.normal - 2.9) < 1e-9 && r.exploded, 'oil skid into a bot explodes');
   r = scenario({ x: 9.5, y: 8.8 }, { speed: 3, sy: 1.9 });
   assert.ok(!r.exploded, 'sideways drift under the threshold survives despite drive speed');
-  // Spin and steering yaw move the tail sideways into a bot.
+  // Rotation is discounted: a dry full-lock tail sweep brushes at every
+  // drive speed, while oil skid plus spin at the tail still strikes.
+  for (const v of [1, 2, 3, 4]) {
+    r = scenario({ x: 8.3, y: 7.2 }, { speed: v, steer: maxSteerFor(v) });
+    assert.ok(r.normal < 2.3 && !r.exploded, `dry full-lock tail sweep at ${v} survives`);
+  }
   r = scenario({ x: 8.3, y: 7.2 }, { speed: 1, spin: 1.6 });
-  assert.ok(r.normal > 2 && r.exploded, 'oil spin tail sweep explodes');
-  r = scenario({ x: 8.3, y: 7.2 }, { speed: 2, steer: 0.8 });
-  assert.ok(r.normal > 2 && r.exploded, 'steering tail sweep explodes');
+  assert.ok(!r.exploded, 'discounted spin alone at the tail survives');
+  r = scenario({ x: 8.3, y: 7.2 }, { speed: 2, sy: -1.5, spin: 1.6 });
+  assert.ok(r.normal > 2.3 && r.exploded, 'oil skid plus spin tail sweep explodes');
   // Forks and carried load use their own footprint normals.
   r = scenario({ x: 11.8, y: 8.3 }, { speed: 4 });
   assert.ok(r.exploded, 'driving a tine into a bot explodes');

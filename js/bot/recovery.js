@@ -13,7 +13,7 @@ import { dropSorterCargo } from '../game.js';
 import { shiftKindBump, botKindForKey } from '../shiftreport.js';
 
 export const MAX_ROUTE_FAILURES = 5, BOT_OIL_RADIUS = 0.65, RESPAWN_SECS = 1;
-const BOT_IMPACT_SPEED = 2.0;
+const BOT_IMPACT_SPEED = 2.3, BOT_IMPACT_ROTATION = 0.7;
 export const TILE_OPEN_SECS = 0.4, TILE_RISE_SECS = 0.8, TILE_SECS = TILE_OPEN_SECS * 2 + TILE_RISE_SECS;
 const factories = { bot: makeBot, inspector: makeInspector, coneBot: makeConeBot, tapeBot: makeTapeBot, fixBot: makeFixBot, sorterBot: makeSorterBot };
 const explosionQueues = new WeakMap();
@@ -125,14 +125,17 @@ function truckFootprints(t, height) {
   return rects;
 }
 
-// Fastest speed at which any contacting part of the truck is moving into
-// the bot, along that part's contact normal. Point velocity is drive plus
-// skid plus rotation (steering yaw and oil/impact spin), so an oil drift
-// sideways into a bot counts, while a tangential sideswipe at full speed
-// measures zero. The bot's own motion never counts: fleeing into the side
-// of a truck is not suicide. -Infinity when nothing touches the bot.
+// Fastest effective speed at which any contacting part of the truck is
+// moving into the bot, along that part's contact normal. Point velocity is
+// drive plus skid, counting in full, plus rotation (steering yaw and
+// oil/impact spin) discounted to BOT_IMPACT_ROTATION: a sweeping tail
+// brushes rather than strikes, so a dry full-lock turn stays non-lethal,
+// while an oil drift sideways into a bot still counts through its skid.
+// A tangential sideswipe at full speed measures zero. The bot's own motion
+// never counts: fleeing into the side of a truck is not suicide.
+// -Infinity when nothing touches the bot.
 export function truckImpactNormalSpeed(g, t, bot) {
-  const f = t.fl, omega = f.speed * Math.tan(f.steer || 0) / FL.L + (f.spin || 0);
+  const f = t.fl, omega = BOT_IMPACT_ROTATION * (f.speed * Math.tan(f.steer || 0) / FL.L + (f.spin || 0));
   const vx = Math.cos(f.a) * f.speed + (f.sx || 0), vy = Math.sin(f.a) * f.speed + (f.sy || 0);
   let best = -Infinity;
   for (const r of truckFootprints(t, botHeight(g, bot))) {
