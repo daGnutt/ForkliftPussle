@@ -12,7 +12,7 @@ import { staticMeshes, dynamicMeshes, addRepairFilm, addRepairBeacon, wallCaps, 
 import { createCameraSwoop } from '../js/gl/views.js';
 import { addStack as addGLStack, addForks as addGLForks, addForklift as addGLForklift, addDriver, setBareForks, PAL, PALLET_COLOR, ROOF_LAMP_X, ROOF_LAMP_Z, TAIL_X, ROOF_GLYPHS, ROOF_NAV_STRENGTH, roofStrengthColor, CAB_DISPLAY } from '../js/gl/models.js';
 import { tapeShapes, TAPE_FILL, REPAIR_MAST_H } from '../js/repair.js';
-import { popupScale, placePhoto, drawPhoto, damageSpots, boxStatus, issues, stripHeight, scoreText, captionLines } from '../js/photo.js';
+import { popupScale, placePhoto, drawPhoto, damageSpots, boxStatus, issues, stripHeight, scoreText, captionLines, createGalleryOrder } from '../js/photo.js';
 import { projectPoint } from '../js/gl/mat.js';
 import { photoCamera } from '../js/gl/photoview.js';
 import { photoFraming } from '../js/photo-framing.js';
@@ -168,6 +168,43 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   context.dodgePhoto();
   assert.equal(elements.length, 0, 'an empty photo list does not block the gallery');
   context.stopGallery();
+}
+
+// Gallery order: first round in taken order, then shuffle bags with no immediate repeat across a boundary.
+{
+  const rolls = [0.9, 0.1, 0.6, 0.2, 0.8, 0.3, 0.7, 0.4, 0.5, 0.05, 0.95, 0.15];
+  let roll = 0;
+  const order = createGalleryOrder(() => rolls[roll++ % rolls.length]);
+  const photos = ['a', 'b', 'c', 'd'];
+  assert.deepEqual(photos.map(() => order(photos)), photos, 'first gallery round is chronological');
+  let previous = null;
+  for (let bag = 0; bag < 3; bag++) {
+    const round = photos.map(() => order(photos));
+    assert.deepEqual([...round].sort(), photos, 'each shuffle bag contains every photo once');
+    assert.notEqual(round[0], bag ? previous.at(-1) : 'd', 'no immediate repeat across a bag boundary');
+    previous = round;
+  }
+
+  const arriving = createGalleryOrder(() => 0);
+  assert.equal(arriving(['a', 'b', 'c']), 'a');
+  assert.deepEqual([arriving(['a', 'x', 'b', 'c']), arriving(['a', 'x', 'b', 'c']), arriving(['a', 'x', 'b', 'c'])],
+    ['x', 'b', 'c'], 'a photo arriving during the first round joins in taken order');
+
+  const joining = createGalleryOrder(() => 0.99);
+  const initial = ['a', 'b', 'c'];
+  assert.deepEqual(initial.map(() => joining(initial)), initial);
+  const firstShuffled = joining(initial);
+  const rest = [joining([...initial, 'x']), joining([...initial, 'x']), joining([...initial, 'x'])];
+  assert.deepEqual([firstShuffled, ...rest].sort(), ['a', 'b', 'c', 'x'],
+    'a photo arriving during a shuffle bag joins that bag exactly once');
+  assert.notEqual(joining([...initial, 'x']), rest.at(-1), 'the next bag still avoids an immediate repeat');
+
+  const shrinking = createGalleryOrder(() => 0);
+  assert.equal(shrinking(['a', 'b', 'c']), 'a');
+  assert.equal(shrinking(['a', 'c']), 'c', 'removed photos drop out of the queue');
+  assert.equal(createGalleryOrder()([]), null, 'an empty gallery has no next photo');
+  const single = createGalleryOrder(() => 0);
+  assert.deepEqual([single(['only']), single(['only'])], ['only', 'only'], 'one photo necessarily repeats');
 }
 
 // Touch overview shows at least a quarter of the viewport outside each edge, including when rotated.

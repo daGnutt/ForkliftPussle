@@ -162,13 +162,61 @@ const MAX_POPUPS = 4, GALLERY_MAX = 30;
 const popups = [];
 const hidePopup = (p) => { clearTimeout(p.timer); clearTimeout(p.fade); p.el.remove(); const i = popups.indexOf(p); if (i >= 0) popups.splice(i, 1); };
 
-// The gallery repeats its photos in an overlapping, bounded pile above the level.
+// The gallery repeats its photos in an overlapping, bounded pile above the level. The first round follows the
+// order the photos were taken (`endPhotos` sorts stack, area and truck photos together by capture time); later
+// rounds are shuffle bags, every current photo exactly once per bag, with no immediate repeat across a boundary.
+// A photo arriving mid-gallery joins the current round: in taken order during the first round, at a random
+// remaining position in a shuffle bag. Removed photos drop out of the queue. This is presentation state only:
+// each client shuffles its own heap, and nothing is saved or synchronised.
 const GALLERY_GAP = 1100;
 let gallery = null;
+export function createGalleryOrder(random = Math.random) {
+  let queue = [], shown = new Set(), first = true, started = false, last = null;
+  const roll = () => Math.min(0.999999, Math.max(0, random()));
+  const shuffled = (list) => {
+    const bag = [...list];
+    for (let i = bag.length - 1; i > 0; i--) {
+      const j = Math.floor(roll() * (i + 1));
+      [bag[i], bag[j]] = [bag[j], bag[i]];
+    }
+    if (bag.length > 1 && bag[0] === last) {
+      const j = 1 + Math.floor(roll() * (bag.length - 1));
+      [bag[0], bag[j]] = [bag[j], bag[0]];
+    }
+    return bag;
+  };
+  return (list) => {
+    const photos = [...new Set(list || [])];
+    if (!photos.length) return null;
+    const present = new Set(photos);
+    queue = queue.filter((photo) => present.has(photo));
+    if (!started) {
+      started = true;
+      queue = [...photos];
+    } else {
+      const fresh = photos.filter((photo) => !shown.has(photo) && !queue.includes(photo));
+      if (first) {
+        queue.push(...fresh);
+        queue.sort((a, b) => photos.indexOf(a) - photos.indexOf(b));
+      } else {
+        for (const photo of fresh) queue.splice(Math.floor(roll() * (queue.length + 1)), 0, photo);
+      }
+    }
+    if (!queue.length) {
+      first = false;
+      shown = new Set();
+      queue = shuffled(photos);
+    }
+    const photo = queue.shift();
+    shown.add(photo);
+    last = photo;
+    return photo;
+  };
+}
 export function startGallery(photos) {
   stopGallery();
   [...popups].forEach(hidePopup);
-  gallery = { photos, next: 0, nextAt: 0, edge: Math.floor(Math.random() * 4), width: innerWidth, height: innerHeight };
+  gallery = { photos, order: createGalleryOrder(), nextAt: 0, edge: Math.floor(Math.random() * 4), width: innerWidth, height: innerHeight };
 }
 export function stopGallery() {
   if (!gallery) return;
@@ -214,7 +262,7 @@ export function dodgePhoto() {
     const list = gallery.photos();
     if (!list.length) return;
     gallery.nextAt = now + GALLERY_GAP;
-    const q = showPhoto(list[gallery.next++ % list.length], undefined, false, true);
+    const q = showPhoto(gallery.order(list), undefined, false, true);
     q.x = Math.random(); q.y = Math.random();
     q.el.style.width = 'min(62vw, 60vh)';
     q.el.style.right = 'auto';
