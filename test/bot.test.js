@@ -9,7 +9,7 @@ import { hallwayOverlap } from '../js/hallways.js';
 import { drive } from '../js/forklift.js';
 import { newGame, update, addTruck, removeTruck, truckView, forkUp, forkDown, zoneDone, zoneWonky, flaggedStacks, flagSymbol, endPhotos, score, OIL_DROP_AREA } from '../js/game.js';
 import { issues } from '../js/photo.js';
-import { buildGrid, plan, simplifyTapePath, fleePlan, pathLength, blockedAhead, routeDistance, routeDistances, reachableCells, moveBot, followPath, pushOut, watchStuck, STUCK_SECS, waitPlan, hatchExitPlan, pathDistance, BOT_TRAFFIC_SECS, beginRouteTick, endRouteTick, requestRouteTicket, goalPlan, hasPendingGoalPlan } from '../js/bot/nav.js';
+import { buildGrid, plan, simplifyTapePath, fleePlan, pathLength, blockedAhead, routeDistance, routeDistances, reachableCells, costFieldPath, moveBot, followPath, pushOut, watchStuck, STUCK_SECS, waitPlan, hatchExitPlan, pathDistance, BOT_TRAFFIC_SECS, beginRouteTick, endRouteTick, requestRouteTicket, goalPlan, hasPendingGoalPlan } from '../js/bot/nav.js';
 import { BOT_R, CLEAN_SECS, JOB_TRUCK_CLEARANCE, clearOfTrucks, truckGap, botDrawPos, TURN_RATE, scaleCleaners, pickSpill, stepBot, stepInspector, stepConeBot, stepFixBot, coneTargets, areaComplete, areaMarkKey, stackSig, stepConeCollisions, stepTapeBot, stepTapeFireworks, tapeFireworkPosts, setFireworkRandom, stepTapeCollisions, tapeCorners, tapeLines, tapeSegment, tapeCrossesInterior, tapeDetourCrossesInterior, trailingTape, stepSeq, startSpawn, startDespawn, addTapeBotMeshes } from '../js/bot.js';
 import { serializeGame, deserializeGame } from '../js/savestate.js';
 import { BOX_HALF_X, halfY, zoneExt, rectPoly, sat } from '../js/geom.js';
@@ -859,6 +859,33 @@ for (const kind of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterB
   const full = reachableCells(grid, bot, [near, far]);
   assert.equal(full[near], 1);
   assert.equal(full[far], 0, 'unreachable listed cell stays unseen');
+}
+
+// The cost-field fallback routes to the exact point at BFS-sweep cost,
+// keeps the wrong-way paired-door preference plan() charges, and returns
+// [] when the point is sealed or beyond the cost cap (level 144: the
+// score-Dijkstra fallback it replaces explored all 16599 reachable cells).
+{
+  const nx = 80, ny = 40, blocked = new Uint8Array(nx * ny);
+  for (let j = 19; j <= 20; j++) for (let i = 0; i < nx; i++) {
+    if ((i >= 10 && i <= 13) || (i >= 60 && i <= 63)) continue;
+    blocked[j * nx + i] = 1;
+  }
+  // West door flows south, east door flows north.
+  const grid = { nx, ny, blocked, fixed: blocked.slice(),
+    doors: [{ x: 2.5, y: 4.75, w: 1, h: 0.5 }, { x: 15, y: 4.75, w: 1, h: 0.5 }],
+    doorDirections: new Map([[0, 1], [1, -1]]) };
+  const south = { x: 2.875, y: 7.875 }, north = { x: 2.875, y: 2.125 };
+  const withFlow = costFieldPath(grid, north, south, 80);
+  assert.deepEqual(withFlow.at(-1), south, 'field route ends on the exact point');
+  assert.ok(pathLength(north, withFlow) < 6, 'southbound takes the west door with the flow');
+  const againstFlow = costFieldPath(grid, south, north, 80);
+  assert.deepEqual(againstFlow.at(-1), north);
+  assert.ok(Math.max(...againstFlow.map((p) => p.x)) > 14,
+    'northbound detours to the east door instead of crossing the west door wrong-way');
+  assert.deepEqual(costFieldPath(grid, south, north, 5), [], 'over the cost cap returns no route');
+  for (let j = 19; j <= 20; j++) for (let i = 0; i < nx; i++) blocked[j * nx + i] = 1;
+  assert.deepEqual(costFieldPath(grid, south, north, 80), [], 'sealed point returns no route');
 }
 
 // Goal-directed home routes stop early, take shortest detours, and retain unreachable fallbacks.

@@ -2,7 +2,7 @@ import { repairable } from '../repair.js';
 import { FL, toWorld } from '../forklift.js';
 import { recordBoxFindings } from '../inspection-findings.js';
 import { BOT_R, CELL, FL_SPEED, SPEED, turnTo, botHome, botDrawPos, bots, truckCircles, clearOfTrucks, beaconState, areaMarkKey, zonesInArea, boostFactor } from './common.js';
-import { buildGrid, plan, pathLength, roomWaypoint, REPLAN, KEEP_ROUTE, blockedAhead, followPath, pushOut, watchStuck, skipped, reachableWithoutTrucks, startTruckWait, yieldToBots, clearBotSpot, requestRouteTicket, reachableCells, cellOf } from './nav.js';
+import { buildGrid, plan, pathLength, roomWaypoint, REPLAN, KEEP_ROUTE, blockedAhead, followPath, pushOut, watchStuck, skipped, reachableWithoutTrucks, startTruckWait, yieldToBots, clearBotSpot, requestRouteTicket, reachableCells, cellOf, costFieldPath } from './nav.js';
 import { stepHead, settle, beaconPulse, threatOf, stepGreetPause } from './state.js';
 import { capturePhotoScene } from '../photo-scene.js';
 import { photoFraming } from '../photo-framing.js';
@@ -747,13 +747,15 @@ function pickInspectorJob(g, bot, jobs) {
     const score = (x, y, cost) => reached({ x, y }) ? quality(x, y) + cost * 0.02
       : 100000 + Math.hypot(x - zone.x, y - zone.y);
     const scoreBound = (cost) => cost * 0.02;
-    // The score-only plan below is a Dijkstra over the whole reachable map:
+    // A score-only plan is a Dijkstra over the whole reachable map:
     // scoreBound (cost * 0.02) cannot break before maxCost on a big map, so
     // every pending job cost a full-map search (level 126: 2 jobs, 33944
     // nodes, 133 ms). The viewpoint only depends on cells in the photo
-    // disc, so pick the best disc cell first and A* straight to it; the
-    // full search remains as the fallback when that cell cannot be reached
-    // (truck on the corner, pocket, capped search), preserving its choice.
+    // disc, so pick the best disc cell first and A* straight to it. When
+    // the capped A* cannot reach it (edge zone across a maze: level 144,
+    // 6001 capped nodes, then the Dijkstra fallback explored all 16599
+    // reachable cells, 75.8 ms in one tick), the heap-free cost field
+    // routes to the same viewpoint at BFS-sweep cost instead.
     let viewpoint = null, viewpointRank = Infinity;
     const i0 = Math.max(0, Math.floor((zone.x - PHOTO_MAX_DIST) / CELL)), i1 = Math.min(grid.nx - 1, Math.floor((zone.x + PHOTO_MAX_DIST) / CELL));
     const j0 = Math.max(0, Math.floor((zone.y - PHOTO_MAX_DIST) / CELL)), j1 = Math.min(grid.ny - 1, Math.floor((zone.y + PHOTO_MAX_DIST) / CELL));
@@ -764,12 +766,16 @@ function pickInspectorJob(g, bot, jobs) {
       if (rank < viewpointRank) { viewpointRank = rank; viewpoint = { x, y }; }
     }
     let path = viewpoint ? plan(grid, bot, 80, (x, y) => Math.hypot(x - viewpoint.x, y - viewpoint.y),
-      { ...viewpoint, radius: 0.01 }, null, { maxNodes: 6000 }) : [];
+      { ...viewpoint, radius: 0.01 }, null, { maxNodes: 1200 }) : [];
     const attemptEnd = path.at(-1) || bot;
     // No reachable viewpoint means the BFS proved the disc sealed: the
-    // fallback would only re-prove it at full-map cost, per zone.
-    if (viewpoint && (!reached(attemptEnd) || Math.hypot(attemptEnd.x - viewpoint.x, attemptEnd.y - viewpoint.y) > 0.5))
-      path = plan(grid, bot, 80, score, null, null, { scoreBound });
+    // fallback would only re-prove it at full-map cost, per zone. A field
+    // route over the cost cap keeps a capped A* path that already ends in
+    // the disc, the one case the old Dijkstra could still salvage.
+    if (viewpoint && (!reached(attemptEnd) || Math.hypot(attemptEnd.x - viewpoint.x, attemptEnd.y - viewpoint.y) > 0.5)) {
+      const field = costFieldPath(grid, bot, viewpoint, 80);
+      if (field.length || !reached(attemptEnd)) path = field;
+    }
     const end = path.at(-1) || bot;
     if (!reached(end)) {
       if (!truckBlocked) {
@@ -786,8 +792,12 @@ function pickInspectorJob(g, bot, jobs) {
             const rank = quality(x, y) + Math.hypot(x - bot.x, y - bot.y) * 0.02;
             if (rank < openRank) { openRank = rank; openView = { x, y }; }
           }
-          const openPath = openView ? plan(d.grid, bot, 80, (x, y) => Math.hypot(x - openView.x, y - openView.y),
-            { ...openView, radius: 0.01 }, null, { maxNodes: 6000 }) : [];
+          let openPath = openView ? plan(d.grid, bot, 80, (x, y) => Math.hypot(x - openView.x, y - openView.y),
+            { ...openView, radius: 0.01 }, null, { maxNodes: 1200 }) : [];
+          if (openView && Math.hypot((openPath.at(-1) || bot).x - openView.x, (openPath.at(-1) || bot).y - openView.y) > 0.5) {
+            const field = costFieldPath(d.grid, bot, openView, 80);
+            if (field.length) openPath = field;
+          }
           truckBlocked = { score, reached, scoreBound, openPath: reached(openPath.at(-1) || bot) ? openPath : null };
         }
       }
@@ -1395,12 +1405,12 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
       }
       const score = (x, y, c) => Math.hypot(x - task.goal.x, y - task.goal.y) * 10 + c * 0.02;
       const scoreBound = (cost) => cost * 0.02;
-      // A* straight to the goal first: the score-only plan is a full-map
+      // A* straight to the goal first, the heap-free cost field as the
+      // fallback when it caps out: the score-only plan is a full-map
       // Dijkstra whose bound cannot break early (see pickInspectorJob), and
-      // a blocked-ahead replan on a big map cost as much as a job pick. The
-      // score plan remains the fallback when the goal cannot be reached.
+      // a blocked-ahead replan on a big map cost as much as a job pick.
       bot.path = plan(grid, bot, 80, (x, y) => Math.hypot(x - task.goal.x, y - task.goal.y),
-        { ...task.goal, radius: AT_JOB }, null, { maxNodes: 6000 });
+        { ...task.goal, radius: AT_JOB }, null, { maxNodes: 1200 });
       const attemptEnd = bot.path.at(-1) || bot;
       if (Math.hypot(attemptEnd.x - task.goal.x, attemptEnd.y - task.goal.y) >= AT_JOB) {
         // A* could not reach the goal: if no cell near it is BFS-reachable
@@ -1409,7 +1419,8 @@ export function inspectorStep(g, dt, done, stackAt, wonky) {
         if (!discReachable(grid, reachableCells(grid, bot), task.goal, AT_JOB)) {
           abortInspectorJob(g, bot); bot.repath = 0; settle(g, bot, false, false); return;
         }
-        bot.path = plan(grid, bot, 80, score, null, null, { scoreBound });
+        const field = costFieldPath(grid, bot, task.goal, 80);
+        if (field.length) bot.path = field;
       }
       const end = bot.path.at(-1) || bot;
       const reached = Math.hypot(end.x - task.goal.x, end.y - task.goal.y) < AT_JOB;

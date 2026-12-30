@@ -503,6 +503,107 @@ export function plan(grid, from, maxCost, score, goal = null, traffic = null, op
   return pathLength(from, biased) <= maxCost + 1e-8 ? biased : original;
 }
 
+// Route to an exact point via a reverse cost field, for when the capped A*
+// above cannot reach it: the score-only Dijkstra fallback explores the whole
+// reachable map through a binary heap (level 144: 16599 heap nodes after a
+// 6001-node capped A*, 75.8 ms of inspector time in one tick), while the
+// field is a heap-free Dial bucket sweep over the same cells, like
+// reachableCells. Edge costs are plan()'s, scaled by 20 (orthogonal 5,
+// diagonal 7 for 7.07, wrong-way paired door 500), so the descent keeps the
+// door-flow preference a plain BFS tree would drop. Returns [] when the
+// point is unreachable within maxCost.
+export function costFieldPath(grid, from, goal, maxCost = 80) {
+  const { nx, ny, blocked } = grid, n = nx * ny, cap = Math.round(maxCost * 20);
+  const directionRules = [];
+  if (!grid.fleeing) for (const [index, direction] of grid.doorDirections || []) {
+    const door = grid.doors[index];
+    if (door) directionRules.push([cachedDoorwayFrame(door), direction]);
+  }
+  // The door penalty is nonzero only for an edge crossing a paired door's
+  // centre line, so flag the cells around those doors once instead of
+  // testing every rule on every relaxation.
+  const nearDoor = new Uint8Array(n);
+  if (directionRules.length) for (const [index] of grid.doorDirections) {
+    const door = grid.doors[index];
+    if (!door) continue;
+    for (let j = Math.max(0, Math.floor((door.y - CELL) / CELL)); j <= Math.min(ny - 1, Math.floor((door.y + door.h + CELL) / CELL)); j++) {
+      for (let i = Math.max(0, Math.floor((door.x - CELL) / CELL)); i <= Math.min(nx - 1, Math.floor((door.x + door.w + CELL) / CELL)); i++) {
+        nearDoor[j * nx + i] = 1;
+      }
+    }
+  }
+  const edge = (fromId, fx, fy, toId, tx, ty, diag) => (diag ? 7 : 5)
+    + (nearDoor[fromId] || nearDoor[toId]
+      ? Math.round(doorwayDirectionPenalty(directionRules, fx, fy, tx, ty) * 20) : 0);
+  const goalCell = cellOf(grid, goal), goalId = goalCell.j * nx + goalCell.i;
+  const dist = new Int32Array(n).fill(-1);
+  // Circular Dial buckets: the largest edge is 507, so 1024 buckets can
+  // never alias two live distances. Entries are pooled because a cell can
+  // be queued again at a lower distance before its stale entry pops.
+  const heads = new Int32Array(1024).fill(-1), entryId = [], entryNext = [];
+  const push = (id, d) => {
+    const bucket = d & 1023;
+    entryNext.push(heads[bucket]); entryId.push(id); heads[bucket] = entryId.length - 1;
+  };
+  dist[goalId] = 0; push(goalId, 0);
+  for (let d = 0; d <= cap; d++) {
+    for (let entry = heads[d & 1023]; entry >= 0; entry = entryNext[entry]) {
+      const id = entryId[entry];
+      if (dist[id] !== d) continue;
+      const i = id % nx, j = (id - i) / nx;
+      for (let k = 0; k < 8; k++) {
+        const di = NB[k][0], dj = NB[k][1], ni = i + di, nj = j + dj;
+        if (ni < 0 || nj < 0 || ni >= nx || nj >= ny) continue;
+        const next = nj * nx + ni;
+        if (blocked[next] || dist[next] >= 0 && dist[next] <= d + 5) continue;
+        if (di && dj && (blocked[j * nx + ni] || blocked[nj * nx + i])) continue;
+        // Reverse sweep: the edge is travelled next -> id, so its door
+        // penalty is charged in that direction.
+        const nd = d + edge(next, (ni + 0.5) * CELL, (nj + 0.5) * CELL, id, (i + 0.5) * CELL, (j + 0.5) * CELL, di && dj);
+        if (nd > cap || dist[next] >= 0 && dist[next] <= nd) continue;
+        dist[next] = nd; push(next, nd);
+      }
+    }
+    heads[d & 1023] = -1;
+  }
+  const s = cellOf(grid, from);
+  let start = s.j * nx + s.i, first = null;
+  if (grid.fixed?.[start]) {
+    const escape = nearestFree(grid, s);
+    if (escape >= 0) {
+      first = { x: ((escape % nx) + 0.5) * CELL, y: (Math.floor(escape / nx) + 0.5) * CELL };
+      start = escape;
+    }
+  }
+  if (start === goalId) return first ? [first] : [];
+  // A start cell blocked only dynamically (a bot or truck on it) has no
+  // field value; descend from its best neighbour instead, as plan() expands
+  // out of such a start.
+  const path = [];
+  let id = start;
+  for (let guard = 0; guard <= n; guard++) {
+    const i = id % nx, j = (id - i) / nx;
+    let bestNext = -1, bestTotal = Infinity;
+    for (const [di, dj] of NB) {
+      const ni = i + di, nj = j + dj;
+      if (ni < 0 || nj < 0 || ni >= nx || nj >= ny) continue;
+      const next = nj * nx + ni;
+      if (dist[next] < 0 || next !== goalId && blocked[next]) continue;
+      if (di && dj && (blocked[j * nx + ni] || blocked[nj * nx + i])) continue;
+      const total = dist[next] + edge(id, (i + 0.5) * CELL, (j + 0.5) * CELL, next, (ni + 0.5) * CELL, (nj + 0.5) * CELL, di && dj);
+      if (total < bestTotal) { bestTotal = total; bestNext = next; }
+    }
+    if (bestNext < 0 || bestTotal > cap) return [];
+    id = bestNext;
+    path.push({ x: ((id % nx) + 0.5) * CELL, y: (Math.floor(id / nx) + 0.5) * CELL });
+    if (id === goalId) break;
+  }
+  if (id !== goalId) return [];
+  const original = first ? [first, ...path] : path;
+  const biased = biasRightDoorways(grid, from, original);
+  return pathLength(from, biased) <= maxCost + 1e-8 ? biased : original;
+}
+
 function biasRightDoorways(grid, from, path, approach = DOOR_APPROACH) {
   if (!path.length || !grid.doors?.length) return path;
   const { nx, ny, blocked } = grid;
