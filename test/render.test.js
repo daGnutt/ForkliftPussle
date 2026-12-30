@@ -39,7 +39,7 @@ import { addBotMeshes } from '../js/bot/render.js';
 import { inspectorFlashlight, inspectorLampPose } from '../js/bot/inspector.js';
 import { recordBoxFindings } from '../js/inspection-findings.js';
 import { addBotShape } from '../js/bot/mesh.js';
-import { addBotHatch } from '../js/bot/common.js';
+import { addBotHatch, hatchDoorLift, botLane } from '../js/bot/common.js';
 import { explodeBot, TILE_OPEN_SECS, TILE_SECS } from '../js/bot/recovery.js';
 import { doorwayArrows, doorwayFrame } from '../js/doorways.js';
 import { floorDecals } from '../js/decals.js';
@@ -426,8 +426,27 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   const g = newGame(1), bot = { x: 0, y: 0, a: 0, show: 1, state: 'going-to-work' };
   g.hatch = { x: 0, y: 0, nx: 1, ny: 0, a: 0 };
   const parts = [];
-  addBotHatch({ cuboid: (...args) => parts.push(args) }, g);
-  const halfWidth = parts[0][4], header = parts[1][5];
+  addBotHatch({ cuboid: (...args) => parts.push(args) }, g, 0);
+  const halfWidth = 0.45, header = 1.56;
+  // Roller door: steel slats and a yellow bottom bar that rises with lift,
+  // slats bunching under the header.
+  assert.ok(parts.some((a) => a[7] === '#c9cfd6') && parts.some((a) => a[7] === '#aeb5bd'), 'alternating steel slats');
+  const barAt = (lift) => { const ps = []; addBotHatch({ cuboid: (...a) => ps.push(a) }, g, lift);
+    return ps.find((a) => a[7] === '#f4c414'); };
+  assert.equal(barAt(0)[5], 0, 'bottom bar on the floor when shut');
+  assert.ok(barAt(1)[5] > 1.4 && barAt(1)[6] <= header, 'bottom bar rises to the header when open');
+  // Lift derives from the bots using the hatch.
+  for (const k of BOT_KEYS) if (g[k]) g[k].show = 0;
+  g.extraCleaners = [];
+  assert.equal(hatchDoorLift(g), 0, 'shut with nobody using it');
+  g.bot.show = 0.225;
+  assert.equal(hatchDoorLift(g), 0.5, 'door races ahead of the emerging bot');
+  g.bot.show = 0.45;
+  assert.equal(hatchDoorLift(g), 1, 'fully open before the bot is halfway out');
+  Object.assign(g.bot, botLane(g.hatch), { show: 1, leaving: true });
+  assert.equal(hatchDoorLift(g), 1, 'open while a bot is in the lane');
+  Object.assign(g.bot, { x: 20, y: 20, leaving: false, planKey: null });
+  assert.equal(hatchDoorLift(g), 0, 'shut once the bot is clear');
   for (const [kind, shape] of [
     ['cleaner', cleanBotShape(bot, g)],
     ['inspector', inspectorBotShape(bot, LEVEL_H - PAL, PAL)],

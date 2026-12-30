@@ -179,6 +179,62 @@ export const BOTSPEAK = {
     "GONE! MY WORK HERE IS TIDIER!",
     "REVERSE RETRIEVAL COMPLETE! ANY DIRECTION NOW!"
   ],
+  "arrive": [
+    "TA-DA! I HAVE ARRIVED!",
+    "HELLO WAREHOUSE! DID YOU MISS ME?",
+    "ROLLING IN HOT AND READY TO WORK!",
+    "THE HATCH HAS SPOKEN: I AM HERE!",
+    "GOOD NEWS, EVERYONE: ME!",
+    "FRESH OUT OF THE WALL AND FULL OF PURPOSE!",
+    "BEHOLD! A BOT ENTERS THE MAP!",
+    "I CAME, I SAW, I SHALL TIDY!",
+    "ARRIVAL COMPLETE! APPLAUSE OPTIONAL BUT ENCOURAGED!",
+    "HELLO FLOOR! HELLO BOXES! HELLO DESTINY!",
+    "OUT OF THE HATCH AND INTO HISTORY!",
+    "REPORTING FOR DUTY, LOUDLY!"
+  ],
+  "arrive-cleaner": [
+    "CLEANER ON THE FLOOR! POINT ME AT THE DIRT!",
+    "I SMELL SKID MARKS AND OPPORTUNITY!",
+    "MOPS UP! THE CLEANER HAS LANDED!"
+  ],
+  "arrive-inspector": [
+    "INSPECTOR PRESENT! EVERYONE LOOK PHOTOGENIC!",
+    "CAMERA READY! STACKS, PREPARE YOUR BEST SIDES!",
+    "THE INSPECTOR HAS ENTERED THE BUILDING!"
+  ],
+  "arrive-cone": [
+    "CONE BOT HERE! SAFETY HAS ARRIVED!",
+    "I BRING CONES AND ENTHUSIASM!",
+    "MAKE WAY FOR THE CONE DEPLOYMENT UNIT!"
+  ],
+  "arrive-tape": [
+    "TAPE BOT IN THE HOUSE! LET US MARK SOME ZONES!",
+    "FRESH TAPE, FRESH AMBITION!",
+    "THE FLOOR IS ABOUT TO GET VERY ORGANISED!"
+  ],
+  "arrive-sorter": [
+    "SORTER ARRIVING! CHAOS, YOUR DAYS ARE NUMBERED!",
+    "I HAVE COME TO PUT EVERYTHING IN ITS PLACE!",
+    "ORDER IS HERE, AND IT IS ME!"
+  ],
+  "arrive-fix": [
+    "FIX BOT REPORTING! WHAT NEEDS LIFTING?",
+    "HEAVY DUTY HAS ENTERED THE MAP!",
+    "POINT ME AT THE BIGGEST PROBLEM!"
+  ],
+  "arrive-replacement": [
+    "HELLO. I AM THE REPLACEMENT. PLEASE BE GENTLE.",
+    "I HEARD WHAT HAPPENED TO THE LAST ONE. ROLLING CAREFULLY.",
+    "NEW BOT HERE. CHECKING FOR FORKLIFTS FIRST.",
+    "I AM HERE, BUT I AM KEEPING MY DISTANCE.",
+    "REPLACEMENT REPORTING. SLOWLY. VERY SLOWLY.",
+    "PLEASE DO NOT RUN ME OVER. I JUST GOT HERE.",
+    "I READ THE INCIDENT REPORT. TWICE.",
+    "CAUTIOUS ARRIVAL. SENSORS ON FULL ALERT.",
+    "I AM THE NEW ONE. THE FLOOR LOOKS DANGEROUS.",
+    "ENTERING QUIETLY. NO SUDDEN FORKLIFTS, PLEASE."
+  ],
   "greet-first": [
     "OH! HELLO! NOBODY HONKS AT ME. BEEP!",
     "A GREETING! FOR ME! LOGGING THIS FOREVER!",
@@ -664,7 +720,7 @@ export function botVoiceEvent(previous, current, clock) {
   const fresh = say && say.until > clock
     && (!old || say.reason !== old.reason || say.until !== old.until || say.text !== old.text);
   if (fresh && (say.reason === 'flee-truck' || say.reason === 'flee-bot' || say.reason === 'flee-flare')) return 'alarm';
-  if (fresh && say.reason?.startsWith('greet') && say.reason !== 'greet-irritated') return 'hello';
+  if (fresh && (say.reason === 'arrive' || say.reason?.startsWith('greet') && say.reason !== 'greet-irritated')) return 'hello';
   if (fresh && say.reason === 'greet-irritated') return 'mumble';
   if (current.fast && !current.scared) return 'fast';
   if (fresh) return say.reason === 'yell' ? 'alarm' : 'mumble';
@@ -672,6 +728,21 @@ export function botVoiceEvent(previous, current, clock) {
 }
 
 export const speaking = (g, bot) => bot?.show > 0 && !!bot.say && bot.say.until > g.clock;
+
+// Arrival announcement: enthusiastic for a bot entering the map,
+// cautious for a replacement whose predecessor died. Forced bubble (so
+// it reaches the chat log with its serial number), but a bot that pops
+// in and out for work does not re-announce inside a minute; a
+// replacement always does.
+export const ARRIVE_SAY_COOLDOWN = 60;
+export function announceArrival(g, bot) {
+  if (!bot) return;
+  const replacement = !!(bot.replacementArrival || bot.replacement);
+  delete bot.replacementArrival;
+  if (!replacement && bot.arriveSayAt > g.clock) return;
+  bot.arriveSayAt = g.clock + ARRIVE_SAY_COOLDOWN;
+  speak(g, bot, replacement ? 'arrive-replacement' : 'arrive', true);
+}
 
 // Job-completion chatter: a treat, not a commentary track.
 export const WORK_SAY_CHANCE = 0.15;

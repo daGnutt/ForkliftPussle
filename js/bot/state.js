@@ -2,7 +2,7 @@ import { BOT_R, BOT_SPACE, BOT_WORK_SPACE, FLEE_SPEED, FLEE_BOT_SPEED, SPEED, ha
 import { followPath, pushOut, fleePlan, flareRefugePlan, emergencySidestep, pathDistance, botAhead, stepRouteLoiter, buildGrid, hatchExitPlan, blockedAhead, watchStuck, REPLAN, requestRouteTicket, cancelRouteRequest } from './nav.js';
 import { SPOOK_SECS } from './cleanbot.js';
 import { stepLoiter, sightHits } from './loiter.js';
-import { speak, maybeWorkSpeak, maybeIdleSpeak } from './speech.js';
+import { speak, maybeWorkSpeak, maybeIdleSpeak, announceArrival } from './speech.js';
 import { stepRecovery, hatchBlocked, startFloorArrival, routeReady } from './recovery.js';
 import { roomAtPoint } from '../doorways.js';
 import { shiftBump, shiftKindBump, botKindForKey } from '../shiftreport.js';
@@ -315,7 +315,11 @@ export function stepHead(g, bot, dt, hasWork) {
       setState(bot, 'going-to-work');
     }
   }
-  if (stepRecovery(g, bot, dt)) return 'hatch';
+  const hadFloorTile = !!bot.floorTile;
+  if (stepRecovery(g, bot, dt)) {
+    if (hadFloorTile && !bot.floorTile && bot.show === 1) announceArrival(g, bot);
+    return 'hatch';
+  }
   const pendingWork = hasWork || !!bot.debugSpawn;
   hasWork ||= !!bot.debugSpawn;
   if (hasWork || bot.state === 'flee') { bot.companion = null; bot.companionRoute = null; }
@@ -344,7 +348,7 @@ export function stepHead(g, bot, dt, hasWork) {
         }
       }
       emerge(g, bot, dt);
-      if (bot.show === 1) { delete bot.replacement; delete bot.debugSpawn; }
+      if (bot.show === 1) { announceArrival(g, bot); delete bot.replacement; delete bot.debugSpawn; }
     }
     return 'hatch';
   }

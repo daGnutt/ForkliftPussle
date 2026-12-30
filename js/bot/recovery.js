@@ -101,7 +101,7 @@ export function explodeBot(g, bot) {
   const enabled = bot.enabled;
   const fresh = (extra ? makeBot : factories[key])(g);
   for (const key of Object.keys(bot)) delete bot[key];
-  Object.assign(bot, fresh, { burst, generation, respawnAt: g.clock + RESPAWN_SECS, replacement: true }, extra ? { enabled } : {});
+  Object.assign(bot, fresh, { burst, generation, respawnAt: g.clock + RESPAWN_SECS, replacement: true, replacementArrival: true }, extra ? { enabled } : {});
   assignBotSerial(g, bot, key); // the replacement carries the next number, however the old one died
 }
 

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { BOTSPEAK, botVoiceEvent, speak } from '../js/bot/speech.js';
+import { BOTSPEAK, botVoiceEvent, speak, announceArrival } from '../js/bot/speech.js';
 import { bubbleChatMessage, createBotChat, CHAT_HOLD_SECS, CHAT_FADE_SECS, botChatEnabled, setBotChatEnabled, BOT_CHAT_OFF_KEY, botChatVisible } from '../js/botchat.js';
 
 // Every speech pool is dense and non-empty: a stray comma in a pool literal
@@ -23,6 +23,27 @@ import { bubbleChatMessage, createBotChat, CHAT_HOLD_SECS, CHAT_FADE_SECS, botCh
     BOTSPEAK['greet-cone'] = saved;
   }
   console.log('speech pools dense ok');
+}
+
+
+// Arrival announcements: enthusiastic normally, cautious for a
+// replacement, forced bubble, no re-announce inside a minute.
+{
+  const bot = { x: 1, y: 2, show: 1, serialNo: 144 };
+  const g = { clock: 10, bot, speechN: 0 };
+  announceArrival(g, bot);
+  assert.equal(bot.say.reason, 'arrive');
+  assert.equal(bot.say.bubble, true, 'arrival earns a bubble (and chat)');
+  assert.equal(botVoiceEvent({ say: null }, bot, 10), 'hello');
+  const first = bot.say;
+  g.clock = 30; announceArrival(g, bot);
+  assert.equal(bot.say, first, 'popping back in within a minute does not re-announce');
+  bot.replacementArrival = true; g.clock = 31;
+  announceArrival(g, bot);
+  assert.equal(bot.say.reason, 'arrive-replacement', 'replacement sounds cautious');
+  assert.equal(bot.replacementArrival, undefined, 'replacement flag consumed');
+  assert.equal(botVoiceEvent({ say: null }, bot, 31), 'mumble');
+  console.log('arrival announcements ok');
 }
 
 // Flee alarms are tied to the deferred utterance, not state or generic fast travel.

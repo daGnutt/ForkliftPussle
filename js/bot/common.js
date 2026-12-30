@@ -128,11 +128,47 @@ export function botDrawPos(b, h) {
   return h ? { x: b.x - h.nx * s, y: b.y - h.ny * s, z: hop } : { x: b.x, y: b.y, z: hop };
 }
 
-export function addBotHatch(mesh, g) {
+// How far the hatch roller door is lifted (0 shut .. 1 open), derived
+// from the bots using it so guests/saves need no extra state: the door
+// races ahead of an emerging bot (fully open before it is halfway out),
+// stays open while a bot is in the lane or heading home to it, and
+// closes behind a retracting bot in the last part of its slide.
+export function hatchDoorLift(g) {
+  if (!g.hatch) return 0;
+  let lift = 0;
+  for (const bot of bots(g)) {
+    if (bot.floorTile || !(bot.show > 0)) continue;
+    if (bot.show < 1) lift = Math.max(lift, Math.min(1, bot.show / 0.45));
+    else if (bot.leaving || bot.planKey === 'home' || hatchGap(g, bot) < HATCH_CLEARANCE)
+      lift = Math.max(lift, Math.max(0, Math.min(1, (1.7 - hatchGap(g, bot)) / 0.7)));
+  }
+  return lift;
+}
+
+// The bot hatch as a miniature factory roller door: dark opening, side
+// rails, alternating steel slats that bunch up under the header box as
+// the yellow bottom bar rises with `lift`.
+export function addBotHatch(mesh, g, lift = hatchDoorLift(g)) {
   const h = g.hatch;
   if (!h) return;
-  mesh.cuboid(h.x + h.nx * 0.03, h.y + h.ny * 0.03, h.a, 0.03, 0.45, 0, 1.65, '#2b2f33');
-  mesh.cuboid(h.x + h.nx * 0.065, h.y + h.ny * 0.065, h.a, 0.005, 0.45, 1.6, 1.65, '#e8c52e');
+  const at = (out, side = 0) => [h.x + h.nx * out - h.ny * side, h.y + h.ny * out + h.nx * side];
+  const [ox, oy] = at(0.015);
+  mesh.cuboid(ox, oy, h.a, 0.015, 0.45, 0, 1.65, '#15181b'); // dark opening
+  for (const side of [-1, 1]) {
+    const [rx, ry] = at(0.04, side * 0.44);
+    mesh.cuboid(rx, ry, h.a, 0.04, 0.035, 0, 1.65, '#3b4048'); // side rail
+    mesh.cuboid(rx, ry, h.a, 0.045, 0.036, 0, 0.18, '#e8c52e'); // hazard foot
+  }
+  const bar = 0.12, header = 1.56, z0 = lift * (header - bar);
+  const [bx, by] = at(0.045);
+  mesh.cuboid(bx, by, h.a, 0.03, 0.42, z0, z0 + bar, '#f4c414'); // bottom bar
+  const n = 8, slat = (header - z0 - bar) / n;
+  for (let i = 0; i < n; i++)
+    mesh.cuboid(bx, by, h.a, 0.025, 0.42, z0 + bar + i * slat, z0 + bar + (i + 1) * slat,
+      i & 1 ? '#aeb5bd' : '#c9cfd6');
+  const [hx, hy] = at(0.05);
+  mesh.cuboid(hx, hy, h.a, 0.05, 0.48, header, 1.65, '#3b4048'); // header box
+  mesh.cuboid(hx, hy, h.a, 0.055, 0.48, 1.6, 1.65, '#e8c52e');
 }
 
 // A bot drives straight out of its hatch and straight back in, always forwards: `show` (0..1) is how far along that
