@@ -12,6 +12,7 @@ const { createInput, createCameraPointerInput, hasGameplayInput } = await import
 
 import { drive } from '../js/forklift.js';
 import { newGame, update, forkDown } from '../js/game.js';
+import { ensureHitches } from '../js/shiftreport.js';
 import { createLocal } from '../js/local.js';
 import { CHASE_TILT, CHASE_TILES, CHASE_DEFAULT, chaseTiles, chaseZoom, overviewRotation } from '../js/gl/camera.js';
 import { repairArrowWanted, repairHintWanted, setRepairForce, setRepairTip, setSorterHint, gpsTargets, repairForceOn, repairTipVisible } from '../js/repairhint.js';
@@ -360,6 +361,7 @@ assert.equal(hasGameplayInput({ forkUp: true }), true, 'fork input resumes a sav
   for (const mode of ['solo', 'local', 'host', 'observer', 'guest']) {
     for (const menuOpen of [false, true]) {
       const game = newGame(1, 1);
+      game.hitches = { over25: 2, over50: 1, over100: 0, worst: 60, ticks: 41, partial: false }; // resumed totals
       let polls = 0;
       const context = {
         game, view: { menuOpen }, localOpt: { checked: mode === 'local' },
@@ -371,14 +373,15 @@ assert.equal(hasGameplayInput({ forkUp: true }), true, 'fork input resumes a sav
         performance: { now: () => 100 }, setSilenced() {}, scheduleFrame() {},
         local: { players: 1, step() { polls++; } }, input: { state: () => ({}) },
         update, stepEndless() {}, stateHistory: null, cameraStep() {}, followStep() {},
-        levelHitches: { over25: 0, over50: 0, over100: 0, worst: 0, ticks: 0 },
+        ensureHitches,
       };
       runInNewContext(`${pause}\napplyPause();\nfunction step(now) {${frameStart}\nlet steps = 0;\n${stepping}\n}\nstep(100);`, context);
       assert.equal(context.view.paused, mode === 'solo' && menuOpen, `${mode}: menu pause policy`);
       assert.equal(game.time > 0, mode !== 'solo' && mode !== 'guest', `${mode}: authoritative timer runs without movement`);
       assert.equal(game.clock > 0, mode !== 'solo' && mode !== 'guest', `${mode}: authoritative simulation runs without input`);
       assert.equal(polls, mode === 'local' ? 1 : 0, `${mode}: local controllers keep polling in menus`);
-      assert.equal(context.levelHitches.ticks > 0, mode !== 'solo' && mode !== 'guest', `${mode}: hitch totals count simulated ticks`);
+      assert.equal(game.hitches.ticks > 41, mode !== 'solo' && mode !== 'guest', `${mode}: hitch totals count simulated ticks onto the resumed total, never reset`);
+      assert.equal(game.hitches.over25 >= 2, true, `${mode}: resumed hitch counts survive the frame loop`);
       assert.equal(context.waitingForInput, mode === 'solo', `${mode}: only solo waits for gameplay input`);
       if (mode === 'guest') assert.equal(game.started, false, 'guests leave timer authority to host snapshots');
     }

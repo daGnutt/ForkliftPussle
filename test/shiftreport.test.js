@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { newGame, update, stepSkidMarks } from '../js/game.js';
-import { serializeGame, deserializeGame } from '../js/savestate.js';
+import { serializeGame, deserializeGame, serializeEndless, deserializeEndless } from '../js/savestate.js';
+import { newEndless } from '../js/endless.js';
 import { snapshot, applySnapshot } from '../js/net/protocol.js';
 import { drawResults, wrapBalanced } from '../js/render.js';
 import {
-  POOL, newShiftStats, normalizeShift, noteShiftContact, shiftKindBump,
+  POOL, newShiftStats, normalizeShift, newHitchStats, normalizeHitches, ensureHitches,
+  noteShiftContact, shiftKindBump,
   buildShiftContext, renderTemplate, buildShiftReport, noteWrongWay,
   readShiftMemory, recordShiftReport, PLAYER_THRESHOLD,
 } from '../js/shiftreport.js';
@@ -129,6 +131,68 @@ import {
   const guest = newGame(2, 0);
   applySnapshot(guest, JSON.parse(JSON.stringify(snapshot(g))));
   assert.equal(guest.shift.runOver.cone, 3, 'host-counted stats reach guests');
+}
+
+// Hitch totals: saved with the game so a mid-level update/reload resumes
+// them, old saves marked partial, never snapshotted to guests.
+{
+  const g = newGame(2, 0);
+  assert.deepEqual(g.hitches, newHitchStats(), 'a fresh level starts complete at zero');
+  g.time = 600; g.clock = 650; g.started = true;
+  g.hitches = { over25: 12, over50: 3, over100: 1, worst: 141.6, ticks: 39_000, partial: false };
+  const data = JSON.parse(JSON.stringify(serializeGame(g)));
+  assert.deepEqual(data.state.hitches, g.hitches, 'hitch totals are in the savestate');
+  const restored = deserializeGame(data);
+  assert.deepEqual(restored.hitches, g.hitches, 'a reload resumes the totals with the progress');
+  // A second save/reload cycle keeps them (and a partial flag) intact.
+  restored.hitches.ticks += 60;
+  assert.equal(deserializeGame(JSON.parse(JSON.stringify(serializeGame(restored)))).hitches.ticks, 39_060);
+
+  const old = JSON.parse(JSON.stringify(serializeGame(g)));
+  delete old.state.hitches; // save from before hitch totals were persisted
+  const fromOld = deserializeGame(old);
+  assert.deepEqual(fromOld.hitches, { ...newHitchStats(), partial: true },
+    'an old save mid-level defaults to zeros marked partial');
+  const oldFresh = JSON.parse(JSON.stringify(serializeGame(newGame(2, 0))));
+  delete oldFresh.state.hitches;
+  assert.deepEqual(deserializeGame(oldFresh).hitches, newHitchStats(),
+    'an old save with no progress yet is not partial: nothing was missed');
+  const junk = JSON.parse(JSON.stringify(serializeGame(g)));
+  junk.state.hitches = { over25: 'many', ticks: -5 };
+  assert.deepEqual(deserializeGame(junk).hitches, { ...newHitchStats(), partial: true },
+    'junk hitch totals sanitise instead of failing the load, marked partial');
+  const partial = JSON.parse(JSON.stringify(serializeGame(g)));
+  partial.state.hitches.partial = true;
+  assert.equal(deserializeGame(partial).hitches.partial, true, 'partial survives further reloads');
+
+  // Guests never send statistics and the host device is the one measured:
+  // hitch totals stay off the wire, unlike the host-counted shift counters.
+  const guest = newGame(2, 0);
+  const snap = JSON.parse(JSON.stringify(snapshot(g)));
+  assert.equal(snap.hitches, undefined, 'hitch totals are not snapshotted');
+  applySnapshot(guest, snap);
+  assert.deepEqual(guest.hitches, newHitchStats(), 'a guest keeps its own (unused) totals');
+
+  // Endless carries them the same way, old endless saves included.
+  const e = newEndless(7);
+  e.time = 300; e.clock = 320; e.started = true;
+  e.hitches = { over25: 4, over50: 1, over100: 0, worst: 80, ticks: 19_200, partial: false };
+  assert.deepEqual(deserializeEndless(JSON.parse(JSON.stringify(serializeEndless(e)))).hitches,
+    e.hitches, 'endless hitch totals round-trip');
+  const oldEndless = JSON.parse(JSON.stringify(serializeEndless(e)));
+  delete oldEndless.state.hitches;
+  assert.deepEqual(deserializeEndless(oldEndless).hitches, { ...newHitchStats(), partial: true },
+    'an old endless save mid-run is partial');
+
+  assert.deepEqual(normalizeHitches(null), newHitchStats());
+  assert.deepEqual(normalizeHitches(null, true), { ...newHitchStats(), partial: true });
+  assert.deepEqual(normalizeHitches({ over25: 2.9, over50: 1, over100: 0, worst: 55.5, ticks: 100 }),
+    { over25: 2, over50: 1, over100: 0, worst: 55.5, ticks: 100, partial: false },
+    'counts floor, worst keeps its fraction');
+  const bare = { time: 10 };
+  assert.equal(ensureHitches(bare).partial, true, 'ensure on a played game without totals marks partial');
+  assert.equal(ensureHitches(bare), bare.hitches, 'ensure is stable once created');
+  assert.equal(ensureHitches({}).partial, false, 'ensure on a fresh game is complete');
 }
 
 const derivedBase = { photos: 4, timeSecs: 300, parking: 'neat', players: 1, localTruck: 0 };

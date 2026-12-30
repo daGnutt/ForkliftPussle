@@ -1,6 +1,6 @@
 import './firstplay.js';
 import { newGame, update, endPhotos, forkUp, forkDown, zoneDone, zoneWonky, score, liveTrucks, topOpen, truckPopChanges, crashAlert, removeTruck, truckView, recallPhotoFor, lostBreakdown, isParked } from './game.js';
-import { buildShiftReport, readShiftMemory, recordShiftReport, COLOUR_NAMES } from './shiftreport.js';
+import { buildShiftReport, readShiftMemory, recordShiftReport, ensureHitches, COLOUR_NAMES } from './shiftreport.js';
 import { newEndless, stepEndless, endEndless, endlessScore } from './endless.js';
 import { createInput, createCameraPointerInput, inTouchControlZone, hasGameplayInput } from './input.js';
 import { createLocal } from './local.js';
@@ -1198,7 +1198,7 @@ function sendShiftStats() {
     shift: game.shift, derived,
     score: game.endless ? endlessScore(game.endless) : finalScore(score(game), game.scoreTime ?? game.time),
     timeSecs: game.endless ? game.time : (game.scoreTime ?? game.time),
-    hitches: { ...levelHitches }, lines: shiftReportLines,
+    hitches: { ...ensureHitches(game) }, lines: shiftReportLines,
   }, { level: game.level, seed: game.seed, mode: crashMode() });
   const sent = reportShiftStats(report); // true: sent, 'queued': retrying, false: dropped
   if (sent) statsSentGame = game; // latch only once it is actually on its way
@@ -2662,6 +2662,7 @@ document.getElementById('stateImport').addEventListener('click', async () => {
   if (!g.endless) localStorage.setItem('forklift-level', String(level));
   easyOpt.checked = !hard;
   game = g;
+  ensureHitches(game).partial = true; // imported state: provenance unknown, totals may not cover this device/level
   rememberGame(localStorage, game);
   recorded = g.status === 'won';
   doneZones = doneSet();
@@ -2826,10 +2827,10 @@ let lastSlowTickReport = -Infinity, lastBigSlowTickReport = -Infinity;
 // True slow-tick frequency: count every tick over the thresholds between
 // reports, so a report shows how many hitches the cooldown hid.
 const slowCounts = { over25: 0, over50: 0, over100: 0, worst: 0, since: 0 };
-// Whole-level hitch totals for the end-of-level statistics: unlike
-// slowCounts these never reset per slowdown report, only on a new game.
-const levelHitches = { over25: 0, over50: 0, over100: 0, worst: 0, ticks: 0 };
-let hitchGame = null;
+// Whole-level hitch totals for the end-of-level statistics live on the
+// game (game.hitches, see shiftreport.js): unlike slowCounts they never
+// reset per slowdown report, and being saved with the game they survive a
+// mid-level update/reload instead of restarting from zero.
 let acc = 0, last = performance.now();
 // Render interpolation: the sim runs at 60 Hz, but positions are drawn
 // interpolated between the last two steps so 120 Hz screens stay smooth.
@@ -2908,7 +2909,6 @@ function frame(now) {
   const t0 = performance.now();
   let steps = 0;
   if (cameraGame !== game) { cameraGame = game; cameraSecs.cab = cameraSecs.ov = cameraSecs.chase = 0; }
-  if (hitchGame !== game) { hitchGame = game; levelHitches.over25 = levelHitches.over50 = levelHitches.over100 = levelHitches.worst = levelHitches.ticks = 0; }
   if (shiftReportGame && shiftReportGame !== game) { shiftReportGame = null; shiftReportLines = []; view.shiftReport = null; }
   if (!splashOn && !view.paused && game.status === 'play' && game.started) {
     cameraSecs[view.mode === 'cabin' ? 'cab' : view.mode === 'chase' ? 'chase' : 'ov'] += dtReal;
@@ -2980,18 +2980,19 @@ function frame(now) {
   if (!mp && !splashOn && !view.paused && !waitingForInput && localOpt.checked && !galleryPadBlocked) local.step(game, performance.now() / 1000);
   view.shared = !mp && localOpt.checked && local.players > 0;
   if (mp?.role !== 'guest' && !splashOn && !view.paused && acc >= STEP && typeof snapshotPos === 'function') snapshotPos();
+  const hitches = ensureHitches(game);
   while (mp?.role !== 'guest' && !splashOn && !view.paused && acc >= STEP) {
     const inp = input.state();
     if (!mp?.observer) cameraStep(inp, STEP);
     const tickStart = performance.now();
     update(game, mp?.observer ? null : inp, STEP);
     const tickMs = performance.now() - tickStart;
-    levelHitches.ticks++;
+    hitches.ticks++;
     if (tickMs > 25) {
-      levelHitches.over25++;
-      if (tickMs > 50) levelHitches.over50++;
-      if (tickMs > 100) levelHitches.over100++;
-      if (tickMs > levelHitches.worst) levelHitches.worst = tickMs;
+      hitches.over25++;
+      if (tickMs > 50) hitches.over50++;
+      if (tickMs > 100) hitches.over100++;
+      if (tickMs > hitches.worst) hitches.worst = tickMs;
       slowCounts.over25++;
       if (tickMs > 50) slowCounts.over50++;
       if (tickMs > 100) slowCounts.over100++;

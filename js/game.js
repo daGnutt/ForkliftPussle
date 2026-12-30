@@ -7,7 +7,7 @@ import { BARREL_COLOR, OIL_DRAIN_SIZE, generateLevel } from './level.js';
 import { makeStation, stepRepair, repairable, recordDropAngle, REPAIR_MAST_H } from './repair.js';
 import { clearReportedWonky } from './inspection-findings.js';
 import { BOT_R, botDrawPos, botHeight, bots, botKey, ensureBotSerials, circlesOf, makeHatch, makeBot, makeInspector, makeConeBot, makeTapeBot, makeFixBot, makeSorterBot, makeSorterPads, scaleCleaners, stepBot, stepInspector, stepConeBot, stepTapeBot, stepTapeFireworks, stepFixBot, stepSorterBot, hornGreeting, stepConeCollisions, stepTapeCollisions, stackSig, makePhoto, currentInspection, currentAreaPhoto } from './bot.js';
-import { newShiftStats, ensureShift, shiftBump, shiftTruckBump, shiftKindBump, botKindForKey, noteShiftContact, noteWrongWay } from './shiftreport.js';
+import { newShiftStats, newHitchStats, ensureShift, shiftBump, shiftTruckBump, shiftKindBump, botKindForKey, noteShiftContact, noteWrongWay } from './shiftreport.js';
 import { closingSpeed, contactCorrection, palletSupported, solveContacts, tinesInPallet, supported } from './hard-physics.js';
 import { capturePhotoScene } from './photo-scene.js';
 import { explodeBot, stepBotExplosions, stepBotImpacts } from './bot/recovery.js';
@@ -967,6 +967,7 @@ export function gameFromLayout(lvl, levelNumber, seed = 0, hard = false, serialB
     stacks: lvl.stacks.map((s) => wonkyStack(s)),
     inspections: { seen: [], sigs: {}, photos: {}, areaPhotos: {}, truckPhotos: [], truckPhotoSerial: serialBase + seed, checkedAreas: [], recall: {} },
     shift: newShiftStats(), // shift-report counters (host-counted, saved/snapshotted)
+    hitches: newHitchStats(), // whole-level hitch totals (simulating client, saved, not snapshotted)
     parking: { ...toWorld(lvl.start, (FL.back + FL.front) / 2, 0), a: lvl.start.a },
     start: { x: lvl.start.x, y: lvl.start.y, a: lvl.start.a },
     trucks: [makeTruck(lvl.start)],

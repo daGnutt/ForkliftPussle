@@ -74,6 +74,53 @@ export function ensureShift(g) {
   return root.shift;
 }
 
+// Whole-level hitch totals for the end-of-level statistics, counted by the
+// simulating client in main.js (never by update(): they measure how long
+// update() took on this device). They live on the game like g.shift so a
+// mid-level save/reload/update resumes the totals with the progress they
+// cover -- rolling both back to the same snapshot when a reload happens
+// without a fresh save. Unlike g.shift they are NOT snapshotted to guests:
+// a guest never sends statistics, and the host's device is the one measured.
+// `partial` means the totals do not cover the whole level (resumed from a
+// save written before they were persisted, or an imported state), so the
+// summary can say so instead of looking implausibly hitch-free.
+export function newHitchStats() {
+  return { over25: 0, over50: 0, over100: 0, worst: 0, ticks: 0, partial: false };
+}
+
+const HITCH_FIELDS = ['over25', 'over50', 'over100', 'worst', 'ticks'];
+const hitchFieldOk = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+
+// Tolerates old saves (no g.hitches), partial snapshots and junk: anything
+// missing or malformed defaults to zero and marks the totals partial, since
+// the missing segment's hitches are unknown. A wholly absent accumulator is
+// only partial when `progress` says the level had already been played.
+export function normalizeHitches(raw, progress = false) {
+  const out = newHitchStats();
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    out.partial = !!progress;
+    return out;
+  }
+  for (const k of HITCH_FIELDS) {
+    if (!hitchFieldOk(raw[k])) out.partial = true;
+    else out[k] = k === 'worst' ? raw[k] : Math.floor(raw[k]);
+  }
+  if (raw.partial === true) out.partial = true;
+  else if (raw.partial !== undefined && raw.partial !== false) out.partial = true;
+  return out;
+}
+
+// The accumulator for a game (root), created/normalised on first touch so
+// the frame loop can count without checking for old saves or guests.
+export function ensureHitches(g) {
+  const root = g?.root || g;
+  const h = root.hitches;
+  if (!h || typeof h !== 'object' || HITCH_FIELDS.some((k) => !hitchFieldOk(h[k]))) {
+    root.hitches = normalizeHitches(h, root.time > 0 || root.clock > 0 || !!root.started);
+  } else if (typeof h.partial !== 'boolean') h.partial = h.partial === true;
+  return root.hitches;
+}
+
 export function shiftBump(g, field, by = 1) {
   const s = ensureShift(g);
   s[field] = num(s[field]) + by;

@@ -1,12 +1,12 @@
 // Crash reports to the game API (https://gameapi.gnutt.se): fire-and-forget, never throws, consent stored in localStorage.
 import { encodeState, photoSceneSlots } from './savestate.js';
-import { normalizeShift } from './shiftreport.js';
+import { normalizeShift, normalizeHitches } from './shiftreport.js';
 
 const API = 'https://gameapi.gnutt.se/api/games';
 const GAME = 'forklift';
 export const CONSENT_KEY = 'forklift-crash-reports';
 // Must match CACHE in sw.js (a test asserts it): reports carry it as `version`.
-export const VERSION = '20261230-2';
+export const VERSION = '20261230-3';
 export const MAX_STATE = 512 * 1024, MAX_DETAIL = 4 * 1024; // stay under proxy body limits
 const PER_MINUTE = 10; // server limit per IP
 
@@ -179,10 +179,15 @@ const fmtDuration = (secs) => {
 
 export function buildShiftStats(info, { level, seed, mode } = {}) {
   const score = Math.round(info.score || 0), timeSecs = round(info.timeSecs || 0);
+  // Partial totals (resumed from a pre-persistence save, imported state, or
+  // no totals at all) are flagged in the payload and the headline, so a
+  // long level with few counted ticks is not read as hitch-free. Complete
+  // totals keep the exact pre-existing payload shape.
+  const counted = normalizeHitches(info.hitches, true);
   const hitches = {
-    over25: info.hitches?.over25 || 0, over50: info.hitches?.over50 || 0,
-    over100: info.hitches?.over100 || 0, worst: Math.round(info.hitches?.worst || 0),
-    ticks: info.hitches?.ticks || 0,
+    over25: counted.over25, over50: counted.over50,
+    over100: counted.over100, worst: Math.round(counted.worst),
+    ticks: counted.ticks, ...(counted.partial && { partial: true }),
   };
   const lines = (info.lines || []).slice(0, 3).map((l) => String(l.text ?? l).slice(0, 200));
   const templateIds = (info.lines || []).slice(0, 3).map((l) => String(l.templateId ?? '').slice(0, 64)).filter(Boolean);
@@ -196,7 +201,7 @@ export function buildShiftStats(info, { level, seed, mode } = {}) {
     : info.derived?.daily ? 'Daily complete' : `Level ${level} complete`;
   return {
     category: 'shift_stats',
-    message: `${label}: ${score} pts, ${fmtDuration(timeSecs)}, ${hitches.over25} hitches over 25 ms`.slice(0, 300),
+    message: `${label}: ${score} pts, ${fmtDuration(timeSecs)}, ${hitches.over25} hitches over 25 ms${counted.partial ? ' (partial)' : ''}`.slice(0, 300),
     version: VERSION,
     ...(Number.isInteger(level) && { level }),
     ...(Number.isInteger(seed) && { seed }),

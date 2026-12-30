@@ -6,7 +6,7 @@ import { bots, laneAt, makeBot, makeHatch, currentInspection, ensureBotSerials }
 import { HARD_PHYSICS_VERSION } from './hard-physics.js';
 import { setStation } from './repair.js';
 import { recordBoxFindings } from './inspection-findings.js';
-import { normalizeShift } from './shiftreport.js';
+import { normalizeShift, normalizeHitches } from './shiftreport.js';
 
 const SAVE_VERSION = 1;
 const LEVEL_LAYOUT_VERSION = 5;
@@ -66,7 +66,7 @@ function migrateHatch(g, data) {
   }
 }
 
-const DYNAMIC = ['stacks', 'fl', 'carried', 'carriedRel', 'carriedRots', 'carriedPen', 'carriedOffs', 'carriedRest', 'oil', 'skidMarks', 'cones', 'tapes', 'repair', 'bot', 'extraCleaners', 'botSerialNext', 'inspector', 'inspections', 'shift', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot', 'sorterPads', 'botArrivalTile', 'tapeFireworks', 'photo', 'bonks', 'H', 'hy', 'hf', 'dropH', 'status', 'time', 'scoreTime', 'scoreSigs', 'scoreOil', 'started', 'clock'];
+const DYNAMIC = ['stacks', 'fl', 'carried', 'carriedRel', 'carriedRots', 'carriedPen', 'carriedOffs', 'carriedRest', 'oil', 'skidMarks', 'cones', 'tapes', 'repair', 'bot', 'extraCleaners', 'botSerialNext', 'inspector', 'inspections', 'shift', 'hitches', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot', 'sorterPads', 'botArrivalTile', 'tapeFireworks', 'photo', 'bonks', 'H', 'hy', 'hf', 'dropH', 'status', 'time', 'scoreTime', 'scoreSigs', 'scoreOil', 'started', 'clock'];
 
 // Plain-JSON snapshot of a level in progress; the static layout is regenerated from (level, seed, hard).
 export function serializeGame(g, seedText = '') {
@@ -246,6 +246,9 @@ export function deserializeGame(data, serialBase = undefined) {
   if (!num(g.clock)) g.clock = Math.max(0, ...g.stacks.map((st) => st.hitAt ?? 0)) + 1;
   if (!num(g.bonks)) g.bonks = 0;
   g.started = !!g.started;
+  // Old saves have no hitch totals: zeros, marked partial when the level
+  // had already been played so the summary does not claim full coverage.
+  g.hitches = normalizeHitches(s.hitches, g.time > 0 || g.clock > 0 || g.started);
   return g;
 }
 
@@ -401,6 +404,7 @@ export function deserializeEndless(data) {
   g.shift = normalizeShift(g.shift);
   if (!num(g.time)) g.time = 0;
   if (!num(g.bonks)) g.bonks = 0;
+  g.hitches = normalizeHitches(s.hitches, g.time > 0 || g.clock > 0 || !!g.started);
   g.started = false; // the start board (with the high scores) shows until the truck moves again
   restoreEndless(g, clone(data.endless));
   restoreInspections(g, data);

@@ -430,4 +430,23 @@ assert.deepEqual(await fetchDailyPositions('  ', boards), []);
   assert.ok(store.data.get('forklift-daily').length < 400000, 'the stored daily list is slim');
 }
 
+{
+  // Hitch totals ride the daily save like the rest of the attempt, so an
+  // update/reload mid-daily does not restart them; a pre-persistence daily
+  // save resumes marked partial.
+  const hitchStore = makeStore();
+  const attempt = startDaily(hitchStore, '2026-12-28');
+  attempt.time = 400;
+  attempt.hitches = { over25: 5, over50: 1, over100: 0, worst: 90, ticks: 24_000, partial: false };
+  saveDaily(hitchStore, attempt);
+  assert.deepEqual(dailyAttempt(hitchStore, '2026-12-28').hitches, attempt.hitches,
+    'daily hitch totals resume with the attempt');
+  const entries = JSON.parse(hitchStore.getItem('forklift-daily'));
+  delete entries[0].save.state.hitches;
+  hitchStore.setItem('forklift-daily', JSON.stringify(entries));
+  assert.deepEqual(dailyAttempt(hitchStore, '2026-12-28').hitches,
+    { over25: 0, over50: 0, over100: 0, worst: 0, ticks: 0, partial: true },
+    'a pre-persistence daily save is partial');
+}
+
 console.log('daily challenge ok');

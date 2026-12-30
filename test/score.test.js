@@ -25,6 +25,7 @@ import { newGame, update, addTruck, removeTruck, truckView, isGhost, ghostBetwee
 
 import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
 import { stackSig } from '../js/bot/inspector.js';
+import { ensureHitches } from '../js/shiftreport.js';
 
 // Submitting and ending shows the rotating end photos first; the press after
 // that returns to the splash (or closes the installed PWA), with the next
@@ -190,15 +191,16 @@ import { stackSig } from '../js/bot/inspector.js';
   const source = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
   const send = source.match(/let statsSentGame = null;[\s\S]*?\n}\n/)[0];
   for (const consent of ['ask', 'no', 'yes']) {
-    const game = { status: 'won', level: 5, seed: 7, time: 100, scoreTime: 90, shift: {} };
+    const game = { status: 'won', level: 5, seed: 7, time: 100, scoreTime: 90, shift: {},
+      hitches: { over25: 1, over50: 0, over100: 0, worst: 30, ticks: 5400, partial: false } };
     let built = 0, sentStats = 0;
     const context = { game, mp: null, localOpt: { checked: false }, local: { players: 0 },
       getConsent: () => consent, localStorage: {}, ensureShiftReport() {},
       derivedShift: () => ({ party: false, camera: { cab: 10 } }),
       endlessScore: () => 0, finalScore: (points) => points, score: () => 500,
-      levelHitches: { over25: 1, over50: 0, over100: 0, worst: 30, ticks: 5400 },
+      ensureHitches,
       shiftReportLines: [{ text: 'A quiet shift.', templateId: 'work.clean.0' }],
-      buildShiftStats: (info, meta) => { built++; assert.equal(info.score, 500); assert.equal(meta.level, 5); return { category: 'shift_stats' }; },
+      buildShiftStats: (info, meta) => { built++; assert.equal(info.score, 500); assert.equal(meta.level, 5); assert.deepEqual({ ...info.hitches }, game.hitches, 'statistics carry the game hitch totals'); return { category: 'shift_stats' }; },
       reportShiftStats: () => { sentStats++; return true; }, crashMode: () => 'solo-hard' };
     runInNewContext(send, context);
     context.sendShiftStats(); context.sendShiftStats();
@@ -208,13 +210,14 @@ import { stackSig } from '../js/bot/inspector.js';
   // Consent granted after the win (prompt answered late, menu ticked on the
   // end screen) still sends: no latch is burned before the consent gate.
   {
-    const game = { status: 'won', level: 5, seed: 7, time: 100, scoreTime: 90, shift: {} };
+    const game = { status: 'won', level: 5, seed: 7, time: 100, scoreTime: 90, shift: {},
+      hitches: { over25: 0, over50: 0, over100: 0, worst: 0, ticks: 5400, partial: true } };
     let consent = 'ask', sentStats = 0;
     const context = { game, mp: null, localOpt: { checked: false }, local: { players: 0 },
       getConsent: () => consent, localStorage: {}, ensureShiftReport() {},
       derivedShift: () => ({ party: false }), endlessScore: () => 0,
       finalScore: (points) => points, score: () => 500,
-      levelHitches: { over25: 0, over50: 0, over100: 0, worst: 0, ticks: 5400 },
+      ensureHitches,
       shiftReportLines: [], buildShiftStats: () => ({ category: 'shift_stats' }),
       reportShiftStats: () => { sentStats++; return true; }, crashMode: () => 'solo-hard' };
     runInNewContext(send, context);
@@ -230,9 +233,14 @@ import { stackSig } from '../js/bot/inspector.js';
     'record submit is a second chance');
   assert.match(source, /function beginGallery[^}]*sendShiftStats\(\);/,
     'gallery entry is a second chance');
-  assert.match(source, /hitchGame !== game/, 'hitch totals reset on a new game');
-  assert.doesNotMatch(source.match(/slowCounts\.over25 = slowCounts\.over50[^;]*;/)[0], /levelHitches/,
+  assert.doesNotMatch(source, /levelHitches|hitchGame/,
+    'no in-memory hitch counter to reset on reload: totals live on the saved game');
+  assert.match(source, /const hitches = ensureHitches\(game\);[\s\S]*?hitches\.ticks\+\+;/,
+    'the frame loop counts ticks onto game.hitches');
+  assert.doesNotMatch(source.match(/slowCounts\.over25 = slowCounts\.over50[^;]*;/)[0], /hitches/,
     'slowdown reports do not reset whole-level hitch totals');
+  assert.match(source, /ensureHitches\(game\)\.partial = true;/,
+    'an imported state marks its hitch totals partial');
 }
 
 // Damage to a loose stack lowers the score right away (negative before anything is on a drop point).
@@ -811,6 +819,23 @@ console.log('score tests passed');
     assert.equal(stats.state.botLevel, undefined, 'no bot level in shift statistics');
     assert.equal(stats.detail.botLevel, undefined);
     assert.equal(stats.state.derived.camera, undefined, 'camera time is solo-only');
+    assert.deepEqual(stats.state.hitches, { over25: 12, over50: 0, over100: 0, worst: 31, ticks: 73_440 },
+      'complete hitch totals keep the pre-existing payload shape');
+    assert.deepEqual(stats.detail.hitches, stats.state.hitches);
+    const partial = buildShiftStats({ ...info, hitches: { ...info.hitches, partial: true } },
+      { level: 128, seed: 7, mode: 'host-hard' });
+    assert.equal(partial.state.hitches.partial, true, 'partial hitch totals are flagged in state');
+    assert.equal(partial.detail.hitches.partial, true, 'and in detail');
+    assert.equal(partial.message, 'Level 128 complete: 4368 pts, 20m24s, 12 hitches over 25 ms (partial)',
+      'and in the headline');
+    const missing = buildShiftStats({ shift: {}, derived: {}, score: 1, timeSecs: 60 },
+      { level: 1, seed: 1, mode: 'solo' });
+    assert.equal(missing.state.hitches.partial, true, 'no hitch totals at all reads as partial, not hitch-free');
+    assert.equal(missing.state.hitches.ticks, 0);
+    const junk = buildShiftStats({ shift: {}, derived: {}, score: 1, timeSecs: 60,
+      hitches: { over25: -3, over50: 'x', worst: NaN, ticks: 12.9 } }, { level: 1, seed: 1, mode: 'solo' });
+    assert.deepEqual(junk.state.hitches, { over25: 0, over50: 0, over100: 0, worst: 0, ticks: 12, partial: true },
+      'junk hitch fields sanitise to zeros and mark partial');
     assert.equal(stats.state.shift.skidTiles, 123.457, 'floats round to 3 decimals');
     assert.ok(new TextEncoder().encode(JSON.stringify(stats.detail)).length <= MAX_DETAIL,
       'detail stays under 4 KB with extreme statistics');
