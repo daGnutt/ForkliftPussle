@@ -339,5 +339,14 @@ body.completion #touch, body.completion #tutorial, body.completion footer { visi
 #photoReelTitle { margin: 0; text-transform: none; letter-spacing: 0; font-size: .95em; opacity: 1; overflow-wrap: anywhere; }
 #photoReelCanvas, #photoReelImage { display: block; width: 100%; height: auto; max-height: 52vh; object-fit: contain; background: #fff; border-radius: 3px; box-shadow: 0 6px 24px rgba(0,0,0,.35); }
 #photoReelCanvas[hidden], #photoReelImage[hidden] { display: none; }
+/* Touching the left/right third of the enlarged photo steps to the previous/next one in its run. */
+.photo-reel-stage { position: relative; }
+#menu button.photo-reel-nav { position: absolute; top: 0; bottom: 0; width: 33.333%; display: flex; align-items: center; padding: 0 8px; background: transparent; color: #fff; border: 0; border-radius: 0; cursor: pointer; }
+#menu button.photo-reel-nav.prev { left: 0; justify-content: flex-start; }
+#menu button.photo-reel-nav.next { right: 0; justify-content: flex-end; }
+#menu button.photo-reel-nav span { width: 36px; height: 36px; border-radius: 50%; background: rgba(0,0,0,.45); font-size: 28px; line-height: 33px; text-align: center; }
+#menu button.photo-reel-nav:hover span, #menu button.photo-reel-nav:focus-visible span { background: rgba(0,0,0,.7); }
+#menu button.photo-reel-nav:focus-visible { outline: 2px solid #f9a825; outline-offset: -2px; }
+#menu button.photo-reel-nav[hidden] { display: none; }
 #photoReelStatus { min-height: 1em; opacity: .85; }
 @media (max-width: 340px) { .photo-reel-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

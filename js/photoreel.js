@@ -536,13 +536,15 @@ export async function shareOrDownload(blob, filename, nav = globalThis.navigator
 
 // --- Reel UI ---------------------------------------------------------------
 // Menu page: grouped thumbnail grid (current + previous run per mode), tap
-// to enlarge, save/share with or without the polaroid. Preview Blobs are the
-// thumbnails and the fallback when a scene no longer renders.
+// to enlarge, touch the enlarged photo's left/right side for the previous /
+// next photo of the same run (wrapping around), save/share with or without
+// the polaroid. Preview Blobs are the thumbnails and the fallback when a
+// scene no longer renders.
 export function createPhotoReel({ archive, elements, onOpen = null }) {
   const { grid, detail, detailCanvas, detailImage, detailTitle, status,
-    savePolaroid, saveClean, backToGrid } = elements;
+    savePolaroid, saveClean, backToGrid, prevPhoto = null, nextPhoto = null } = elements;
   let groups = [];
-  let selected = null; // { run, record }
+  let selected = null; // { run, record, photos } — photos is the run's sequence for prev/next
   let objectUrls = [];
 
   const clearUrls = () => { objectUrls.forEach((url) => URL.revokeObjectURL(url)); objectUrls = []; };
@@ -553,11 +555,17 @@ export function createPhotoReel({ archive, elements, onOpen = null }) {
     return url;
   };
 
-  function showDetail(run, record) {
-    selected = { run, record };
+  function showDetail(run, record, photos = null, { focus = true } = {}) {
+    const sequence = photos?.length ? photos
+      : groups.find((group) => group.run.runId === run.runId)?.photos || [record];
+    selected = { run, record, photos: sequence };
     grid.hidden = true;
     detail.hidden = false;
-    detailTitle.textContent = `${runLabel(run)} — ${photoLabel(record)}`;
+    const index = sequence.indexOf(record);
+    detailTitle.textContent = `${runLabel(run)} — ${photoLabel(record)}`
+      + (sequence.length > 1 && index >= 0 ? ` · ${index + 1} / ${sequence.length}` : '');
+    if (prevPhoto) prevPhoto.hidden = sequence.length < 2;
+    if (nextPhoto) nextPhoto.hidden = sequence.length < 2;
     let rendered = false;
     if (record.sceneVersion === PHOTO_SCENE_VERSION) {
       try {
@@ -573,7 +581,18 @@ export function createPhotoReel({ archive, elements, onOpen = null }) {
     detailImage.hidden = !url;
     if (url) detailImage.src = url;
     status.textContent = rendered || url ? '' : 'This photo can no longer be rendered.';
-    backToGrid.focus?.();
+    if (focus) backToGrid.focus?.();
+  }
+
+  // Previous/next photo of the same run, wrapping at both ends. Focus stays
+  // where it is (on the side button just touched, say) instead of jumping.
+  function step(dir) {
+    if (!selected || selected.photos.length < 2) return false;
+    const { run, record, photos } = selected;
+    const index = photos.indexOf(record);
+    const next = photos[(index + dir + photos.length) % photos.length];
+    showDetail(run, next, photos, { focus: false });
+    return true;
   }
 
   async function refresh() {
@@ -621,7 +640,7 @@ export function createPhotoReel({ archive, elements, onOpen = null }) {
         const label = document.createElement('span');
         label.textContent = record.kind === 'truck' ? 'Truck' : record.kind === 'area' ? 'Area' : 'Stack';
         button.append(label);
-        button.addEventListener('click', () => showDetail(run, record));
+        button.addEventListener('click', () => showDetail(run, record, photos));
         row.append(button);
       }
       grid.append(row);
@@ -650,6 +669,12 @@ export function createPhotoReel({ archive, elements, onOpen = null }) {
     }
   };
 
+  prevPhoto?.addEventListener('click', () => step(-1));
+  nextPhoto?.addEventListener('click', () => step(1));
+  detail.addEventListener?.('keydown', (e) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    if (step(e.key === 'ArrowLeft' ? -1 : 1)) { e.preventDefault(); e.stopPropagation(); }
+  });
   savePolaroid.addEventListener('click', () => save(true));
   saveClean.addEventListener('click', () => save(false));
   backToGrid.addEventListener('click', () => {
@@ -659,7 +684,7 @@ export function createPhotoReel({ archive, elements, onOpen = null }) {
     status.textContent = '';
   });
 
-  return { refresh, showDetail, get groups() { return groups; } };
+  return { refresh, showDetail, step, get groups() { return groups; }, get selected() { return selected; } };
 }
 
 async function cropPreviewClean(preview) {

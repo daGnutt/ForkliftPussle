@@ -285,12 +285,16 @@
       </div>
       <div class="page" data-page="photos" hidden>
         <h3>Photo reel</h3>
-        <small data-observer>Inspector photos from the current and previous run of each mode. Tap one to view it larger, then save or share it with or without the polaroid.</small>
+        <small data-observer>Inspector photos from the current and previous run of each mode. Tap one to view it larger, touch its left or right side for the previous or next photo, then save or share it with or without the polaroid.</small>
         <div id="photoReelGrid" data-observer></div>
         <div id="photoReelDetail" data-observer hidden>
           <h4 id="photoReelTitle"></h4>
-          <canvas id="photoReelCanvas" aria-label="Enlarged photo"></canvas>
-          <img id="photoReelImage" alt="Enlarged photo" hidden>
+          <div class="photo-reel-stage">
+            <canvas id="photoReelCanvas" aria-label="Enlarged photo"></canvas>
+            <img id="photoReelImage" alt="Enlarged photo" hidden>
+            <button type="button" id="photoReelPrev" class="photo-reel-nav prev" aria-label="Previous photo"><span aria-hidden="true">&#8249;</span></button>
+            <button type="button" id="photoReelNext" class="photo-reel-nav next" aria-label="Next photo"><span aria-hidden="true">&#8250;</span></button>
+          </div>
           <div class="pair">
             <button type="button" id="photoReelSavePolaroid" class="primary">Save polaroid</button>
             <button type="button" id="photoReelSaveClean" class="sec">Save clean</button>

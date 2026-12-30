@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {
-  createPhotoArchive, collectGamePhotos, ensurePhotoRun, extractSavedPhotoGames,
+  createPhotoArchive, createPhotoReel, collectGamePhotos, ensurePhotoRun, extractSavedPhotoGames,
   photoFilename, retentionPlan, renderPhotoExport, shareOrDownload, supersededStackPhotoIds,
 } from '../js/photoreel.js';
 
@@ -309,6 +309,50 @@ const gameWith = (runId, photos, extra = {}) => ({
   };
   assert.equal(await shareOrDownload(new Blob(['x'], { type: 'image/png' }), 'b.png', {}, doc), true);
   assert.equal(clicked, 'b.png', 'download fallback when file sharing is unavailable');
+}
+
+{ // reel detail: left/right sides step within the run, wrapping at both ends
+  const fakeEl = () => {
+    const el = {
+      hidden: false, textContent: '', src: '', width: 0, height: 0, listeners: {},
+      addEventListener(type, fn) { el.listeners[type] = fn; },
+      focus() { el.focused = true; },
+      getContext: () => new Proxy({}, {
+        get: (target, key) => key === 'measureText' ? () => ({ width: 100 }) : () => {},
+        set: () => true,
+      }),
+    };
+    return el;
+  };
+  const elements = {
+    grid: fakeEl(), detail: fakeEl(), detailCanvas: fakeEl(), detailImage: fakeEl(),
+    detailTitle: fakeEl(), status: fakeEl(), savePolaroid: fakeEl(), saveClean: fakeEl(),
+    backToGrid: fakeEl(), prevPhoto: fakeEl(), nextPhoto: fakeEl(),
+  };
+  const reel = createPhotoReel({ archive: { persistent: true, list: async () => [] }, elements });
+  const run = { runId: 'normal:1:a', mode: 'normal', level: 144 };
+  const record = (n) => ({
+    id: `${run.runId}\0truck:${n}`, runId: run.runId, key: `truck:${n}`, kind: 'truck', n, t: n,
+    ok: true, caption: `CAPTION ${n}.`, scene: { state: {} }, sceneVersion: 1, preview: null,
+    photo: { layers: [1], pens: [{}], ok: true, caption: `CAPTION ${n}.`, n, t: n },
+  });
+  const photos = [record(1), record(2), record(3)];
+  reel.showDetail(run, photos[1], photos);
+  assert.match(elements.detailTitle.textContent, /2 \/ 3/, 'detail shows position in the run');
+  assert.equal(elements.prevPhoto.hidden, false, 'side buttons show for a multi-photo run');
+  elements.nextPhoto.listeners.click();
+  assert.equal(reel.selected.record, photos[2], 'right side goes to the next photo');
+  elements.nextPhoto.listeners.click();
+  assert.equal(reel.selected.record, photos[0], 'next wraps to the first photo');
+  elements.prevPhoto.listeners.click();
+  assert.equal(reel.selected.record, photos[2], 'previous wraps to the last photo');
+  let prevented = false;
+  elements.detail.listeners.keydown({ key: 'ArrowLeft', preventDefault() { prevented = true; }, stopPropagation() {} });
+  assert.equal(reel.selected.record, photos[1], 'arrow keys browse too');
+  assert.equal(prevented, true);
+  reel.showDetail(run, photos[0], [photos[0]]);
+  assert.equal(elements.prevPhoto.hidden, true, 'no side buttons for a single photo');
+  assert.equal(reel.step(1), false, 'single photo does not step');
 }
 
 console.log('photoreel tests passed');

@@ -174,12 +174,15 @@ const hidePopup = (p) => { clearTimeout(p.timer); clearTimeout(p.fade); p.el.rem
 // order the photos were taken (`endPhotos` sorts stack, area and truck photos together by capture time); later
 // rounds are shuffle bags, every current photo exactly once per bag, with no immediate repeat across a boundary.
 // A photo arriving mid-gallery joins the current round: in taken order during the first round, at a random
-// remaining position in a shuffle bag. Removed photos drop out of the queue. This is presentation state only:
+// remaining position in a shuffle bag. Removed photos drop out of the queue. Touching the left/right side of a
+// print (or the arrow keys) steps back/forward through the sequence actually tossed: forward replays the
+// history before generating more, back clamps at the first print shown. This is presentation state only:
 // each client shuffles its own heap, and nothing is saved or synchronised.
-const GALLERY_GAP = 1100;
+const GALLERY_GAP = 1100, GALLERY_BROWSE_PAUSE = 4000, GALLERY_HISTORY_MAX = 200;
 let gallery = null;
 export function createGalleryOrder(random = Math.random) {
   let queue = [], shown = new Set(), first = true, started = false, last = null;
+  let history = [], cursor = -1;
   const roll = () => Math.min(0.999999, Math.max(0, random()));
   const shuffled = (list) => {
     const bag = [...list];
@@ -193,9 +196,7 @@ export function createGalleryOrder(random = Math.random) {
     }
     return bag;
   };
-  return (list) => {
-    const photos = [...new Set(list || [])];
-    if (!photos.length) return null;
+  const generate = (photos) => {
     const present = new Set(photos);
     queue = queue.filter((photo) => present.has(photo));
     if (!started) {
@@ -220,6 +221,37 @@ export function createGalleryOrder(random = Math.random) {
     last = photo;
     return photo;
   };
+  const advance = (list) => {
+    const photos = [...new Set(list || [])];
+    if (!photos.length) return null;
+    // Browsed back earlier: replay the tossed sequence before generating more.
+    while (cursor + 1 < history.length && !photos.includes(history[cursor + 1]))
+      history.splice(cursor + 1, 1); // a removed photo drops out of the replay too
+    if (cursor + 1 < history.length) {
+      last = history[++cursor];
+      return last;
+    }
+    const photo = generate(photos);
+    if (photo) {
+      history.push(photo);
+      if (history.length > GALLERY_HISTORY_MAX) history.splice(0, history.length - GALLERY_HISTORY_MAX);
+      cursor = history.length - 1;
+    }
+    return photo;
+  };
+  // Step through the tossed sequence: -1 is the previous print (clamped at
+  // the first one shown, returning null), +1 is the next.
+  advance.step = (list, dir) => {
+    if (dir >= 0) return advance(list);
+    const photos = [...new Set(list || [])];
+    let i = cursor - 1;
+    while (i >= 0 && !photos.includes(history[i])) i--;
+    if (i < 0) return null;
+    cursor = i;
+    last = history[cursor];
+    return last;
+  };
+  return advance;
 }
 export function startGallery(photos) {
   stopGallery();
@@ -257,6 +289,64 @@ function placeHeap(q) {
   q.el.style.top = `${q.y * Math.max(0, innerHeight - q.el.offsetHeight)}px`;
 }
 
+// Toss one print onto the heap, flying in from the next screen edge.
+function tossHeap(photo) {
+  const q = showPhoto(photo, undefined, false, true);
+  if (!q) return null;
+  q.heap = true;
+  q.born = performance.now();
+  q.x = Math.random(); q.y = Math.random();
+  q.el.style.width = 'min(62vw, 60vh)';
+  q.el.style.right = 'auto';
+  placeHeap(q);
+  q.angle = Math.random() * 36 - 18;
+  const angle = q.angle.toFixed(1);
+  const edge = gallery.edge++ % 4;
+  const dx = edge === 0 ? -innerWidth : edge === 1 ? innerWidth : 0;
+  const dy = edge === 2 ? -innerHeight : edge === 3 ? innerHeight : 0;
+  q.el.style.transition = 'none';
+  q.el.style.transform = `translate(${dx}px, ${dy}px) rotate(${angle}deg)`;
+  q.el.style.visibility = '';
+  void q.el.offsetWidth;
+  q.el.style.transition = 'transform .65s cubic-bezier(.2,.8,.25,1)';
+  q.el.style.transform = `translate(0, 0) rotate(${angle}deg)`;
+  return q;
+}
+
+// Browse the heap sequence: toss the previous/next print on top and hold the
+// automatic tossing while the player is looking. Returns false with no gallery.
+export function galleryStep(dir) {
+  if (!gallery || typeof document === 'undefined') return false;
+  const list = gallery.photos();
+  if (!list.length) return false;
+  const photo = gallery.order.step(list, dir);
+  if (photo) tossHeap(photo); // previous clamps at the first print: no toss, but the touch is still browsing
+  gallery.nextAt = performance.now() + GALLERY_BROWSE_PAUSE;
+  return true;
+}
+
+// Which third of the topmost settled print is under a screen point: -1 left,
+// +1 right, 0 centre or no print. Prints are rotated, so the point is
+// un-rotated around the print's centre before comparing.
+export function gallerySideAt(x, y) {
+  if (!gallery) return 0;
+  const now = performance.now();
+  for (let i = popups.length - 1; i >= 0; i--) {
+    const q = popups[i];
+    if (!q.heap || now - (q.born || 0) < 650) continue; // still flying in: not where it will land
+    const w = q.el.offsetWidth, h = q.el.offsetHeight;
+    if (!w || !h) continue;
+    const cx = parseFloat(q.el.style.left) + w / 2, cy = parseFloat(q.el.style.top) + h / 2;
+    const rad = -(q.angle || 0) * Math.PI / 180;
+    const dx = x - cx, dy = y - cy;
+    const lx = dx * Math.cos(rad) - dy * Math.sin(rad) + w / 2;
+    const ly = dx * Math.sin(rad) + dy * Math.cos(rad) + h / 2;
+    if (lx < 0 || lx > w || ly < 0 || ly > h) continue;
+    return lx < w / 3 ? -1 : lx > 2 * w / 3 ? 1 : 0;
+  }
+  return 0;
+}
+
 // Keeps the popups off the forklift, the visible touch controls and each other: each slides to a free screen corner and shrinks when none is free.
 export function dodgePhoto() {
   if (typeof document === 'undefined' || (!popups.length && !gallery)) return;
@@ -270,21 +360,7 @@ export function dodgePhoto() {
     const list = gallery.photos();
     if (!list.length) return;
     gallery.nextAt = now + GALLERY_GAP;
-    const q = showPhoto(gallery.order(list), undefined, false, true);
-    q.x = Math.random(); q.y = Math.random();
-    q.el.style.width = 'min(62vw, 60vh)';
-    q.el.style.right = 'auto';
-    placeHeap(q);
-    const angle = (Math.random() * 36 - 18).toFixed(1);
-    const edge = gallery.edge++ % 4;
-    const dx = edge === 0 ? -innerWidth : edge === 1 ? innerWidth : 0;
-    const dy = edge === 2 ? -innerHeight : edge === 3 ? innerHeight : 0;
-    q.el.style.transition = 'none';
-    q.el.style.transform = `translate(${dx}px, ${dy}px) rotate(${angle}deg)`;
-    q.el.style.visibility = '';
-    void q.el.offsetWidth;
-    q.el.style.transition = 'transform .65s cubic-bezier(.2,.8,.25,1)';
-    q.el.style.transform = `translate(0, 0) rotate(${angle}deg)`;
+    tossHeap(gallery.order(list));
     return;
   }
   const c = document.getElementById('game')?.getBoundingClientRect() || { left: 0, top: 0 };
@@ -316,7 +392,17 @@ export function showPhoto(photo, ms = SHOW_MS, old = false, heap = false) {
     const el = document.createElement('canvas');
     el.className = heap ? 'photo heap-photo' : 'photo'; el.setAttribute('aria-hidden', 'true');
     el.width = W; el.height = H + stripHeight(photo); el.style.aspectRatio = `${el.width} / ${el.height}`;
-    drawPhoto(el.getContext('2d'), photo);
+    const ctx = el.getContext('2d');
+    drawPhoto(ctx, photo);
+    if (heap) { // browse affordance: touching either side steps through the heap sequence
+      for (const [x, glyph] of [[30, '‹'], [W - 30, '›']]) {
+        ctx.beginPath(); ctx.arc(x, H / 2, 21, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(0,0,0,.45)'; ctx.fill();
+        ctx.fillStyle = '#fff'; ctx.font = 'bold 34px sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(glyph, x, H / 2 - 2);
+      }
+    }
     el.style.visibility = 'hidden'; // until dodgePhoto has picked its spot
     document.body.append(el);
     q = { el, photo, scale: 1, k: gallery ? 1 : popupScale(old, matchMedia('(pointer: coarse)').matches), entering: true, corner: 0, timer: 0, fade: 0 };
