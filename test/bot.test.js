@@ -18,7 +18,7 @@ import { run, NONE, flatWorld, driveUntil } from './common.js';
 import { floorDecals } from '../js/decals.js';
 import { BOT_WORK_SPACE, WORK_SPEED, FLEE_TURN_RATE, SCARE, CALM, approachGap, motionDistance, botSpeedAtLeast, botKey, botByKey, outranks, laneAt, makeHatch, rectDist, truckCircles, hatchGap, HATCH_CLEARANCE, requestHatch } from '../js/bot/common.js';
 import { laserAllCones, clearConeSpot, conePlacement, coneDoorsOpen, crashSiteContours, CONE_FORKLIFT_RETRY_SECS } from '../js/bot/conebot.js';
-import { FIX_LEAVE_DIST } from '../js/bot/fixbot.js';
+import { FIX_LEAVE_DIST, spotFree } from '../js/bot/fixbot.js';
 import { MAX_ROUTE_FAILURES, BOT_OIL_RADIUS, TILE_SECS, hatchBlocked, floorArrivalSpot, routeResult, explodeBot, stepBotImpacts, stepRecovery, startBotExplosions, stepBotExplosions, spawnAllBots, setBotCrashHook } from '../js/bot/recovery.js';
 import { stepHead, threatOf, settle, setState, yellIfBlocked, FLARE_CHANCE, FLARE_FIRST_DISTANCE, FLARE_SPACING, setFlareRandom } from '../js/bot/state.js';
 import { goHome, sightHits, viewingSpot, stepLoiter, truckPoseInFrame } from '../js/bot/loiter.js';
@@ -3117,6 +3117,31 @@ for (const { x, y, a, cones } of [
   assert.equal(b.carry, null);
   assert.ok(g.stacks.includes(stack));
   assert.ok(Math.hypot(stack.x - b.x, stack.y - b.y) < 0.01, 'the box is dropped where the bot fled');
+}
+
+// Level 143 (feedback fda51093): the carry spot was free, but the bot stopped
+// AT_JOB short of it at a point that was not free (a neighbouring stack 1.49
+// away, inside spotFree's 1.5), so carry never handed over to align and the
+// bot stood still until the 90 s give-up. A carry goal is a placement spot,
+// so the final approach must drive onto it, not stop at work distance.
+{
+  const g = solo('fixBot'), b = out(g.fixBot, { x: 8, y: 6, a: -Math.PI / 2, unfold: 1, state: 'working' });
+  const stack = { x: 12, y: 9, a: 0, layers: [1], rots: [0], offs: [{ x: 0, y: 0 }],
+    pen: [{ tip: 1, loose: { x: 8, y: 6, a: -Math.PI / 2, lift: 0.4 } }] };
+  const neighbour = { x: 6.6, y: 6.35, a: 0, layers: [0], rots: [0], offs: [{ x: 0, y: 0 }], pen: [{}] };
+  g.stacks = [neighbour, stack];
+  const spot = { x: 8.15, y: 6.05, a: Math.PI };
+  assert.equal(spotFree(g, b.x, b.y, stack), false, 'the stopped-short point is not a free placement');
+  assert.equal(spotFree(g, spot.x, spot.y, stack), true, 'the carry spot itself is free');
+  b.fix = { kind: 'pallet', key: 'pallet:carry-spot', sx: 12, sy: 9, x: 8, y: 6, ax: 8, ay: 6, tier: 0,
+    phase: 'carry', t: 0, age: 0, stuck: 0, spot };
+  b.task = { type: 'fix:carry', key: b.fix.key, id: b.fix.key, goal: { x: spot.x, y: spot.y } };
+  b.planKey = `carry:${b.fix.key}`;
+  for (let i = 0; i < 400 && b.fix; i++) { g.clock += 0.05; stepFixBot(g, 0.05); }
+  assert.equal(b.fix, null, 'the bot drives onto the spot and finishes the carry instead of standing still');
+  assert.equal(stack.pen[0].loose.set, true, 'the pallet is set down');
+  assert.ok(Math.hypot(stack.pen[0].loose.x - spot.x, stack.pen[0].loose.y - spot.y) < 0.1,
+    'the pallet lands on the free spot');
 }
 
 // The bot faces the actual pickup before lifting either a box or a loose pallet.

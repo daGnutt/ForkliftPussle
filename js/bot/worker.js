@@ -216,7 +216,12 @@ export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, at
   }
   if (layingTape) bot.waiting = false;
   const start = { x: bot.x, y: bot.y };
-  const stopDistance = bot === g.coneBot && bot.task?.type === 'place' ? 0 : AT_JOB;
+  // Placement goals are exact spots, not work vicinities: stopping AT_JOB
+  // short leaves the cone unplaced, and for a fixBot carry it can strand the
+  // bot at a point spotFree rejects while the free spot sits 0.15 away with
+  // no route left to close the gap (level 143, feedback fda51093).
+  const stopDistance = (bot === g.coneBot && bot.task?.type === 'place')
+    || (bot === g.fixBot && bot.task?.type === 'fix:carry') ? 0 : AT_JOB;
   const brakingDistance = !goalRegion && !bot.path.length && !bot.passing
     ? Math.max(0, Math.hypot(goal.x - bot.x, goal.y - bot.y) - stopDistance) : Infinity;
   const left = followPath(g, bot, speed * dt, dt, onTurn, onTurn ? goal : null, brakingDistance);
