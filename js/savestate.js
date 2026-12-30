@@ -66,7 +66,7 @@ function migrateHatch(g, data) {
   }
 }
 
-const DYNAMIC = ['stacks', 'fl', 'carried', 'carriedRel', 'carriedRots', 'carriedPen', 'carriedOffs', 'carriedRest', 'oil', 'skidMarks', 'cones', 'tapes', 'repair', 'bot', 'extraCleaners', 'botSerialNext', 'inspector', 'inspections', 'shift', 'hitches', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot', 'sorterPads', 'botArrivalTile', 'tapeFireworks', 'photo', 'bonks', 'H', 'hy', 'hf', 'dropH', 'status', 'time', 'scoreTime', 'scoreSigs', 'scoreOil', 'started', 'clock'];
+const DYNAMIC = ['stacks', 'fl', 'carried', 'carriedRel', 'carriedRots', 'carriedPen', 'carriedOffs', 'carriedRest', 'oil', 'skidMarks', 'cones', 'tapes', 'repair', 'bot', 'extraCleaners', 'botSerialNext', 'inspector', 'inspections', 'shift', 'hitches', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot', 'sorterPads', 'botArrivalTile', 'tapeFireworks', 'photo', 'photoRunId', 'photoRunStartedAt', 'bonks', 'H', 'hy', 'hf', 'dropH', 'status', 'time', 'scoreTime', 'scoreSigs', 'scoreOil', 'started', 'clock'];
 
 // Plain-JSON snapshot of a level in progress; the static layout is regenerated from (level, seed, hard).
 export function serializeGame(g, seedText = '') {

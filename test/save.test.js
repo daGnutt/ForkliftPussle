@@ -23,6 +23,7 @@ import { TRUCK_BONUS, lorryHonks, newEndless, stepEndless, endEndless, rampDecal
 import { newGame, update, addTruck, removeTruck, truckView, isGhost, ghostBetween, forkUp, forkDown, stackInZone, isParked, isFinished, score, maxScore, lostBreakdown, zoneWonky, zoneDone, zonePoints, zoneLabelPos, stackZ, wonkyStack, fallView } from '../js/game.js';
 
 import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
+import { ensurePhotoRun } from '../js/photoreel.js';
 
 // Browser checkpoints discard short attempts; daily saves retain their single-attempt protection.
 {
@@ -78,13 +79,14 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
       recordOpen: false, recorded: false, manualEnd: false, splashOn: true,
       waitingForInput: false, gameplayInputSeen: false, seed: 1, ENDLESS_KEY: 'forklift-endless-state',
       localStorage: { getItem: () => JSON.stringify({ seed: 1, hard: false, state: { time } }) },
-      deserializeEndless: (data) => ({ time: data.state.time }), newEndless: () => ({ time: 0 }),
-      partyGameChanged() {}, refreshBest() {}, saveState() {}, doneSet: () => new Set(),
+      deserializeEndless: (data) => ({ time: data.state.time, endless: {} }), newEndless: () => ({ time: 0, endless: {} }),
+      partyGameChanged() {}, refreshBest() {}, saveState() {}, doneSet: () => new Set(), ensurePhotoRun,
       doneZones: null, hitCount: 0, bonkCount: 0, otherBonks: new Map(), otherH: new Map(),
     };
     runInNewContext(`${minTime}\n${loadEndless}\nloadEndless();`, context);
     assert.equal(context.game.time, time >= 10 ? time : 0, 'short endless checkpoints start a fresh run');
     assert.equal(context.waitingForInput, time >= 10);
+    assert.match(context.game.photoRunId, /^endless:/, 'endless load carries a photo run id');
   }
 }
 

@@ -1,0 +1,232 @@
+import assert from 'node:assert/strict';
+import {
+  createPhotoArchive, collectGamePhotos, ensurePhotoRun, extractSavedPhotoGames,
+  photoFilename, retentionPlan, renderPhotoExport, shareOrDownload,
+} from '../js/photoreel.js';
+
+// Minimal IndexedDB fake: enough of open/upgrade/transaction/store/index for
+// the archive, with async requests like the real thing.
+function fakeIndexedDB() {
+  const databases = new Map();
+  const request = (produce) => {
+    const req = {};
+    queueMicrotask(() => {
+      try { req.result = produce(); req.onsuccess?.(); }
+      catch (err) { req.error = err; req.onerror?.(); }
+    });
+    return req;
+  };
+  return {
+    databases,
+    open(name) {
+      const req = {};
+      queueMicrotask(() => {
+        let db = databases.get(name);
+        const fresh = !db;
+        if (fresh) {
+          db = { stores: new Map() };
+          databases.set(name, db);
+        }
+        const facade = {
+          objectStoreNames: { contains: (store) => db.stores.has(store) },
+          createObjectStore(store, { keyPath }) {
+            const data = { keyPath, rows: new Map(), indexes: new Map() };
+            db.stores.set(store, data);
+            return { createIndex: (index, field) => data.indexes.set(index, field) };
+          },
+          transaction(names) {
+            const tx = {
+              objectStore(store) {
+                const data = db.stores.get(store);
+                return {
+                  put: (row) => { data.rows.set(row[data.keyPath], row); },
+                  delete: (key) => { data.rows.delete(key); },
+                  getAll: () => request(() => [...data.rows.values()]),
+                  index: (index) => ({
+                    getAllKeys: (value) => request(() => [...data.rows.values()]
+                      .filter((row) => row[data.indexes.get(index)] === value)
+                      .map((row) => row[data.keyPath])),
+                  }),
+                };
+              },
+            };
+            setTimeout(() => tx.oncomplete?.(), 0);
+            return tx;
+          },
+        };
+        req.result = facade;
+        if (fresh) req.onupgradeneeded?.();
+        req.onsuccess?.();
+      });
+      return req;
+    },
+  };
+}
+
+const photo = (n, t, extra = {}) => ({
+  n, t, ok: true, layers: [1], rots: [0], offs: [{ x: 0, y: 0 }],
+  pens: [{ crash: 0, sq: 0 }], view: 0, dist: 2, ...extra,
+});
+const gameWith = (runId, photos, extra = {}) => ({
+  level: 144, seed: 0, hard: true, status: 'play', started: true, clock: 100,
+  photoRunId: runId, photoRunStartedAt: extra.startedAt ?? 1000,
+  inspections: { photos, areaPhotos: {}, truckPhotos: [] }, photo: null, ...extra.game,
+});
+
+{ // run identity: fresh mints, resume keeps, daily is deterministic
+  const g = { level: 5, seed: 0, hard: true };
+  const first = ensurePhotoRun(g, { fresh: true, now: 100, random: () => 0.5 });
+  assert.equal(ensurePhotoRun(g, { now: 200 }), first, 'resume keeps the stored run id');
+  assert.notEqual(ensurePhotoRun(g, { fresh: true, now: 200, random: () => 0.25 }), first,
+    'a fresh level mints a new run id');
+  const daily = { level: 22, seed: 20261230, hard: true, daily: '2026-12-30' };
+  assert.equal(ensurePhotoRun(daily, { fresh: true }), 'daily:2026-12-30');
+  assert.equal(ensurePhotoRun(daily), 'daily:2026-12-30', 'daily resume lands in the same run');
+}
+
+{ // collection: perfect stack scene comes from game.photo, keys match net code
+  const stub = photo(3, 30);
+  const latest = photo(3, 30, { scene: { state: {} }, at: { x: 1, y: 1 } });
+  const game = gameWith('normal:1:a', { '1,1': stub });
+  game.inspections.areaPhotos = { 'area-key': photo(4, 40, { areaKey: 'area-key', scene: { state: {} } }) };
+  game.inspections.truckPhotos = [photo(5, 50, { truckPhoto: true, caption: 'WE POSED.', scene: { state: {} } })];
+  game.photo = latest;
+  const entries = collectGamePhotos(game);
+  assert.deepEqual(entries.map((e) => [e.key, e.kind]),
+    [['1,1', 'stack'], ['area:area-key', 'area'], ['truck:5:50', 'truck']]);
+  assert.equal(entries[0].photo, latest, 'the scene-bearing latest picture wins over its stub');
+}
+
+{ // retention: current + previous per mode, per-run cap, byte cap
+  const runs = [
+    { runId: 'n1', mode: 'normal', startedAt: 1 }, { runId: 'n2', mode: 'normal', startedAt: 2 },
+    { runId: 'n3', mode: 'normal', startedAt: 3 }, { runId: 'd1', mode: 'daily', startedAt: 1 },
+    { runId: 'd2', mode: 'daily', startedAt: 2 }, { runId: 'e1', mode: 'endless', startedAt: 1 },
+  ];
+  const photos = runs.flatMap((run) => [0, 1, 2].map((i) => ({
+    id: `${run.runId}:${i}`, runId: run.runId, t: i, capturedAt: i, photo: {}, preview: { size: 10 },
+  })));
+  const plan = retentionPlan(runs, photos, { protectRunId: 'n3', maxPerRun: 2, maxBytes: 1000 });
+  assert.deepEqual(plan.deleteRuns, ['n1'], 'only the oldest normal run goes; daily/endless untouched');
+  assert.ok(plan.deletePhotos.includes('n3:0'), 'per-run cap drops the oldest photo');
+  const bytePlan = retentionPlan(runs.slice(1), photos.filter((p) => p.runId !== 'n1'),
+    { protectRunId: 'n3', maxPerRun: 64, maxBytes: 25 });
+  assert.ok(bytePlan.deleteRuns.includes('n2'), 'byte cap drops the previous run before current photos');
+}
+
+{ // memory fallback: write-through, retake overwrite, late scene, retention
+  let now = 1000;
+  const archive = createPhotoArchive({
+    indexedDB: null, now: () => now,
+    makePreview: async () => new Blob(['preview'], { type: 'image/webp' }),
+  });
+  const g1 = gameWith('normal:1:a', { '1,1': photo(1, 10, { scene: { state: { a: 1 } } }) }, { startedAt: 100 });
+  await archive.archiveGame(g1);
+  let groups = await archive.list();
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].photos.length, 1);
+  assert.equal(groups[0].photos[0].preview.type, 'image/webp', 'preview Blob stored');
+  assert.deepEqual(groups[0].photos[0].scene, { state: { a: 1 } }, 'scene stored beside metadata');
+  assert.equal(archive.persistent, false, 'memory fallback reports itself');
+
+  // Retake under the same key overwrites; a scene arriving late updates.
+  g1.inspections.photos['1,1'] = photo(2, 20);
+  await archive.archiveGame(g1);
+  groups = await archive.list();
+  assert.equal(groups[0].photos.length, 1, 'retake overwrites, not duplicates');
+  assert.equal(groups[0].photos[0].scene, null);
+  g1.inspections.photos['1,1'].scene = { state: { late: true } };
+  await archive.archiveGame(g1);
+  groups = await archive.list();
+  assert.deepEqual(groups[0].photos[0].scene, { state: { late: true } }, 'late guest scene updates the record');
+
+  // Two newer normal runs evict the first; a daily run does not.
+  now = 2000;
+  await archive.archiveGame(gameWith('normal:2:b', { '1,1': photo(1, 10) }, { startedAt: 200 }));
+  const daily = gameWith('daily:2026-12-30', { '1,1': photo(1, 10) }, { startedAt: 300 });
+  daily.daily = '2026-12-30';
+  await archive.archiveGame(daily);
+  await archive.archiveGame(gameWith('normal:3:c', { '1,1': photo(1, 10) }, { startedAt: 400 }));
+  groups = await archive.list();
+  assert.deepEqual(groups.map((g) => g.run.runId).sort(),
+    ['daily:2026-12-30', 'normal:2:b', 'normal:3:c'],
+    'current + previous per mode; daily does not evict normal');
+}
+
+{ // IndexedDB: persists across instances, import runs once
+  const idb = fakeIndexedDB();
+  const makePreview = async () => new Blob(['p'], { type: 'image/webp' });
+  const first = createPhotoArchive({ indexedDB: idb, dbName: 'test-photos', makePreview });
+  await first.archiveGame(gameWith('normal:1:a', { '1,1': photo(1, 10, { scene: { state: {} } }) }));
+  const second = createPhotoArchive({ indexedDB: idb, dbName: 'test-photos', makePreview });
+  const groups = await second.list();
+  assert.equal(groups[0].photos.length, 1, 'a new archive instance reads the stored reel');
+  assert.equal(second.persistent, true);
+
+  const store = {
+    data: new Map([
+      ['forklift-state', JSON.stringify({
+        level: 9, seed: 0, hard: true,
+        state: { status: 'play', inspections: { photos: { '2,2': photo(7, 70, { scene: { state: {} } }) }, areaPhotos: {}, truckPhotos: [] } },
+      })],
+      ['forklift-daily', JSON.stringify([{
+        date: '2026-12-29',
+        save: { level: 22, seed: 20261229, hard: true, state: { status: 'won', inspections: { photos: {}, areaPhotos: {}, truckPhotos: [photo(8, 80, { truckPhoto: true, caption: 'X.' })] } } },
+      }])],
+    ]),
+    getItem(key) { return this.data.get(key) ?? null; },
+  };
+  assert.equal(extractSavedPhotoGames(store).length, 2, 'normal + daily saves extracted');
+  const importing = createPhotoArchive({ indexedDB: idb, dbName: 'test-import', makePreview });
+  await importing.importSaved(store);
+  let imported = await importing.list();
+  assert.deepEqual(imported.map((g) => g.run.runId).sort(), ['daily:2026-12-29', 'legacy:normal:9:0']);
+  store.data.set('forklift-state', JSON.stringify({
+    level: 10, seed: 0, hard: true,
+    state: { status: 'play', inspections: { photos: { '3,3': photo(9, 90) }, areaPhotos: {}, truckPhotos: [] } },
+  }));
+  await importing.importSaved(store);
+  imported = await importing.list();
+  assert.equal(imported.length, 2, 'import is once-only; later saves are not re-imported');
+}
+
+{ // export dimensions and filenames; share sheet preferred, download fallback
+  const record = { kind: 'truck', n: 5, photo: photo(5, 50, { caption: 'WE POSED. THE TRUCK PRETENDED NOT TO NOTICE.' }) };
+  const canvases = [];
+  const createCanvas = () => {
+    const canvas = {
+      width: 0, height: 0,
+      getContext: () => new Proxy({}, {
+        get: (target, key) => key === 'measureText' ? () => ({ width: 100 }) : () => {},
+        set: () => true,
+      }),
+      toBlob: (done, type) => done(new Blob(['png'], { type })),
+    };
+    canvases.push(canvas);
+    return canvas;
+  };
+  const polaroid = await renderPhotoExport(record, true, createCanvas);
+  assert.equal(canvases[0].width, 1200, 'polaroid export is 3x wide');
+  assert.ok(canvases[0].height > 900, 'polaroid export includes the strip');
+  assert.equal(polaroid.type, 'image/png');
+  await renderPhotoExport(record, false, createCanvas);
+  assert.deepEqual([canvases[1].width, canvases[1].height], [1200, 900], 'clean export is the picture only');
+  assert.equal(photoFilename({ mode: 'normal', level: 144 }, record, true), 'pallet-polka-level-144-truck-5.png');
+  assert.equal(photoFilename({ mode: 'daily', dailyDate: '2026-12-30' }, record, false),
+    'pallet-polka-daily-2026-12-30-truck-5-clean.png');
+
+  let shared = null;
+  const nav = { canShare: () => true, share: async (data) => { shared = data; } };
+  assert.equal(await shareOrDownload(new Blob(['x'], { type: 'image/png' }), 'a.png', nav, null), true);
+  assert.equal(shared.files[0].name, 'a.png', 'share sheet receives the PNG file');
+
+  let clicked = null;
+  const doc = {
+    createElement: () => ({ click() { clicked = this.download; }, remove() {} }),
+    body: { append() {} },
+  };
+  assert.equal(await shareOrDownload(new Blob(['x'], { type: 'image/png' }), 'b.png', {}, doc), true);
+  assert.equal(clicked, 'b.png', 'download fallback when file sharing is unavailable');
+}
+
+console.log('photoreel tests passed');

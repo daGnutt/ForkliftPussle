@@ -88,6 +88,13 @@ export function captionLines(text) {
   return [words.slice(0, best).join(' '), words.slice(best).join(' ')];
 }
 
+// The clean picture only: no polaroid strip, verdict, issue lines or damage
+// triangles. Used by the photo reel's save-without-polaroid export.
+export function drawCleanPhoto(ctx, photo, w = W, h = H) {
+  ctx.fillStyle = '#d8d4cc'; ctx.fillRect(0, 0, w, h); // stays plain without WebGL
+  drawPhotoGl(ctx, photo, 0, 0, w, h);
+}
+
 // Polaroid: the w x h picture plus a white caption strip below it (canvas height h + STRIP), the verdict is written on the strip.
 export function drawPhoto(ctx, photo, w = W, h = H) {
   const list = issues(photo), sh = Math.round(h * stripHeight(photo) / H), k = h / H;
@@ -97,7 +104,7 @@ export function drawPhoto(ctx, photo, w = W, h = H) {
   const proj = drawPhotoGl(ctx, photo, 0, 0, w, h);
   if (proj) for (const { c, r } of damageSpots(photo, proj)) drawDamage(ctx, c, r);
   ctx.restore();
-  ctx.strokeStyle = '#fff'; ctx.lineWidth = 14; ctx.strokeRect(0, 0, w, h + sh); // polaroid border
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = 14 * k; ctx.strokeRect(0, 0, w, h + sh); // polaroid border
   const text = photo.caption || (photo.ok ? 'GOOD JOB' : 'COULD BE BETTER');
   const col = photo.caption ? '#1565c0' : photo.ok ? '#43a047' : '#e53935';
   ctx.save();
@@ -114,12 +121,13 @@ export function drawPhoto(ctx, photo, w = W, h = H) {
     lines.forEach((line, i) => ctx.fillText(line, 0, (i - (lines.length - 1) / 2) * 38));
   } else {
     ctx.font = 'bold 40px sans-serif';
-    ctx.scale(Math.min(1, (w - 50) / ctx.measureText(text).width), 1);
+    const fit = Math.min(1, (w - 50) / ctx.measureText(text).width) * k;
+    ctx.scale(fit, fit);
     ctx.fillText(text, 0, 0);
   }
   ctx.restore();
   ctx.save();
-  ctx.font = 'bold 20px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#b71c1c';
+  ctx.font = `bold ${20 * k}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#b71c1c';
   list.forEach((t, n) => ctx.fillText(t, w / 2, h + STRIP * k + (n + 0.5) * LINE * k - 6 * k, w - 50));
   if (photo.score) { ctx.fillStyle = photo.score.total < photo.score.base ? '#e65100' : '#1b5e20'; ctx.fillText(scoreText(photo.score), w / 2, h + STRIP * k + (list.length + 0.5) * LINE * k - 6 * k, w - 50); }
   ctx.restore();

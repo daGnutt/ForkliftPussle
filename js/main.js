@@ -1,4 +1,4 @@
-import './firstplay.js';
+import { firstPlay } from './firstplay.js';
 import { newGame, update, endPhotos, forkUp, forkDown, zoneDone, zoneWonky, score, liveTrucks, topOpen, truckPopChanges, crashAlert, removeTruck, truckView, recallPhotoFor, lostBreakdown, isParked } from './game.js';
 import { buildShiftReport, readShiftMemory, recordShiftReport, ensureHitches, COLOUR_NAMES } from './shiftreport.js';
 import { newEndless, stepEndless, endEndless, endlessScore } from './endless.js';
@@ -19,6 +19,7 @@ import { DAILY_BOARD, dailyDate, dailySeed, dailyAttempt, dailyStreak, startDail
 import { restoreHardPlayed, rememberLevel, rememberGame, splashMode } from './splash-mode.js';
 import { draw, drawResults } from './render.js';
 import { showPhoto, hidePhoto, dodgePhoto, startGallery, stopGallery, clearPhotos } from './photo.js';
+import { createPhotoArchive, createPhotoReel, ensurePhotoRun, makePhotoPreview, PHOTO_DB_NAME } from './photoreel.js';
 import { debugEnabled, createDebug } from './debug.js';
 import { laserAllCones } from './bot/conebot.js';
 import { startBotExplosions, spawnAllBots, setBotCrashHook } from './bot/recovery.js';
@@ -116,6 +117,15 @@ function loadSaved() {
 }
 if (levelParam >= 1) localStorage.removeItem('forklift-state'); // ?level always starts fresh
 else loadSaved();
+ensurePhotoRun(game, { fresh: !waitingForInput });
+// Photo reel archive (js/photoreel.js): write-through at capture, current +
+// previous run per mode. ?firstplay gets its own database so a first-run
+// simulation never sees the real reel.
+const photoArchive = createPhotoArchive({
+  dbName: firstPlay ? `${PHOTO_DB_NAME}-firstplay` : PHOTO_DB_NAME,
+  makePreview: (photo) => makePhotoPreview(photo),
+});
+photoArchive.importSaved(localStorage);
 // Local best now; global top fetched in the background (stale replies are ignored).
 // Endless scores live on level 0 of the seed's boards.
 const boardLevel = () => (game.daily ? DAILY_BOARD : game.endless ? 0 : level);
@@ -345,6 +355,7 @@ function watchBots() {
       else if (b.state === 'working') say('mumble');
     }
   }
+  photoArchive.archiveGame(game); // write-through: new/changed inspector photos only
   if (game.photo && !botSaid.has(game.photo)) { botSaid.add(game.photo); if (!reduceEffectsOn && !loaded && game.status !== 'won') showPhoto(game.photo); } // after the level the gallery shows them
   // Held picture cards: tines in a flagged stack (forkPhoto), or empty forks
   // facing a photographed stack in the sensor zone (photo recall). The card
@@ -510,6 +521,7 @@ function load(n) {
   level = Math.max(1, n);
   localStorage.setItem('forklift-level', String(level));
   game = newGame(level, seed, hard);
+  ensurePhotoRun(game, { fresh: true });
   waitingForInput = false;
   gameplayInputSeen = false;
   if (!splashOn) rememberGame(localStorage, game);
@@ -547,7 +559,9 @@ function loadEndless(fresh = false) {
     }
   }
   if (!game) waitingForInput = false;
+  const resumedEndless = !!game;
   game ||= newEndless(seed, hard);
+  ensurePhotoRun(game, { fresh: !resumedEndless });
   if (!splashOn) rememberGame(localStorage, game);
   partyGameChanged();
   refreshBest();
@@ -1603,6 +1617,7 @@ document.getElementById('seedForm').addEventListener('submit', (e) => {
     catch (err) { window.alert(`Could not start or resume the daily challenge: ${err.message}`); return; }
     stopLocal();
     dailySaveFailed = false;
+    ensurePhotoRun(daily);
     game = daily;
     level = game.level;
     seed = game.seed;
@@ -1974,6 +1989,7 @@ function onGuestGame(m) {
   game = m.endless ? newEndless(seed, hard) : newGame(level, seed, hard);
   game.self = m.slot;
   applySnapshot(game, m.snap);
+  ensurePhotoRun(game); // host's run id rides the snapshot; mint locally only if absent
   mp.guest.predictor.reset(game);
   doneZones = doneSet();
   hitCount = game.hitCount;
@@ -2145,9 +2161,24 @@ autoFsOpt.addEventListener('change', () => {
   autoFs = autoFsOpt.checked;
   localStorage.setItem('forklift-auto-fullscreen', autoFs ? '1' : '0');
 });
+const photoReel = createPhotoReel({
+  archive: photoArchive,
+  elements: {
+    grid: document.getElementById('photoReelGrid'),
+    detail: document.getElementById('photoReelDetail'),
+    detailCanvas: document.getElementById('photoReelCanvas'),
+    detailImage: document.getElementById('photoReelImage'),
+    detailTitle: document.getElementById('photoReelTitle'),
+    status: document.getElementById('photoReelStatus'),
+    savePolaroid: document.getElementById('photoReelSavePolaroid'),
+    saveClean: document.getElementById('photoReelSaveClean'),
+    backToGrid: document.getElementById('photoReelBack'),
+  },
+});
 function showPage(name) {
   for (const p of menuEl.querySelectorAll('.page')) p.hidden = p.dataset.page !== name;
-  (menuEl.querySelector(`.page[data-page="${name}"] .primary, .page[data-page="${name}"] .back`)).focus();
+  if (name === 'photos') photoReel.refresh();
+  [...menuEl.querySelectorAll(`.page[data-page="${name}"] .primary, .page[data-page="${name}"] .back`)].find((el) => el.offsetParent !== null)?.focus();
   menuEl.dataset.page = name;
   if (name === 'rumble') showRumbleSupport();
 }
@@ -2261,6 +2292,7 @@ function startDailyFromMenu() {
   } catch (err) { window.alert(`Could not start or resume the daily challenge: ${err.message}`); return; }
   stopLocal();
   dailySaveFailed = false;
+  ensurePhotoRun(daily);
   game = daily;
   level = game.level;
   seed = game.seed;
@@ -2662,6 +2694,7 @@ document.getElementById('stateImport').addEventListener('click', async () => {
   if (!g.endless) localStorage.setItem('forklift-level', String(level));
   easyOpt.checked = !hard;
   game = g;
+  ensurePhotoRun(game);
   ensureHitches(game).partial = true; // imported state: provenance unknown, totals may not cover this device/level
   rememberGame(localStorage, game);
   recorded = g.status === 'won';
