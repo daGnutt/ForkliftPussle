@@ -108,28 +108,33 @@ export function drawPhoto(ctx, photo, w = W, h = H) {
   const text = photo.caption || (photo.ok ? 'GOOD JOB' : 'COULD BE BETTER');
   const col = photo.caption ? '#1565c0' : photo.ok ? '#43a047' : '#e53935';
   ctx.save();
-  ctx.translate(w / 2, h + (STRIP * k) / 2 + 2); ctx.rotate(-0.04);
+  ctx.translate(w / 2, h + (STRIP * k) / 2 + 2 * k); ctx.rotate(-0.04);
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = col;
+  // Text is measured at the base 400x300 size, so the room it must fit is
+  // the base width too: the same proportions at preview (200), gallery
+  // (400), reel detail (800) and export (1200) sizes. Comparing a base-size
+  // measurement against the scaled width let big renders skip the shrink
+  // and run off the strip.
   if (photo.caption) {
     // Two lines at a readable size, scaled uniformly (never squeezed) if a
     // line still runs wider than the strip.
     const lines = captionLines(text);
     ctx.font = 'bold 34px sans-serif';
     const widest = Math.max(...lines.map((line) => ctx.measureText(line).width));
-    const scale = Math.min(1, (w - 50) / widest) * k;
+    const scale = Math.min(1, (W - 50) / widest) * k;
     ctx.scale(scale, scale);
     lines.forEach((line, i) => ctx.fillText(line, 0, (i - (lines.length - 1) / 2) * 38));
   } else {
     ctx.font = 'bold 40px sans-serif';
-    const fit = Math.min(1, (w - 50) / ctx.measureText(text).width) * k;
+    const fit = Math.min(1, (W - 50) / ctx.measureText(text).width) * k;
     ctx.scale(fit, fit);
     ctx.fillText(text, 0, 0);
   }
   ctx.restore();
   ctx.save();
   ctx.font = `bold ${20 * k}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#b71c1c';
-  list.forEach((t, n) => ctx.fillText(t, w / 2, h + STRIP * k + (n + 0.5) * LINE * k - 6 * k, w - 50));
-  if (photo.score) { ctx.fillStyle = photo.score.total < photo.score.base ? '#e65100' : '#1b5e20'; ctx.fillText(scoreText(photo.score), w / 2, h + STRIP * k + (list.length + 0.5) * LINE * k - 6 * k, w - 50); }
+  list.forEach((t, n) => ctx.fillText(t, w / 2, h + STRIP * k + (n + 0.5) * LINE * k - 6 * k, w - 50 * k));
+  if (photo.score) { ctx.fillStyle = photo.score.total < photo.score.base ? '#e65100' : '#1b5e20'; ctx.fillText(scoreText(photo.score), w / 2, h + STRIP * k + (list.length + 0.5) * LINE * k - 6 * k, w - 50 * k); }
   ctx.restore();
 }
 

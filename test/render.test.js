@@ -4542,6 +4542,31 @@ console.log('render tests passed');
       'the truck caption renders on two lines');
     assert.ok(scales.every(([x, y]) => x === y), 'caption scaling is uniform, not a horizontal squeeze');
   }
+  { // Caption and verdict keep the gallery proportions at every render size
+    // (preview 200, gallery 400, reel detail 800, export 1200): the scale
+    // grows exactly with the picture and the widest line always fits.
+    const scaleAt = (photoAt, w, h) => {
+      const scales = [];
+      const ctx = new Proxy({}, { get: (t, k) => (k === 'measureText' ? (s) => ({ width: s.length * 20 })
+        : k === 'scale' ? (x, y) => scales.push([x, y])
+        : k === 'createLinearGradient' || k === 'createRadialGradient' ? () => ({ addColorStop() {} }) : () => {}),
+        set: () => true });
+      drawPhoto(ctx, photoAt, w, h);
+      return scales.at(-1)[0];
+    };
+    const truck = { ...photo, pens: [{ crash: 0 }, { crash: 0 }],
+      caption: 'WE POSED. THE TRUCK PRETENDED NOT TO NOTICE.' };
+    const widest = 'THE TRUCK PRETENDED NOT TO NOTICE.'.length * 20;
+    for (const [w, h] of [[200, 150], [400, 300], [800, 600], [1200, 900]]) {
+      const scale = scaleAt(truck, w, h);
+      assert.ok(Math.abs(scale - scaleAt(truck, 400, 300) * w / 400) < 1e-9,
+        `caption scale is proportional at ${w}px wide`);
+      assert.ok(widest * scale <= w - 50 * w / 400 + 1e-9,
+        `the widest caption line fits the strip at ${w}px wide`);
+      assert.equal(scaleAt({ ...truck, caption: undefined, ok: true }, w, h), w / 400,
+        `the verdict scales with the picture at ${w}px wide`);
+    }
+  }
   for (const n of [1, 3, 5]) { // the camera frames the whole stack at any height
     const p = { ...photo, layers: Array(n).fill(0), dist: 1.6 }, cam = photoCamera(p, 400, 300), top = n * LEVEL_H;
     for (const z of [0, top]) for (const dx of [-0.5, 0.5]) {
