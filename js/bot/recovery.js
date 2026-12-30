@@ -1,4 +1,6 @@
-import { BOT_R, BOT_SPACE, bots, botKey, botHeight, circlesOf, laneAt, rectDist, truckCircles, assignBotSerial } from './common.js';
+import { BOT_R, BOT_SPACE, bots, botKey, botHeight, carriedBottom, laneAt, rectDist, truckCircles, assignBotSerial } from './common.js';
+import { FL, toWorld } from '../forklift.js';
+import { BOX_HALF_X, halfY, LEVEL_H } from '../geom.js';
 import { nearBox, REPLAN } from './nav.js';
 import { viewingSpot } from './loiter.js';
 import { makeBot } from './cleanbot.js';
@@ -11,7 +13,7 @@ import { dropSorterCargo } from '../game.js';
 import { shiftKindBump, botKindForKey } from '../shiftreport.js';
 
 export const MAX_ROUTE_FAILURES = 5, BOT_OIL_RADIUS = 0.65, RESPAWN_SECS = 1;
-const BOT_IMPACT_SPEED = 2.6;
+const BOT_IMPACT_SPEED = 2.0;
 export const TILE_OPEN_SECS = 0.4, TILE_RISE_SECS = 0.8, TILE_SECS = TILE_OPEN_SECS * 2 + TILE_RISE_SECS;
 const factories = { bot: makeBot, inspector: makeInspector, coneBot: makeConeBot, tapeBot: makeTapeBot, fixBot: makeFixBot, sorterBot: makeSorterBot };
 const explosionQueues = new WeakMap();
@@ -103,11 +105,62 @@ export function explodeBot(g, bot) {
   assignBotSerial(g, bot, key); // the replacement carries the next number, however the old one died
 }
 
+// Footprint rectangles at the bot's height: body, tines and each carried
+// layer low enough to reach it. Rectangles, not the navigation circles, so
+// a side scrape gets a truly lateral contact normal.
+function truckFootprints(t, height) {
+  const rects = [];
+  const add = (lx, ly, hx, hy, a = t.fl.a) => rects.push({ ...toWorld(t.fl, lx, ly), hx, hy, a });
+  add((FL.back + FL.front) / 2, 0, (FL.front - FL.back) / 2, FL.halfW);
+  const forkHeight = Math.min(t.hy ?? t.H ?? 0, t.hf ?? t.hy ?? t.H ?? 0) * LEVEL_H;
+  if (forkHeight <= height)
+    for (const side of [-1, 1])
+      add((FL.tineX0 + FL.tineX1) / 2, side * FL.tineOff, (FL.tineX1 - FL.tineX0) / 2, FL.tineHalf);
+  if (t.carried) for (let i = 0; i < t.carried.length; i++) {
+    if (carriedBottom(t) + i * LEVEL_H > height) continue;
+    const off = t.carriedOffs?.[i] || { x: 0, y: 0 };
+    rects.push({ ...toWorld(t.fl, FL.carryX + off.x, off.y), hx: BOX_HALF_X,
+      hy: halfY(t.carriedPen?.[i]), a: t.fl.a + (t.carriedRots?.[i] ?? t.carriedRel ?? 0) });
+  }
+  return rects;
+}
+
+// Fastest speed at which any contacting part of the truck is moving into
+// the bot, along that part's contact normal. Point velocity is drive plus
+// skid plus rotation (steering yaw and oil/impact spin), so an oil drift
+// sideways into a bot counts, while a tangential sideswipe at full speed
+// measures zero. The bot's own motion never counts: fleeing into the side
+// of a truck is not suicide. -Infinity when nothing touches the bot.
+export function truckImpactNormalSpeed(g, t, bot) {
+  const f = t.fl, omega = f.speed * Math.tan(f.steer || 0) / FL.L + (f.spin || 0);
+  const vx = Math.cos(f.a) * f.speed + (f.sx || 0), vy = Math.sin(f.a) * f.speed + (f.sy || 0);
+  let best = -Infinity;
+  for (const r of truckFootprints(t, botHeight(g, bot))) {
+    const c = Math.cos(r.a), s = Math.sin(r.a), dx = bot.x - r.x, dy = bot.y - r.y;
+    const lx = dx * c + dy * s, ly = -dx * s + dy * c;
+    const qx = Math.max(-r.hx, Math.min(r.hx, lx)), qy = Math.max(-r.hy, Math.min(r.hy, ly));
+    let nx, ny, px, py;
+    if (qx === lx && qy === ly) {
+      // Bot centre inside the footprint: the normal is the nearest edge's.
+      const ex = r.hx - Math.abs(lx), ey = r.hy - Math.abs(ly);
+      const nlx = ex < ey ? Math.sign(lx) || 1 : 0, nly = ex < ey ? 0 : Math.sign(ly) || 1;
+      nx = nlx * c - nly * s; ny = nlx * s + nly * c; px = bot.x; py = bot.y;
+    } else {
+      px = r.x + qx * c - qy * s; py = r.y + qx * s + qy * c;
+      const d = Math.hypot(bot.x - px, bot.y - py);
+      if (d >= BOT_R) continue;
+      nx = (bot.x - px) / d; ny = (bot.y - py) / d;
+    }
+    const rx = px - f.x, ry = py - f.y;
+    best = Math.max(best, (vx - omega * ry) * nx + (vy + omega * rx) * ny);
+  }
+  return best;
+}
+
 export function stepBotImpacts(g) {
   for (const bot of bots(g)) {
     if (bot.show !== 1 || bot.floorTile) continue;
-    const truck = g.trucks.find((t) => !t.gone && Math.abs(t.fl.speed) > BOT_IMPACT_SPEED &&
-      circlesOf(t, botHeight(g, bot)).some((c) => Math.hypot(bot.x - c.x, bot.y - c.y) < c.r + BOT_R));
+    const truck = g.trucks.find((t) => !t.gone && truckImpactNormalSpeed(g, t, bot) > BOT_IMPACT_SPEED);
     if (truck) {
       // A drawing tape bot hit this hard explodes rather than fleeing, but
       // its tape still breaks first, credited to the truck that hit it.

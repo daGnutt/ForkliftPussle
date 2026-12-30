@@ -1833,7 +1833,7 @@ for (const hard of [false, true]) for (const carrying of [false, true]) {
   }
   const bot = game.sorterBot;
   if (!carrying) Object.assign(bot, { x: 12, y: 12, show: 1, mode: 'out' });
-  Object.assign(game.fl, { x: bot.x - 1.5, y: bot.y, a: 0, speed: 3 });
+  Object.assign(game.fl, { x: bot.x - 0.6, y: bot.y, a: 0, speed: 3 });
   update(game, { up: true }, 1 / 120);
   assert.equal(bot.generation, 1);
   assert.ok(bot.burst && game.oil.some((o) => o.id.startsWith('bot:sorterBot:')));

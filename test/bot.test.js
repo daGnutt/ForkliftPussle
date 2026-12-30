@@ -19,7 +19,7 @@ import { floorDecals } from '../js/decals.js';
 import { BOT_WORK_SPACE, WORK_SPEED, FLEE_TURN_RATE, SCARE, CALM, approachGap, motionDistance, botSpeedAtLeast, botKey, botByKey, outranks, laneAt, makeHatch, rectDist, truckCircles, hatchGap, HATCH_CLEARANCE, requestHatch } from '../js/bot/common.js';
 import { laserAllCones, clearConeSpot, conePlacement, coneDoorsOpen, crashSiteContours, CONE_FORKLIFT_RETRY_SECS } from '../js/bot/conebot.js';
 import { FIX_LEAVE_DIST, spotFree } from '../js/bot/fixbot.js';
-import { MAX_ROUTE_FAILURES, BOT_OIL_RADIUS, TILE_SECS, hatchBlocked, floorArrivalSpot, routeResult, explodeBot, stepBotImpacts, stepRecovery, startBotExplosions, stepBotExplosions, spawnAllBots, setBotCrashHook } from '../js/bot/recovery.js';
+import { MAX_ROUTE_FAILURES, BOT_OIL_RADIUS, TILE_SECS, hatchBlocked, floorArrivalSpot, routeResult, explodeBot, stepBotImpacts, truckImpactNormalSpeed, stepRecovery, startBotExplosions, stepBotExplosions, spawnAllBots, setBotCrashHook } from '../js/bot/recovery.js';
 import { stepHead, threatOf, settle, setState, yellIfBlocked, FLARE_CHANCE, FLARE_FIRST_DISTANCE, FLARE_SPACING, setFlareRandom } from '../js/bot/state.js';
 import { goHome, sightHits, viewingSpot, stepLoiter, truckPoseInFrame } from '../js/bot/loiter.js';
 import { stepWorker } from '../js/bot/worker.js';
@@ -627,7 +627,7 @@ for (const kind of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterB
     }
     const bot = kind === 'extraCleaners' ? g.extraCleaners[0] : g[kind];
     g.hard = hard;
-    Object.assign(bot, { x: 10, y: 8, show: 1, mode: 'out', state: 'loiter', path: [] });
+    Object.assign(bot, { x: 9.1, y: 8, show: 1, mode: 'out', state: 'loiter', path: [] });
     Object.assign(g.fl, { x: 8.5, y: 8, a: 0, speed: 3 });
     update(g, { up: true }, 1 / 120);
     assert.equal(bot.generation, 1, `${kind} explodes on impact in ${hard ? 'hard' : 'easy'} mode`);
@@ -638,9 +638,9 @@ for (const kind of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterB
 {
   const g = botGame(), bot = g.bot;
   Object.assign(bot, { x: 10, y: 8, show: 1, mode: 'out' });
-  Object.assign(g.fl, { x: 8.5, y: 8, a: 0, speed: 2.6 });
+  Object.assign(g.fl, { x: 8.5, y: 8, a: 0, speed: 2.0 });
   stepBotImpacts(g);
-  assert.equal(bot.generation || 0, 0, 'slow contact is not destructive');
+  assert.equal(bot.generation || 0, 0, 'head-on contact at the 2.0 threshold is not destructive');
   g.fl.speed = 3;
   bot.show = 0.5;
   stepBotImpacts(g);
@@ -653,9 +653,51 @@ for (const kind of ['bot', 'inspector', 'coneBot', 'tapeBot', 'fixBot', 'sorterB
   stepBotImpacts(g);
   assert.equal(bot.generation || 0, 0, 'raised forks pass above the bot');
   const other = g.trucks[addTruck(g, 'other')];
-  Object.assign(other.fl, { x: 11.5, y: 8, a: 0, speed: -3 });
+  Object.assign(other.fl, { x: 11.5, y: 8, a: 0, speed: -2.5 });
   stepBotImpacts(g);
   assert.equal(bot.generation, 1, 'another forklift can run the bot over in reverse');
+}
+
+// Impact lethality is truck point velocity along the footprint contact
+// normal, not absolute drive speed: sideswipes survive, oil drift kills.
+{
+  const scenario = (botAt, fl, truck = {}) => {
+    const g = botGame(), bot = g.bot;
+    Object.assign(bot, { ...botAt, show: 1, mode: 'out' });
+    Object.assign(g.fl, { x: 10, y: 8, a: 0, speed: 0, steer: 0, sx: 0, sy: 0, spin: 0, ...fl });
+    Object.assign(g.truck, truck);
+    const normal = truckImpactNormalSpeed(g, g.truck, bot);
+    stepBotImpacts(g);
+    return { normal, exploded: (bot.generation || 0) > 0 };
+  };
+  // Tangential sideswipe at full speed: zero normal velocity.
+  let r = scenario({ x: 9.5, y: 8.8 }, { speed: 4 });
+  assert.ok(Math.abs(r.normal) < 1e-9 && !r.exploded, 'full-speed sideswipe survives');
+  // Fleeing into the side of a moving truck: bot motion never counts.
+  r = scenario({ x: 9.5, y: 8.8 }, { speed: 3 });
+  assert.ok(!r.exploded, 'bot fleeing into the side survives');
+  // Head-on just over the threshold, and reverse at its 2.5 maximum.
+  r = scenario({ x: 10.6, y: 8 }, { speed: 2.01 });
+  assert.ok(r.normal > 2 && r.exploded, 'head-on over 2.0 explodes');
+  r = scenario({ x: 7.9, y: 8 }, { speed: -2.5 });
+  assert.ok(Math.abs(r.normal - 2.5) < 1e-9 && r.exploded, 'reversing into a bot explodes');
+  // Oil drift: skid alone, no drive speed, sideways into the bot.
+  r = scenario({ x: 9.5, y: 8.8 }, { sy: 2.1 });
+  assert.ok(Math.abs(r.normal - 2.1) < 1e-9 && r.exploded, 'oil skid into a bot explodes');
+  r = scenario({ x: 9.5, y: 8.8 }, { speed: 3, sy: 1.9 });
+  assert.ok(!r.exploded, 'sideways drift under the threshold survives despite drive speed');
+  // Spin and steering yaw move the tail sideways into a bot.
+  r = scenario({ x: 8.3, y: 7.2 }, { speed: 1, spin: 1.6 });
+  assert.ok(r.normal > 2 && r.exploded, 'oil spin tail sweep explodes');
+  r = scenario({ x: 8.3, y: 7.2 }, { speed: 2, steer: 0.8 });
+  assert.ok(r.normal > 2 && r.exploded, 'steering tail sweep explodes');
+  // Forks and carried load use their own footprint normals.
+  r = scenario({ x: 11.8, y: 8.3 }, { speed: 4 });
+  assert.ok(r.exploded, 'driving a tine into a bot explodes');
+  r = scenario({ x: 11, y: 8.75 }, { speed: 4 }, { carried: [0], carriedPen: [{}], carriedOffs: [{ x: 0, y: 0 }], carriedRots: [0], H: 0, hy: 0, hf: 0 });
+  assert.ok(Math.abs(r.normal) < 1e-9 && !r.exploded, 'sideswiping the carried load survives');
+  r = scenario({ x: 11.7, y: 8 }, { speed: 2.5 }, { carried: [0], carriedPen: [{}], carriedOffs: [{ x: 0, y: 0 }], carriedRots: [0], H: 0, hy: 0, hf: 0 });
+  assert.ok(r.exploded, 'driving the carried load into a bot explodes');
 }
 
 // Extra cleaners choose separate work and return through the normal hatch when demand falls.
@@ -4211,7 +4253,7 @@ for (const [kind, state] of [['inspector', 'working'], ['fixBot', 'right-of-way'
     edges: [false, false, false, false] }];
   const bot = out(g.tapeBot, { x: 5, y: 6, a: 0, state: 'going-to-work',
     tapeJob: { key, edge: 0, from: 0, to: 1, phase: 'draw' } });
-  Object.assign(g.fl, { x: 3.8, y: 6, a: 0, speed: 3 });
+  Object.assign(g.fl, { x: 4.5, y: 6, a: 0, speed: 3 });
   stepBotImpacts(g);
   assert.equal(bot.generation, 1, 'hit harder than the impact threshold, the drawing bot explodes');
   assert.equal(g.tapeBreaks?.length, 1, 'its tape breaks before it explodes');
