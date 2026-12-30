@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   createPhotoArchive, createPhotoReel, collectGamePhotos, ensurePhotoRun, extractSavedPhotoGames,
   photoFilename, retentionPlan, renderPhotoExport, shareOrDownload, supersededStackPhotoIds,
@@ -317,6 +318,7 @@ const gameWith = (runId, photos, extra = {}) => ({
       hidden: false, textContent: '', src: '', width: 0, height: 0, listeners: {},
       addEventListener(type, fn) { el.listeners[type] = fn; },
       focus() { el.focused = true; },
+      replaceChildren() {}, append() {},
       getContext: () => new Proxy({}, {
         get: (target, key) => key === 'measureText' ? () => ({ width: 100 }) : () => {},
         set: () => true,
@@ -327,9 +329,12 @@ const gameWith = (runId, photos, extra = {}) => ({
   const elements = {
     grid: fakeEl(), detail: fakeEl(), detailCanvas: fakeEl(), detailImage: fakeEl(),
     detailTitle: fakeEl(), status: fakeEl(), savePolaroid: fakeEl(), saveClean: fakeEl(),
-    backToGrid: fakeEl(), prevPhoto: fakeEl(), nextPhoto: fakeEl(),
+    back: fakeEl(), topBack: fakeEl(), prevPhoto: fakeEl(), nextPhoto: fakeEl(),
   };
-  const reel = createPhotoReel({ archive: { persistent: true, list: async () => [] }, elements });
+  let exits = 0;
+  const reel = createPhotoReel({
+    archive: { persistent: true, list: async () => [] }, elements, onExit: () => exits++,
+  });
   const run = { runId: 'normal:1:a', mode: 'normal', level: 144 };
   const record = (n) => ({
     id: `${run.runId}\0truck:${n}`, runId: run.runId, key: `truck:${n}`, kind: 'truck', n, t: n,
@@ -337,7 +342,11 @@ const gameWith = (runId, photos, extra = {}) => ({
     photo: { layers: [1], pens: [{}], ok: true, caption: `CAPTION ${n}.`, n, t: n },
   });
   const photos = [record(1), record(2), record(3)];
-  reel.showDetail(run, photos[1], photos);
+  const opener = fakeEl();
+  reel.showDetail(run, photos[1], photos, { opener });
+  assert.equal(elements.grid.hidden, true, 'detail replaces the grid');
+  assert.equal(elements.topBack.hidden, true, 'top Back hides while a photo is enlarged');
+  assert.equal(elements.back.focused, true, 'detail focus lands on Back');
   assert.match(elements.detailTitle.textContent, /2 \/ 3/, 'detail shows position in the run');
   assert.equal(elements.prevPhoto.hidden, false, 'side buttons show for a multi-photo run');
   elements.nextPhoto.listeners.click();
@@ -353,6 +362,36 @@ const gameWith = (runId, photos, extra = {}) => ({
   reel.showDetail(run, photos[0], [photos[0]]);
   assert.equal(elements.prevPhoto.hidden, true, 'no side buttons for a single photo');
   assert.equal(reel.step(1), false, 'single photo does not step');
+
+  // Back from the enlarged photo returns to the reel grid, not the menu,
+  // and refocuses the thumbnail that opened it; Back from the grid exits.
+  elements.back.listeners.click();
+  assert.equal(elements.detail.hidden, true, 'Back closes the enlarged photo');
+  assert.equal(elements.grid.hidden, false, 'Back returns to all photos');
+  assert.equal(elements.topBack.hidden, false, 'top Back returns with the grid');
+  assert.equal(reel.selected, null);
+  assert.equal(opener.focused, true, 'focus returns to the opening thumbnail');
+  assert.equal(exits, 0, 'detail Back does not leave the reel');
+  assert.equal(reel.handleBack(), false, 'grid Back is not consumed by the reel');
+  elements.back.listeners.click();
+  assert.equal(exits, 1, 'grid Back leaves the reel');
+
+  // Escape/gamepad Back share handleBack: consumed only in detail.
+  reel.showDetail(run, photos[0], photos);
+  assert.equal(reel.handleBack(), true, 'detail Back is consumed');
+  assert.equal(elements.grid.hidden, false);
+  globalThis.document = { createElement: () => ({ className: '', textContent: '' }) };
+  await reel.refresh();
+  delete globalThis.document;
+  assert.equal(elements.topBack.hidden, false, 'refresh shows the grid top Back');
+  assert.equal(elements.detail.hidden, true);
+
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  assert.doesNotMatch(html, /All photos/, 'no All photos button remains');
+  assert.match(html, /id="photoReelTopBack" class="back" data-go="main"/,
+    'reel grid has a top Back to the menu');
+  assert.match(html, /id="photoReelBack" class="back"/,
+    'bottom Back is the context-aware reel Back');
 }
 
 console.log('photoreel tests passed');

@@ -849,7 +849,7 @@ const input = createInput({
   menuToggle: () => { if (crashOpen) return; if (view.menuOpen) toggleMenu(false); else if (!splashOn && !recordOpen) toggleMenu(true); else if (splashOn && !splashPanel.classList.contains('loading') && !document.documentElement.classList.contains('autostart')) highlightedStart().click(); },
   menuNav: (dir) => padMenuNav(dir),
   menuSelect: () => { if (crashOpen) { crashPromptEl.contains(document.activeElement) ? document.activeElement.click() : closeCrashPrompt('yesOnce'); return; } if (recordOpen) { (document.activeElement?.tagName === 'BUTTON' ? document.activeElement : game.endless ? recordSave : recordSaveContinue).click(); return; } if (!mp && view.vote?.status === 'active') return; if (splashOn && !splashPanel.classList.contains('loading') && !document.documentElement.classList.contains('autostart')) highlightedStart().click(); else if (!splashOn && view.menuOpen) document.activeElement?.click?.(); },
-  menuBack: () => { if (crashOpen) { closeCrashPrompt('noOnce'); return; } if (!mp && view.vote?.status === 'active') return; if (!view.menuOpen) return; if (menuEl.dataset.page !== 'main') showPage(parentPage()); else toggleMenu(false); },
+  menuBack: () => { if (crashOpen) { closeCrashPrompt('noOnce'); return; } if (!mp && view.vote?.status === 'active') return; if (!view.menuOpen) return; if (menuEl.dataset.page !== 'main') goBack(); else toggleMenu(false); },
   blocked: () => splashOn || recordOpen || crashOpen || !!view.menuOpen || !!galleryPhase,
 });
 
@@ -2195,10 +2195,12 @@ const photoReel = createPhotoReel({
     status: document.getElementById('photoReelStatus'),
     savePolaroid: document.getElementById('photoReelSavePolaroid'),
     saveClean: document.getElementById('photoReelSaveClean'),
-    backToGrid: document.getElementById('photoReelBack'),
+    back: document.getElementById('photoReelBack'),
+    topBack: document.getElementById('photoReelTopBack'),
     prevPhoto: document.getElementById('photoReelPrev'),
     nextPhoto: document.getElementById('photoReelNext'),
   },
+  onExit: () => showPage('main'),
 });
 function showPage(name) {
   for (const p of menuEl.querySelectorAll('.page')) p.hidden = p.dataset.page !== name;
@@ -2209,6 +2211,12 @@ function showPage(name) {
 }
 // The page the current page's Back button goes to (subpages like Rumble return to Controls).
 const parentPage = () => menuEl.querySelector('.page:not([hidden]) .back')?.dataset.go || 'main';
+// Back from an enlarged photo returns to the reel grid first; every other
+// page (and the reel grid itself) goes to its parent page.
+function goBack() {
+  if (menuEl.dataset.page === 'photos' && photoReel.handleBack()) return;
+  showPage(parentPage());
+}
 menuEl.addEventListener('click', (e) => {
   const b = e.target.closest('[data-go]');
   if (b) showPage(b.dataset.go);
@@ -2636,7 +2644,7 @@ window.addEventListener('keydown', (e) => {
   if (e.target.closest?.('#keyMap')) { if (e.code === 'Enter' || e.code === 'Space') pickKeys(e); if (e.code !== 'Escape') return; }
   const typing = e.target === menuLevel || e.target === pullName || e.target.id === 'mpVoteLevelNumber';
   if (e.target === stateText) { if (e.code === 'Escape') { e.preventDefault(); showPage('main'); } return; }
-  if (e.code === 'Escape' && menuEl.dataset.page !== 'main') { e.preventDefault(); showPage(parentPage()); return; }
+  if (e.code === 'Escape' && menuEl.dataset.page !== 'main') { e.preventDefault(); goBack(); return; }
   if (e.target.closest?.('#reportForm')) return;
   if (e.code === 'Escape' || (e.code === 'KeyP' && !typing)) { e.preventDefault(); toggleMenu(false); return; }
   if (e.code === 'Enter' && e.target.closest?.('#mpVote, #mpList, #mpVotingSetting')) return;

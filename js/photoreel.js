@@ -540,11 +540,12 @@ export async function shareOrDownload(blob, filename, nav = globalThis.navigator
 // next photo of the same run (wrapping around), save/share with or without
 // the polaroid. Preview Blobs are the thumbnails and the fallback when a
 // scene no longer renders.
-export function createPhotoReel({ archive, elements, onOpen = null }) {
+export function createPhotoReel({ archive, elements, onOpen = null, onExit = null }) {
   const { grid, detail, detailCanvas, detailImage, detailTitle, status,
-    savePolaroid, saveClean, backToGrid, prevPhoto = null, nextPhoto = null } = elements;
+    savePolaroid, saveClean, back, topBack = null, prevPhoto = null, nextPhoto = null } = elements;
   let groups = [];
   let selected = null; // { run, record, photos } — photos is the run's sequence for prev/next
+  let opener = null; // thumbnail that opened the detail, refocused on Back
   let objectUrls = [];
 
   const clearUrls = () => { objectUrls.forEach((url) => URL.revokeObjectURL(url)); objectUrls = []; };
@@ -555,11 +556,13 @@ export function createPhotoReel({ archive, elements, onOpen = null }) {
     return url;
   };
 
-  function showDetail(run, record, photos = null, { focus = true } = {}) {
+  function showDetail(run, record, photos = null, { focus = true, opener: nextOpener = null } = {}) {
     const sequence = photos?.length ? photos
       : groups.find((group) => group.run.runId === run.runId)?.photos || [record];
     selected = { run, record, photos: sequence };
+    if (nextOpener) opener = nextOpener;
     grid.hidden = true;
+    if (topBack) topBack.hidden = true;
     detail.hidden = false;
     const index = sequence.indexOf(record);
     detailTitle.textContent = `${runLabel(run)} — ${photoLabel(record)}`
@@ -581,7 +584,22 @@ export function createPhotoReel({ archive, elements, onOpen = null }) {
     detailImage.hidden = !url;
     if (url) detailImage.src = url;
     status.textContent = rendered || url ? '' : 'This photo can no longer be rendered.';
-    if (focus) backToGrid.focus?.();
+    if (focus) back.focus?.();
+  }
+
+  // Back from an enlarged photo returns to the reel grid (refocusing the
+  // thumbnail that opened it); Back from the grid leaves the reel. Returns
+  // whether it consumed the Back, so Escape/gamepad Back can do the same.
+  function handleBack() {
+    if (detail.hidden) return false;
+    detail.hidden = true;
+    grid.hidden = false;
+    if (topBack) topBack.hidden = false;
+    selected = null;
+    status.textContent = '';
+    (opener?.isConnected === false ? topBack || back : opener || topBack || back)?.focus?.();
+    opener = null;
+    return true;
   }
 
   // Previous/next photo of the same run, wrapping at both ends. Focus stays
@@ -599,7 +617,9 @@ export function createPhotoReel({ archive, elements, onOpen = null }) {
     status.textContent = 'Loading photos…';
     detail.hidden = true;
     grid.hidden = false;
+    if (topBack) topBack.hidden = false;
     selected = null;
+    opener = null;
     try { groups = await archive.list(); }
     catch { groups = []; }
     clearUrls();
@@ -640,7 +660,7 @@ export function createPhotoReel({ archive, elements, onOpen = null }) {
         const label = document.createElement('span');
         label.textContent = record.kind === 'truck' ? 'Truck' : record.kind === 'area' ? 'Area' : 'Stack';
         button.append(label);
-        button.addEventListener('click', () => showDetail(run, record, photos));
+        button.addEventListener('click', () => showDetail(run, record, photos, { opener: button }));
         row.append(button);
       }
       grid.append(row);
@@ -677,14 +697,9 @@ export function createPhotoReel({ archive, elements, onOpen = null }) {
   });
   savePolaroid.addEventListener('click', () => save(true));
   saveClean.addEventListener('click', () => save(false));
-  backToGrid.addEventListener('click', () => {
-    detail.hidden = true;
-    grid.hidden = false;
-    selected = null;
-    status.textContent = '';
-  });
+  back.addEventListener('click', () => { if (!handleBack()) onExit?.(); });
 
-  return { refresh, showDetail, step, get groups() { return groups; }, get selected() { return selected; } };
+  return { refresh, showDetail, step, handleBack, get groups() { return groups; }, get selected() { return selected; } };
 }
 
 async function cropPreviewClean(preview) {
