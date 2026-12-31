@@ -6,6 +6,8 @@ import { newGame } from '../js/game.js';
 import { dynamicMeshes } from '../js/gl/scene.js';
 import { parseColor } from '../js/gl/mesh.js';
 import { setDecalsEnabled } from '../js/decals.js';
+import { setBeaconLightsEnabled } from '../js/beacon-lights.js';
+import { setThemeMode } from '../js/theme.js';
 
 const rooms = [{ x: 0, y: 0, w: 10, h: 12 }, { x: 11, y: 0, w: 10, h: 12 }];
 const doors = [{ x: 10, y: 1.5, w: 1, h: 2 }, { x: 10, y: 8.5, w: 1, h: 2 }];
@@ -141,11 +143,31 @@ assert.equal(doorBeaconLit('steady', 0.6), true);
   };
   setDecalsEnabled(true);
   const mesh = dynamicMeshes(g, 'ov', [10.5, 2.5]).opaque;
-  assert.ok(countColor(mesh, '#ff2020') > 0, 'red beacons rendered');
+  assert.ok(countColor(mesh, '#ff3030') > 0, 'red beacons rendered');
   assert.ok(countColor(mesh, '#ffa000') > 0, 'amber beacons rendered');
+  // The red strobe casts one merged point light on the truck side, in
+  // sync with the lit phase, in light and dark themes alike.
+  const redLights = (game) => dynamicMeshes(game, 'ov', [10.5, 2.5]).lights
+    .filter((l) => l.col[0] > 1 && l.col[1] < 0.1 && l.r === 4.2);
+  setBeaconLightsEnabled(true);
+  for (const theme of ['light', 'dark']) {
+    setThemeMode(theme);
+    const lights = redLights(g);
+    assert.equal(lights.length, 1, `${theme}: one merged red door light`);
+    assert.equal(Math.sign(lights[0].x - 10.5), dir, `${theme}: light on the truck side`);
+    assert.ok(dynamicMeshes(g, 'ov', [10.5, 2.5]).lights.length <= 24, `${theme}: within light budget`);
+  }
+  setThemeMode('light');
+  g.clock = 0.2; // red strobe off phase
+  assert.equal(redLights(g).length, 0, 'light pulses with the strobe');
+  g.clock = 0.05;
+  setBeaconLightsEnabled(false);
+  assert.equal(redLights(g).length, 0, 'beacon-lights preference governs the door light');
+  setBeaconLightsEnabled(true);
   setDecalsEnabled(false);
   const bare = dynamicMeshes(g, 'ov', [10.5, 2.5]).opaque;
-  assert.equal(countColor(bare, '#ff2020'), 0, 'decals off hides door beacons');
+  assert.equal(countColor(bare, '#ff3030'), 0, 'decals off hides door beacons');
+  assert.equal(redLights(g).length, 0, 'decals off hides the door light');
   setDecalsEnabled(true);
 }
 

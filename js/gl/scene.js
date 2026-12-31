@@ -291,9 +291,10 @@ function addDoorBeacons(om, g, mode) {
         const kind = signals[index].red.includes(sv) ? 'red'
           : signals[index].amber.includes(sv) ? 'amber' : 'steady';
         const lit = doorBeaconLit(kind, g.clock || 0);
-        const color = kind === 'red' ? (lit ? '#ff2020' : '#4a0d0d')
+        const color = kind === 'red' ? (lit ? '#ff3030' : '#4a0d0d')
           : lit ? '#ffa000' : '#5a3a00';
-        om.cuboid(x, y, 0, 0.056, 0.056, 2.05 * k, 2.25 * k, color, { emissive: lit });
+        const hs = kind === 'red' && lit ? 0.072 : 0.056;
+        om.cuboid(x, y, 0, hs, hs, 2.05 * k, 2.25 * k, color, { emissive: lit });
       }
     }
   });
@@ -573,6 +574,28 @@ function truckLights(g, out, headsOnly = false) {
   if (f.brake) for (const side of [-1, 1]) lamp(TAIL_X, side * LAMP_Y, TAIL_Z, 2.2, [0.8, 0.1, 0.06], back, 0.3);
 }
 
+// One merged red point light per wrong-way door side, pulsed in exact
+// sync with the truck-side beacon strobe. Reserved ahead of sparks/bot
+// beacons in dynamicMeshes so the warning survives the shared budget;
+// still governed by the beacon-lights preference and decals switch.
+function doorRedLights(g, eye) {
+  if (!beaconLightsOn() || !decalsEnabled() || !g.doors?.length) return [];
+  if (!doorBeaconLit('red', g.clock || 0)) return [];
+  const signals = doorBeaconSignals(g), out = [];
+  g.doors.forEach((d, index) => {
+    if (!signals[index].red.length) return;
+    const cx = d.x + d.w / 2, cy = d.y + d.h / 2, vert = d.h > d.w, th = vert ? d.w : d.h;
+    for (const sv of signals[index].red) {
+      const v = sv * (th / 2 + 0.08);
+      const x = vert ? cx + v : cx, y = vert ? cy : cy + v;
+      const dist = Math.hypot(x - eye[0], y - eye[1]);
+      if (dist > 25) continue;
+      out.push({ x, y, z: 2.15, r: 4.2, col: [1.25, 0.045, 0.035], d: dist, noShadow: true, decay: 1.3 });
+    }
+  });
+  return out.sort((p, q) => p.d - q.d);
+}
+
 // A coloured glow from each bot's lit light-bar side, in its beacon colour.
 function beaconLights(g, eye) {
   if (!beaconLightsOn()) return [];
@@ -696,9 +719,11 @@ export function dynamicMeshes(g, mode, eye, driverCamera = null, reusable = fals
   const sparkLights = g.photoScene ? [] : addParticles(om, tm, g, eye);
   const flashlight = g.photoScene ? g.photoLight : g.hatch && inspectorFlashlight(g.inspector, g);
   const lights = flashlight ? [flashlight] : [];
-  if (theme().dark) lights.push(...darkLights(g, eye).slice(0, LIGHT_MAX - lights.length));
+  const doorLights = g.photoScene ? [] : doorRedLights(g, eye).slice(0, LIGHT_MAX - lights.length);
+  if (theme().dark) lights.push(...darkLights(g, eye).slice(0, Math.max(0, LIGHT_MAX - lights.length - doorLights.length)));
   if (!theme().dark) for (const t of [...(!g.truck.gone ? [g] : []), ...otherTrucksShown(g)]) if (crashBlink(t)) truckLights(t, lights, true);
-  lights.length = Math.min(lights.length, LIGHT_MAX);
+  lights.length = Math.min(lights.length, Math.max(0, LIGHT_MAX - doorLights.length));
+  lights.push(...doorLights);
   lights.push(...sparkLights.slice(0, Math.max(0, LIGHT_MAX - lights.length)));
   lights.push(...beaconLights(g, eye).slice(0, Math.max(0, LIGHT_MAX - lights.length)));
   return { opaque: om, trans: tm, lights };
