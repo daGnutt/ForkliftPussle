@@ -335,6 +335,7 @@ body.completion #touch, body.completion #tutorial, body.completion footer { visi
 /* Photo reel (js/photoreel.js): grouped thumbnails, tap to enlarge. */
 #photoReelGrid { display: flex; flex-direction: column; gap: 8px; }
 #photoReelGrid h4 { margin: 6px 0 0; }
+.photo-reel-run-times { margin: -4px 0 0; opacity: .75; font-size: .85em; }
 .photo-reel-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 #menu button.photo-reel-thumb { display: flex; flex-direction: column; gap: 4px; align-items: stretch; padding: 4px; background: rgba(128,128,128,.14); color: var(--fg); font-size: .75em; font-weight: normal; }
 #menu button.photo-reel-thumb img, #menu button.photo-reel-thumb canvas { display: block; width: 100%; height: auto; aspect-ratio: 200 / 191; object-fit: cover; background: #fff; border-radius: 2px; }

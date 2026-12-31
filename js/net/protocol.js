@@ -65,6 +65,7 @@ export function snapshot(g, withStacks = true, withPhotoScenes = true) {
     fireworkEvents: r.fireworkEvents || [],
     tapeFireworks: r.tapeFireworks || null,
     photoRunId: r.photoRunId || null, photoRunStartedAt: r.photoRunStartedAt || null,
+    photoRunStartedAtKnown: r.photoRunStartedAtKnown ?? null,
     repair: r.repair,
     hatch: r.hatch,
     bot: r.bot,
@@ -125,6 +126,8 @@ export function applySnapshot(g, s) {
   g.tapeFireworks = s.tapeFireworks || null;
   if (s.photoRunId) g.photoRunId = s.photoRunId;
   if (s.photoRunStartedAt) g.photoRunStartedAt = s.photoRunStartedAt;
+  if (s.photoRunStartedAtKnown !== undefined && s.photoRunStartedAtKnown !== null)
+    g.photoRunStartedAtKnown = !!s.photoRunStartedAtKnown;
   if (s.repair !== undefined) setStation(g, s.repair);
   if (s.hatch !== undefined) g.hatch = s.hatch;
   if (s.bot !== undefined) g.bot = s.bot;

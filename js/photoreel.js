@@ -53,8 +53,13 @@ export function ensurePhotoRun(game, { fresh = false, now = Date.now(), random =
         : legacyPhotoRunId(mode, finite(game.level) ? game.level : null,
           finite(game.seed) ? game.seed : null, game.daily);
     game.photoRunStartedAt = now;
+    // A fresh run's start is real. A legacy resume only learns about the
+    // run now, so its start stays unknown rather than becoming "now" in
+    // the reel subtitle; the timestamp still orders retention.
+    game.photoRunStartedAtKnown = fresh;
   } else if (!finite(game.photoRunStartedAt)) {
     game.photoRunStartedAt = now;
+    game.photoRunStartedAtKnown = false;
   }
   return game.photoRunId;
 }
@@ -71,7 +76,11 @@ export function photoRunContext(game, now = Date.now()) {
     hard: !!game.hard,
     dailyDate: mode === 'daily' ? game.daily : null,
     startedAt: finite(game.photoRunStartedAt) ? game.photoRunStartedAt : now,
+    startedAtKnown: game.photoRunStartedAtKnown !== false,
     finishedAt: game.status === 'won' || game.status === 'over' ? now : null,
+    // An imported save that is already won/over finished at some unknown
+    // earlier time; migration time is not its end time.
+    finishedAtKnown: game.photoRunFinishedAtKnown !== false,
   };
 }
 
@@ -243,6 +252,38 @@ export function runLabel(run) {
   return `Level ${run.level ?? '?'}`;
 }
 
+// Run subtitle for the reel grid: local Swedish-style date/time
+// (2026-12-31 17:03–17:28), so the photos can be placed roughly in time.
+// Imported/legacy runs may only have a synthesized ordering timestamp
+// (migration time, or a daily date at UTC midnight); those are shown as
+// unknown instead of pretending to be the real start/end. An unfinished
+// run simply has no end yet.
+export function photoRunTimeLabel(run, { timeZone = undefined } = {}) {
+  const valid = (value) => finite(value) && value > 0 ? value : null;
+  let startedAt = run?.startedAtKnown === false ? null : valid(run?.startedAt);
+  if (startedAt && run.startedAtKnown === undefined
+    && (String(run.runId || '').startsWith('legacy:')
+      || (run.mode === 'daily' && startedAt === Date.parse(`${run.dailyDate}T00:00:00Z`))))
+    startedAt = null;
+  let finishedAt = run?.finishedAtKnown === false ? null : valid(run?.finishedAt);
+  if (startedAt && finishedAt && finishedAt < startedAt) finishedAt = null;
+  const dateFormat = new Intl.DateTimeFormat('sv-SE', {
+    timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+  });
+  const timeFormat = new Intl.DateTimeFormat('sv-SE', {
+    timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  });
+  const stamp = (value) => `${dateFormat.format(value)} ${timeFormat.format(value)}`;
+  if (startedAt && finishedAt) {
+    return dateFormat.format(startedAt) === dateFormat.format(finishedAt)
+      ? `${stamp(startedAt)}–${timeFormat.format(finishedAt)}`
+      : `${stamp(startedAt)} – ${stamp(finishedAt)}`;
+  }
+  if (startedAt) return `Started ${stamp(startedAt)}`;
+  if (finishedAt) return `Finished ${stamp(finishedAt)}`;
+  return 'Time unknown';
+}
+
 export function photoLabel(record) {
   const photo = record?.photo || {};
   if (record?.kind === 'truck') return photo.caption || 'Truck portrait';
@@ -286,6 +327,14 @@ export function extractSavedPhotoGames(store, now = Date.now()) {
         // it counts as current for retention, not as the oldest run ever.
         photoRunStartedAt: finite(state.photoRunStartedAt) ? state.photoRunStartedAt
           : finite(dailyStart) ? dailyStart : now,
+        // Saves from before the known flag: a legacy id, or a daily start
+        // exactly at UTC midnight, is a synthesized ordering time.
+        photoRunStartedAtKnown: typeof state.photoRunStartedAtKnown === 'boolean'
+          ? state.photoRunStartedAtKnown
+          : finite(state.photoRunStartedAt)
+            && !(typeof state.photoRunId === 'string' && state.photoRunId.startsWith('legacy:'))
+            && state.photoRunStartedAt !== dailyStart,
+        photoRunFinishedAtKnown: false,
       },
       imported: true, resumable,
     });
@@ -526,10 +575,25 @@ export function createPhotoArchive({ indexedDB = globalThis.indexedDB, dbName = 
     const superseded = new Set(supersededStackPhotoIds(combined));
     const photoCount = combined.filter((photo) =>
       photo.runId === context.runId && !superseded.has(photo.id)).length;
+    const startedAt = oldRun?.startedAt || context.startedAt || now();
+    const startedAtKnown = oldRun?.startedAt
+      ? oldRun.startedAtKnown ?? (context.startedAt === oldRun.startedAt
+        ? context.startedAtKnown : undefined)
+      : context.startedAtKnown;
+    // The first genuine finish wins: re-archiving a won/over game later
+    // (reload, reel open, a late photo) must not move its end time. An
+    // imported finish is unknown and never overwrites a genuine one.
+    const finishedAt = oldRun?.finishedAt
+      && !(oldRun.finishedAtKnown === false && context.finishedAt && context.finishedAtKnown)
+      ? oldRun.finishedAt
+      : context.finishedAtKnown ? context.finishedAt || oldRun?.finishedAt || null
+        : oldRun?.finishedAt || null;
+    const finishedAtKnown = !finishedAt ? null
+      : finishedAt === oldRun?.finishedAt
+        ? oldRun.finishedAtKnown ?? context.finishedAtKnown
+        : context.finishedAtKnown;
     const run = {
-      ...oldRun, ...context,
-      startedAt: oldRun?.startedAt || context.startedAt || now(),
-      finishedAt: context.finishedAt || oldRun?.finishedAt || null,
+      ...oldRun, ...context, startedAt, startedAtKnown, finishedAt, finishedAtKnown,
       photoCount,
     };
     const persistent = await write({ runs: [run], photos: records });
@@ -952,6 +1016,10 @@ export function createPhotoReel({ archive, elements, onOpen = null, onExit = nul
       const heading = document.createElement('h4');
       heading.textContent = runLabel(run);
       grid.append(heading);
+      const times = document.createElement('p');
+      times.className = 'photo-reel-run-times';
+      times.textContent = photoRunTimeLabel(run);
+      grid.append(times);
       const row = document.createElement('div');
       row.className = 'photo-reel-grid';
       for (const record of photos) {

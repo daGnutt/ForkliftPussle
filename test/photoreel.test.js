@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   createPhotoArchive, createPhotoReel, collectGamePhotos, ensurePhotoRun, extractSavedPhotoGames,
-  photoFilename, referencedPhotoIds, refreshSplashPhotoButton, retentionPlan, renderPhotoExport,
+  photoFilename, photoRunTimeLabel, referencedPhotoIds, refreshSplashPhotoButton, retentionPlan, renderPhotoExport,
   shareOrDownload, supersededStackPhotoIds,
 } from '../js/photoreel.js';
 
@@ -88,6 +88,13 @@ const gameWith = (runId, photos, extra = {}) => ({
   // assigned it, so its migrated scenes reattach instead of orphaning.
   assert.equal(ensurePhotoRun({ level: 144, seed: 7, hard: true }), 'legacy:normal:144:7');
   assert.equal(ensurePhotoRun({ level: 0, seed: 7, hard: true, endless: {} }), 'legacy:endless:null:7');
+  const legacy = { level: 144, seed: 7, hard: true };
+  ensurePhotoRun(legacy, { now: 123456 });
+  assert.equal(legacy.photoRunStartedAtKnown, false,
+    'a legacy resume does not claim migration time as its start');
+  const freshRun = { level: 145, seed: 7, hard: true };
+  ensurePhotoRun(freshRun, { fresh: true, now: 123456, random: () => 0.5 });
+  assert.equal(freshRun.photoRunStartedAtKnown, true, 'a fresh run knows its start');
 }
 
 { // collection: perfect stack scene comes from game.photo, keys match net code
@@ -338,10 +345,12 @@ const gameWith = (runId, photos, extra = {}) => ({
 { // reel detail: left/right sides step within the run, wrapping at both ends
   const fakeEl = () => {
     const el = {
-      hidden: false, textContent: '', src: '', width: 0, height: 0, listeners: {},
+      hidden: false, textContent: '', src: '', width: 0, height: 0, listeners: {}, children: [],
       addEventListener(type, fn) { el.listeners[type] = fn; },
+      setAttribute(name, value) { el[name] = value; },
       focus() { el.focused = true; },
-      replaceChildren() {}, append() {},
+      replaceChildren() { el.children = []; },
+      append(...children) { el.children.push(...children); },
       getContext: () => new Proxy({}, {
         get: (target, key) => key === 'measureText' ? () => ({ width: 100 }) : () => {},
         set: () => true,
@@ -355,8 +364,9 @@ const gameWith = (runId, photos, extra = {}) => ({
     back: fakeEl(), topBack: fakeEl(), prevPhoto: fakeEl(), nextPhoto: fakeEl(),
   };
   let exits = 0;
+  const reelArchive = { persistent: true, list: async () => [] };
   const reel = createPhotoReel({
-    archive: { persistent: true, list: async () => [] }, elements, onExit: () => exits++,
+    archive: reelArchive, elements, onExit: () => exits++,
   });
   const run = { runId: 'normal:1:a', mode: 'normal', level: 144 };
   const record = (n) => ({
@@ -403,11 +413,22 @@ const gameWith = (runId, photos, extra = {}) => ({
   reel.showDetail(run, photos[0], photos);
   assert.equal(reel.handleBack(), true, 'detail Back is consumed');
   assert.equal(elements.grid.hidden, false);
-  globalThis.document = { createElement: () => ({ className: '', textContent: '' }) };
+  globalThis.document = { createElement: () => fakeEl() };
   await reel.refresh();
-  delete globalThis.document;
   assert.equal(elements.topBack.hidden, false, 'refresh shows the grid top Back');
   assert.equal(elements.detail.hidden, true);
+  // Each run heading carries its start/end subtitle above the thumbnails.
+  const timedRun = { ...run, startedAt: Date.parse('2026-12-31T16:03:00Z'),
+    finishedAt: Date.parse('2026-12-31T16:28:00Z') };
+  reelArchive.list = async () => [{ run: timedRun, photos }];
+  await reel.refresh();
+  delete globalThis.document;
+  assert.equal(elements.grid.children[0].textContent, 'Level 144');
+  assert.equal(elements.grid.children[1].className, 'photo-reel-run-times');
+  assert.match(elements.grid.children[1].textContent,
+    /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}–\d{2}:\d{2}$/,
+    'run subtitle shows Swedish-style local start/end times');
+  assert.equal(elements.grid.children[2].className, 'photo-reel-grid');
 
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   assert.doesNotMatch(html, /All photos/, 'no All photos button remains');
@@ -417,6 +438,84 @@ const gameWith = (runId, photos, extra = {}) => ({
     'bottom Back is the context-aware reel Back');
 }
 
+
+{ // run subtitle: Swedish-style local times, no invented imported times
+  const tz = { timeZone: 'Europe/Stockholm' };
+  const start = Date.parse('2026-12-31T16:03:00Z'); // 17:03 in Stockholm
+  const end = Date.parse('2026-12-31T16:28:00Z');
+  assert.equal(photoRunTimeLabel({ startedAt: start, finishedAt: end }, tz),
+    '2026-12-31 17:03–17:28', 'same-day start/end subtitle');
+  assert.equal(photoRunTimeLabel({
+    startedAt: Date.parse('2026-12-31T22:50:00Z'),
+    finishedAt: Date.parse('2026-12-31T23:20:00Z'),
+  }, tz), '2026-12-31 23:50 – 2027-01-01 00:20', 'cross-midnight subtitle');
+  assert.equal(photoRunTimeLabel({ mode: 'endless', startedAt: start, finishedAt: null }, tz),
+    'Started 2026-12-31 17:03', 'ongoing endless has no invented end');
+  assert.equal(photoRunTimeLabel({ startedAt: null, finishedAt: end }, tz),
+    'Finished 2026-12-31 17:28');
+  assert.equal(photoRunTimeLabel({
+    runId: 'legacy:normal:144:7', mode: 'normal', startedAt: start, finishedAt: end,
+    finishedAtKnown: false,
+  }, tz), 'Time unknown', 'legacy/imported synthesized times are not shown as real');
+  assert.equal(photoRunTimeLabel({
+    runId: 'daily:2026-12-31', mode: 'daily', dailyDate: '2026-12-31',
+    startedAt: Date.parse('2026-12-31T00:00:00Z'), finishedAt: null,
+  }, tz), 'Time unknown', 'an imported daily UTC-midnight start is not a real start');
+  assert.equal(photoRunTimeLabel({ startedAt: end, finishedAt: start }, tz),
+    'Started 2026-12-31 17:28', 'an end before the start is discarded');
+
+  // Imported saves carry provenance: stored starts are known, synthesized
+  // daily/legacy starts and already-finished imports are not.
+  const importedStore = {
+    length: 3,
+    key: (i) => ['forklift-state', 'forklift-endless-state', 'forklift-daily'][i] ?? null,
+    getItem(key) {
+      if (key === 'forklift-state') return JSON.stringify({
+        level: 144, seed: 7, hard: true,
+        state: { status: 'won', inspections: { photos: {}, areaPhotos: {}, truckPhotos: [] } },
+      });
+      if (key === 'forklift-endless-state') return JSON.stringify({
+        seed: 7, hard: true,
+        state: { status: 'play', photoRunId: 'endless:abc', photoRunStartedAt: start,
+          inspections: { photos: {}, areaPhotos: {}, truckPhotos: [] } },
+      });
+      if (key === 'forklift-daily') return JSON.stringify([{ date: '2026-12-31', save: {
+        level: 22, seed: 20261231, hard: true,
+        state: { status: 'play', inspections: { photos: {}, areaPhotos: {}, truckPhotos: [] } },
+      } }]);
+      return null;
+    },
+  };
+  const imported = extractSavedPhotoGames(importedStore, end);
+  const byMode = Object.fromEntries(imported.map((entry) => [
+    entry.game.endless ? 'endless' : entry.game.daily ? 'daily' : 'normal', entry.game,
+  ]));
+  assert.equal(byMode.normal.photoRunStartedAtKnown, false, 'legacy normal import start unknown');
+  assert.equal(byMode.normal.photoRunFinishedAtKnown, false, 'imported won finish unknown');
+  assert.equal(byMode.endless.photoRunStartedAtKnown, true, 'stored endless start known');
+  assert.equal(byMode.daily.photoRunStartedAtKnown, false, 'synthesized daily start unknown');
+
+  // A genuine finish is written once and does not drift on later archiving;
+  // an imported unknown finish never overwrites it.
+  let clock = start;
+  const archive = createPhotoArchive({
+    indexedDB: null, now: () => clock, makePreview: async () => null,
+  });
+  const won = gameWith('normal:time:a', { z1: photo(1, 10) }, { startedAt: start });
+  won.status = 'won';
+  await archive.archiveGame(won);
+  clock = end;
+  won.inspections.photos.z2 = photo(2, 20);
+  await archive.archiveGame(won);
+  const importedWon = { ...won, photoRunFinishedAtKnown: false };
+  importedWon.inspections = { photos: { z3: photo(3, 30) }, areaPhotos: {}, truckPhotos: [] };
+  await archive.archiveGame(importedWon);
+  const [group] = await archive.list();
+  assert.equal(group.run.startedAt, start);
+  assert.equal(group.run.startedAtKnown, true);
+  assert.equal(group.run.finishedAt, start, 'first genuine finish wins, no drift');
+  assert.equal(group.run.finishedAtKnown, true);
+}
 
 { // phase 3 migration: scenes verified in IndexedDB leave localStorage,
   // existing photos remain, and reattachment restores them on load
@@ -745,6 +844,8 @@ const gameWith = (runId, photos, extra = {}) => ({
   const css = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
   assert.match(css, /#splashSettings \{ position: fixed; top: max\(12px, env\(safe-area-inset-top\)\); right: max\(12px, env\(safe-area-inset-right\)\);/,
     'Settings floats at the splash top-right, clear of the safe area');
+  assert.match(css, /\.photo-reel-run-times \{ margin: -4px 0 0; opacity: \.75; font-size: \.85em; \}/,
+    'run time subtitle sits quietly under the heading');
   assert.match(css, /#menu\.from-splash \{ z-index: 30; \}/,
     'splash-opened menu is raised above the splash');
   assert.match(main, /if \(!splashOn \|\| view\.menuOpen \|\| e\.target === partyName/,
