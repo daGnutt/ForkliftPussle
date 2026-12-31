@@ -815,11 +815,26 @@ export function waitingPenalty(g, bot, p) {
   return penalty;
 }
 
-export function parkingGoalPlan(g, bot, grid, points, allowHallway, maxNodes = 2500) {
+export function parkingGoalPlan(g, bot, grid, points, allowHallway, maxNodes = 2500, rankCosts = null) {
   // Loiter parking is decorative: cap the search hard. At 8000 nodes a
   // failed parking plan on a big map cost ~50 ms, and several idle bots
   // retrying each second made the whole game crawl (level 111 report).
-  const costs = points.map((p) => allowHallway ? hallwayParkingCost(g, p, bot.navRadius ?? BOT_R) : 0);
+  // A point whose own cell is blocked can never be the exact goal, yet
+  // plan() still explores to the cap proving it (level 149: truck-portrait
+  // pose spots beside the truck, all inside the grid's truck margin, cost
+  // repeated 8000-node searches). Drop blocked points up front; with none
+  // left the answer is no route, immediately.
+  const free = points.map((p) => {
+    const i = Math.floor(p.x / CELL), j = Math.floor(p.y / CELL);
+    return i >= 0 && j >= 0 && i < grid.nx && j < grid.ny && !grid.blocked[j * grid.nx + i];
+  });
+  points = points.filter((_, i) => free[i]);
+  if (!points.length) return [];
+  // Optional per-point rank costs (a pose lineup's ideal-spot preference)
+  // add to the hallway cost, so route-nearest does not beat the lineup.
+  const ranks = rankCosts ? rankCosts.filter((_, i) => free[i]) : null;
+  const costs = points.map((p, i) => (allowHallway ? hallwayParkingCost(g, p, bot.navRadius ?? BOT_R) : 0)
+    + (ranks ? ranks[i] || 0 : 0));
   const ranked = Math.max(...costs) > Math.min(...costs);
   return plan(grid, bot, 80, (x, y, cost) => {
     let best = Infinity;

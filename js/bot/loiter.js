@@ -222,7 +222,16 @@ export function truckPoseInFrame(g, p) {
     && Math.abs(Math.atan2(up, f2)) < vfov / 2 - 0.04;
 }
 
-function truckPosePoints(g, bot, task, center, camera, poseIndex, allowHallway) {
+// Snap offsets, nearest first: a pose candidate whose cell the nav grid
+// blocks (the grid stamps truck circles with a clearance margin the close
+// pose ring deliberately stands inside) shifts to the nearest free cell
+// within two cells instead of becoming an exact goal no route can reach.
+const SNAP_OFFSETS = [];
+for (let dj = -2; dj <= 2; dj++) for (let di = -2; di <= 2; di++)
+  if (di * di + dj * dj <= 4) SNAP_OFFSETS.push([di, dj]);
+SNAP_OFFSETS.sort((a, b) => (a[0] ** 2 + a[1] ** 2) - (b[0] ** 2 + b[1] ** 2));
+
+function truckPosePoints(g, bot, task, center, camera, poseIndex, allowHallway, grid) {
   const toward = Math.atan2(camera.y - center.y, camera.x - center.x);
   const u = { x: Math.cos(toward), y: Math.sin(toward) }; // centre -> camera
   const v = { x: -u.y, y: u.x };
@@ -232,29 +241,42 @@ function truckPosePoints(g, bot, task, center, camera, poseIndex, allowHallway) 
   const idealU = [0.95, 1.25, 0.55, 1.45][rank % 4];
   const idealV = [0.8, 0.55, 1.1, 0.95][rank % 4];
   const seen = new Set(), primary = [], fallback = [];
+  let hallwayExcluded = false;
   for (const sgn of [side, -side]) {
     const list = [];
     for (const du of [1.45, 1.15, 0.85, 0.55, 0.25, -0.05, -0.45, -0.85])
       for (const dv of [0.45, 0.75, 1.05, 1.35]) {
         const p0 = { x: center.x + u.x * du + v.x * sgn * dv,
           y: center.y + u.y * du + v.y * sgn * dv };
-        const p = { x: (Math.floor(p0.x / CELL) + 0.5) * CELL,
-          y: (Math.floor(p0.y / CELL) + 0.5) * CELL };
-        const key = `${p.x},${p.y}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        if (!poseSpot(g, bot, p, allowHallway) || !truckPoseInFrame(g, p)) continue;
-        // Close and obscuring is welcome; hidden behind the truck is not.
-        if (truck && sightHits(lens, p, center.x, center.y,
-          (FL.front - FL.back) / 2, FL.halfW, truck.fl.a)) continue;
-        list.push({ p, score: Math.hypot(du - idealU, dv - idealV) });
+        const ci = Math.floor(p0.x / CELL), cj = Math.floor(p0.y / CELL);
+        for (const [di, dj] of SNAP_OFFSETS) {
+          const i = ci + di, j = cj + dj;
+          if (i < 0 || j < 0 || i >= grid.nx || j >= grid.ny || grid.blocked[j * grid.nx + i]) continue;
+          const p = { x: (i + 0.5) * CELL, y: (j + 0.5) * CELL };
+          const key = `${p.x},${p.y}`;
+          if (seen.has(key)) break;
+          if (!poseSpot(g, bot, p, allowHallway) || !truckPoseInFrame(g, p)) {
+            // Remember whether the hallway rule alone removed a candidate,
+            // so a failed hallway-clear search is not repeated identically
+            // with hallways allowed when it excluded nothing.
+            if (!allowHallway && poseSpot(g, bot, p, true) && truckPoseInFrame(g, p)) hallwayExcluded = true;
+            continue;
+          }
+          // Close and obscuring is welcome; hidden behind the truck is not.
+          if (truck && sightHits(lens, p, center.x, center.y,
+            (FL.front - FL.back) / 2, FL.halfW, truck.fl.a)) continue;
+          seen.add(key);
+          list.push({ p, score: Math.hypot(du - idealU, dv - idealV)
+            + Math.hypot(di, dj) * CELL * 0.5 });
+          break;
+        }
       }
     list.sort((a, b) => a.score - b.score);
-    if (sgn === side) primary.push(...list.slice(0, 8).map((e) => e.p)),
-      fallback.push(...list.slice(8).map((e) => e.p));
-    else fallback.push(...list.map((e) => e.p));
+    if (sgn === side) primary.push(...list.slice(0, 8)),
+      fallback.push(...list.slice(8));
+    else fallback.push(...list);
   }
-  return { primary, fallback };
+  return { primary, fallback, hallwayExcluded };
 }
 
 function tapePhotoPath(g, bot, areaKey, allowHallway) {
@@ -268,17 +290,41 @@ function tapePhotoPath(g, bot, areaKey, allowHallway) {
   if (truckPhoto) {
     const center = task.center || { x: area.x + area.w / 2, y: area.y + area.h / 2 };
     const camera = task.goal || g.inspector;
-    const { primary, fallback } = truckPosePoints(g, bot, task, center, camera, index + (task.poseSeed || 0), allowHallway);
-    const grid = buildGrid(g, 0.45, false, bot);
+    // The pose ring stands beside the truck by design, inside the usual
+    // 0.45 truck margin: with that margin every exact pose cell is blocked
+    // and the search explores to its cap proving no goal exists (level
+    // 149). A slim margin keeps close spots reachable; poseSpot still
+    // enforces physical clearance from the truck body.
+    const grid = buildGrid(g, 0.1, false, bot);
+    const { primary, fallback, hallwayExcluded } = truckPosePoints(g, bot, task, center, camera,
+      index + (task.poseSeed || 0), allowHallway, grid);
+    // A failed pose search is cached per task/camera/truck/bot cell: the
+    // scan holds posers for up to twelve seconds, and retrying an identical
+    // unreachable search every retry second is what burned the ticks on
+    // level 149. When the hallway rule excluded nothing, the hallway-allowed
+    // repeat is the identical search, so it shares the cache entry.
+    const truck = (g.trucks || []).find((t) => t.id === task.truckId);
+    const failKey = [areaKey, center.x.toFixed(2), center.y.toFixed(2),
+      camera.x.toFixed(2), camera.y.toFixed(2), index + (task.poseSeed || 0),
+      truck ? `${Math.round(truck.fl.x * 4)},${Math.round(truck.fl.y * 4)}` : '-',
+      `${Math.round(bot.x)},${Math.round(bot.y)}`,
+      !allowHallway && hallwayExcluded ? 'clear-only' : 'all'].join('|');
+    if (g.clock < (bot.truckPoseFails?.[failKey] || 0)) return null;
     // Assigned side first for the lineup; the wider fallback (other side,
     // more angles/radii) only when no primary spot is reachable, so one
     // stack on the assigned side cannot leave a poser goalless.
-    for (const points of [primary, fallback]) {
+    for (const entries of [primary, fallback]) {
+      const points = entries.map((e) => e.p);
       if (!points.length || !parkingInReach(bot, points, 30)) continue;
-      const path = parkingGoalPlan(g, bot, grid, points, allowHallway, 8000);
+      const path = parkingGoalPlan(g, bot, grid, points, allowHallway, 8000,
+        entries.map((e) => e.score * 1.5));
       const end = path.at(-1) || bot, goal = points.find((p) => Math.hypot(end.x - p.x, end.y - p.y) < 0.01);
-      if (goal) return { path, goal };
+      if (goal) { bot.truckPoseFails = null; return { path, goal }; }
     }
+    bot.truckPoseFails ||= {};
+    for (const key of Object.keys(bot.truckPoseFails))
+      if (bot.truckPoseFails[key] <= g.clock) delete bot.truckPoseFails[key];
+    bot.truckPoseFails[failKey] = g.clock + 4;
     return null;
   }
   // Pose seed rotates who fans to which side, so repeat truck portraits
@@ -486,7 +532,21 @@ export function stepLoiter(g, bot, dt) {
     }
     const camera = g.inspector?.task?.goal || g.inspector || bot;
     const viewChanged = !bot.photoPoseView || Math.hypot(camera.x - bot.photoPoseView.x, camera.y - bot.photoPoseView.y) > 0.1;
-    if (bot.photoPoseArea !== bot.tapeFollowArea || bot.photoPoseGoal === undefined || viewChanged || bot.repath <= 0 || blockedAhead(g, bot)) {
+    // A pose path that still ends at a valid goal needs no replan on the
+    // retry tick: far posers re-ran their whole cross-map search every
+    // second while simply walking it (level 149). Arrived posers keep
+    // their spot; en-route posers replan after five seconds, or at once
+    // when blocked or the goal stops being a valid pose spot.
+    const poseGoal = bot.photoPoseGoal;
+    const poseArrived = poseGoal && !bot.path.length
+      && Math.hypot(bot.x - poseGoal.x, bot.y - poseGoal.y) < 0.2;
+    const posePathValid = bot.repath <= 0 && poseGoal && bot.photoPoseArea === bot.tapeFollowArea && !viewChanged
+      && poseSpot(g, bot, poseGoal, true) && !blockedAhead(g, bot)
+      && (poseArrived || bot.path.length
+        && Math.hypot(bot.path.at(-1).x - poseGoal.x, bot.path.at(-1).y - poseGoal.y) < 0.2
+        && g.clock - (bot.photoPosePlanAt || 0) < 5);
+    if (posePathValid) bot.repath = LOITER_RETRY;
+    else if (bot.photoPoseArea !== bot.tapeFollowArea || bot.photoPoseGoal === undefined || viewChanged || bot.repath <= 0 || blockedAhead(g, bot)) {
       if (!requestRouteTicket(g, bot)) {
         if (!bot.path.length || blockedAhead(g, bot)) { bot.path = []; bot.passing = null; bot.waiting = true; }
       } else {
@@ -494,6 +554,7 @@ export function stepLoiter(g, bot, dt) {
       if (target) {
         bot.path = target.path; bot.passing = null; bot.goal = target.goal;
         bot.photoPoseArea = bot.tapeFollowArea; bot.photoPoseView = { x: camera.x, y: camera.y }; bot.photoPoseGoal = target.goal;
+        bot.photoPosePlanAt = g.clock;
         bot.loiter = true; bot.repath = LOITER_RETRY;
       } else {
         bot.path = []; bot.passing = null;

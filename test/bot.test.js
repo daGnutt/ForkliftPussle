@@ -1504,6 +1504,10 @@ const threeRoomWorld = (g) => {
   g.walls.push({ x: 2, y: 3, w: 0.3, h: 0.3 });
   path = parkingGoalPlan(g, b, buildGrid(g, 0.45, false, b), [crowded, quiet], true);
   assert.deepEqual(path.at(-1), crowded, 'unreachable quieter parking is not selected');
+  // A point in a blocked cell can never be the exact goal; with every
+  // point blocked the answer is immediate, not a capped full-map search.
+  assert.deepEqual(parkingGoalPlan(g, b, buildGrid(g, 0.45, false, b), [quiet], true), [],
+    'all-blocked parking points return no route at once');
 }
 
 // Tread phases follow real travel and turn in opposite directions, then stay still when parked.
@@ -2747,6 +2751,32 @@ for (const { x, y, a, cones } of [
       assert.ok(Math.hypot(bot.photoPoseGoal.x - center.x, bot.photoPoseGoal.y - center.y) < 1.9,
         'the poser stands close to the truck, obscuring it if need be');
     }
+    // Level 149: pose spots inside the nav grid's truck margin made every
+    // search explore to its 8000-node cap, repeated each retry second.
+    // A still-valid pose path is not replanned on the retry tick.
+    const path = g.bot.path;
+    g.bot.repath = 0; g.clock += 0.05; stepLoiter(g, g.bot, 0.05);
+    assert.equal(g.bot.path, path, 'a valid pose path is kept, not replanned every second');
+  }
+
+  { // a failed truck-pose search is cached, not retried every second
+    const g = solo('inspector', 'bot');
+    g.w = 60; g.h = 40;
+    const center = { x: g.w - 3, y: g.h - 3 };
+    Object.assign(g.fl, { x: center.x + 0.775, y: center.y, a: 0, speed: 0 });
+    const key = 'truck-photo:0';
+    g.inspector.task = { type: 'truck-photo', key, truckId: 0, center,
+      area: { x: center.x - 1.7, y: center.y - 1.7, w: 3.4, h: 3.4 },
+      goal: { x: center.x + 3, y: center.y }, poseSeed: 0 };
+    out(g.inspector, { x: center.x + 3, y: center.y, state: 'working' });
+    out(g.bot, { x: 1, y: 1, state: 'loiter', repath: 0 });
+    g.clock += 0.05; stepLoiter(g, g.bot, 0.05);
+    assert.equal(g.bot.photoPoseGoal, null, 'an out-of-reach poser gets no goal');
+    const until = Object.values(g.bot.truckPoseFails || {})[0];
+    assert.ok(until > g.clock, 'the failed pose search is cached');
+    g.bot.repath = 0; g.clock += 0.05; stepLoiter(g, g.bot, 0.05);
+    assert.equal(Object.values(g.bot.truckPoseFails)[0], until,
+      'the cached failure is not re-searched on the next retry');
   }
 
   { // the portrait waits far longer for posers than an area photo does
