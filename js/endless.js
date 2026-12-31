@@ -52,7 +52,7 @@ const RATE_TAU = 150;
 // that many are, so the queue hovers around the target instead of ending the run on a fixed schedule. It only affects trucks yet to arrive.
 const MARGIN_START = 1.15, MARGIN_MIN = 0.5, MARGIN_MAX = 1.3;
 const MARGIN_RATE = 0.4 / 1800; // margin change per second (about 30 min for the full 0.4)
-const TARGET_DOCKS = 5;
+const TARGET_DOCKS = 4;
 const MIN_GAP = 20, MAX_GAP = 150;
 export const unloadRate = (e) => e.wBoxes / e.wBusy;
 export const interval = (e, boxes) => Math.min(MAX_GAP, Math.max(MIN_GAP, (boxes / unloadRate(e)) * e.margin));
@@ -368,7 +368,7 @@ function clearDock(g, d) {
 // An incoming truck's load: 2x3 stacks of random height; the more random the truck, the more often a stack mixes colours.
 function loadDock(g, d) {
   const e = g.endless;
-  const mess = Math.min(1, rnd(e) * 0.7 + e.elapsed / 600);
+  const mess = Math.min(1, rnd(e) * 0.7 + e.elapsed / 1200); // fully mixed loads after about 20 minutes
   d.cargo = [];
   for (let i = 0; i < 6; i++) {
     const n = 1 + Math.floor(rnd(e) * 3);

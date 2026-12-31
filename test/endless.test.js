@@ -270,7 +270,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.ok(unloadRate(fast.endless) > unloadRate(slow.endless), 'removing boxes raises the measured rate');
   assert.ok(interval(fast.endless, 12) < interval(slow.endless, 12));
 
-  // difficulty slides: harder while fewer than 5 docks are occupied, easier once 5 are
+  // difficulty slides: harder while fewer than 4 docks are occupied, easier once 4 are
   {
     const g = newEndless(4);
     g.fl.x = 20; g.fl.y = 7; g.fl.a = 0;
@@ -279,10 +279,10 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     stepEndless(g, 60);
     assert.ok(g.endless.margin < m0, 'margin falls with few lorries');
     const m1 = g.endless.margin;
-    for (const d of g.endless.docks.slice(0, 5)) d.state = 'present';
+    for (const d of g.endless.docks.slice(0, 4)) d.state = 'present';
     g.endless.arriveT = 1e9;
     stepEndless(g, 60);
-    assert.ok(g.endless.margin > m1, 'margin rises with 5 lorries');
+    assert.ok(g.endless.margin > m1, 'margin rises with 4 lorries');
   }
 
   // bay doors ease open and shut instead of popping
