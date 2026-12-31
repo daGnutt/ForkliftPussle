@@ -25,7 +25,7 @@ footer b { color: var(--accent); }
 #splash .splash-panel.loading { visibility: hidden; }
 #splash.hide { opacity: 0; pointer-events: none; visibility: hidden; transition: opacity .4s, visibility 0s .4s; }
 #splash.hide * { animation: none; }
-html.autostart #splash .splash-panel > :is(form, .opt, #party, .press, #dailyStreak, #dailyPositions, #splashPhotoReel) { display: none; }
+html.autostart #splash .splash-panel > :is(form, .opt, #party, .press, #dailyStreak, #dailyPositions, #splashPhotoReel), html.autostart #splashSettings { display: none; }
 #splash h1 { margin: 0; font-size: clamp(40px, 9vw, 96px); font-style: italic; letter-spacing: 2px; text-transform: uppercase; color: var(--title); text-shadow: 0 4px 0 var(--shadow); }
 #splash h1 span { color: #f9a825; }
 #splash p { margin: 0; font-size: 18px; }
@@ -67,6 +67,8 @@ html.autostart #splash .splash-panel > :is(form, .opt, #party, .press, #dailyStr
 #splash button svg { display: block; }
 #splash button.sec { background: transparent; color: var(--fg); border: 1px solid var(--border); }
 #splashPhotoReel[hidden] { display: none; }
+#splash:has(.splash-panel.loading) #splashSettings { visibility: hidden; }
+#splashSettings { position: fixed; top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); z-index: 2; min-height: 44px; }
 @keyframes blink { 50% { opacity: .25; } }
 #splashGl { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 
@@ -111,6 +113,7 @@ body.completion #record { background: rgba(0,0,0,.25); }
 
 #menu { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.6); color: var(--fg); z-index: 15; }
 #menu.hide { display: none; }
+#menu.from-splash { z-index: 30; } /* splash-opened menu (photo reel/settings) sits above the splash */
 #menu .panel { background: var(--splash1); padding: 20px 24px; border-radius: 10px; width: min(380px, calc(100vw - 16px)); box-sizing: border-box; max-height: calc(100vh - 16px); overflow-y: auto; }
 #menu .page { display: flex; flex-direction: column; gap: 10px; }
 #menu .page[hidden] { display: none; }

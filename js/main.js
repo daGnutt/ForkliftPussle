@@ -850,7 +850,7 @@ const input = createInput({
   pause: () => { if (!splashOn && !recordOpen && !crashOpen) toggleMenu(true); },
   menuToggle: () => { if (crashOpen) return; if (view.menuOpen) toggleMenu(false); else if (!splashOn && !recordOpen) toggleMenu(true); else if (splashOn && !splashPanel.classList.contains('loading') && !document.documentElement.classList.contains('autostart')) highlightedStart().click(); },
   menuNav: (dir) => padMenuNav(dir),
-  menuSelect: () => { if (crashOpen) { crashPromptEl.contains(document.activeElement) ? document.activeElement.click() : closeCrashPrompt('yesOnce'); return; } if (recordOpen) { (document.activeElement?.tagName === 'BUTTON' ? document.activeElement : game.endless ? recordSave : recordSaveContinue).click(); return; } if (!mp && view.vote?.status === 'active') return; if (splashOn && !splashPanel.classList.contains('loading') && !document.documentElement.classList.contains('autostart')) highlightedStart().click(); else if (!splashOn && view.menuOpen) document.activeElement?.click?.(); },
+  menuSelect: () => { if (crashOpen) { crashPromptEl.contains(document.activeElement) ? document.activeElement.click() : closeCrashPrompt('yesOnce'); return; } if (recordOpen) { (document.activeElement?.tagName === 'BUTTON' ? document.activeElement : game.endless ? recordSave : recordSaveContinue).click(); return; } if (!mp && view.vote?.status === 'active') return; if (view.menuOpen) document.activeElement?.click?.(); else if (splashOn && !splashPanel.classList.contains('loading') && !document.documentElement.classList.contains('autostart')) highlightedStart().click(); },
   menuBack: () => { if (crashOpen) { closeCrashPrompt('noOnce'); return; } if (!mp && view.vote?.status === 'active') return; if (!view.menuOpen) return; if (menuEl.dataset.page !== 'main') goBack(); else toggleMenu(false); },
   blocked: () => splashOn || recordOpen || crashOpen || !!view.menuOpen || !!galleryPhase,
 });
@@ -1658,7 +1658,7 @@ document.getElementById('seedForm').addEventListener('submit', (e) => {
   startGame(e.submitter && e.submitter.id === 'endlessStart');
 });
 window.addEventListener('keydown', (e) => {
-  if (!splashOn || e.target === partyName || e.target === joinCode || document.getElementById('schemePicker')) return;
+  if (!splashOn || view.menuOpen || e.target === partyName || e.target === joinCode || document.getElementById('schemePicker')) return;
   e.stopImmediatePropagation();
   if (splashPanel.classList.contains('loading') || document.documentElement.classList.contains('autostart')) { e.preventDefault(); return; }
   if (e.target instanceof HTMLButtonElement) return;
@@ -2188,20 +2188,33 @@ autoFsOpt.addEventListener('change', () => {
   autoFs = autoFsOpt.checked;
   localStorage.setItem('forklift-auto-fullscreen', autoFs ? '1' : '0');
 });
-// The reel can be opened from the splash (button shown only once the
-// archive asynchronously confirms photos exist) as well as from the menu;
-// Back from the grid returns to wherever it was opened from.
+// The reel and the main menu (Settings) can be opened from the splash.
+// The splash itself hides while that menu is open: leaving it up left the
+// menu toggled open behind it, only revealed on entering the game. Closing
+// the menu restores the splash and refocuses the button that opened it,
+// unless a game was started from the menu in the meantime (splashOn false).
 let photoReelFromSplash = false;
+let splashMenuOpener = null;
 const splashPhotoBtn = document.getElementById('splashPhotoReel');
+const splashSettingsBtn = document.getElementById('splashSettings');
+function openMenuFromSplash(page, opener) {
+  splashMenuOpener = opener;
+  menuEl.classList.add('from-splash');
+  splash.classList.add('hide');
+  toggleMenu(true);
+  showPage(page);
+}
 function closePhotoReelToSplash() {
   photoReelFromSplash = false;
-  toggleMenu(false);
-  splashPhotoBtn?.focus();
+  toggleMenu(false); // restores the splash and refocuses the opener
 }
 splashPhotoBtn?.addEventListener('click', () => {
-  toggleMenu(true);
   photoReelFromSplash = true;
-  showPage('photos');
+  openMenuFromSplash('photos', splashPhotoBtn);
+});
+splashSettingsBtn?.addEventListener('click', () => {
+  photoReelFromSplash = false;
+  openMenuFromSplash('main', splashSettingsBtn);
 });
 refreshSplashPhotoButton(splashPhotoBtn, photoArchive);
 const photoReel = createPhotoReel({
@@ -2423,6 +2436,13 @@ function toggleMenu(open) {
     showPage('main');
   } else {
     document.activeElement?.blur();
+    if (splashMenuOpener) {
+      const opener = splashMenuOpener;
+      splashMenuOpener = null;
+      photoReelFromSplash = false;
+      menuEl.classList.remove('from-splash');
+      if (splashOn) { splash.classList.remove('hide'); opener.focus(); }
+    }
   }
   input.clear();
   applyPause();

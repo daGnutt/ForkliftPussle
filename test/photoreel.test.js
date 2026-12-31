@@ -729,8 +729,28 @@ const gameWith = (runId, photos, extra = {}) => ({
   const main = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
   assert.match(main, /refreshSplashPhotoButton\(splashPhotoBtn, photoArchive\)/,
     'splash button visibility is checked asynchronously at startup');
-  assert.match(main, /photoReelFromSplash = true;\s*\n\s*showPage\('photos'\)/,
+  assert.match(main, /photoReelFromSplash = true;\s*\n\s*openMenuFromSplash\('photos', splashPhotoBtn\)/,
     'splash button opens the reel');
+  // Regression: the menu toggled open behind the splash and only appeared
+  // on entering the game. Opening from the splash must hide the splash
+  // (and raise the menu), closing must restore it and refocus the opener.
+  assert.match(main, /function openMenuFromSplash\(page, opener\) \{[\s\S]*?menuEl\.classList\.add\('from-splash'\);\s*\n\s*splash\.classList\.add\('hide'\);\s*\n\s*toggleMenu\(true\);\s*\n\s*showPage\(page\);/,
+    'splash-opened menu hides the splash before opening');
+  assert.match(main, /if \(splashOn\) \{ splash\.classList\.remove\('hide'\); opener\.focus\(\); \}/,
+    'closing a splash-opened menu restores the splash and refocuses the opener');
+  assert.match(html, /id="splashSettings" class="sec" aria-label="Settings">/,
+    'splash has a floating Settings button');
+  assert.match(main, /openMenuFromSplash\('main', splashSettingsBtn\)/,
+    'Settings opens the main menu from the splash');
+  const css = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.match(css, /#splashSettings \{ position: fixed; top: max\(12px, env\(safe-area-inset-top\)\); right: max\(12px, env\(safe-area-inset-right\)\);/,
+    'Settings floats at the splash top-right, clear of the safe area');
+  assert.match(css, /#menu\.from-splash \{ z-index: 30; \}/,
+    'splash-opened menu is raised above the splash');
+  assert.match(main, /if \(!splashOn \|\| view\.menuOpen \|\| e\.target === partyName/,
+    'splash key handler does not swallow menu keys (Escape closes back to splash)');
+  assert.match(main, /if \(view\.menuOpen\) document\.activeElement\?\.click\?\.\(\); else if \(splashOn/,
+    'gamepad select clicks the focused menu control, not Start, while the splash menu is open');
   assert.match(main, /if \(menuEl\.dataset\.page === 'photos' && photoReelFromSplash\) \{ closePhotoReelToSplash\(\); return; \}/,
     'Back from a splash-opened reel returns to the splash');
   assert.match(main, /if \(open && !view\.menuOpen && !splashOn\) saveState\(\);/,
