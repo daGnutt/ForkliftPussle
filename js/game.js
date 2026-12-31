@@ -2112,6 +2112,10 @@ function updateStep(g, input, dt) {
     event.y = event.follow.stack.y + event.follow.dy;
   }
   if (root.hits) root.hits = root.hits.filter((h) => root.clock - h.t < hitLife(h));
+  // Bot positions before anything moves them this tick, for the solved
+  // door salute below (every truck/bot doorway crossing salutes).
+  const doorBotStarts = new Map(bots(root).map((b) => [b,
+    { x: b.x, y: b.y, show: b.show, floorTile: !!b.floorTile, routeFailed: !!b.routeFailed }]));
   const truckMoves = [];
   root.trucks.forEach((t, i) => {
     if (t.gone) return;
@@ -2119,7 +2123,7 @@ function updateStep(g, input, dt) {
     const prevCentre = toWorld(t.fl, (FL.back + FL.front) / 2, 0);
     stepTruck(truckView(root, i), i === root.self && input != null ? input : t.input, dt);
     const centre = toWorld(t.fl, (FL.back + FL.front) / 2, 0);
-    truckMoves.push({ prev: prevCentre, pos: centre,
+    truckMoves.push({ id: `truck:${t.id ?? i}`, kind: 'truck', prev: prevCentre, pos: centre,
       vel: { x: (centre.x - prevCentre.x) / dt, y: (centre.y - prevCentre.y) / dt } });
     noteWrongWay(root, i, prevCentre, centre, dt);
     recordTruckMotion(t, previousSpeed, root.clock, dt);
@@ -2136,10 +2140,6 @@ function updateStep(g, input, dt) {
       }
     }
   });
-  // Solved drive home: doorway approaches pre-fire beacon fireworks so
-  // they burst between the beacons (doorbeacons.js); unsolving resets.
-  stepDoorFireworks(root, truckMoves,
-    !root.endless && root.status === 'play' && isSolved(root) && !isFinished(root));
   // Bots run over: truck/body contact while moving, latched per episode.
   bots(root).forEach((bot, bi) => {
     const kind = botKindForKey(botKey(root, bot));
@@ -2202,6 +2202,20 @@ function updateStep(g, input, dt) {
   });
   timedBot('fixBot', () => stepFixBot(root, dt));
   timedBot('sorterBot', () => stepSorterBot(root, dt));
+  // Solved door salute: every truck or bot doorway crossing pre-fires
+  // beacon fireworks so they burst between the beacons (doorbeacons.js);
+  // unsolving cancels queued rockets. Bots count only when fully out at
+  // both ends of the tick, so hatch/respawn teleports never salute.
+  const botMoves = bots(root).flatMap((b) => {
+    const start = doorBotStarts.get(b);
+    if (!start || start.show !== 1 || b.show !== 1 || start.floorTile || b.floorTile
+      || start.routeFailed || b.routeFailed) return [];
+    return [{ id: `bot:${botKey(root, b)}:${b.serialNo ?? ''}`, kind: 'bot',
+      prev: { x: start.x, y: start.y }, pos: { x: b.x, y: b.y },
+      vel: { x: (b.x - start.x) / dt, y: (b.y - start.y) / dt } }];
+  });
+  stepDoorFireworks(root, [...truckMoves, ...botMoves],
+    !root.endless && root.status === 'play' && isSolved(root) && !isFinished(root));
   root.botPlanKeys = { cleaner: root.bot?.planKey, inspector: root.inspector?.planKey, coneBot: root.coneBot?.planKey, tapeBot: root.tapeBot?.planKey, fixBot: root.fixBot?.planKey, sorterBot: root.sorterBot?.planKey };
   if (root.inspector?.show === 1 && botStarts.get(root.inspector)?.show === 1) {
     const start = botStarts.get(root.inspector);
