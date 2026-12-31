@@ -1630,10 +1630,10 @@ document.getElementById('seedForm').addEventListener('submit', (e) => {
   startAudio();
   if (e.submitter?.id === 'dailyStart') {
     if (mp) { window.alert('Leave the party before starting the daily challenge.'); return; }
-    let daily;
+    let daily, continuing = false;
     try {
       const date = dailyDate();
-      const continuing = dailyAttempt(localStorage, date) !== null;
+      continuing = dailyAttempt(localStorage, date) !== null;
       daily = startDaily(localStorage, date);
       waitingForInput = continuing;
       gameplayInputSeen = false;
@@ -2318,10 +2318,10 @@ function refreshMenuDaily() {
 function startDailyFromMenu() {
   if (boardDoneToday()) { refreshMenuDaily(); return; }
   if (mp) { window.alert('Leave the party before starting the daily challenge.'); return; }
-  let daily;
+  let daily, continuing = false;
   try {
     const date = dailyDate();
-    const continuing = dailyAttempt(localStorage, date) !== null;
+    continuing = dailyAttempt(localStorage, date) !== null;
     daily = startDaily(localStorage, date);
     waitingForInput = continuing;
     gameplayInputSeen = false;

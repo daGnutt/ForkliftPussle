@@ -449,4 +449,48 @@ assert.deepEqual(await fetchDailyPositions('  ', boards), []);
     'a pre-persistence daily save is partial');
 }
 
+{
+  // Regression: the photo-archive reattach referenced `continuing` outside
+  // the try block that declared it, so both daily entry points threw a
+  // ReferenceError after startDaily and never left the splash/menu.
+  const source = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+  const menuFn = source.match(/function startDailyFromMenu\(\) \{[\s\S]*?\n\}\nmenuDailyTop/)[0]
+    .replace(/\nmenuDailyTop$/, '');
+  const splashHandler = source.match(/document\.getElementById\('seedForm'\)\.addEventListener\('submit', \(e\) => \{[\s\S]*?\n\}\);/)[0];
+  for (const continuing of [false, true]) {
+    const daily = { daily: '2026-12-31', level: 22, seed: 20261231, hitCount: 0, bonks: 0 };
+    let reattached = 0, started = 0;
+    const base = {
+      boardDoneToday: () => false, mp: null, window: { alert() {} },
+      dailyDate: () => '2026-12-31',
+      dailyAttempt: () => continuing ? daily : null,
+      startDaily: () => daily, localStorage: {},
+      waitingForInput: false, gameplayInputSeen: true,
+      stopLocal() {}, dailySaveFailed: true, ensurePhotoRun() {},
+      photoArchive: { reattachGame: () => { reattached++; } },
+      game: null, level: 0, seed: 0, hard: false, recorded: true,
+      doneZones: null, doneSet: () => new Set(), hitCount: 9, bonkCount: 9,
+      otherBonks: new Map(), otherH: new Map(),
+      splashOn: true, splash: { classList: { add() {} } },
+      rememberGame() {}, saveState() {}, toggleMenu() {},
+      refreshMenuDaily() {}, refreshSplashMode() {}, startAudio() {},
+      startGame: () => { started++; },
+    };
+    runInNewContext(menuFn, base);
+    base.startDailyFromMenu();
+    assert.equal(base.game, daily, 'menu daily start reaches the game');
+    assert.equal(base.splashOn, false, 'menu daily start leaves the splash');
+    assert.equal(base.waitingForInput, continuing);
+    assert.equal(reattached, continuing ? 1 : 0, 'only a resumed daily reattaches scenes');
+
+    let handler;
+    const splashContext = { ...base, game: null, splashOn: true,
+      document: { getElementById: () => ({ addEventListener: (_, fn) => { handler = fn; } }) } };
+    runInNewContext(splashHandler, splashContext);
+    handler({ preventDefault() {}, submitter: { id: 'dailyStart', disabled: false } });
+    assert.equal(splashContext.game, daily, 'splash daily start reaches the game');
+    assert.equal(started, 1, 'splash daily start calls startGame');
+  }
+}
+
 console.log('daily challenge ok');
