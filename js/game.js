@@ -2119,7 +2119,8 @@ function updateStep(g, input, dt) {
     const prevCentre = toWorld(t.fl, (FL.back + FL.front) / 2, 0);
     stepTruck(truckView(root, i), i === root.self && input != null ? input : t.input, dt);
     const centre = toWorld(t.fl, (FL.back + FL.front) / 2, 0);
-    truckMoves.push({ prev: prevCentre, pos: centre });
+    truckMoves.push({ prev: prevCentre, pos: centre,
+      vel: { x: (centre.x - prevCentre.x) / dt, y: (centre.y - prevCentre.y) / dt } });
     noteWrongWay(root, i, prevCentre, centre, dt);
     recordTruckMotion(t, previousSpeed, root.clock, dt);
     const speed = t.fl.speed;
@@ -2135,8 +2136,8 @@ function updateStep(g, input, dt) {
       }
     }
   });
-  // Solved drive home: doorway crossings salute with fireworks from the
-  // far-side beacons (doorbeacons.js); unsolving resets the episode.
+  // Solved drive home: doorway approaches pre-fire beacon fireworks so
+  // they burst between the beacons (doorbeacons.js); unsolving resets.
   stepDoorFireworks(root, truckMoves,
     !root.endless && root.status === 'play' && isSolved(root) && !isFinished(root));
   // Bots run over: truck/body contact while moving, latched per episode.

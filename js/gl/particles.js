@@ -239,7 +239,7 @@ function watchFireworks(s, g) {
     if (event.n <= s.fireworkN) continue;
     s.fireworkN = event.n;
     if (g.clock - event.t >= 1) continue;
-    const z0 = 1.5 * LEVEL_H + 0.04, rise = 0.55;
+    const z0 = 1.5 * LEVEL_H + 0.04, rise = 0.55; // DOOR_FIREWORK_RISE in doorbeacons.js
     emit(s, { kind: 'chip', x: event.x, y: event.y, z: z0, vx: rnd(-0.08, 0.08), vy: rnd(-0.08, 0.08),
       vz: 4, life: rise, size: 0.055, grav: 3, col: [1, 0.85, 0.45, 1], lit: true });
     for (let i = 0; i < 5; i++)

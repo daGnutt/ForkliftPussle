@@ -18,8 +18,8 @@ import { FL, toWorld } from './forklift.js';
 
 export const DOOR_SIGNAL_RANGE = 4; // tiles from truck centre to the doorway span
 const WRONG_WAY_MIN_SPEED = 0.5; // tiles/s toward the door before red warns
-const SALUTE_GAP = 0.5; // minimum seconds between door salutes
-const SALUTE_STAGGER = 0.12; // seconds between the two rockets of a salute
+export const DOOR_FIREWORK_RISE = 0.55; // rocket flight time to starburst (particles.js)
+const SALUTE_PAIR_STAGGER = 0.12; // near pair bursts this long before the far pair
 
 const directionCache = new WeakMap();
 export function doorDirections(g) {
@@ -106,16 +106,22 @@ function nextFireworkN(root) {
   return root.fireworkSeq;
 }
 
-// Solved drive-home salute: crossing a doorway centre line while solved
-// launches two rockets from the far-side beacon pair, staggered, once per
-// door per solved episode. Unsolving resets the episode and cancels any
-// queued salute. A wrong-way crossing gets no salute and does not consume
-// the door's once. `moves` is [{ prev, pos }] truck centres for this tick.
+// Solved drive-home salute, pre-fired on the intersecting path: when a
+// truck's velocity ray crosses the doorway span and the predicted time to
+// the centre line falls to the rocket rise time, all four beacons shoot —
+// the near (truck-side) pair first, the far pair a stagger later — so the
+// starbursts bracket the moment the forklift is between the beacons.
+// Once per door per solved episode; unsolving resets the episode and
+// cancels queued rockets. A wrong-way approach gets no salute and does
+// not consume the door's once. If prediction never fires (teleport, a
+// truck already in the doorway when solved), the crossing itself is the
+// fallback trigger. `moves` is [{ prev, pos, vel }] truck centres and
+// centre velocities for this tick.
 export function stepDoorFireworks(root, moves, solved) {
   if (root.fireworkEvents?.length)
     root.fireworkEvents = root.fireworkEvents.filter((e) => root.clock - e.t < 2);
-  const state = root.doorFireworks ||= { saluted: [], pending: [], lastAt: -Infinity };
-  state.saluted ||= []; state.pending ||= []; state.lastAt ??= -Infinity;
+  const state = root.doorFireworks ||= { saluted: [], pending: [] };
+  state.saluted ||= []; state.pending ||= [];
   if (!solved) {
     state.saluted = [];
     state.pending = [];
@@ -123,10 +129,45 @@ export function stepDoorFireworks(root, moves, solved) {
   }
   if (!root.doors?.length) return;
   const directions = doorDirections(root);
-  for (const { prev, pos } of moves || []) {
+  const salute = (index, frame, crossing, farDelay) => {
+    state.saluted.push(index);
+    const color = state.saluted.length % 2;
+    // Near pair first, far pair second; one sound per pair.
+    for (const [pair, side] of [[0, -crossing], [1, crossing]])
+      for (const [i, jamb] of [-1, 1].entries()) {
+        const p = frame.at(side * (frame.depth / 2 - 0.07), jamb * (frame.span / 2 - 0.07));
+        state.pending.push({ at: root.clock + pair * farDelay, x: p.x, y: p.y,
+          color, quiet: i > 0 });
+      }
+  };
+  for (const { prev, pos, vel } of moves || []) {
     root.doors.forEach((door, index) => {
       if (state.saluted.includes(index)) return;
       const frame = doorwayFrame(door);
+      const direction = directions.get(index);
+      // Pre-fire: velocity ray intersects the span, centre reached in
+      // about one rocket rise. The near pair launches half a stagger
+      // early and the far pair half a stagger late, so their bursts
+      // straddle the centre line.
+      if (vel) {
+        const along = frame.along(pos), across = frame.across(pos);
+        const velAlong = frame.direction(vel);
+        const velAcross = frame.vertical ? vel.y : -vel.x;
+        if (velAlong && along * velAlong < 0) {
+          const crossing = Math.sign(velAlong);
+          const timeToCentre = -along / velAlong;
+          const acrossAtCentre = across + velAcross * timeToCentre;
+          if (timeToCentre <= DOOR_FIREWORK_RISE + SALUTE_PAIR_STAGGER / 2 + 1e-9
+            && Math.abs(acrossAtCentre) < frame.span / 2
+            && !(direction && crossing !== direction)) {
+            const farDelay = Math.max(0,
+              timeToCentre - (DOOR_FIREWORK_RISE - SALUTE_PAIR_STAGGER / 2));
+            salute(index, frame, crossing, farDelay);
+            return;
+          }
+        }
+      }
+      // Fallback: the crossing itself, if prediction never fired.
       const alongPrev = frame.along(prev), alongNow = frame.along(pos);
       const crossing = alongPrev < 0 && alongNow >= 0 ? 1
         : alongPrev > 0 && alongNow <= 0 ? -1 : 0;
@@ -134,23 +175,15 @@ export function stepDoorFireworks(root, moves, solved) {
       const t = Math.max(0, Math.min(1, -alongPrev / (alongNow - alongPrev || 1)));
       const across = frame.across(prev) * (1 - t) + frame.across(pos) * t;
       if (Math.abs(across) >= frame.span / 2) return;
-      const direction = directions.get(index);
       if (direction && crossing !== direction) return; // wrong way: no salute
-      state.saluted.push(index);
-      const at = Math.max(root.clock, state.lastAt + SALUTE_GAP);
-      state.lastAt = at;
-      const color = state.saluted.length % 2;
-      for (const [i, jamb] of [-1, 1].entries()) {
-        const p = frame.at(crossing * (frame.depth / 2 - 0.07), jamb * (frame.span / 2 - 0.07));
-        state.pending.push({ at: at + i * SALUTE_STAGGER, x: p.x, y: p.y, color });
-      }
+      salute(index, frame, crossing, SALUTE_PAIR_STAGGER);
     });
   }
   state.pending = state.pending.filter((rocket) => {
     if (rocket.at > root.clock) return true;
     (root.fireworkEvents ||= []).push({
       n: nextFireworkN(root), x: rocket.x, y: rocket.y, t: root.clock,
-      round: 0, color: rocket.color, door: true,
+      round: 0, color: rocket.color, door: true, quiet: rocket.quiet,
     });
     return false;
   });

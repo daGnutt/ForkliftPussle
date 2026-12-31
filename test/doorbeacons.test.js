@@ -63,38 +63,67 @@ assert.equal(doorBeaconLit('red', 0.2), false);
 assert.equal(doorBeaconLit('red', 0.3), true);
 assert.equal(doorBeaconLit('steady', 0.6), true);
 
-// Solved salute: once per door per episode, staggered pair from the far
-// side, wrong-way gets none and does not consume the once, unsolving resets.
+// Solved salute: pre-fired on the intersecting path so the bursts bracket
+// the centre line — near pair first, far pair a stagger later, all four
+// beacons. Once per door per episode, wrong-way gets none and does not
+// consume the once, unsolving resets.
 {
   const root = { rooms, doors, clock: 10, fireworkEvents: [] };
   const cross = (d, y = 2.5) => [{ prev: { x: 10.5 - d * 0.4, y }, pos: { x: 10.5 + d * 0.4, y } }];
-  stepDoorFireworks(root, cross(-dir), true); // wrong way
-  assert.equal(root.fireworkEvents.length, 0, 'wrong-way crossing: no salute');
-  stepDoorFireworks(root, cross(dir), true);
-  assert.equal(root.fireworkEvents.length, 1, 'first rocket launches at once');
-  assert.ok(Math.sign(root.fireworkEvents[0].x - 10.5) === dir, 'from the far-side pair');
+  // Approach at 2 tiles/s along the flow: 1.22 tiles out is exactly one
+  // rise-plus-half-stagger (0.61 s) from the centre.
+  const approach = (dist, speed = 2, y = 2.5, flow = dir) => [{
+    prev: { x: 10.5 - flow * (dist + speed / 60), y },
+    pos: { x: 10.5 - flow * dist, y },
+    vel: { x: flow * speed, y: 0 },
+  }];
+  stepDoorFireworks(root, approach(2), true);
+  assert.equal(root.fireworkEvents.length, 0, 'too far out: no pre-fire yet');
+  stepDoorFireworks(root, approach(1.22), true);
+  assert.equal(root.fireworkEvents.length, 2, 'near pair launches first');
+  assert.ok(root.fireworkEvents.every((e) => Math.sign(e.x - 10.5) === -dir),
+    'near pair is the truck-side pair');
+  assert.notEqual(root.fireworkEvents[0].y, root.fireworkEvents[1].y, 'one per jamb');
+  assert.equal(root.fireworkEvents.filter((e) => !e.quiet).length, 1, 'one sound per pair');
   root.clock += 0.13;
   stepDoorFireworks(root, [], true);
-  assert.equal(root.fireworkEvents.length, 2, 'second rocket staggered');
-  assert.notEqual(root.fireworkEvents[0].y, root.fireworkEvents[1].y, 'one per jamb');
-  assert.ok(root.fireworkEvents[1].n > root.fireworkEvents[0].n, 'event numbers increase');
-  stepDoorFireworks(root, cross(-dir), true);
+  assert.equal(root.fireworkEvents.length, 4, 'far pair follows a stagger later');
+  assert.ok(root.fireworkEvents.slice(2).every((e) => Math.sign(e.x - 10.5) === dir),
+    'far pair is the far-side pair');
+  assert.ok(root.fireworkEvents[3].n > root.fireworkEvents[0].n, 'event numbers increase');
+  // Burst timing: near bursts 0.06 s before the centre, far 0.06 s after.
+  assert.ok(Math.abs((root.fireworkEvents[0].t + 0.55) - (10 + 1.22 / 2) + 0.06) < 1e-9, 'near burst just before centre');
+  assert.ok(Math.abs((root.fireworkEvents[2].t + 0.55) - (10 + 1.22 / 2) - 0.07) < 0.02, 'far burst just after centre');
   stepDoorFireworks(root, cross(dir), true);
   root.clock += 1;
   stepDoorFireworks(root, [], true);
-  assert.equal(root.fireworkEvents.length, 2, 'once per door per solved episode');
+  assert.equal(root.fireworkEvents.length, 4, 'once per door per solved episode');
   stepDoorFireworks(root, [], false); // unsolve resets
-  stepDoorFireworks(root, cross(dir), true);
-  assert.equal(root.fireworkEvents.length, 3, 're-solving salutes again');
-  // A second door inside the gap is queued, not dropped or simultaneous.
-  stepDoorFireworks(root, cross(dir, 9.5), true);
-  assert.equal(root.fireworkEvents.length, 3, 'global gap queues the next salute');
-  root.clock += 0.6;
+  // Wrong-way approach: no pre-fire, once not consumed.
+  const wrong = [{ prev: { x: 10.5 + dir * 1.3, y: 2.5 }, pos: { x: 10.5 + dir * 1.22, y: 2.5 },
+    vel: { x: -dir * 2, y: 0 } }];
+  stepDoorFireworks(root, wrong, true);
+  assert.equal(root.fireworkEvents.length, 4, 'wrong-way approach: no salute');
+  // Path missing the span: no pre-fire.
+  stepDoorFireworks(root, approach(1.22, 2, 5.5), true);
+  assert.equal(root.fireworkEvents.length, 4, 'path misses the doorway: no salute');
+  // Re-solving salutes again; a second door pre-fires on its own approach
+  // with no global gap delaying its timing.
+  stepDoorFireworks(root, approach(1.22, 2, 9.5, -dir), true); // paired door flows the other way
+  assert.equal(root.fireworkEvents.length, 6, 'second door near pair at once');
+  root.clock += 0.13;
   stepDoorFireworks(root, [], true);
-  assert.equal(root.fireworkEvents.length, 4, 'queued salute launches after the gap');
+  assert.equal(root.fireworkEvents.length, 8, 'second door far pair');
   const unsolved = { rooms, doors, clock: 0, fireworkEvents: [] };
-  stepDoorFireworks(unsolved, cross(dir), false);
+  stepDoorFireworks(unsolved, approach(1.22), false);
   assert.equal(unsolved.fireworkEvents.length, 0, 'not solved: no salute');
+  // Fallback: crossing without prediction still salutes, all four.
+  const fallback = { rooms, doors, clock: 0, fireworkEvents: [] };
+  stepDoorFireworks(fallback, cross(dir), true);
+  assert.equal(fallback.fireworkEvents.length, 2, 'fallback near pair at crossing');
+  fallback.clock += 0.13;
+  stepDoorFireworks(fallback, [], true);
+  assert.equal(fallback.fireworkEvents.length, 4, 'fallback far pair');
 }
 
 // Rendered beacons: red pair on the truck side, amber far side, decals off hides them.
