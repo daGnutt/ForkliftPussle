@@ -162,21 +162,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   context.innerWidth = 400;
   context.dodgePhoto();
   assert.notEqual(elements.at(-1).style.left, oldLeft, 'the heap repositions after a resize');
-  // Touching the top print's sides browses: hit-testing un-rotates the point.
-  now += 1000; // let the last print land
-  const top = elements.at(-1), tw = top.offsetWidth, th = top.offsetHeight;
-  const cx = parseFloat(top.style.left) + tw / 2, cy = parseFloat(top.style.top) + th / 2;
-  const angle = Number(transitions.at(-1).match(/rotate\(([-\d.]+)deg\)/)[1]) * Math.PI / 180;
-  const sidePoint = (f) => [cx + Math.cos(angle) * tw * f, cy + Math.sin(angle) * tw * f];
-  assert.equal(context.gallerySideAt(...sidePoint(-1 / 3)), -1, 'left side is previous');
-  assert.equal(context.gallerySideAt(cx, cy), 0, 'centre is not browsing');
-  assert.equal(context.gallerySideAt(...sidePoint(1 / 3)), 1, 'right side is next');
-  assert.equal(context.gallerySideAt(-50, -50), 0, 'off the prints is not browsing');
-  assert.equal(context.galleryStep(-1), true, 'stepping back tosses the previous print');
-  assert.equal(elements.length, 30, 'browsing recycles prints like automatic tossing');
-  assert.equal(context.galleryStep(1), true, 'stepping forward again');
   context.stopGallery();
-  assert.equal(context.galleryStep(1), false, 'no gallery, no browsing');
   assert.equal(elements.length, 0, 'leaving the gallery clears its prints');
   context.startGallery(() => []);
   context.dodgePhoto();
@@ -220,18 +206,6 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   const single = createGalleryOrder(() => 0);
   assert.deepEqual([single(['only']), single(['only'])], ['only', 'only'], 'one photo necessarily repeats');
 
-  // Browsing steps through the tossed sequence: back clamps at the first
-  // print, forward replays history before generating new prints.
-  const browse = createGalleryOrder(() => 0);
-  assert.deepEqual([browse(photos), browse(photos), browse(photos)], ['a', 'b', 'c']);
-  assert.equal(browse.step(photos, -1), 'b', 'previous print');
-  assert.equal(browse.step(photos, -1), 'a');
-  assert.equal(browse.step(photos, -1), null, 'previous clamps at the first print shown');
-  assert.equal(browse.step(photos, 1), 'b', 'next replays the tossed sequence');
-  assert.equal(browse(photos), 'c', 'automatic tossing also replays before generating');
-  assert.equal(browse(photos), 'd', 'then generation resumes where it left off');
-  assert.equal(browse.step(['a', 'c', 'd'], -1), 'c', 'removed photos are skipped going back');
-  assert.equal(browse.step(['a', 'c', 'd'], 1), 'd', 'and going forward again');
 }
 
 // Touch overview shows at least a quarter of the viewport outside each edge, including when rotated.

@@ -18,7 +18,7 @@ import { parseSeed } from './level.js';
 import { DAILY_BOARD, dailyDate, dailySeed, dailyAttempt, dailyStreak, startDaily, saveDaily } from './daily.js';
 import { restoreHardPlayed, rememberLevel, rememberGame, splashMode } from './splash-mode.js';
 import { draw, drawResults } from './render.js';
-import { showPhoto, hidePhoto, dodgePhoto, startGallery, stopGallery, clearPhotos, galleryStep, gallerySideAt } from './photo.js';
+import { showPhoto, hidePhoto, dodgePhoto, startGallery, stopGallery, clearPhotos } from './photo.js';
 import { createPhotoArchive, createPhotoReel, ensurePhotoRun, makePhotoPreview, PHOTO_DB_NAME } from './photoreel.js';
 import { debugEnabled, createDebug } from './debug.js';
 import { laserAllCones } from './bot/conebot.js';
@@ -694,20 +694,11 @@ function pollGalleryPads() {
 }
 
 let galleryInput = 'keyboard';
-// In the photo-only phase, touching a print's left/right side (or the arrow
-// keys) browses the heap instead of continuing; centre, elsewhere, the
-// scores phase and every other input still continue as before.
-const galleryBrowsable = () => !!galleryPhase && galleryPhase.game === game && view.gallery === 'photos'
-  && !splashOn && !recordOpen && !crashOpen && !view.menuOpen;
+// Any poke in the end gallery continues/finishes, including on a photo:
+// heap prints are not browsable here (the photo reel detail still is).
 window.addEventListener('keydown', (e) => {
   galleryInput = 'keyboard';
   if (e.altKey || e.ctrlKey || e.metaKey) return;
-  if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && galleryBrowsable()
-    && galleryStep(e.key === 'ArrowLeft' ? -1 : 1)) {
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    return;
-  }
   if (e.repeat || !dismissGallery()) return;
   e.preventDefault();
   e.stopImmediatePropagation();
@@ -715,16 +706,6 @@ window.addEventListener('keydown', (e) => {
 let galleryTouch = false;
 window.addEventListener('pointerdown', (e) => {
   if (e.pointerType === 'touch') galleryInput = 'touch';
-  // The caption bar along the bottom always continues, even over a print.
-  if (galleryBrowsable() && e.clientY < innerHeight - 72) {
-    const side = gallerySideAt(e.clientX, e.clientY);
-    if (side && galleryStep(side)) {
-      if (e.pointerType === 'touch') galleryTouch = true; // swallow the rest of this touch
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      return;
-    }
-  }
   if (e.pointerType !== 'touch' || !dismissGallery()) return;
   galleryTouch = true;
   e.preventDefault();
@@ -2981,9 +2962,9 @@ function frame(now) {
   if (galleryReadyGame && galleryReadyGame !== game) galleryReadyGame = null;
   if (galleryPhase && now >= galleryPhase.until) view.gallery = 'photos';
   const galleryVerb = galleryPhase?.ending ? (!mp && installedPwa() ? 'close' : 'finish') : 'continue';
-  view.galleryHint = galleryInput === 'touch' ? `Touch photo sides to browse · elsewhere to ${galleryVerb}`
+  view.galleryHint = galleryInput === 'touch' ? `Touch to ${galleryVerb}`
     : galleryInput === 'gamepad' ? `Press any button to ${galleryVerb}`
-    : `←/→ browse photos · any other key to ${galleryVerb}`;
+    : `Press any key to ${galleryVerb}`;
   pollGalleryPads();
   game.debugBots = !!debug && debugOverlays.bots;
   game.debugOverlays = debugOverlays;
