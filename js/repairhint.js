@@ -238,11 +238,9 @@ export function gpsArrowAngle(g, channel, target) {
 // the guide, and inside the engage radius the truck is always inside the arrival radius, so
 // the X is the ordinary navigation state being refined, not a new signal. A
 // non-matching load gets the cross alone, exactly like building on a stack.
-// Rotation gets its own signal with priority over translation: when a carried box is more than 5° from square (the square
-// allowance; wide loads aim at the zone's orientation modulo 180°, barrels are round and
-// exempt) AND the placement as it stands would actually lose points — square loss, which
-// only starts at 9° after the allowance scaling, or shift loss with a corner outside the
-// drop point at the current centre — the outer ring becomes a running
+// Rotation gets its own signal with priority over translation: when the lowest carried
+// box would actually lose square points (square loss starts at 9°; wide loads aim at the
+// zone's orientation modulo 180°, barrels are round and exempt) the outer ring becomes a running
 // light — one segment at a time around A-B-C-D-E-F, one revolution per second, running the
 // way the box needs to turn. Rotation and translation coexist as a union: neither may
 // extinguish a segment, both may light one — the running segment simply joins whatever
@@ -420,17 +418,14 @@ function parkingDecision(g) {
   const blinkOn = Math.floor(g.clock * 6) % 2 === 0; // 3 Hz, same phase for every view
   // Rotation advice: increasing angle is clockwise on the display (A toward
   // B), so the running light follows the sign of the turn that helps.
-  // Pre-build judges the bottom box against the target stack's top box.
-  // A drop point scores every carried layer, and the layers of a wonky load
-  // rarely share an angle, so there the advice is the turn that reduces the
-  // whole load's placement loss — bottom square under a crooked top box
-  // still warns, and opposite crooked layers that no turn can improve stay
-  // dark instead of pointing at a compromise that is already reached.
+  // Both drop points and pre-build judge only the lowest carried box: the
+  // guide's mental model is placing that box straight, and a crooked box
+  // higher in the load never asks for a turn. Pre-build aims it at the
+  // target stack's top box; a drop point aims it square, or at the wide
+  // zone's orientation.
   let rotation = '';
   if (color !== 6) {
     const period = target.wide ? Math.PI : Math.PI / 2;
-    // Pre-build aims at the top box's angle (inherit its wonkiness); a drop point
-    // aims at square, or the wide zone's orientation.
     const targetAngle = target.prebuild || target.wide ? (target.a || 0) : 0;
     const angleError = (angle) => {
       let error = (angle - targetAngle) % period;
@@ -439,9 +434,9 @@ function parkingDecision(g) {
       return error;
     };
     let turn = 0; // signed angle change the running light asks for
+    const boxAngle = g.fl.a + (g.carriedRots?.[0] ?? g.carriedRel ?? 0);
+    const error = angleError(boxAngle);
     if (target.prebuild) {
-      const boxAngle = g.fl.a + (g.carriedRots?.[0] ?? g.carriedRel ?? 0);
-      const error = angleError(boxAngle);
       if (Math.abs(error) > 5 * Math.PI / 180 + 1e-9) {
         // Warn only when this placement would lose points: a box 5–9° crooked but
         // well centred still scores full (square loss starts at 9°, corners inside),
@@ -457,63 +452,14 @@ function parkingDecision(g) {
           { x: 0, y: 0, wide: target.wide, ...(target.wide && { hx: 0.6, hy: 1.1 }) });
         if (loss.sq > 0 || loss.shift > 0) turn = -error;
       }
-    } else {
-      // Every non-barrel layer at its own centre and angle, exactly as the
-      // drop point will score it, gates the warning. The turn itself is
-      // judged with the load centred on the drop point (layer offsets kept):
-      // translation error is the axes' job, and at a far centre the capped
-      // shift loss would otherwise drown the rotation signal. Search the
-      // turn (1° steps over the period) that minimises the summed
-      // square+shift loss there; ties take the smallest turn, then the
-      // clockwise one — exactly across a wide zone (±90°) is ambiguous and
-      // deterministically runs one way, either turn helps.
-      const layers = g.carried.map((_, i) => i).filter((i) => !pens[i]?.barrelPart)
-        .map((i) => {
-          const o = g.carriedOffs?.[i];
-          const layerCentre = toWorld(g.fl, FL.carryX + (o?.x || 0), o?.y || 0);
-          return { pen: pens[i], angle: g.fl.a + (g.carriedRots?.[i] ?? g.carriedRel ?? 0),
-            centre: layerCentre,
-            centred: { x: target.x + layerCentre.x - centre.x, y: target.y + layerCentre.y - centre.y } };
-        });
-      // Analytic form of boxPlacementLoss (squareLoss plus corner extent
-      // against the axis-aligned drop point), so the 1° search over every
-      // layer stays cheap enough for a per-frame display.
-      const ext = zoneExt(target);
-      const totalLoss = (delta, centred) => layers.reduce((sum, layer) => {
-        const at = centred ? layer.centred : layer.centre;
-        const angle = layer.angle + delta, cos = Math.abs(Math.cos(angle)), sin = Math.abs(Math.sin(angle));
-        const hx = BOX_HALF_X, hy = halfY(layer.pen);
-        const outside = Math.max(Math.abs(at.x - target.x) + hx * cos + hy * sin - ext.x,
-          Math.abs(at.y - target.y) + hx * sin + hy * cos - ext.y);
-        const shift = outside <= 1e-9 ? 0 : Math.min(50, 5 * Math.ceil(10 * outside / 0.35));
-        return sum + squareLoss(angle) + shift;
-      }, 0);
-      const errors = layers.map((layer) => angleError(layer.angle));
-      if (totalLoss(0, false) > 0 && errors.some((error) => Math.abs(error) > 5 * Math.PI / 180 + 1e-9)) {
-        const current = totalLoss(0, true);
-        let bestDelta = 0, bestLoss = current;
-        const step = Math.PI / 180;
-        for (let delta = -period / 2; delta <= period / 2 + 1e-9; delta += step) {
-          if (Math.abs(delta) < step / 2) continue;
-          const loss = totalLoss(delta, true);
-          if (loss < bestLoss - 1e-9
-            || (Math.abs(loss - bestLoss) <= 1e-9 && bestDelta !== 0
-              && (Math.abs(delta) < Math.abs(bestDelta) - 1e-9
-                || (Math.abs(Math.abs(delta) - Math.abs(bestDelta)) <= 1e-9 && delta > bestDelta)))) {
-            bestDelta = delta; bestLoss = loss;
-          }
-        }
-        if (bestLoss < current - 1e-9) turn = bestDelta;
-        else if (current === 0) {
-          // Centred, the load already scores full; the actual loss is a
-          // corner leaving the drop point at the current centre (the 5.73°
-          // deadband-edge case). Point at squaring the most crooked layer.
-          const worst = Math.max(...errors.map(Math.abs));
-          const signs = new Set(errors.filter((error) => Math.abs(Math.abs(error) - worst) <= 1e-9)
-            .map((error) => Math.sign(error)));
-          if (signs.size === 1) turn = -[...signs][0];
-        }
-      }
+    } else if (squareLoss(error) > 0 || (target.wide && Math.abs(error) >= 9 * Math.PI / 180 - 1e-9)) {
+      // Drop-point rotation advice means the lowest box itself loses square
+      // points. Merely being off-centre (shift loss) is the translation
+      // axes' job and never lights it while the lowest box is straight
+      // enough for full square score. A wide box across its zone is the
+      // exception squareLoss cannot see (it is square to the wrong axis),
+      // so wide orientation error past the same 9° threshold also warns.
+      turn = -error;
     }
     if (turn) {
       const ring = 'ABCDEF', step = Math.floor(g.clock * 6) % 6; // one segment per 1/6 s, 1 rev/s

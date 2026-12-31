@@ -3684,18 +3684,17 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     { x: 10.35, y: 10, color: 1, count: 4 }],
     stacks: onZone([1, 1]).map((st) => ({ ...st, x: 11.55 })) })).digit, '2',
     'nearest zone is the fits one: digit, not the farther zone assist');
-  // Rotation assist: a bottom box more than 5° from square turns the outer ring into a
+  // Rotation assist: a bottom box losing square points turns the outer ring into a
   // running light in the direction the box must turn. Nobody may extinguish a segment,
   // both may light one: rotation and translation union, deduplicated on overlap.
-  // Barrels are exempt. The light
-  // warns only when this placement would actually lose points (square or shift loss):
-  // square loss starts at 9°, so 5–9° crooked but well centred stays dark.
+  // Barrels are exempt. Square loss starts at 9°, so 5–9° crooked stays dark
+  // even off-centre: shift loss is translation guidance, not rotation advice.
   const deg = Math.PI / 180, rot = (degrees, over = {}) => park({ carriedRots: [degrees * deg], ...over });
   assert.equal(rot(5), 'NJGL', 'exactly 5° from square is still full points: no running light');
   assert.equal(rot(-5.73, { zones: [{ x: 11.125, y: 10, color: 1, count: 3 }] }), 'NJGL',
     'feedback case: 5.73° crooked, centre 0.125 off, corners inside: full points, no light');
-  assert.equal(rot(-5.73, { zones: [{ x: 11.15, y: 10, color: 1, count: 3 }] }), 'NJGLA',
-    'same angle at the deadband edge: a corner leaves the drop point, shift loss lights it');
+  assert.equal(rot(-5.73, { zones: [{ x: 11.15, y: 10, color: 1, count: 3 }] }), 'NJGL',
+    'same angle at the deadband edge: shift loss alone never lights rotation advice');
   assert.equal(rot(8), 'NJGL', '8° crooked but centred: square loss not started, corners inside');
   assert.equal(rot(9), 'NJGLA', '9° crooked: first square-loss step lights it even centred');
   assert.equal(rot(3, { zones: [{ x: 11.5, y: 10, color: 1, count: 3 }] }), 'AGL',
@@ -3720,18 +3719,17 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.equal(rot(10, { fl: { x: 10, y: 10, a: 0, speed: 0, steer: 0, gear: 'R' }, clock: 1 / 6 }), 'NJGLF',
     'rotation direction is the box direction, also in reverse');
   assert.equal(park({ ...barrel, carriedRots: [20 * deg] }), 'NJGL', 'a barrel is round: no rotation assist');
-  // A drop point scores every carried layer, so the advice judges the whole
-  // load, not only the bottom box: a square bottom under a crooked top box
-  // warns, the light stops at the best compromise between layers, and
-  // opposite crooked layers no turn can improve stay dark.
+  // Drop-point rotation advice judges only the lowest carried box, the one
+  // being placed straight: a crooked box higher in the load never asks for
+  // a turn, and opposite crooked layers are likewise ignored.
   const twoLayers = (rots) => ({ carried: [1, 1], carriedPen: [{ crash: 0 }, { crash: 0 }],
     carriedOffs: [{ x: 0, y: 0 }, { x: 0, y: 0 }], carriedRots: rots.map((r) => r * deg), clock: 1 / 6 });
-  assert.equal(park(twoLayers([0, 20])), 'NJGLF',
-    'bottom square, top 20° crooked: running light turns the load back');
+  assert.equal(park(twoLayers([0, 20])), 'NJGL',
+    'bottom square, top 20° crooked: no rotation advice');
   assert.equal(park(twoLayers([20, 0])), 'NJGLF',
-    'bottom 20° crooked, top square: same compromise direction');
-  assert.equal(park(twoLayers([-12, 12])), 'NJGL',
-    'opposite crooked layers at their best compromise: placement still loses points, but no turn improves it');
+    'bottom 20° crooked, top square: advice squares the lowest box');
+  assert.equal(park(twoLayers([-12, 12])), 'NJGLB',
+    'lowest box crooked: advice follows it alone, upper layer ignored');
   assert.equal(park({ carried: [1, 6, 6],
     carriedPen: [{ crash: 0 }, { crash: 0, barrelPart: 'base' }, { crash: 0, barrelPart: 'top' }],
     carriedOffs: [{ x: 0, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 0 }],
