@@ -5,6 +5,7 @@ import { beaconLightsOn } from '../beacon-lights.js';
 import { inspectorFlashlight, truckPhotoDriverTurn } from '../bot/inspector.js';
 import { repairBeaconState, repairBeaconGlow } from '../bot/sorterbot.js';
 import { decalsEnabled, floorDecals, floorGrateDecal, overheadDecals, skidMark } from '../decals.js';
+import { doorBeaconLit, doorBeaconSignals } from '../doorbeacons.js';
 import { animatedDoors, BOGIE, numberRects, rampDecals, TRUCK_H, truckBays, truckFloorArt, truckGeom, truckPaint, truckRoofs, yardRects } from '../endless.js';
 import { FL, toWorld } from '../forklift.js';
 import { crashBlink, dropLift, fallView, isGhost, isParked, isSolved, liftedHf, otherTrucksShown, stackZ, truckPopScale, zoneDone, zoneExt, zoneLabelPos } from '../game.js';
@@ -260,7 +261,6 @@ function addDoorways(sm, g, mode) {
         const [x, y] = place(su * (len / 2 - 0.07), sv * (th / 2 - 0.07));
         for (let i = 0; i < 4; i++) sm.cuboid(x, y, 0, 0.07, 0.07, i * 0.5 * k, (i * 0.5 + 0.5) * k, i & 1 ? '#262626' : '#f4c414');
         sm.cuboid(x, y, 0, 0.07, 0.07, 2 * k, 2.05 * k, '#262626');
-        sm.cuboid(x, y, 0, 0.056, 0.056, 2.05 * k, 2.25 * k, '#ffa000', { emissive: true });
       }
     }
     if (mode === 'ov') continue;
@@ -273,6 +273,30 @@ function addDoorways(sm, g, mode) {
       sm.cuboid(x, y, 0, hl, hw, WALL_H - 0.35, WALL_H - 0.05, i & 1 ? '#262626' : '#f4c414', { top: false });
     }
   }
+}
+
+
+// Doorway beacons are dynamic: amber far-side proximity warning, red
+// truck-side wrong-way strobe (doorbeacons.js). Posts/header stay static.
+function addDoorBeacons(om, g, mode) {
+  if (!decalsEnabled() || !g.doors?.length) return;
+  const k = mode === 'ov' ? 0.45 : 1;
+  const signals = doorBeaconSignals(g);
+  g.doors.forEach((d, index) => {
+    const cx = d.x + d.w / 2, cy = d.y + d.h / 2, vert = d.h > d.w, len = vert ? d.h : d.w, th = vert ? d.w : d.h;
+    const place = (u, v) => (vert ? [cx + v, cy + u] : [cx + u, cy + v]);
+    for (const su of [-1, 1]) {
+      for (const sv of [-1, 1]) {
+        const [x, y] = place(su * (len / 2 - 0.07), sv * (th / 2 - 0.07));
+        const kind = signals[index].red.includes(sv) ? 'red'
+          : signals[index].amber.includes(sv) ? 'amber' : 'steady';
+        const lit = doorBeaconLit(kind, g.clock || 0);
+        const color = kind === 'red' ? (lit ? '#ff2020' : '#4a0d0d')
+          : lit ? '#ffa000' : '#5a3a00';
+        om.cuboid(x, y, 0, 0.056, 0.056, 2.05 * k, 2.25 * k, color, { emissive: lit });
+      }
+    }
+  });
 }
 
 // Floor, grid, decals, area tints (transparent layer, drawn over the floor with a depth offset).
@@ -665,6 +689,7 @@ export function dynamicMeshes(g, mode, eye, driverCamera = null, reusable = fals
     // there; the bracket arm needs the pillar the setting hides).
     addCabDisplay(om, g, !bare);
   }
+  addDoorBeacons(om, g, mode);
   addMarks(tm, g, mode);
   if (!shadowsEnabled()) addBlobShadows(tm, g);
   if (!g.truck.gone) addRevLight(tm, g);

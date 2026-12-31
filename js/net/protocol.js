@@ -64,6 +64,7 @@ export function snapshot(g, withStacks = true, withPhotoScenes = true) {
     flareEvents: r.flareEvents || [],
     fireworkEvents: r.fireworkEvents || [],
     tapeFireworks: r.tapeFireworks || null,
+    doorFireworks: r.doorFireworks || null, fireworkSeq: r.fireworkSeq || 0,
     photoRunId: r.photoRunId || null, photoRunStartedAt: r.photoRunStartedAt || null,
     photoRunStartedAtKnown: r.photoRunStartedAtKnown ?? null,
     repair: r.repair,
@@ -124,6 +125,8 @@ export function applySnapshot(g, s) {
   g.flareEvents = s.flareEvents || [];
   g.fireworkEvents = s.fireworkEvents || [];
   g.tapeFireworks = s.tapeFireworks || null;
+  g.doorFireworks = s.doorFireworks || null;
+  g.fireworkSeq = s.fireworkSeq || 0;
   if (s.photoRunId) g.photoRunId = s.photoRunId;
   if (s.photoRunStartedAt) g.photoRunStartedAt = s.photoRunStartedAt;
   if (s.photoRunStartedAtKnown !== undefined && s.photoRunStartedAtKnown !== null)

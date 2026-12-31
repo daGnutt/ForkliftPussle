@@ -783,7 +783,9 @@ export function stepTapeFireworks(g, stackAt, opts = {}) {
     }
     if (root.clock < show.nextAt) return;
     const p = show.queue.shift();
-    (root.fireworkEvents ||= []).push({ n: ++show.n, x: p.x, y: p.y, t: root.clock,
+    show.n = Math.max(show.n, root.fireworkSeq || 0) + 1;
+    root.fireworkSeq = show.n;
+    (root.fireworkEvents ||= []).push({ n: show.n, x: p.x, y: p.y, t: root.clock,
       round: p.round, color: p.color, order: p.order });
     if (p.order !== undefined) show.recent = [...show.recent, p.order].slice(-FIREWORK_GATE);
     show.nextAt += 1 / (p.cont ? FIREWORK_CONTINUE_RATE : FIREWORK_RATE);

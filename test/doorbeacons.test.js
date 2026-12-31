@@ -1,0 +1,123 @@
+import assert from 'node:assert/strict';
+import { doorBeaconLit, doorBeaconSignals, stepDoorFireworks } from '../js/doorbeacons.js';
+import { pairedDoorDirections } from '../js/doorways.js';
+import { FL } from '../js/forklift.js';
+import { newGame } from '../js/game.js';
+import { dynamicMeshes } from '../js/gl/scene.js';
+import { parseColor } from '../js/gl/mesh.js';
+import { setDecalsEnabled } from '../js/decals.js';
+
+const rooms = [{ x: 0, y: 0, w: 10, h: 12 }, { x: 11, y: 0, w: 10, h: 12 }];
+const doors = [{ x: 10, y: 1.5, w: 1, h: 2 }, { x: 10, y: 8.5, w: 1, h: 2 }];
+const dir = pairedDoorDirections(rooms, doors).get(0);
+assert.ok(dir === 1 || dir === -1, 'paired doors carry a flow');
+
+// Truck with its body centre at (cx, cy), driving east/west at `speed`.
+const truckAt = (cx, cy, speed = 0) => ({
+  gone: false,
+  fl: { x: cx - (FL.back + FL.front) / 2, y: cy, a: speed < 0 ? Math.PI : 0, speed: Math.abs(speed) },
+});
+const gameWith = (trucks, ds = doors) => ({ rooms, doors: ds, trucks, clock: 0 });
+
+// Amber is proximity: a parked truck near the door flashes the far pair.
+{
+  const side = -dir; // correct entry side
+  const g = gameWith([truckAt(10.5 + side * 3, 2.5, 0)]);
+  assert.deepEqual(doorBeaconSignals(g)[0], { amber: [-side], red: [] },
+    'parked near a doorway: far side flashes amber');
+  const far = gameWith([truckAt(10.5 + side * 6, 2.5, 0)]);
+  assert.deepEqual(doorBeaconSignals(far)[0], { amber: [], red: [] }, 'beyond range: steady');
+  const centred = gameWith([truckAt(10.5, 2.5, 0)]);
+  assert.deepEqual(doorBeaconSignals(centred)[0].amber, [-1, 1],
+    'centred in the doorway: obstacle to both sides');
+}
+
+// Red is truck-side only, and only when on the way through against the flow.
+{
+  const wrongSide = dir;
+  const heading = -dir * 2; // velocity along the door axis, against the flow
+  const g = gameWith([truckAt(10.5 + wrongSide * 2.5, 2.5, heading)]);
+  const sig = doorBeaconSignals(g)[0];
+  assert.deepEqual(sig.red, [wrongSide], 'red on the truck side only');
+  assert.deepEqual(sig.amber, [-wrongSide], 'far side still amber, red pair not amber');
+
+  const slow = gameWith([truckAt(10.5 + wrongSide * 2.5, 2.5, -dir * 0.3)]);
+  assert.deepEqual(doorBeaconSignals(slow)[0].red, [], 'creeping wrong-way: no red yet');
+  const leaving = gameWith([truckAt(10.5 + wrongSide * 2.5, 2.5, dir * 2)]);
+  assert.deepEqual(doorBeaconSignals(leaving)[0].red, [], 'driving away: no red');
+  const correct = gameWith([truckAt(10.5 - wrongSide * 2.5, 2.5, dir * 2)]);
+  assert.deepEqual(doorBeaconSignals(correct)[0].red, [], 'with the flow: no red');
+  const offSpan = gameWith([truckAt(10.5 + wrongSide * 2.5, 5.5, heading)]);
+  assert.deepEqual(doorBeaconSignals(offSpan)[0].red, [], 'not lined up with the span: no red');
+  const unpaired = gameWith([truckAt(13, 2.5, -2)], [doors[0]]);
+  assert.deepEqual(doorBeaconSignals(unpaired)[0].red, [], 'unpaired door never goes red');
+}
+
+// Rhythms distinguish the signals without hue.
+assert.equal(doorBeaconLit('amber', 0.05), true);
+assert.equal(doorBeaconLit('amber', 0.18), false);
+assert.equal(doorBeaconLit('amber', 0.3), true);
+assert.equal(doorBeaconLit('amber', 0.6), false);
+assert.equal(doorBeaconLit('red', 0.05), true);
+assert.equal(doorBeaconLit('red', 0.2), false);
+assert.equal(doorBeaconLit('red', 0.3), true);
+assert.equal(doorBeaconLit('steady', 0.6), true);
+
+// Solved salute: once per door per episode, staggered pair from the far
+// side, wrong-way gets none and does not consume the once, unsolving resets.
+{
+  const root = { rooms, doors, clock: 10, fireworkEvents: [] };
+  const cross = (d, y = 2.5) => [{ prev: { x: 10.5 - d * 0.4, y }, pos: { x: 10.5 + d * 0.4, y } }];
+  stepDoorFireworks(root, cross(-dir), true); // wrong way
+  assert.equal(root.fireworkEvents.length, 0, 'wrong-way crossing: no salute');
+  stepDoorFireworks(root, cross(dir), true);
+  assert.equal(root.fireworkEvents.length, 1, 'first rocket launches at once');
+  assert.ok(Math.sign(root.fireworkEvents[0].x - 10.5) === dir, 'from the far-side pair');
+  root.clock += 0.13;
+  stepDoorFireworks(root, [], true);
+  assert.equal(root.fireworkEvents.length, 2, 'second rocket staggered');
+  assert.notEqual(root.fireworkEvents[0].y, root.fireworkEvents[1].y, 'one per jamb');
+  assert.ok(root.fireworkEvents[1].n > root.fireworkEvents[0].n, 'event numbers increase');
+  stepDoorFireworks(root, cross(-dir), true);
+  stepDoorFireworks(root, cross(dir), true);
+  root.clock += 1;
+  stepDoorFireworks(root, [], true);
+  assert.equal(root.fireworkEvents.length, 2, 'once per door per solved episode');
+  stepDoorFireworks(root, [], false); // unsolve resets
+  stepDoorFireworks(root, cross(dir), true);
+  assert.equal(root.fireworkEvents.length, 3, 're-solving salutes again');
+  // A second door inside the gap is queued, not dropped or simultaneous.
+  stepDoorFireworks(root, cross(dir, 9.5), true);
+  assert.equal(root.fireworkEvents.length, 3, 'global gap queues the next salute');
+  root.clock += 0.6;
+  stepDoorFireworks(root, [], true);
+  assert.equal(root.fireworkEvents.length, 4, 'queued salute launches after the gap');
+  const unsolved = { rooms, doors, clock: 0, fireworkEvents: [] };
+  stepDoorFireworks(unsolved, cross(dir), false);
+  assert.equal(unsolved.fireworkEvents.length, 0, 'not solved: no salute');
+}
+
+// Rendered beacons: red pair on the truck side, amber far side, decals off hides them.
+{
+  const g = newGame(1, 0);
+  Object.assign(g, { rooms, doors, clock: 0.05 });
+  const t = truckAt(10.5 + dir * 2.5, 2.5, -dir * 2);
+  Object.assign(g.trucks[0].fl, t.fl);
+  const countColor = (mesh, color) => {
+    const rgb = parseColor(color);
+    let n = 0;
+    for (let i = 0; i < mesh.n; i += 10)
+      if (rgb.slice(0, 3).every((v, j) => Math.abs(mesh.a[i + 6 + j] - v) < 1e-6)) n++;
+    return n;
+  };
+  setDecalsEnabled(true);
+  const mesh = dynamicMeshes(g, 'ov', [10.5, 2.5]).opaque;
+  assert.ok(countColor(mesh, '#ff2020') > 0, 'red beacons rendered');
+  assert.ok(countColor(mesh, '#ffa000') > 0, 'amber beacons rendered');
+  setDecalsEnabled(false);
+  const bare = dynamicMeshes(g, 'ov', [10.5, 2.5]).opaque;
+  assert.equal(countColor(bare, '#ff2020'), 0, 'decals off hides door beacons');
+  setDecalsEnabled(true);
+}
+
+console.log('doorbeacons tests passed');

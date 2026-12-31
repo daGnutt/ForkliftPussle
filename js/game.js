@@ -14,6 +14,7 @@ import { explodeBot, stepBotExplosions, stepBotImpacts } from './bot/recovery.js
 import { beginRouteTick, endRouteTick } from './bot/nav.js';
 import { stepCompanions, markPlayerPens, playerOf, forgetTruck } from './bot/companion.js';
 import { updateMotionSpeed, recordTruckMotion, areaMarkKey, zonesInArea } from './bot/common.js';
+import { stepDoorFireworks } from './doorbeacons.js';
 
 const FORKLIFT_MASS = 6;
 const MIN_SUPPORT = 0.5; // fraction of a box that must rest on the box below, else it falls off the stack
@@ -2111,12 +2112,15 @@ function updateStep(g, input, dt) {
     event.y = event.follow.stack.y + event.follow.dy;
   }
   if (root.hits) root.hits = root.hits.filter((h) => root.clock - h.t < hitLife(h));
+  const truckMoves = [];
   root.trucks.forEach((t, i) => {
     if (t.gone) return;
     const previousSpeed = t.fl.speed;
     const prevCentre = toWorld(t.fl, (FL.back + FL.front) / 2, 0);
     stepTruck(truckView(root, i), i === root.self && input != null ? input : t.input, dt);
-    noteWrongWay(root, i, prevCentre, toWorld(t.fl, (FL.back + FL.front) / 2, 0), dt);
+    const centre = toWorld(t.fl, (FL.back + FL.front) / 2, 0);
+    truckMoves.push({ prev: prevCentre, pos: centre });
+    noteWrongWay(root, i, prevCentre, centre, dt);
     recordTruckMotion(t, previousSpeed, root.clock, dt);
     const speed = t.fl.speed;
     if (Math.abs(speed) > 0.05) {
@@ -2131,6 +2135,10 @@ function updateStep(g, input, dt) {
       }
     }
   });
+  // Solved drive home: doorway crossings salute with fireworks from the
+  // far-side beacons (doorbeacons.js); unsolving resets the episode.
+  stepDoorFireworks(root, truckMoves,
+    !root.endless && root.status === 'play' && isSolved(root) && !isFinished(root));
   // Bots run over: truck/body contact while moving, latched per episode.
   bots(root).forEach((bot, bi) => {
     const kind = botKindForKey(botKey(root, bot));
