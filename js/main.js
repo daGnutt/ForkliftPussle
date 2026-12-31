@@ -19,7 +19,7 @@ import { DAILY_BOARD, dailyDate, dailySeed, dailyAttempt, dailyStreak, startDail
 import { restoreHardPlayed, rememberLevel, rememberGame, splashMode } from './splash-mode.js';
 import { draw, drawResults } from './render.js';
 import { showPhoto, hidePhoto, dodgePhoto, startGallery, stopGallery, clearPhotos } from './photo.js';
-import { createPhotoArchive, createPhotoReel, ensurePhotoRun, makePhotoPreview, PHOTO_DB_NAME } from './photoreel.js';
+import { createPhotoArchive, createPhotoReel, ensurePhotoRun, makePhotoPreview, PHOTO_DB_NAME, refreshSplashPhotoButton } from './photoreel.js';
 import { debugEnabled, createDebug } from './debug.js';
 import { laserAllCones } from './bot/conebot.js';
 import { startBotExplosions, spawnAllBots, setBotCrashHook } from './bot/recovery.js';
@@ -115,8 +115,8 @@ function loadSaved() {
     localStorage.removeItem('forklift-state');
   }
 }
-// Photo reel archive (js/photoreel.js): write-through at capture, current +
-// previous run per mode. ?firstplay gets its own database so a first-run
+// Photo reel archive (js/photoreel.js): write-through at capture, exactly
+// the last two runs per mode. ?firstplay gets its own database so a first-run
 // simulation never sees the real reel. Created before the saved game loads
 // so migration snapshots stored saves before load code can prune them:
 // scenes move to IndexedDB and leave localStorage only once verified there,
@@ -125,6 +125,7 @@ function loadSaved() {
 let verifiedSaveTimer = null;
 const photoArchive = createPhotoArchive({
   dbName: firstPlay ? `${PHOTO_DB_NAME}-firstplay` : PHOTO_DB_NAME,
+  store: localStorage, // re-read before every retention prune
   makePreview: (photo) => makePhotoPreview(photo),
   synthesizeScene: (game, key, photo) => stackPhotoScene(game, key, photo),
   onVerified: () => {
@@ -2187,6 +2188,22 @@ autoFsOpt.addEventListener('change', () => {
   autoFs = autoFsOpt.checked;
   localStorage.setItem('forklift-auto-fullscreen', autoFs ? '1' : '0');
 });
+// The reel can be opened from the splash (button shown only once the
+// archive asynchronously confirms photos exist) as well as from the menu;
+// Back from the grid returns to wherever it was opened from.
+let photoReelFromSplash = false;
+const splashPhotoBtn = document.getElementById('splashPhotoReel');
+function closePhotoReelToSplash() {
+  photoReelFromSplash = false;
+  toggleMenu(false);
+  splashPhotoBtn?.focus();
+}
+splashPhotoBtn?.addEventListener('click', () => {
+  toggleMenu(true);
+  photoReelFromSplash = true;
+  showPage('photos');
+});
+refreshSplashPhotoButton(splashPhotoBtn, photoArchive);
 const photoReel = createPhotoReel({
   archive: photoArchive,
   elements: {
@@ -2203,7 +2220,7 @@ const photoReel = createPhotoReel({
     prevPhoto: document.getElementById('photoReelPrev'),
     nextPhoto: document.getElementById('photoReelNext'),
   },
-  onExit: () => showPage('main'),
+  onExit: () => { if (photoReelFromSplash) closePhotoReelToSplash(); else showPage('main'); },
 });
 function showPage(name) {
   for (const p of menuEl.querySelectorAll('.page')) p.hidden = p.dataset.page !== name;
@@ -2218,11 +2235,18 @@ const parentPage = () => menuEl.querySelector('.page:not([hidden]) .back')?.data
 // page (and the reel grid itself) goes to its parent page.
 function goBack() {
   if (menuEl.dataset.page === 'photos' && photoReel.handleBack()) return;
+  if (menuEl.dataset.page === 'photos' && photoReelFromSplash) { closePhotoReelToSplash(); return; }
   showPage(parentPage());
 }
 menuEl.addEventListener('click', (e) => {
   const b = e.target.closest('[data-go]');
-  if (b) showPage(b.dataset.go);
+  if (!b) return;
+  if (b.dataset.go === 'photos') photoReelFromSplash = false;
+  if (menuEl.dataset.page === 'photos' && photoReelFromSplash && b.dataset.go === 'main') {
+    closePhotoReelToSplash();
+    return;
+  }
+  showPage(b.dataset.go);
 });
 // Gamepad menu navigation: up/down move the focus between the visible controls, left/right adjust sliders, drop-downs and number fields.
 function padMenuNav(dir) {
@@ -2349,9 +2373,11 @@ function startDailyFromMenu() {
 menuDailyTop.addEventListener('click', startDailyFromMenu);
 menuDailyPlay.addEventListener('click', startDailyFromMenu);
 function toggleMenu(open) {
-  if (open && !view.menuOpen) saveState();
+  // From the splash (photo reel) the menu is a pure overlay: viewing photos
+  // must not save/delete the resumable game or toggle fullscreen.
+  if (open && !view.menuOpen && !splashOn) saveState();
   view.menuOpen = open;
-  setFullscreen(!open);
+  if (!splashOn) setFullscreen(!open);
   menuEl.classList.toggle('hide', !open);
   if (open) {
     if (stateHistory) stateMsg.textContent = stateHistory.earlier() ? '' : 'Five seconds of gameplay history are not yet available.';

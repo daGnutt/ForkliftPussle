@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   createPhotoArchive, createPhotoReel, collectGamePhotos, ensurePhotoRun, extractSavedPhotoGames,
-  photoFilename, retentionPlan, renderPhotoExport, shareOrDownload, supersededStackPhotoIds,
+  photoFilename, referencedPhotoIds, refreshSplashPhotoButton, retentionPlan, renderPhotoExport,
+  shareOrDownload, supersededStackPhotoIds,
 } from '../js/photoreel.js';
 
 // Minimal IndexedDB fake: enough of open/upgrade/transaction/store/index for
@@ -111,14 +112,30 @@ const gameWith = (runId, photos, extra = {}) => ({
   const photos = runs.flatMap((run) => [0, 1, 2].map((i) => ({
     id: `${run.runId}:${i}`, runId: run.runId, t: i, capturedAt: i, photo: {}, preview: { size: 10 },
   })));
-  const plan = retentionPlan(runs, photos, { protectRunId: 'n3', maxPerRun: 2, maxBytes: 1000 });
+  const plan = retentionPlan(runs, photos, { protectRunId: 'n3', maxPerRun: 2, maxBytes: 1000,
+    referencedPhotoIds: ['n3:0'] });
   assert.deepEqual(plan.deleteRuns, ['n1'], 'only the oldest normal run goes; daily/endless untouched');
   assert.ok(!plan.deletePhotos.includes('n3:0'),
-    'protected current run is exempt from the per-run cap: its scenes may live only here');
-  assert.ok(plan.deletePhotos.includes('n2:0'), 'per-run cap drops the oldest unprotected photo');
+    'per-run cap never deletes a save-referenced photo, even in the protected run');
+  assert.ok(plan.deletePhotos.includes('n3:1'),
+    'per-run cap binds the protected run too, deleting its oldest archive-only photo');
+  assert.ok(plan.deletePhotos.includes('n2:0'), 'per-run cap drops the oldest archive-only photo');
+  // A resumable save counts as one of the last two: protecting the oldest
+  // normal run evicts the middle one instead of keeping three.
+  const resumablePlan = retentionPlan(runs, photos, { protectRunIds: ['n1'], maxPerRun: 64, maxBytes: 1000 });
+  assert.deepEqual(resumablePlan.deleteRuns, ['n2'],
+    'resumable run counts toward the last two, not on top of them');
   const bytePlan = retentionPlan(runs.slice(1), photos.filter((p) => p.runId !== 'n1'),
     { protectRunId: 'n3', maxPerRun: 64, maxBytes: 25 });
   assert.ok(bytePlan.deleteRuns.includes('n2'), 'byte cap drops the previous run before current photos');
+  // Byte cap deletes oldest archive-only photos, never referenced ones,
+  // and does not drop a previous run whole if a referenced photo lives there.
+  const byteRefPlan = retentionPlan(runs.slice(1), photos.filter((p) => p.runId !== 'n1'),
+    { protectRunId: 'n3', maxPerRun: 64, maxBytes: 25, referencedPhotoIds: ['n2:0', 'n3:0'] });
+  assert.ok(!byteRefPlan.deleteRuns.includes('n2'), 'byte cap keeps a run holding a referenced photo');
+  assert.ok(!byteRefPlan.deletePhotos.includes('n2:0') && !byteRefPlan.deletePhotos.includes('n3:0'),
+    'byte cap never deletes referenced photos');
+  assert.ok(byteRefPlan.deletePhotos.includes('n2:1'), 'byte cap deletes oldest archive-only photos');
 }
 
 { // memory fallback: write-through, retake overwrite, late scene, retention
@@ -460,13 +477,18 @@ const gameWith = (runId, photos, extra = {}) => ({
   ]);
   const idb = fakeIndexedDB();
   const makePreview = async () => new Blob(['p'], { type: 'image/webp' });
-  const archive = createPhotoArchive({ indexedDB: idb, dbName: 'test-phase3', makePreview });
+  const archive = createPhotoArchive({ indexedDB: idb, dbName: 'test-phase3', makePreview,
+    now: () => Date.parse('2026-12-31T12:00:00Z') });
   const status = await archive.migrateSaved(store);
   assert.equal(status.persistent, true, 'migration used IndexedDB');
-  assert.equal(status.remainingScenes, 0, 'no scenes remain in localStorage after migration');
-  assert.ok(status.stripped >= 8, 'verified scenes were stripped from every stored save');
+  // Exact last-two daily: 2026-12-30 + 2026-12-29 stay, the legacy
+  // 2026-12-28 run is purged, so its scene is not verified and therefore
+  // not stripped from its (unresumable) legacy save either.
+  assert.equal(status.remainingScenes, 1, 'only the purged legacy daily scene remains in localStorage');
+  assert.ok(status.stripped >= 8, 'verified scenes were stripped from resumable stored saves');
   for (const [key, value] of store.data)
-    assert.ok(!value.includes('"scene"'), `${key} holds no photo scene`);
+    if (key !== 'forklift-daily-2026-12-28')
+      assert.ok(!value.includes('"scene"'), `${key} holds no photo scene`);
   assert.ok(JSON.parse(store.getItem('forklift-state')).state.inspections.photos.z1,
     'photo metadata stays in the save for recall and scoring');
 
@@ -477,14 +499,15 @@ const gameWith = (runId, photos, extra = {}) => ({
     'stack, area, perfect, recall-only and truck photos archived; replaced stack purged');
   assert.ok(normal.photos.every((r) => r.scene), 'every migrated record kept its scene in IndexedDB');
   assert.ok(groups.some((g) => g.run.mode === 'endless' && g.photos[0].scene), 'endless scene migrated');
-  assert.equal(groups.filter((g) => g.run.mode === 'daily').length, 3,
-    'today, yesterday and legacy daily runs migrated');
+  assert.deepEqual(groups.filter((g) => g.run.mode === 'daily').map((g) => g.run.dailyDate).sort(),
+    ['2026-12-29', '2026-12-30'], 'exactly the last two daily runs are retained');
 
   // A fresh archive instance (next session) still has the photos, and a
   // second migration over the now scene-less saves removes nothing.
-  const second = createPhotoArchive({ indexedDB: idb, dbName: 'test-phase3', makePreview });
+  const second = createPhotoArchive({ indexedDB: idb, dbName: 'test-phase3', makePreview,
+    now: () => Date.parse('2026-12-31T12:00:00Z') });
   const again = await second.migrateSaved(store);
-  assert.equal(again.remainingScenes, 0);
+  assert.equal(again.remainingScenes, 1, 'second migration still strips nothing unverified');
   groups = await second.list();
   assert.ok(groups.find((g) => g.run.runId === 'normal:mig').photos.length === 6,
     'existing photos remain in IndexedDB after migration');
@@ -574,5 +597,145 @@ const gameWith = (runId, photos, extra = {}) => ({
   assert.deepEqual(groups[0].photos.find((r) => r.key === 's1').scene, { state: { stack: true } },
     'older snapshot does not downgrade the archived capture');
 }
+
+{ // exact last-two: protection refreshes from actual saves, reel open prunes
+  const storeFrom = (entries) => {
+    const data = new Map(entries);
+    return {
+      data,
+      get length() { return data.size; },
+      key(i) { return [...data.keys()][i] ?? null; },
+      getItem(key) { return data.get(key) ?? null; },
+      setItem(key, value) { data.set(key, value); },
+      removeItem(key) { data.delete(key); },
+    };
+  };
+  const saveFor = (runId, startedAt) => JSON.stringify({
+    level: 144, seed: 0, hard: true,
+    state: { status: 'play', time: 100, photo: null, photoRunId: runId, photoRunStartedAt: startedAt,
+      inspections: { photos: { z1: photo(1, 10, { scene: { state: {} } }) }, areaPhotos: {}, truckPhotos: [] } },
+  });
+  const store = storeFrom([['forklift-state', saveFor('normal:1:a', 100)]]);
+  const archive = createPhotoArchive({ indexedDB: null, store,
+    makePreview: async () => new Blob(['p'], { type: 'image/webp' }) });
+  await archive.archiveGame(gameWith('normal:1:a', { z1: photo(1, 10, { scene: { state: {} } }) }, { startedAt: 100 }));
+  await archive.archiveGame(gameWith('normal:2:b', { z1: photo(1, 10) }, { startedAt: 200 }));
+  await archive.archiveGame(gameWith('normal:3:c', { z1: photo(1, 10) }, { startedAt: 300 }));
+  let groups = await archive.list();
+  assert.deepEqual(groups.map((g) => g.run.runId).sort(), ['normal:1:a', 'normal:3:c'],
+    'resumable save counts as one of the last two; middle run evicted');
+  // The save moves on: stale protection for normal:1:a must not pin it.
+  store.data.set('forklift-state', saveFor('normal:3:c', 300));
+  await archive.archiveGame(gameWith('normal:4:d', { z1: photo(1, 10) }, { startedAt: 400 }));
+  groups = await archive.list();
+  assert.deepEqual(groups.map((g) => g.run.runId).sort(), ['normal:3:c', 'normal:4:d'],
+    'protection refreshes from the actual save before pruning');
+
+  // Reel open runs retention even with no archive write since: insert an
+  // old run directly into storage, then list().
+  const idb = fakeIndexedDB();
+  const stored = createPhotoArchive({ indexedDB: idb, dbName: 'test-reel-open-retention',
+    makePreview: async () => new Blob(['p'], { type: 'image/webp' }) });
+  await stored.archiveGame(gameWith('normal:2:b', { z1: photo(1, 10) }, { startedAt: 200 }));
+  await stored.archiveGame(gameWith('normal:3:c', { z1: photo(1, 10) }, { startedAt: 300 }));
+  const db = idb.databases.get('test-reel-open-retention');
+  db.stores.get('runs').rows.set('normal:1:a',
+    { runId: 'normal:1:a', mode: 'normal', level: 143, startedAt: 100, photoCount: 1 });
+  db.stores.get('photos').rows.set('normal:1:a\0z1', {
+    id: 'normal:1:a\0z1', runId: 'normal:1:a', key: 'z1', kind: 'stack', n: 1, t: 10,
+    photo: {}, scene: { state: {} }, sceneVersion: 1, preview: null, capturedAt: 100,
+  });
+  groups = await stored.list();
+  assert.deepEqual(groups.map((g) => g.run.runId).sort(), ['normal:2:b', 'normal:3:c'],
+    'list() prunes to the last two per mode on reel open');
+  assert.equal(db.stores.get('runs').rows.has('normal:1:a'), false,
+    'reel-open retention deletes the old run from storage');
+}
+
+{ // endless self-cleaning: truck portraits cap at 64/run, referenced survive
+  const storeFrom = (entries) => {
+    const data = new Map(entries);
+    return {
+      data,
+      get length() { return data.size; },
+      key(i) { return [...data.keys()][i] ?? null; },
+      getItem(key) { return data.get(key) ?? null; },
+      setItem(key, value) { data.set(key, value); },
+      removeItem(key) { data.delete(key); },
+    };
+  };
+  const truck = (n) => photo(n, n * 10, { truckPhoto: true, caption: 'WE POSED.', scene: { state: { n } } });
+  const inspectionsFor = (latest) => ({
+    photos: { z1: photo(1, 10, { ok: false, scene: { state: { stack: true } } }) },
+    areaPhotos: {},
+    truckPhotos: [latest - 3, latest - 2, latest - 1, latest].filter((n) => n >= 1).map(truck),
+    recall: { r1: { key: 'r1', photo: photo(2, 20, { ok: false, scene: { state: { recall: true } } }) } },
+  });
+  const store = storeFrom([]);
+  const archive = createPhotoArchive({ indexedDB: null, store,
+    makePreview: async () => new Blob(['p'], { type: 'image/webp' }) });
+  for (let n = 1; n <= 70; n++) {
+    const inspections = inspectionsFor(n);
+    store.data.set('forklift-endless-state', JSON.stringify({
+      seed: 0, hard: true,
+      state: { status: 'play', time: 100, photo: null, photoRunId: 'endless:1:a',
+        photoRunStartedAt: 100, inspections },
+    }));
+    const game = gameWith('endless:1:a', inspections.photos,
+      { startedAt: 100, game: { endless: {}, level: 0 } });
+    game.inspections = inspections;
+    await archive.archiveGame(game);
+  }
+  const groups = await archive.list();
+  assert.equal(groups.length, 1, 'one endless run');
+  const keys = groups[0].photos.map((r) => r.key);
+  assert.equal(keys.length, 64, 'endless run caps at 64 photos despite being protected');
+  assert.ok(keys.includes('z1') && keys.includes('r1'),
+    'inspections and recall photos are never cap-deleted');
+  for (const n of [67, 68, 69, 70])
+    assert.ok(keys.includes(`truck:${n}:${n * 10}`), `latest truck portrait ${n} survives`);
+  assert.ok(!keys.includes('truck:1:10') && !keys.includes('truck:8:80'),
+    'oldest archive-only truck portraits are cleaned out');
+  assert.deepEqual(referencedPhotoIds({
+    photoRunId: 'endless:1:a', endless: {}, inspections: inspectionsFor(70), photo: null,
+  }).sort(), ['endless:1:a\0r1', 'endless:1:a\0truck:67:670', 'endless:1:a\0truck:68:680',
+    'endless:1:a\0truck:69:690', 'endless:1:a\0truck:70:700', 'endless:1:a\0z1'].sort(),
+    'referenced ids are inspections + recall + latest four truck portraits');
+}
+
+{ // splash button: hidden until photos confirmed, hidden when none/unavailable
+  const button = { hidden: false };
+  const empty = createPhotoArchive({ indexedDB: null });
+  assert.equal(await empty.hasPhotos(), false, 'empty archive has no photos');
+  const pending = refreshSplashPhotoButton(button, empty);
+  assert.equal(button.hidden, true, 'button hides immediately, before the async check lands');
+  assert.equal(await pending, false);
+  assert.equal(button.hidden, true, 'no photos: splash button stays hidden');
+
+  const withPhotos = createPhotoArchive({ indexedDB: null,
+    makePreview: async () => new Blob(['p'], { type: 'image/webp' }) });
+  await withPhotos.archiveGame(gameWith('normal:1:a', { z1: photo(1, 10) }));
+  assert.equal(await withPhotos.hasPhotos(), true);
+  assert.equal(await refreshSplashPhotoButton(button, withPhotos), true);
+  assert.equal(button.hidden, false, 'photos exist: splash button shows');
+
+  assert.equal(await refreshSplashPhotoButton(button,
+    { hasPhotos: async () => { throw new Error('unavailable'); } }), false);
+  assert.equal(button.hidden, true, 'unavailable archive: splash button hides');
+
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  assert.match(html, /id="splashPhotoReel" class="sec" hidden>Photo reel</,
+    'splash has a hidden-by-default low-priority Photo reel button');
+  const main = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+  assert.match(main, /refreshSplashPhotoButton\(splashPhotoBtn, photoArchive\)/,
+    'splash button visibility is checked asynchronously at startup');
+  assert.match(main, /photoReelFromSplash = true;\s*\n\s*showPage\('photos'\)/,
+    'splash button opens the reel');
+  assert.match(main, /if \(menuEl\.dataset\.page === 'photos' && photoReelFromSplash\) \{ closePhotoReelToSplash\(\); return; \}/,
+    'Back from a splash-opened reel returns to the splash');
+  assert.match(main, /if \(open && !view\.menuOpen && !splashOn\) saveState\(\);/,
+    'opening the reel from splash does not save or delete the resumable game');
+}
+
 
 console.log('photoreel tests passed');
