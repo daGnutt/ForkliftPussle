@@ -32,7 +32,7 @@ import { rectPoly, sat } from '../js/geom.js';
 import { TRUCK_BONUS, lorryHonks, newEndless, stepEndless, endEndless, rampDecals, truckRoofs, numberRects, dockWaits, truckGeom, unloadRate, interval, endlessScore, animatedDoors } from '../js/endless.js';
 import { newGame, bindTrucks, update, addTruck, removeTruck, truckView, isGhost, ghostBetween, forkUp, forkDown, carriedDrawH, liftedHf, truckPopScale, stackInZone, isParked, isFinished, score, maxScore, lostBreakdown, zoneWonky, zoneDone, zonePoints, zoneLabelPos, stackZ, wonkyStack, fallView } from '../js/game.js';
 import { capturePhotoScene } from '../js/photo-scene.js';
-import { addParticles, setParticlesEnabled, shouldSpawnSetdownDust } from '../js/gl/particles.js';
+import { addParticles, setParticlesEnabled, shouldSpawnSetdownDust, flareFlight } from '../js/gl/particles.js';
 import { Mesh, parseColor } from '../js/gl/mesh.js';
 import { areaMarkKey, BEACON_COLORS, BOT_KEYS, beaconState, botDrawPos, cleanBotShape, inspectorBotShape, coneBotShape, tapeBotShape, fixBotShape, sorterBotShape, tapeCorners, stepTapeCollisions, makeBot, makePhoto, stackSig } from '../js/bot.js';
 import { addBotMeshes } from '../js/bot/render.js';
@@ -2232,6 +2232,34 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   }
   assert.ok(cols[0][2] > cols[0][0], 'odd launch flashes blue');
   assert.ok(cols[1][0] > cols[1][2], 'even launch flashes orange');
+}
+
+// Flee flares: the old 1-1.3 s burnout point is the apex, then the
+// flare falls to the ground and burns 0.2-1.2 s there.
+{
+  for (const [oldVz, rise] of [[4.5, 1], [4.5, 1.3], [6, 1], [6, 1.3], [5.25, 1.15]]) {
+    const f = flareFlight(oldVz, rise);
+    const oldBurnout = 0.55 + oldVz * rise - 1.25 * rise * rise;
+    assert.ok(Math.abs(f.apex - oldBurnout) < 1e-9, 'apex is the old burnout height');
+    assert.ok(Math.abs(f.vz - f.grav * rise) < 1e-9, 'vertical speed reaches zero at the old burnout time');
+    assert.ok(f.flight > rise + 1 && f.flight < rise + 1.45, `falls back to the ground (${f.flight})`);
+  }
+  const g = newGame(1), eye = [8, 5, 3];
+  addParticles(new Mesh(), new Mesh(), g, eye);
+  g.flareEvents = [{ n: 1, t: g.clock, x: 8, y: 8, count: 1 }];
+  let maxZ = 0, apexAt = 0, present = {};
+  for (let i = 1; i <= 80; i++) {
+    g.clock = i * 0.05;
+    const om = new Mesh();
+    addParticles(om, new Mesh(), g, eye);
+    present[g.clock.toFixed(2)] = om.count > 0;
+    for (let v = 0; v < om.n; v += 10) if (om.a[v + 2] > maxZ) { maxZ = om.a[v + 2]; apexAt = g.clock; }
+  }
+  assert.ok(maxZ > 3.5 && maxZ < 7, `flare apex in the old burnout band (${maxZ})`);
+  assert.ok(apexAt >= 0.9 && apexAt <= 1.45, `apex at the old burnout time (${apexAt})`);
+  assert.ok(present['1.50'], 'still burning on the fall');
+  assert.ok(present['2.20'], 'still burning falling or on the ground');
+  assert.ok(!present['4.00'], 'gone after flight plus at most 1.2 s on the ground');
 }
 
 // Releasing a stack exercises the particle watcher for both local and other trucks without WebGL.

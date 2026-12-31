@@ -195,7 +195,19 @@ function watchCargoLandings(s, g) {
 // Distress flares from a fleeing bot (`flareEvents`, queued one per
 // launch by followFleePath as the bot covers ground): each classic
 // white/amber flare rises fast from the bot, trailing smoke that
-// vanishes in well under a second (emitted in `step`).
+// vanishes in well under a second (emitted in `step`). The old flare
+// burned out after 1-1.3 s while still rising (launch 4.5-6, gravity
+// 2.5); that burnout point is now the top of the arc, so launch speed
+// and gravity are retuned to put the apex at the same height and time.
+// The flare then falls back to the ground and keeps burning there for
+// a random 0.2-1.2 s.
+export function flareFlight(oldVz, rise) {
+  const z0 = 0.55, apex = z0 + oldVz * rise - 1.25 * rise * rise;
+  const grav = 2 * (apex - z0) / (rise * rise), vz = grav * rise;
+  const fall = Math.sqrt(2 * apex / grav);
+  return { z0, apex, grav, vz, rise, fall, flight: rise + fall };
+}
+
 function watchFlares(s, g) {
   for (const event of g.flareEvents || []) {
     if (event.n <= s.flareN) continue;
@@ -204,10 +216,13 @@ function watchFlares(s, g) {
     const count = Math.max(1, Math.min(7, event.count || 1));
     for (let i = 0; i < count; i++) {
       const a = rnd(0, Math.PI * 2), v = rnd(0.1, 0.45);
-      emit(s, { kind: 'flare', x: event.x, y: event.y, z: 0.55,
-        vx: Math.cos(a) * v, vy: Math.sin(a) * v, vz: rnd(4.5, 6),
-        life: rnd(1, 1.3), size: 0.07, grav: 2.5, drag: 0.15,
-        delay: 0, trail: 0 });
+      const flight = flareFlight(rnd(4.5, 6), rnd(1, 1.3));
+      const groundBurn = rnd(0.2, 1.2);
+      emit(s, { kind: 'flare', x: event.x, y: event.y, z: flight.z0,
+        vx: Math.cos(a) * v, vy: Math.sin(a) * v, vz: flight.vz,
+        life: flight.flight + groundBurn, size: 0.07, grav: flight.grav,
+        drag: 0.15, delay: 0, trail: 0, rise: flight.rise,
+        groundBurn, landed: false, landedAge: 0 });
     }
     s.flashes.push({ x: event.x, y: event.y, z: 0.8, age: 0, life: 0.25, k: 0.9 });
   }
@@ -301,13 +316,27 @@ function step(s, g, dt) {
     p.age += dt;
     const k = Math.exp(-p.drag * dt);
     p.vx *= k; p.vy *= k;
-    if (p.kind === 'smoke') p.vz *= k; else p.vz -= p.grav * dt;
+    if (p.kind === 'smoke') p.vz *= k;
+    else if (!(p.kind === 'flare' && p.landed)) p.vz -= p.grav * dt;
     p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
-    if (p.kind === 'flare') { // fast-vanishing smoke trail while it rises
+    if (p.kind === 'flare') {
+      if (!p.landed && p.vz < 0 && p.z <= 0.01) {
+        // Touchdown: stay where it fell and burn for the rolled
+        // ground time, whatever the integration step did to the
+        // predicted flight time. A brief ground flash marks the hit
+        // in dark mode; the launch pop/whistle is unchanged.
+        p.z = 0.01; p.vx = 0; p.vy = 0; p.vz = 0;
+        p.landed = true; p.landedAge = p.age;
+        p.life = p.age + p.groundBurn;
+        s.flashes.push({ x: p.x, y: p.y, z: 0.25, age: 0,
+          life: Math.min(0.35, p.groundBurn), k: 0.55, r: 2.2 });
+      }
+      // Fast-vanishing smoke while airborne; sparser once grounded so
+      // a seven-flare salvo cannot flood the 700-particle cap.
       p.trail -= dt;
-      if (p.trail <= 0 && p.vz > 0) {
-        p.trail = 0.03;
-        puff(s, p.x, p.y, p.z, { size: 0.05, grow: 0.25, a0: 0.45, life: 0.45,
+      if (p.trail <= 0) {
+        p.trail = p.landed ? 0.12 : p.vz > 0 ? 0.03 : 0.06;
+        puff(s, p.x, p.y, Math.max(0.05, p.z), { size: 0.05, grow: 0.25, a0: 0.45, life: 0.45,
           spread: 0.3, vx: p.vx * 0.3, vy: p.vy * 0.3, col: [0.75, 0.73, 0.7] });
       }
     }
@@ -382,7 +411,13 @@ export function addParticles(om, tm, g, eye) {
       const fade = 1 - t * t;
       billboard(om, p, eye, p.size * Math.max(1, d / 7), [p.col[0] * fade, p.col[1] * fade, p.col[2] * fade, 1], true, [p.vx, p.vy, p.vz]);
     } else if (p.kind === 'flare') { // white-hot core cooling to amber
-      billboard(om, p, eye, p.size * Math.max(1, d / 7), [1, 0.95 - 0.35 * t, 0.75 - 0.65 * t, 1], true, [p.vx, p.vy, p.vz]);
+      // Colour by phase, not total life: white-hot to the apex, amber
+      // on the fall, deep amber shrinking away on the ground.
+      const ft = p.landed ? 0.8 + 0.2 * Math.min(1, (p.age - p.landedAge) / p.groundBurn)
+        : p.age < p.rise ? 0.55 * p.age / p.rise
+        : 0.55 + 0.25 * Math.min(1, (p.age - p.rise) / Math.max(0.01, p.life - p.groundBurn - p.rise));
+      const shrink = p.landed ? 1 - 0.35 * Math.min(1, (p.age - p.landedAge) / p.groundBurn) : 1;
+      billboard(om, p, eye, p.size * shrink * Math.max(1, d / 7), [1, 0.95 - 0.35 * ft, 0.75 - 0.65 * ft, 1], true, [p.vx, p.vy, p.vz]);
     } else if (p.kind === 'spark') {
       const hot = 1 - t;
       billboard(om, p, eye, p.size * Math.max(1, d / 7), [1, 0.4 + 0.55 * hot, 0.1 + 0.5 * hot * hot, 1], true, [p.vx, p.vy, p.vz]);
