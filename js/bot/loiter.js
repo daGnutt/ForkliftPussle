@@ -2,7 +2,7 @@ import { toWorld, FL } from '../forklift.js';
 import { photoFraming } from '../photo-framing.js';
 import { zoneDone } from '../game.js';
 import { BOX_HALF_X, halfY } from '../geom.js';
-import { BOT_R, FL_SPEED, SPEED, CELL, TURN_FIRST, turnTo, turnAfterPath, truckGap, rectDist, STACK_R, BOT_SPACE, bots, botLane, retract, requestHatch, areaMarkKey, zoneMarkKey, zonesInArea, tapeDeploying, boostFactor } from './common.js';
+import { BOT_R, FL_SPEED, SPEED, CELL, TURN_FIRST, turnTo, turnAfterPath, truckGap, endlessTruckAt, inEndlessTruck, rectDist, STACK_R, BOT_SPACE, bots, botLane, retract, requestHatch, areaMarkKey, zoneMarkKey, zonesInArea, tapeDeploying, boostFactor } from './common.js';
 import { buildGrid, plan, routeMaxCost, pathLength, pathDistance, botAhead, REPLAN, KEEP_ROUTE, blockedAhead, clearBotSpot, followPath, pushOut, moveBot, watchStuck, reachableWithoutTrucks, startTruckWait, waitPlan, waitingPenalty, yieldToBots, requestRouteTicket } from './nav.js';
 import { roomAt, reserveCompanionAttempt } from './companion.js';
 import { adjacentRoomIndices, doorwayConnections } from '../doorways.js';
@@ -37,13 +37,14 @@ export function truckSight(g, p, truck) {
 }
 
 export function viewingSpot(g, bot, p, truck) {
-  return waitingPenalty(g, bot, p) === 0
+  return !inEndlessTruck(g, p, 0.35) && waitingPenalty(g, bot, p) === 0
     && truckGap(g, p, false, bot) >= 2.5
     && Math.hypot(p.x - truck.fl.x, p.y - truck.fl.y) < 8
     && truckSight(g, p, truck);
 }
 
 const parkingSpot = (g, bot, p, allowHallway = true) => (allowHallway || !inHallway(g, p, bot.navRadius ?? BOT_R))
+  && !inEndlessTruck(g, p, 0.35)
   && clearBotSpot(g, bot, p)
   && truckGap(g, p, false, bot) >= 2.5 && waitingPenalty(g, bot, p) === 0
   && !bots(g).some((other) => other !== bot && other.show > 0 && other.loiter && other.path?.length
@@ -379,6 +380,26 @@ function photoYieldPath(g, bot, allowHallway) {
   });
 }
 
+// A bot that became idle deep inside an endless trailer (six tiles from
+// the gate) is beyond the ordinary three-tile parking search, so aim it
+// straight out of the gate first; the generic search below is the fallback.
+function endlessTruckExitPath(g, bot, grid) {
+  const truck = endlessTruckAt(g, bot, 0.35);
+  if (!truck) return null;
+  const points = [];
+  for (const depth of [0, 0.5]) for (const lateral of [0, -1, 1]) {
+    const raw = truck.axis === 'y'
+      ? { x: truck.exit.x + lateral, y: truck.exit.y - depth }
+      : { x: truck.exit.x + Math.sign(truck.exit.x - (truck.area.x + truck.area.w / 2)) * depth, y: truck.exit.y + lateral };
+    const p = { x: (Math.floor(raw.x / CELL) + 0.5) * CELL, y: (Math.floor(raw.y / CELL) + 0.5) * CELL };
+    if (parkingSpot(g, bot, p) && !points.some((o) => o.x === p.x && o.y === p.y)) points.push(p);
+  }
+  if (!points.length) return null;
+  const path = parkingGoalPlan(g, bot, grid, points, true, 8000);
+  const end = path.at(-1);
+  return end && points.some((p) => Math.hypot(end.x - p.x, end.y - p.y) < 0.01) ? path : null;
+}
+
 export function stepLoiter(g, bot, dt) {
   bot.goal = null;
   const trucks = g.trucks.filter((t) => !t.gone);
@@ -609,12 +630,13 @@ export function stepLoiter(g, bot, dt) {
         }
       }
       const previous = bot.path;
+      const inTruck = inEndlessTruck(g, bot, 0.35);
       // The score is the expensive part (parkingSpot + edge over every wall
       // and stack, ~17 us a cell), and the hallway preference runs the whole
       // search twice when the first finds nothing. Cache per cell across
       // both runs; nothing the score reads moves during the tick.
       const cellCache = new Map();
-      const path = preferHallwayClear(g, bot, (allow) => plan(grid, bot, 3, (x, y, cost, best) => {
+      const path = endlessTruckExitPath(g, bot, grid) || preferHallwayClear(g, bot, (allow) => plan(grid, bot, inTruck ? 12 : 3, (x, y, cost, best) => {
         if (cost * 0.4 >= best) return Infinity;
         const key = Math.round(x / CELL) + Math.round(y / CELL) * 4096;
         let cell = cellCache.get(key);
@@ -629,11 +651,11 @@ export function stepLoiter(g, bot, dt) {
         }
         if (!cell.spot || !allow && cell.hallway) return Infinity;
         return cost * 0.4 + cell.edge + (allow ? cell.hallCost : 0);
-      }), () => parkingSpot(g, bot, bot, false));
+      }, null, null, { scoreBound: (cost) => cost * 0.4 }), () => parkingSpot(g, bot, bot, false));
       bot.path = inHallway(g, path.at(-1) || bot, bot.navRadius ?? BOT_R)
         && parkingSpot(g, bot, previous.at(-1) || bot) && !betterHallwayWait(g, bot, previous, path) ? previous : path;
       bot.loiter = true;
-      bot.repath = bot.path.length ? LOITER_RETRY : 3;
+      bot.repath = bot.path.length || inTruck ? LOITER_RETRY : 3;
     } else {
       bot.repath = LOITER_RETRY;
     }

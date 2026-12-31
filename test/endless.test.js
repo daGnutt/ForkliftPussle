@@ -18,6 +18,10 @@ import { rectPoly, sat } from '../js/geom.js';
 import { TRUCK_BONUS, lorryHonks, newEndless, stepEndless, endEndless, rampDecals, truckRoofs, numberRects, dockWaits, truckGeom, unloadRate, interval, endlessScore, animatedDoors } from '../js/endless.js';
 import { newGame, update, addTruck, removeTruck, truckView, isGhost, ghostBetween, forkUp, forkDown, stackInZone, isParked, isFinished, score, maxScore, lostBreakdown, zoneWonky, zoneDone, zonePoints, zoneLabelPos, stackZ, wonkyStack, fallView } from '../js/game.js';
 
+import { inEndlessTruck } from '../js/bot/common.js';
+import { stepLoiter } from '../js/bot/loiter.js';
+import { buildGrid, waitPlan } from '../js/bot/nav.js';
+
 import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
 
 // The shared bot hatch is on the warehouse's north wall, not in either truck yard.
@@ -32,6 +36,45 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     assert.deepEqual(h, newEndless(seed, false, 2).hatch, 'placement is independent of the run seed');
     assert.equal(g.bot.serialNo, 0, 'endless bot serials start at 0');
     assert.equal(g.sorterBot.serialNo, 0, 'endless sorter serial starts at 0');
+  }
+}
+
+// Idle bots never park inside an endless trailer: one that became jobless
+// deep inside (beyond the ordinary three-tile parking search) drives out
+// of the gate, and one idling outside does not wander in or block the gate.
+{
+  const idleIn = (g, x, y) => Object.assign(g.bot, {
+    x, y, show: 1, mode: 'out', state: 'loiter', task: null, path: [], passing: null, repath: 0, loiter: null,
+  });
+  const loiterSecs = (g, secs) => { for (let i = 0; i < secs * 20; i++) { g.clock += 0.05; stepLoiter(g, g.bot, 0.05); } };
+  { // deep inside a delivery trailer
+    const g = newEndless(1, false, 1), area = g.endless.bays[0].area;
+    g.endless.arriveT = 1e9; g.fl.x = 21; g.fl.y = 3; g.fl.a = 0;
+    idleIn(g, area.x + area.w / 2, area.y + area.h - 0.6);
+    assert.ok(inEndlessTruck(g, g.bot, 0.35), 'starts inside the delivery trailer');
+    const wait = waitPlan(g, g.bot, buildGrid(g, 0.45, false, g.bot), 1);
+    assert.ok(wait.length && !inEndlessTruck(g, wait.at(-1), 0.35), 'waiting spot is outside the trailer too');
+    loiterSecs(g, 20);
+    assert.ok(!inEndlessTruck(g, g.bot, 0.35), `idle bot left the delivery trailer (at ${g.bot.x}, ${g.bot.y})`);
+  }
+  for (const side of [-1, 1]) { // deep inside an incoming trailer, both walls
+    const g = newEndless(1, false, 1), dock = g.endless.docks.find((d) => d.side === side);
+    g.endless.arriveT = 1e9; g.fl.x = 21; g.fl.y = 3; g.fl.a = 0;
+    dock.off = 0; dock.state = 'arriving'; dock.gateClosed = true; stepEndless(g, 0.01);
+    g.stacks = [{ x: dock.area.x + dock.area.w / 2, y: dock.area.y + dock.area.h / 2, layers: [0], rots: [0], offs: [{ x: 0, y: 0 }], pen: [{}] }];
+    dock.state = 'present'; dock.gateClosed = false; stepEndless(g, 0.01);
+    assert.equal(dock.state, 'present');
+    idleIn(g, side < 0 ? dock.area.x + 0.6 : dock.area.x + dock.area.w - 0.6, dock.area.y + dock.area.h / 2);
+    assert.ok(inEndlessTruck(g, g.bot, 0.35), 'starts inside the incoming trailer');
+    loiterSecs(g, 20);
+    assert.ok(!inEndlessTruck(g, g.bot, 0.35), `idle bot left the ${side < 0 ? 'west' : 'east'} incoming trailer (at ${g.bot.x}, ${g.bot.y})`);
+  }
+  { // idling just outside a delivery gate stays out of the trailer and its threshold
+    const g = newEndless(1, false, 1), area = g.endless.bays[0].area;
+    g.endless.arriveT = 1e9; g.fl.x = 21; g.fl.y = 3; g.fl.a = 0;
+    idleIn(g, area.x + area.w / 2, area.y - 1.2);
+    loiterSecs(g, 10);
+    assert.ok(!inEndlessTruck(g, g.bot, 0.35), `idle bot stayed out of the gate (at ${g.bot.x}, ${g.bot.y})`);
   }
 }
 

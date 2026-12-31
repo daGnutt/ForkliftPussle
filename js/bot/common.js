@@ -466,6 +466,27 @@ export function inTruckLane(g, bot, truck) {
   return Math.abs((bot.x - truck.fl.x) * dy - (bot.y - truck.fl.y) * dx) < width;
 }
 
+// The endless-mode lorry (delivery bay or incoming dock) whose trailer
+// interior contains `p`, expanded by `margin`, with a point just outside
+// its gate. Idle bots must never park in there: the trailer is a workplace
+// that closes and drives off, not a waiting room. Null outside endless.
+export function endlessTruckAt(g, p, margin = 0) {
+  const e = g?.endless;
+  if (!e) return null;
+  const inside = (a) => p.x >= a.x - margin && p.x <= a.x + a.w + margin
+    && p.y >= a.y - margin && p.y <= a.y + a.h + margin;
+  for (const b of e.bays || []) {
+    if (b.state !== 'away' && inside(b.area))
+      return { area: b.area, axis: 'y', exit: { x: b.area.x + b.area.w / 2, y: b.area.y - margin - 0.75 } };
+  }
+  for (const d of e.docks || []) {
+    if (d.state !== 'free' && inside(d.area))
+      return { area: d.area, axis: 'x', exit: { x: d.side < 0 ? d.area.x + d.area.w + margin + 0.75 : d.area.x - margin - 0.75, y: d.area.y + d.area.h / 2 } };
+  }
+  return null;
+}
+export const inEndlessTruck = (g, p, margin = 0) => !!endlessTruckAt(g, p, margin);
+
 // Smallest gap between the bot and any forklift.
 export function truckGap(g, p, movingOnly = false, bot = null) {
   let best = Infinity;

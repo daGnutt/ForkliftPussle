@@ -1,5 +1,5 @@
 import { BOX_HALF_X, halfY } from '../geom.js';
-import { BOT_R, CELL, SPEED, FLEE_SPEED, BOT_DECELERATION, TURN_RATE, TURN_FIRST, FLEE_TURN_RATE, truckCalmDistance, approachingTrucks, botHeight, circlesOf, angDiff, turnTo, motionDistance, BOT_SPACE, BOT_WORK_SPACE, HATCH_CLEARANCE, hatchGap, rectDist, truckCircles, truckGap, STACK_R, bots, botKey, botsCollide, outranks, tapeDeploying, boostFactor } from './common.js';
+import { BOT_R, CELL, SPEED, FLEE_SPEED, BOT_DECELERATION, TURN_RATE, TURN_FIRST, FLEE_TURN_RATE, truckCalmDistance, approachingTrucks, botHeight, circlesOf, angDiff, turnTo, motionDistance, BOT_SPACE, BOT_WORK_SPACE, HATCH_CLEARANCE, hatchGap, rectDist, truckCircles, truckGap, inEndlessTruck, STACK_R, bots, botKey, botsCollide, outranks, tapeDeploying, boostFactor } from './common.js';
 import { routeResult, MAX_ROUTE_FAILURES } from './recovery.js';
 import { inHallway, hallwayParkingCost, preferHallwayClear } from '../hallways.js';
 import { DOOR_APPROACH, adjacentRoomIndices, doorwayConnections, doorwayFrame, doorwayLane, pairedDoorDirections, roomAtPoint } from '../doorways.js';
@@ -853,6 +853,7 @@ export function waitPlan(g, bot, grid, minTravel = 0) {
   const trucks = truckCircles(g, false, bot);
   const maxClear = 3, maxRoom = 1.2;
   const score = (minimum, allowHallway) => (x, y, c, best) => {
+    if (inEndlessTruck(g, { x, y }, 0.35)) return Infinity; // never wait inside an endless trailer
     if (!allowHallway && inHallway(g, { x, y }, bot.navRadius ?? BOT_R)) return Infinity;
     // Clearance and room have capped rewards; all spacing penalties are nonnegative.
     if (c < minimum || c * 0.6 - maxClear * 3 - maxRoom * 2 >= best) return Infinity;
@@ -869,7 +870,7 @@ export function waitPlan(g, bot, grid, minTravel = 0) {
   return preferHallwayClear(g, bot, (allowHallway) => {
     const path = plan(grid, bot, 6, score(minTravel, allowHallway));
     return path.length || !minTravel ? path : plan(grid, bot, 6, score(0, allowHallway));
-  }, () => !minTravel && !grid.blocked[Math.floor(bot.y / CELL) * grid.nx + Math.floor(bot.x / CELL)]
+  }, () => !minTravel && !inEndlessTruck(g, bot, 0.35) && !grid.blocked[Math.floor(bot.y / CELL) * grid.nx + Math.floor(bot.x / CELL)]
     && Number.isFinite(score(0, false)(bot.x, bot.y, 0, Infinity)));
 }
 
@@ -925,10 +926,10 @@ export function startRouteLoiter(g, bot, grid) {
 function truckWaitAside(g, bot, grid, approach) {
   return preferHallwayClear(g, bot, (allow) => plan(grid, bot, 6, (x, y, cost) => {
     const p = { x, y };
-    return (allow || !inHallway(g, p, bot.navRadius ?? BOT_R)) && clearBotSpot(g, bot, p)
+    return (allow || !inHallway(g, p, bot.navRadius ?? BOT_R)) && !inEndlessTruck(g, p, 0.35) && clearBotSpot(g, bot, p)
       ? Math.hypot(x - approach.x, y - approach.y) * 10 + cost * 0.4 + waitingPenalty(g, bot, p)
         + (allow ? hallwayParkingCost(g, p, bot.navRadius ?? BOT_R) : 0) : Infinity;
-  }), () => !inHallway(g, bot, bot.navRadius ?? BOT_R) && clearBotSpot(g, bot, bot));
+  }), () => !inHallway(g, bot, bot.navRadius ?? BOT_R) && !inEndlessTruck(g, bot, 0.35) && clearBotSpot(g, bot, bot));
 }
 
 export function startTruckWait(g, bot, grid, score, slim = false, goal = null, scoreBound = null, knownOpenPath = null, maxCost = 80) {
