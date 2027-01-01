@@ -5,7 +5,7 @@ import { beaconLightsOn } from '../beacon-lights.js';
 import { inspectorFlashlight, truckPhotoDriverTurn } from '../bot/inspector.js';
 import { repairBeaconState, repairBeaconGlow } from '../bot/sorterbot.js';
 import { decalsEnabled, floorDecals, floorGrateDecal, overheadDecals, skidMark } from '../decals.js';
-import { doorBeaconLit, doorBeaconSignals } from '../doorbeacons.js';
+import { doorBeaconSignals, doorBeaconStrength } from '../doorbeacons.js';
 import { animatedDoors, BOGIE, numberRects, rampDecals, TRUCK_H, truckBays, truckFloorArt, truckGeom, truckPaint, truckRoofs, yardRects } from '../endless.js';
 import { FL, toWorld } from '../forklift.js';
 import { crashBlink, dropLift, fallView, isGhost, isParked, isSolved, liftedHf, otherTrucksShown, stackZ, truckPopScale, zoneDone, zoneExt, zoneLabelPos } from '../game.js';
@@ -266,7 +266,7 @@ function addDoorways(sm, g, mode) {
     if (mode === 'ov') continue;
     const n = Math.floor(len / 0.6);
     const [mx, my] = place(0, 0);
-    sm.cuboid(mx, my, 0, vert ? th / 2 - 0.1 : 0.5, vert ? 0.5 : th / 2 - 0.1, WALL_H - 0.4, WALL_H - 0.35, '#ffa000', { emissive: true, top: false });
+    sm.cuboid(mx, my, 0, vert ? th / 2 - 0.1 : 0.5, vert ? 0.5 : th / 2 - 0.1, WALL_H - 0.4, WALL_H - 0.35, '#1a1000', { emissive: true, top: false }); // header lamp at the 10% idle floor
     for (let i = 0; i < n; i++) {
       const [x, y] = place(-len / 2 + (i + 0.5) * (len / n), 0);
       const hl = vert ? th / 2 : len / n / 2, hw = vert ? len / n / 2 : th / 2;
@@ -290,11 +290,14 @@ function addDoorBeacons(om, g, mode) {
         const [x, y] = place(su * (len / 2 - 0.07), sv * (th / 2 - 0.07));
         const kind = signals[index].red.includes(sv) ? 'red'
           : signals[index].amber.includes(sv) ? 'amber' : 'steady';
-        const lit = doorBeaconLit(kind, g.clock || 0);
-        const color = kind === 'red' ? (lit ? '#ff3030' : '#4a0d0d')
-          : lit ? '#ffa000' : '#5a3a00';
-        const hs = kind === 'red' && lit ? 0.072 : 0.056;
-        om.cuboid(x, y, 0, hs, hs, 2.05 * k, 2.25 * k, color, { emissive: lit });
+        const strength = doorBeaconStrength(kind, g.clock || 0);
+        const full = strength === 1;
+        // 100% / 10% of the base colour, emissive at both strengths so
+        // the floor renders the same in light and dark themes.
+        const color = kind === 'red' ? (full ? '#ff3030' : '#1a0505')
+          : full ? '#ffa000' : '#1a1000';
+        const hs = kind === 'red' && full ? 0.072 : 0.056;
+        om.cuboid(x, y, 0, hs, hs, 2.05 * k, 2.25 * k, color, { emissive: true });
       }
     }
   });
@@ -580,7 +583,7 @@ function truckLights(g, out, headsOnly = false) {
 // still governed by the beacon-lights preference and decals switch.
 function doorRedLights(g, eye) {
   if (!beaconLightsOn() || !decalsEnabled() || !g.doors?.length) return [];
-  if (!doorBeaconLit('red', g.clock || 0)) return [];
+  if (doorBeaconStrength('red', g.clock || 0) !== 1) return []; // light only in the 100% phase
   const signals = doorBeaconSignals(g), out = [];
   g.doors.forEach((d, index) => {
     if (!signals[index].red.length) return;

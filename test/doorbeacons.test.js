@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { doorBeaconLit, doorBeaconSignals, stepDoorFireworks } from '../js/doorbeacons.js';
+import { doorBeaconSignals, doorBeaconStrength, stepDoorFireworks } from '../js/doorbeacons.js';
 import { pairedDoorDirections } from '../js/doorways.js';
 import { FL } from '../js/forklift.js';
 import { newGame } from '../js/game.js';
-import { dynamicMeshes } from '../js/gl/scene.js';
+import { dynamicMeshes, staticMeshes } from '../js/gl/scene.js';
 import { parseColor } from '../js/gl/mesh.js';
 import { setDecalsEnabled } from '../js/decals.js';
 import { setBeaconLightsEnabled } from '../js/beacon-lights.js';
@@ -65,15 +65,17 @@ const gameWith = (trucks, ds = doors) => ({ rooms, doors: ds, trucks, clock: 0 }
   assert.deepEqual(doorBeaconSignals(unpaired)[0].red, [], 'unpaired door never goes red');
 }
 
-// Rhythms distinguish the signals without hue.
-assert.equal(doorBeaconLit('amber', 0.05), true);
-assert.equal(doorBeaconLit('amber', 0.18), false);
-assert.equal(doorBeaconLit('amber', 0.3), true);
-assert.equal(doorBeaconLit('amber', 0.6), false);
-assert.equal(doorBeaconLit('red', 0.05), true);
-assert.equal(doorBeaconLit('red', 0.2), false);
-assert.equal(doorBeaconLit('red', 0.3), true);
-assert.equal(doorBeaconLit('steady', 0.6), true);
+// Strengths: idle sits at 10%, alerts blink 10/100; rhythms and the
+// brightness step distinguish the signals without hue.
+assert.equal(doorBeaconStrength('amber', 0.05), 1);
+assert.equal(doorBeaconStrength('amber', 0.18), 0.1);
+assert.equal(doorBeaconStrength('amber', 0.3), 1);
+assert.equal(doorBeaconStrength('amber', 0.6), 0.1);
+assert.equal(doorBeaconStrength('red', 0.05), 1);
+assert.equal(doorBeaconStrength('red', 0.2), 0.1);
+assert.equal(doorBeaconStrength('red', 0.3), 1);
+assert.equal(doorBeaconStrength('steady', 0.6), 0.1);
+assert.equal(doorBeaconStrength('steady', 0.05), 0.1, 'idle never reaches full');
 
 // Solved salute, every crossing: pre-fired on the intersecting path so
 // the bursts bracket the centre line — near pair first, far pair a
@@ -209,8 +211,20 @@ assert.equal(doorBeaconLit('steady', 0.6), true);
   };
   setDecalsEnabled(true);
   const mesh = dynamicMeshes(g, 'ov', [10.5, 2.5]).opaque;
-  assert.ok(countColor(mesh, '#ff3030') > 0, 'red beacons rendered');
-  assert.ok(countColor(mesh, '#ffa000') > 0, 'amber beacons rendered');
+  assert.ok(countColor(mesh, '#ff3030') > 0, 'red beacons rendered at 100%');
+  assert.ok(countColor(mesh, '#ffa000') > 0, 'amber beacons rendered at 100%');
+  // Idle pairs sit at the 10% floor, never steady full brightness.
+  assert.ok(countColor(mesh, '#1a1000') > 0, 'idle beacons at 10% amber');
+  g.clock = 0.2; // red 10% phase, amber between pulses
+  const dim = dynamicMeshes(g, 'ov', [10.5, 2.5]).opaque;
+  assert.equal(countColor(dim, '#ff3030'), 0, 'red drops to 10%, not off');
+  assert.ok(countColor(dim, '#1a0505') > 0, 'red 10% floor rendered');
+  assert.equal(countColor(dim, '#ffa000'), 0, 'amber drops to 10% between pulses');
+  g.clock = 0.05;
+  // The cabin header lamp sits at the same 10% floor, never full amber.
+  const header = staticMeshes(g, 'pov').opaque;
+  assert.ok(countColor(header, '#1a1000') > 0, 'header lamp at 10%');
+  assert.equal(countColor(header, '#ffa000'), 0, 'header lamp never full amber');
   // The red strobe casts one merged point light on the truck side, in
   // sync with the lit phase, in light and dark themes alike.
   const redLights = (game) => dynamicMeshes(game, 'ov', [10.5, 2.5]).lights

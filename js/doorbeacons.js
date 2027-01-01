@@ -102,15 +102,20 @@ export function doorBeaconSignals(g) {
   }));
 }
 
-// Flash phases from the game clock: amber slow double-blink (two short
-// pulses per second), red fast strobe (4 flashes a second).
-export function doorBeaconLit(kind, clock) {
-  if (kind === 'red') return (clock * 4) % 1 < 0.5;
+// Beacon strength from the game clock: idle beacons sit at 10% so
+// doorways stay quiet scenery, and an alert blinks between 10% and 100%
+// — amber slow double-blink (two short pulses per second), red fast
+// strobe (4 flashes a second). The alert is then the only bright thing,
+// never dimmer on average than an idle pair, and the brightness step
+// itself carries the signal without hue.
+export const DOOR_BEACON_IDLE = 0.1;
+export function doorBeaconStrength(kind, clock) {
+  if (kind === 'red') return (clock * 4) % 1 < 0.5 ? 1 : DOOR_BEACON_IDLE;
   if (kind === 'amber') {
     const phase = clock % 1;
-    return phase < 0.12 || (phase >= 0.24 && phase < 0.36);
+    return phase < 0.12 || (phase >= 0.24 && phase < 0.36) ? 1 : DOOR_BEACON_IDLE;
   }
-  return true; // steady
+  return DOOR_BEACON_IDLE; // steady idle
 }
 
 function nextFireworkN(root) {
