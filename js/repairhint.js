@@ -239,8 +239,9 @@ export function gpsArrowAngle(g, channel, target) {
 // the X is the ordinary navigation state being refined, not a new signal. A
 // non-matching load gets the cross alone, exactly like building on a stack.
 // Rotation gets its own signal with priority over translation: when the lowest carried
-// box would actually lose square points (square loss starts at 9°; wide loads aim at the
-// zone's orientation modulo 180°, barrels are round and exempt) the outer ring becomes a running
+// unit would actually lose square points (square loss starts at 9°; wide loads aim at the
+// zone's orientation modulo 180°; a barrel pair scores crooked like a box —
+// square pallet footprint — so it warns the same) the outer ring becomes a running
 // light — one segment at a time around A-B-C-D-E-F, one revolution per second, running the
 // way the box needs to turn. Rotation and translation coexist as a union: neither may
 // extinguish a segment, both may light one — the running segment simply joins whatever
@@ -418,53 +419,52 @@ function parkingDecision(g) {
   const blinkOn = Math.floor(g.clock * 6) % 2 === 0; // 3 Hz, same phase for every view
   // Rotation advice: increasing angle is clockwise on the display (A toward
   // B), so the running light follows the sign of the turn that helps.
-  // Both drop points and pre-build judge only the lowest carried box: the
-  // guide's mental model is placing that box straight, and a crooked box
+  // Both drop points and pre-build judge only the lowest carried unit (a
+  // barrel pair counts as that unit when it is lowest): the guide's mental
+  // model is placing that unit straight, and a crooked box
   // higher in the load never asks for a turn. Pre-build aims it at the
   // target stack's top box; a drop point aims it square, or at the wide
   // zone's orientation.
   let rotation = '';
-  if (color !== 6) {
-    const period = target.wide ? Math.PI : Math.PI / 2;
-    const targetAngle = target.prebuild || target.wide ? (target.a || 0) : 0;
-    const angleError = (angle) => {
-      let error = (angle - targetAngle) % period;
-      if (error > period / 2) error -= period;
-      if (error < -period / 2) error += period;
-      return error;
-    };
-    let turn = 0; // signed angle change the running light asks for
-    const boxAngle = g.fl.a + (g.carriedRots?.[0] ?? g.carriedRel ?? 0);
-    const error = angleError(boxAngle);
-    if (target.prebuild) {
-      if (Math.abs(error) > 5 * Math.PI / 180 + 1e-9) {
-        // Warn only when this placement would lose points: a box 5–9° crooked but
-        // well centred still scores full (square loss starts at 9°, corners inside),
-        // so the light stays dark there and lights at the same angle near the
-        // deadband edge, where a corner leaves the drop point and shift loss starts.
-        // Judge the placement in the top box's frame — centre and angle relative
-        // to the top box, synthetic drop point at its centre with extents along
-        // its axes (a wide box's long axis is its local y) — so inherited
-        // wonkiness alone never lights the warning, only breaking flush does.
-        const c = Math.cos(target.a), sn = Math.sin(target.a);
-        const rx = centre.x - target.x, ry = centre.y - target.y;
-        const loss = boxPlacementLoss(rx * c + ry * sn, -rx * sn + ry * c, boxAngle - target.a, pens[0],
-          { x: 0, y: 0, wide: target.wide, ...(target.wide && { hx: 0.6, hy: 1.1 }) });
-        if (loss.sq > 0 || loss.shift > 0) turn = -error;
-      }
-    } else if (squareLoss(error) > 0 || (target.wide && Math.abs(error) >= 9 * Math.PI / 180 - 1e-9)) {
-      // Drop-point rotation advice means the lowest box itself loses square
-      // points. Merely being off-centre (shift loss) is the translation
-      // axes' job and never lights it while the lowest box is straight
-      // enough for full square score. A wide box across its zone is the
-      // exception squareLoss cannot see (it is square to the wrong axis),
-      // so wide orientation error past the same 9° threshold also warns.
-      turn = -error;
+  const period = target.wide ? Math.PI : Math.PI / 2;
+  const targetAngle = target.prebuild || target.wide ? (target.a || 0) : 0;
+  const angleError = (angle) => {
+    let error = (angle - targetAngle) % period;
+    if (error > period / 2) error -= period;
+    if (error < -period / 2) error += period;
+    return error;
+  };
+  let turn = 0; // signed angle change the running light asks for
+  const boxAngle = g.fl.a + (g.carriedRots?.[0] ?? g.carriedRel ?? 0);
+  const error = angleError(boxAngle);
+  if (target.prebuild) {
+    if (Math.abs(error) > 5 * Math.PI / 180 + 1e-9) {
+      // Warn only when this placement would lose points: a box 5–9° crooked but
+      // well centred still scores full (square loss starts at 9°, corners inside),
+      // so the light stays dark there and lights at the same angle near the
+      // deadband edge, where a corner leaves the drop point and shift loss starts.
+      // Judge the placement in the top box's frame — centre and angle relative
+      // to the top box, synthetic drop point at its centre with extents along
+      // its axes (a wide box's long axis is its local y) — so inherited
+      // wonkiness alone never lights the warning, only breaking flush does.
+      const c = Math.cos(target.a), sn = Math.sin(target.a);
+      const rx = centre.x - target.x, ry = centre.y - target.y;
+      const loss = boxPlacementLoss(rx * c + ry * sn, -rx * sn + ry * c, boxAngle - target.a, pens[0],
+        { x: 0, y: 0, wide: target.wide, ...(target.wide && { hx: 0.6, hy: 1.1 }) });
+      if (loss.sq > 0 || loss.shift > 0) turn = -error;
     }
-    if (turn) {
-      const ring = 'ABCDEF', step = Math.floor(g.clock * 6) % 6; // one segment per 1/6 s, 1 rev/s
-      rotation = ring[turn > 0 ? step : (6 - step) % 6];
-    }
+  } else if (squareLoss(error) > 0 || (target.wide && Math.abs(error) >= 9 * Math.PI / 180 - 1e-9)) {
+    // Drop-point rotation advice means the lowest box itself loses square
+    // points. Merely being off-centre (shift loss) is the translation
+    // axes' job and never lights it while the lowest box is straight
+    // enough for full square score. A wide box across its zone is the
+    // exception squareLoss cannot see (it is square to the wrong axis),
+    // so wide orientation error past the same 9° threshold also warns.
+    turn = -error;
+  }
+  if (turn) {
+    const ring = 'ABCDEF', step = Math.floor(g.clock * 6) % 6; // one segment per 1/6 s, 1 rev/s
+    rotation = ring[turn > 0 ? step : (6 - step) % 6];
   }
   // Nobody may extinguish a segment, both may light one: translation bands and
   // the rotation running light union, deduplicated on overlap.

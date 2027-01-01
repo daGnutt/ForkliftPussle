@@ -3715,7 +3715,8 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   // Rotation assist: a bottom box losing square points turns the outer ring into a
   // running light in the direction the box must turn. Nobody may extinguish a segment,
   // both may light one: rotation and translation union, deduplicated on overlap.
-  // Barrels are exempt. Square loss starts at 9°, so 5–9° crooked stays dark
+  // A barrel pair scores crooked like a box, so it warns like one. Square
+  // loss starts at 9°, so 5–9° crooked stays dark
   // even off-centre: shift loss is translation guidance, not rotation advice.
   const deg = Math.PI / 180, rot = (degrees, over = {}) => park({ carriedRots: [degrees * deg], ...over });
   assert.equal(rot(5), 'NJGL', 'exactly 5° from square is still full points: no running light');
@@ -3746,7 +3747,18 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     'near outer solid stays lit in the blink off-phase, running light joins it');
   assert.equal(rot(10, { fl: { x: 10, y: 10, a: 0, speed: 0, steer: 0, gear: 'R' }, clock: 1 / 6 }), 'NJGLF',
     'rotation direction is the box direction, also in reverse');
-  assert.equal(park({ ...barrel, carriedRots: [20 * deg] }), 'NJGL', 'a barrel is round: no rotation assist');
+  assert.equal(park({ ...barrel, carriedRots: [8 * deg, 8 * deg] }), 'NJGL',
+    'barrel pair 8° crooked centred: no square loss yet, no running light');
+  assert.equal(park({ ...barrel, carriedRots: [9 * deg, 9 * deg] }), 'NJGLA',
+    'barrel pair 9° crooked: first square-loss step lights the running light');
+  assert.equal(park({ ...barrel, carriedRots: [20 * deg, 20 * deg], clock: 1 / 6 }), 'NJGLF',
+    'barrel pair 20° crooked over its zone: rotation assist, direction like a box');
+  assert.equal(park({ ...barrel, zones: [{ x: 11, y: 10, color: 1, count: 3 }],
+    carriedRots: [-20 * deg, -20 * deg], clock: 1 / 6 }), 'NJGLB',
+    'barrel pair crooked over a plain drop point: colourblind guide still warns');
+  assert.equal(park({ ...barrel, zones: [{ x: 11.15, y: 10, color: 6, count: 1 }],
+    carriedRots: [7 * deg, 7 * deg] }), 'NJGL',
+    'barrel pair 7° at the deadband edge: shift loss alone is translation guidance, like a box');
   // Drop-point rotation advice judges only the lowest carried box, the one
   // being placed straight: a crooked box higher in the load never asks for
   // a turn, and opposite crooked layers are likewise ignored.
@@ -3972,6 +3984,19 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     'same relative angle, corner leaves the top box frame: light runs onto the near outer A, deduplicated');
   assert.equal(park({ zones: farZone, stacks: [crookedTop(11)], carriedRots: [21 * deg] }), 'NJGLA',
     '9° off the top box: first relative square-loss step lights it');
+  // A barrel pair building on boxes warns the same way, relative to the top box.
+  assert.equal(park({ ...barrel, zones: farZone, stacks: [targetStack(11)],
+    carriedRots: [20 * deg, 20 * deg] }), 'NJGLA',
+    'barrel pair 20° off the target top box: stack guide running light');
+  assert.equal(park({ ...barrel, zones: farZone, stacks: [crookedTop(11)],
+    carriedRots: [12 * deg, 12 * deg] }), 'NJGL',
+    'barrel pair flush with a top box 12° crooked: inherited wonkiness, no light');
+  assert.equal(park({ ...barrel, zones: farZone, stacks: [crookedTop(11)],
+    carriedRots: [32 * deg, 32 * deg] }), 'NJGLA',
+    'barrel pair 20° off a crooked top box: breaking flush lights it');
+  assert.equal(park({ ...barrel, zones: farZone, stacks: [targetStack(11.15)],
+    carriedRots: [7 * deg, 7 * deg], clock: 1 / 6 }), 'AGLF',
+    'barrel pair 7° off, centre 0.15 off the top box: corner leaves its frame, light runs');
   assert.equal(park({ carried: [5], carriedPen: [{ crash: 0, wide: true }],
     carriedOffs: [{ x: 0, y: 0 }], carriedRots: [80 * deg],
     zones: [{ x: 20, y: 10, color: 5, count: 3, wide: true }],
