@@ -266,7 +266,7 @@ function addDoorways(sm, g, mode) {
     if (mode === 'ov') continue;
     const n = Math.floor(len / 0.6);
     const [mx, my] = place(0, 0);
-    sm.cuboid(mx, my, 0, vert ? th / 2 - 0.1 : 0.5, vert ? 0.5 : th / 2 - 0.1, WALL_H - 0.4, WALL_H - 0.35, '#1a1000', { emissive: true, top: false }); // header lamp at the 10% idle floor
+    sm.cuboid(mx, my, 0, vert ? th / 2 - 0.1 : 0.5, vert ? 0.5 : th / 2 - 0.1, WALL_H - 0.4, WALL_H - 0.35, '#402800', { emissive: true, top: false }); // header lamp at the 25% idle floor
     for (let i = 0; i < n; i++) {
       const [x, y] = place(-len / 2 + (i + 0.5) * (len / n), 0);
       const hl = vert ? th / 2 : len / n / 2, hw = vert ? len / n / 2 : th / 2;
@@ -292,10 +292,10 @@ function addDoorBeacons(om, g, mode) {
           : signals[index].amber.includes(sv) ? 'amber' : 'steady';
         const strength = doorBeaconStrength(kind, g.clock || 0);
         const full = strength === 1;
-        // 100% / 10% of the base colour, emissive at both strengths so
+        // 100% / 25% of the base colour, emissive at both strengths so
         // the floor renders the same in light and dark themes.
-        const color = kind === 'red' ? (full ? '#ff3030' : '#1a0505')
-          : full ? '#ffa000' : '#1a1000';
+        const color = kind === 'red' ? (full ? '#ff3030' : '#400c0c')
+          : full ? '#ffa000' : '#402800';
         const hs = kind === 'red' && full ? 0.072 : 0.056;
         om.cuboid(x, y, 0, hs, hs, 2.05 * k, 2.25 * k, color, { emissive: true });
       }

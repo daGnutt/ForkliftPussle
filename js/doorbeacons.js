@@ -102,13 +102,13 @@ export function doorBeaconSignals(g) {
   }));
 }
 
-// Beacon strength from the game clock: idle beacons sit at 10% so
-// doorways stay quiet scenery, and an alert blinks between 10% and 100%
+// Beacon strength from the game clock: idle beacons sit at 25% so
+// doorways stay quiet scenery, and an alert blinks between 25% and 100%
 // — amber slow double-blink (two short pulses per second), red fast
 // strobe (4 flashes a second). The alert is then the only bright thing,
 // never dimmer on average than an idle pair, and the brightness step
 // itself carries the signal without hue.
-export const DOOR_BEACON_IDLE = 0.1;
+export const DOOR_BEACON_IDLE = 0.25;
 export function doorBeaconStrength(kind, clock) {
   if (kind === 'red') return (clock * 4) % 1 < 0.5 ? 1 : DOOR_BEACON_IDLE;
   if (kind === 'amber') {
