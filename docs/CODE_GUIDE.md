@@ -130,7 +130,7 @@ index.html
 4. Add or update a scenario in the matching `test/<category>.test.js` for gameplay, persistence, protocol, rendering, or control behavior.
 5. Run the relevant category during development and the full suite before merging to `testing` or `main`.
 6. Update `README.md` for player behavior and the matching file under `docs/code/` for architecture, rules, state, or module changes.
-7. When adding a shipped JS module, add it to `sw.js`’s `CORE` list and bump `CACHE`.
+7. When adding a shipped JS module, add it to `sw.js`’s `CORE` list and bump `PALLET_POLKA_VERSION` in `js/version.js`.
 8. Keep release branches local unless explicitly requested; do not merge or push `main` automatically.
 
 ## Validation commands

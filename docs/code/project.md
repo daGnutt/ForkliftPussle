@@ -21,7 +21,7 @@ ES modules must be served over HTTP; opening `index.html` directly with `file://
 
 ## PWA
 
-The service worker network-fetches current responses, falls back to its cache after timeout, and precaches `CORE`. Add every shipped runtime module to `CORE`, remove deleted modules, and bump `CACHE` for every release. MIDI and other uncached first-use assets may be added through runtime fetches.
+The service worker network-fetches current responses, falls back to its cache after timeout, and precaches `CORE`. Add every shipped runtime module to `CORE`, remove deleted modules, and bump `PALLET_POLKA_VERSION` in `js/version.js` for every release; `sw.js` imports it as `CACHE` and crash reports send the same value. MIDI and other uncached first-use assets may be added through runtime fetches.
 
 The service worker is registered by `index.html` on the production host. Testing/non-production behavior unregisters old workers and clears caches to avoid stale development files.
 

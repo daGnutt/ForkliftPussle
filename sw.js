@@ -1,13 +1,15 @@
-// Bump CACHE when shipping changes so clients drop stale files.
-// Format: date-serial, e.g. '20261218-1', '20261218-2' for a second ship that day.
-const CACHE = '20270101-6';
+// Version lives in js/version.js (shared with crash reports); bump it there.
+// importScripts() changes are part of service-worker update detection, and
+// registration uses updateViaCache:'none', so the import is revalidated.
+importScripts('js/version.js');
+const CACHE = self.PALLET_POLKA_VERSION;
 const CORE = [
   './', 'index.html', 'style.css', 'assets/icons/favicon.svg', 'manifest.webmanifest',
   'assets/icons/icon-192.png', 'assets/icons/icon-512.png', 'assets/icons/maskable-512.png',
   ...['audio', 'autopause', 'barreltutorial', 'botchat', 'beacon-lights', 'bot', 'crashreport', 'daily', 'debug', 'decals', 'demo', 'dents', 'doorbeacons', 'doorways', 'endless', 'firstplay', 'forklift', 'game', 'gamepad', 'geom',
     'globalscores', 'hallways', 'hard-physics', 'highscores', 'input', 'inspection-findings', 'level', 'local', 'main', 'midi', 'photo', 'photoreel', 'photo-framing', 'photo-scene', 'power', 'qr', 'render', 'repair', 'repairbanner', 'repairhint',
     'rumble',
-    'revlight', 'savestate', 'shiftreport', 'state-history', 'schemepicker', 'splash-mode', 'splash3d', 'testing', 'theme', 'tutorialparts', 'visible-loop',
+    'revlight', 'savestate', 'shiftreport', 'state-history', 'schemepicker', 'splash-mode', 'splash3d', 'testing', 'theme', 'tutorialparts', 'version', 'visible-loop',
     'bot/cleanbot', 'bot/common', 'bot/companion', 'bot/conebot', 'bot/fixbot', 'bot/inspector', 'bot/loiter', 'bot/mesh', 'bot/nav', 'bot/recovery', 'bot/render', 'bot/sorter-pad', 'bot/sorter-plan', 'bot/sorterbot', 'bot/spawn', 'bot/speech', 'bot/state', 'bot/tapebot', 'bot/worker',
     'gl/camera', 'gl/mat', 'gl/mesh', 'gl/models', 'gl/overlay', 'gl/particles', 'gl/photoview', 'gl/renderer', 'gl/scene', 'gl/shadow', 'gl/views', 'gl/wall-decals',
     'net/guest', 'net/host', 'net/peer', 'net/predict', 'net/protocol', 'net/relay', 'net/round', 'net/vote'].map(m => `js/${m}.js`),

@@ -846,7 +846,11 @@ console.log('score tests passed');
     assert.deepEqual(solo.state.shift.hornCount, [3, 4], 'solo keeps per-truck arrays');
     assert.equal(solo.state.derived.camera.cab, 100, 'solo keeps camera time');
     const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-    assert.equal(sw.match(/const CACHE = '([^']+)'/)[1], VERSION, 'VERSION matches sw.js CACHE');
+    const versionFile = readFileSync(new URL('../js/version.js', import.meta.url), 'utf8');
+    assert.equal(versionFile.match(/PALLET_POLKA_VERSION = '([^']+)'/)[1], VERSION, 'VERSION comes from js/version.js');
+    assert.ok(sw.includes("importScripts('js/version.js')"), 'sw.js imports the shared version');
+    assert.ok(sw.includes('const CACHE = self.PALLET_POLKA_VERSION;'), 'sw.js CACHE uses the shared version');
+    assert.ok(!/const CACHE = '[^']+';/.test(sw), 'sw.js has no second version literal');
   }
 
   const posts = [];

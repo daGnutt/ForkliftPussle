@@ -1,12 +1,13 @@
 // Crash reports to the game API (https://gameapi.gnutt.se): fire-and-forget, never throws, consent stored in localStorage.
 import { encodeState, photoSceneSlots } from './savestate.js';
 import { normalizeShift, normalizeHitches } from './shiftreport.js';
+import './version.js';
 
 const API = 'https://gameapi.gnutt.se/api/games';
 const GAME = 'forklift';
 export const CONSENT_KEY = 'forklift-crash-reports';
-// Must match CACHE in sw.js (a test asserts it): reports carry it as `version`.
-export const VERSION = '20270101-6';
+// Shared with sw.js CACHE via js/version.js; reports carry it as `version`.
+export const VERSION = globalThis.PALLET_POLKA_VERSION;
 export const MAX_STATE = 512 * 1024, MAX_DETAIL = 4 * 1024; // stay under proxy body limits
 const PER_MINUTE = 10; // server limit per IP
 
