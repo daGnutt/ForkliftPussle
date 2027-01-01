@@ -742,8 +742,25 @@ function startForcedLaser(g, bot) {
 // 4. ABORT & WORK EXECUTION
 // ============================================================================
 
+// A cone job deferred with a skip (or converted to a laser burn) has handled
+// its route failure: the generic explosion budget must not keep counting it
+// across retries and other jobs. Level 149: sealed in a stack pocket, the
+// coneBot aborted+skipped the same retrieve every 10 s as designed, yet the
+// accumulated routeFailures still reached five and exploded it (and the
+// snapshot's coneRouteFails was only 1, so most of the budget came from
+// earlier, already-handled failures). 5 is MAX_ROUTE_FAILURES in recovery.js,
+// which imports this module, so it cannot be imported back here.
+function handledRouteFailure(bot) {
+  bot.routeFailures = 0;
+  bot.botWaitSince = null;
+  if (bot.routeFailed && !(bot.stuckFailures >= 5)) bot.routeFailed = false;
+}
+
 function abortConeJob(g, bot, skipSecs = 0, task = bot.task) {
-  if (skipSecs > 0 && task?.key) (bot.skip ||= {})[task.key] = g.clock + skipSecs;
+  if (skipSecs > 0) {
+    handledRouteFailure(bot);
+    if (task?.key) (bot.skip ||= {})[task.key] = g.clock + skipSecs;
+  }
   bot.task = null;
   bot.debugTask = null;
   if (bot.state === 'flee') bot.workKey = null;
@@ -777,10 +794,16 @@ function stepConeWork(g, bot, doneZones, stackAt, task) {
     abortConeJob(g, bot, 0, task);
     return;
   }
-  if (bot.show !== 1 || bot.path.length || bot.routeLoiter) return;
+  if (bot.show !== 1 || bot.routeLoiter) return;
 
   const distance = Math.hypot(bot.x - task.goal.x, bot.y - task.goal.y);
-  if (distance >= (task.type === 'retrieve' ? 0.7 : task.type === 'laser' ? 0.3 : 0.2)) {
+  const far = distance >= (task.type === 'retrieve' ? 0.7 : task.type === 'laser' ? 0.3 : 0.2);
+  // A best-effort path toward a sealed goal is still a failed route: when it
+  // exhausts the budget, handle it here (skip/laser) in the same tick rather
+  // than exploding next tick before the path empties and this runs again.
+  if (bot.path.length && !bot.routeFailed) return;
+  if (bot.routeFailed && !far) return;
+  if (far) {
     if (task.type !== 'place' && bot.repath <= REPLAN) {
       const cone = task.type !== 'place' && g.cones.find((item) => item.id === task.id);
       // Reachable centre + first route failures: skip and retry later instead of burning.
@@ -793,6 +816,7 @@ function stepConeWork(g, bot, doneZones, stackAt, task) {
       const spot = cone && firingSpot(g, bot, cone);
       if (!spot) abortConeJob(g, bot, SKIP_SECS, task);
       else { // unreachable, or repeatedly unroutable: burn it from a distance instead
+        handledRouteFailure(bot);
         bot.task = { ...task, type: 'laser', goal: spot };
         bot.path = []; bot.passing = null; bot.repath = 0;
       }

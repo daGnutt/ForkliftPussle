@@ -1746,6 +1746,52 @@ for (const kind of [...botKinds, 'fixBot', 'sorterBot']) {
   assert.ok(!b.routeFailed && !(b.routeFailures > 0));
 }
 
+// A door route starting beside a stack is not bot traffic (level 149 ec2d0fc):
+// blockedAhead reads the neighbouring stack as an obstruction, and the yield
+// fallback used to replace the good door route with a traffic wait on every
+// retry, counting a failure every BOT_TRAFFIC_SECS until the bot exploded,
+// although no other bot was anywhere near its route.
+{
+  const g = threeRoomWorld(solo('coneBot', 'inspector'));
+  g.stacks = [{ x: 1.6, y: 6.82, layers: [3], rots: [0], offs: [{ x: 0, y: 0 }], pen: [{ crash: 0, sq: 0 }] }];
+  Object.assign(g.fl, { x: 28, y: 2, speed: 0 });
+  const b = out(g.coneBot, { x: 2, y: 6, state: 'going-to-work', repath: 0 });
+  out(g.inspector, { x: 2, y: 2, state: 'loiter' });
+  let yielded = false;
+  for (let i = 0; i < 600 && b.x < 25; i++) {
+    g.clock += 0.05;
+    work(g, 'coneBot', 0.05, { x: 26, y: 6 });
+    yielded ||= !!b.routeLoiter;
+  }
+  assert.ok(b.x >= 25, 'the bot follows the door route to the far room');
+  assert.equal(yielded, false, 'no traffic wait hijacks the door route');
+  assert.equal(b.routeFailures || 0, 0);
+  assert.equal(b.botWaitSince, null);
+}
+
+// A cone retrieve deferred with a skip has handled its route failure (level
+// 149 c32ef15): sealed in a stack pocket, the bot aborted+skipped every retry
+// as designed, but the accumulated generic budget still exploded it.
+{
+  const g = solo('coneBot');
+  g.rooms = []; g.doors = []; g.zones = []; g.areas = []; g.oil = []; g.tapes = [];
+  g.walls = [{ x: 3, y: 5, w: 4, h: 0.5 }, { x: 3, y: 8.5, w: 4, h: 0.5 },
+    { x: 3, y: 5, w: 0.5, h: 4 }, { x: 6.5, y: 5, w: 0.5, h: 4 }];
+  g.cones = [{ id: 'cone:old:1', goalId: 'spill:x:0', x: 12, y: 7, a: 0,
+    tipped: true, squished: false, placedX: 12, placedY: 7 }];
+  const b = out(g.coneBot, { x: 5, y: 7, state: 'going-to-work', repath: 0,
+    routeFailures: MAX_ROUTE_FAILURES - 1, task: null, coneStatus: {}, crashSites: [], spillRadii: {} });
+  for (let i = 0; i < 10; i++) {
+    g.clock += 1 / 120;
+    stepConeBot(g, 1 / 120, [], () => null);
+  }
+  assert.equal(b.task, null, 'the unreachable retrieve is deferred');
+  assert.ok(b.skip['cone:cone:old:1'] > g.clock, 'the cone is skipped for a later retry');
+  assert.equal(b.routeFailures, 0, 'the handled failure leaves the explosion budget');
+  assert.ok(!b.routeFailed && !b.generation, 'the bot does not explode');
+  assert.ok(Math.hypot(b.x - 5, b.y - 7) < 0.5, 'the bot stays in its pocket, ready to retry');
+}
+
 // Waiting locations leave room for the hatch, other bots, and their immediate travel paths.
 {
   const g = solo('coneBot', 'inspector');

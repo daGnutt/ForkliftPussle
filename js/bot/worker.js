@@ -174,14 +174,19 @@ export function stepWorker(g, bot, dt, hasWork, goal, goalKey, speed = SPEED, at
     // Running out of search budget on a large map is not a failed route: the
     // best cell found is usually most of the way there, so follow that partial
     // route and replan closer instead of counting a failure (five of those
-    // explode the bot). The yield/truck fallbacks share the same budget, so
-    // they cannot prove anything either; skip them unless the partial route
-    // is immediately blocked, where waiting for traffic is still the answer.
+    // explode the bot). A reached door is likewise a successful route. The
+    // yield/truck fallbacks only diagnose a route that failed outright:
+    // yieldToBots merely proves a bot-free route exists, so running it on a
+    // partial/door route whose first half tile is "blocked" by the stack the
+    // bot is standing beside (level 149 coneBot) replaced a good door route
+    // with a traffic wait, every retry, until the failure budget exploded it.
+    // Traffic genuinely ahead on a partial route is handled by following it:
+    // blockedAhead replans, moveBot/pushOut and watchStuck cover the rest.
     const target = approach || goal;
     const partial = viaDoor || !reached && !layingTape && (stats.capped || stats.costPruned)
       && bot.path.length && Math.hypot(end.x - target.x, end.y - target.y)
         < Math.hypot(bot.x - target.x, bot.y - target.y) - 1;
-    const skipFallbacks = partial && !blockedAhead(g, bot, layingTape);
+    const skipFallbacks = partial;
     // A draw route already ignores bots and trucks, so the yield/truck-wait
     // fallback searches cannot help it; skip their chained full searches.
     if (!skipFallbacks && !reached && !layingTape && yieldToBots(g, bot, score, reachedGoal, grid, bot === g.tapeBot, directed, scoreBound, maxCost)) return;

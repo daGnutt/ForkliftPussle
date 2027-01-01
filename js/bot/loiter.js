@@ -776,10 +776,12 @@ export function goHome(g, bot, dt) {
     bot.path = plan(grid, bot, maxCost, score, goal, null, { scoreBound, stats });
     const end = bot.path.at(-1) || bot;
     const reached = Math.hypot(end.x - lane.x, end.y - lane.y) < 0.2;
-    // Budget exhaustion with progress toward home is not a failed route (see worker.js).
+    // Budget exhaustion with progress toward home is not a failed route (see
+    // worker.js), and the yield/truck fallbacks must not hijack the partial
+    // route just because a stack beside the bot reads as blocked ahead.
     const partial = !reached && (stats.capped || stats.costPruned) && bot.path.length
       && Math.hypot(end.x - lane.x, end.y - lane.y) < Math.hypot(bot.x - lane.x, bot.y - lane.y) - 1;
-    const skipFallbacks = partial && !blockedAhead(g, bot);
+    const skipFallbacks = partial;
     if (!skipFallbacks && !reached && yieldToBots(g, bot, score, (p) => Math.hypot(p.x - lane.x, p.y - lane.y) < 0.2, grid, bot === g.tapeBot, goal, scoreBound, maxCost)) return;
     const truckBlocked = !skipFallbacks && !reached && reachableWithoutTrucks(g, bot, score,
       (p) => Math.hypot(p.x - lane.x, p.y - lane.y) < 0.2, bot === g.tapeBot, goal, scoreBound, maxCost);
