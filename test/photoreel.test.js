@@ -184,6 +184,28 @@ const gameWith = (runId, photos, extra = {}) => ({
     'current + previous per mode; daily does not evict normal');
 }
 
+{ // per-frame archiveGame: unchanged photos are not cloned again
+  let serialised = 0;
+  const scene = { state: { a: 1 }, toJSON() { serialised++; return { state: this.state }; } };
+  const archive = createPhotoArchive({
+    indexedDB: null,
+    makePreview: async () => new Blob(['preview'], { type: 'image/webp' }),
+  });
+  const game = gameWith('normal:1:a', { '1,1': photo(1, 10, { scene }) }, { startedAt: 100 });
+  await archive.archiveGame(game);
+  assert.ok(serialised > 0, 'a new photo is cloned for the archive queue');
+  serialised = 0;
+  await archive.archiveGame(game);
+  await archive.archiveGame(game);
+  assert.equal(serialised, 0,
+    'repeat calls filter by signature before cloning: idle frames clone nothing');
+  game.inspections.photos['1,1'].caption = 'CHANGED.';
+  await archive.archiveGame(game);
+  assert.ok(serialised > 0, 'a changed photo is cloned and re-archived');
+  const groups = await archive.list();
+  assert.equal(groups[0].photos[0].caption, 'CHANGED.', 'the change lands in the archive');
+}
+
 { // IndexedDB: persists across instances, import runs once
   const idb = fakeIndexedDB();
   const makePreview = async () => new Blob(['p'], { type: 'image/webp' });

@@ -607,10 +607,13 @@ export function createPhotoArchive({ indexedDB = globalThis.indexedDB, dbName = 
   }
 
   // Archive every new/changed photo of a game. Changed means a retake under
-  // the same key, or a scene arriving late (guest scene chunks). The photo
-  // is cloned synchronously; preview rendering happens in the queue. A
-  // failed write is retried after a pause, not every frame; until it lands
-  // and reads back, the scene stays in localStorage.
+  // the same key, or a scene arriving late (guest scene chunks). This runs
+  // every rendered frame, so signatures filter first and only new/changed
+  // photos are cloned (synchronously, before the queue; preview rendering
+  // happens there). Cloning every archived scene first cost milliseconds
+  // per frame late in a level, when area photos have accumulated. A failed
+  // write is retried after a pause, not every frame; until it lands and
+  // reads back, the scene stays in localStorage.
   function archiveGame(game, { imported = false } = {}) {
     if (!game) return Promise.resolve(null);
     const context = photoRunContext(game, now());
@@ -618,11 +621,11 @@ export function createPhotoArchive({ indexedDB = globalThis.indexedDB, dbName = 
     const entries = collectGamePhotos(game).map(({ key, kind, photo, recall }) => {
       const id = `${context.runId}\u0000${key}`;
       const signature = `${photo.n}:${photo.t}:${photo.scene ? 1 : 0}:${photo.caption || ''}:${photo.ok ? 1 : 0}`;
-      return { id, key, kind, recall, signature, photo: clone(photo) };
+      return { id, key, kind, recall, signature, photo };
     }).filter((entry) => {
       const last = seen.get(entry.id);
       return !last || last.signature !== entry.signature || at >= last.retryAt;
-    });
+    }).map((entry) => ({ ...entry, photo: clone(entry.photo) }));
     const register = game.started || entries.length > 0 || imported;
     if (!register && !entries.length) return Promise.resolve(null);
     if (!entries.length && registered.has(context.runId)
