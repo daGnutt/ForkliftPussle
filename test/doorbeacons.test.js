@@ -148,6 +148,19 @@ assert.equal(doorBeaconStrength('steady', 0.05), 0.1, 'idle never reaches full')
   root.clock += 0.13;
   stepDoorFireworks(root, [], true);
   assert.equal(root.fireworkEvents.length, 16, 'second door far pair');
+  // Disarmed (tape gate shut / broken tape): crossings are suppressed,
+  // not queued, and pending rockets cancel on disarm.
+  const gated = { rooms, doors, clock: 0, fireworkEvents: [] };
+  stepDoorFireworks(gated, cross(dir), false);
+  gated.clock += 1;
+  stepDoorFireworks(gated, [], true);
+  assert.equal(gated.fireworkEvents.length, 0, 'crossing while disarmed: no retroactive salute');
+  stepDoorFireworks(gated, approach(1.22), true);
+  assert.equal(gated.fireworkEvents.length, 2, 'armed approach pre-fires near pair');
+  stepDoorFireworks(gated, [], false); // tape breaks before the far pair
+  gated.clock += 1;
+  stepDoorFireworks(gated, [], true);
+  assert.equal(gated.fireworkEvents.length, 2, 'disarm cancels the pending far pair');
   const unsolved = { rooms, doors, clock: 0, fireworkEvents: [] };
   stepDoorFireworks(unsolved, approach(1.22), false);
   assert.equal(unsolved.fireworkEvents.length, 0, 'not solved: no salute');

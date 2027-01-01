@@ -148,7 +148,7 @@ function nextFireworkN(root) {
 // velocities for this tick; ids must be stable per mover (truck id, bot
 // key+serial) so the latch follows the right approach.
 const SALUTE_REFRACTORY = 0.6; // s after a crossing before the same mover/door can salute again
-export function stepDoorFireworks(root, moves, solved) {
+export function stepDoorFireworks(root, moves, armed) {
   if (root.fireworkEvents?.length)
     root.fireworkEvents = root.fireworkEvents.filter((e) => root.clock - e.t < 2);
   const state = root.doorFireworks ||= { pending: [], approaches: {}, count: 0 };
@@ -158,7 +158,7 @@ export function stepDoorFireworks(root, moves, solved) {
   // colour alternation, which `count` now carries.
   if (state.count == null) state.count = state.saluted?.length || 0;
   delete state.saluted;
-  if (!solved) {
+  if (!armed) {
     state.pending = [];
     state.approaches = {};
     return;

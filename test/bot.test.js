@@ -10,7 +10,7 @@ import { drive, maxSteerFor } from '../js/forklift.js';
 import { newGame, update, addTruck, removeTruck, truckView, forkUp, forkDown, zoneDone, zoneWonky, flaggedStacks, flagSymbol, endPhotos, stackPhotoScene, score, OIL_DROP_AREA } from '../js/game.js';
 import { issues } from '../js/photo.js';
 import { buildGrid, plan, simplifyTapePath, fleePlan, pathLength, blockedAhead, routeDistance, routeDistances, reachableCells, costFieldPath, moveBot, followPath, pushOut, watchStuck, STUCK_SECS, waitPlan, hatchExitPlan, pathDistance, BOT_TRAFFIC_SECS, beginRouteTick, endRouteTick, requestRouteTicket, goalPlan, hasPendingGoalPlan } from '../js/bot/nav.js';
-import { BOT_R, CLEAN_SECS, JOB_TRUCK_CLEARANCE, clearOfTrucks, truckGap, botDrawPos, TURN_RATE, scaleCleaners, pickSpill, stepBot, stepInspector, stepConeBot, stepFixBot, coneTargets, areaComplete, areaMarkKey, stackSig, stepConeCollisions, stepTapeBot, stepTapeFireworks, tapeFireworkPosts, setFireworkRandom, stepTapeCollisions, tapeCorners, tapeLines, tapeSegment, tapeCrossesInterior, tapeDetourCrossesInterior, trailingTape, stepSeq, startSpawn, startDespawn, addTapeBotMeshes } from '../js/bot.js';
+import { BOT_R, CLEAN_SECS, JOB_TRUCK_CLEARANCE, clearOfTrucks, truckGap, botDrawPos, TURN_RATE, scaleCleaners, pickSpill, stepBot, stepInspector, stepConeBot, stepFixBot, coneTargets, areaComplete, areaMarkKey, stackSig, stepConeCollisions, stepTapeBot, stepTapeFireworks, tapeFireworksArmed, tapeFireworkPosts, setFireworkRandom, stepTapeCollisions, tapeCorners, tapeLines, tapeSegment, tapeCrossesInterior, tapeDetourCrossesInterior, trailingTape, stepSeq, startSpawn, startDespawn, addTapeBotMeshes } from '../js/bot.js';
 import { serializeGame, deserializeGame } from '../js/savestate.js';
 import { BOX_HALF_X, halfY, zoneExt, rectPoly, sat } from '../js/geom.js';
 import { FL } from '../js/forklift.js';
@@ -9201,6 +9201,59 @@ for (const hard of [false, true]) {
   assert.ok(oneLaunches.length > 8, 'one post keeps firing');
   assert.ok(oneLaunches.every((e) => e.order === 0), 'the one post is the only launcher');
   setFireworkRandom(null);
+}
+
+// Door-salute tape gate: armed only once the initial three rounds have
+// finished bursting and every area is tape-complete and currently
+// photographed. A broken tape disarms; repair rearms (rephoto too when
+// a replaced post invalidated it) without rerunning the three laps.
+{
+  assert.equal(tapeFireworksArmed({ clock: 0, areas: [] }), true,
+    'no areas: no tape show to wait for');
+  const area = { color: 0, x: 8, y: 4, w: 4, h: 4 }, key = areaMarkKey(area);
+  const stack = { x: 10, y: 6, layers: [0], rots: [0], pen: [{ crash: 0, sq: 0 }] };
+  const tape = { ...area, key, sig: '', broken: false, posts: [true, true, true, true],
+    postBorn: [30, 10, 20, 40], edges: [true, true, true, true],
+    wallSides: [null, null, null, null], postRevision: 7, detours: [null, null, null, null] };
+  const g = { clock: 100, areas: [area], zones: [{ x: 10, y: 6, color: 0, count: 1 }],
+    stacks: [stack], tapes: [tape],
+    inspections: { seen: ['10,6,0'], sigs: { '10,6,0': stackSig(stack) },
+      photos: { '10,6,0': { ok: true } },
+      areaPhotos: { [key]: { postRevision: 7, stackSigs: { '10,6,0': stackSig(stack) } } } } };
+  g.root = g;
+  const stackAt = () => stack;
+  assert.equal(tapeFireworksArmed(g, stackAt), false, 'no show yet: disarmed');
+  stepTapeFireworks(g, stackAt);
+  assert.equal(tapeFireworksArmed(g, stackAt), false, 'initial rounds running: disarmed');
+  while (g.tapeFireworks.queue.length) {
+    g.clock = Math.round((g.clock + 0.01) * 100) / 100;
+    stepTapeFireworks(g, stackAt);
+  }
+  const burstAt = g.tapeFireworks.initialBurstAt;
+  assert.ok(burstAt > g.clock, 'last initial rocket still rising');
+  g.clock = burstAt - 0.01;
+  stepTapeFireworks(g, stackAt);
+  assert.equal(tapeFireworksArmed(g, stackAt), false, 'launched is not burst: disarmed');
+  g.clock = burstAt + 0.01;
+  assert.equal(tapeFireworksArmed(g, stackAt), true, 'three laps burst, tape+photo current: armed');
+  // Broken segment disarms; repairing it rearms on the existing photo.
+  tape.edges[0] = false;
+  assert.equal(tapeFireworksArmed(g, stackAt), false, 'broken tape: disarmed');
+  tape.edges[0] = true;
+  assert.equal(tapeFireworksArmed(g, stackAt), true, 'segment repaired: rearmed');
+  // A replaced post bumps postRevision and invalidates the area photo:
+  // retape alone does not rearm, rephoto does, and laps do not rerun.
+  tape.posts[0] = false;
+  assert.equal(tapeFireworksArmed(g, stackAt), false, 'post down: disarmed');
+  tape.posts[0] = true;
+  tape.postRevision = 8;
+  assert.equal(tapeFireworksArmed(g, stackAt), false, 'retaped but photo stale: disarmed');
+  g.inspections.areaPhotos[key].postRevision = 8;
+  assert.equal(tapeFireworksArmed(g, stackAt), true, 'rephotographed: rearmed');
+  const n = g.tapeFireworks.n;
+  g.clock += 5;
+  stepTapeFireworks(g, stackAt);
+  assert.equal(g.tapeFireworks.n, n, 'repair does not rerun the three laps');
 }
 
 console.log('bot tests passed');

@@ -663,10 +663,17 @@ function stepTapeWork(g, bot, dt, doneZones, stackAt, shapes, grid) {
 // Unsolving drops the queued continuation; parking (or winning) ends the
 // show for good. There is no time cap. Events are synced like
 // flareEvents and rendered as particles; main.js plays the sound.
+//
+// The tape posts also gate the door-beacon salutes (doorbeacons.js):
+// they arm only once the initial three rounds have finished bursting
+// and every area is currently tape-complete and currently photographed.
+// Breaking tape disarms them again until repair (and rephoto, when a
+// replaced post invalidated it); the three laps never rerun.
 export const FIREWORK_ROUNDS = 3;
 export const FIREWORK_RATE = 10; // initial launches per second
 export const FIREWORK_CONTINUE_RATE = 5; // continuation launches per second
 export const FIREWORK_GATE = 3; // other launches before a post may repeat
+const FIREWORK_RISE = 0.55; // rocket flight to starburst (particles.js)
 let fireworkRandom = Math.random;
 export const setFireworkRandom = (fn) => { fireworkRandom = fn ?? Math.random; };
 export function tapeFireworkPosts(g) {
@@ -716,6 +723,29 @@ function fireworkBag(posts, recent, round) {
   pickHead(0);
   return [...head, ...shuffled(rest)]
     .map((p) => ({ x: p.x, y: p.y, color: p.color, round, order: p.order, cont: true }));
+}
+
+// Door salutes armed? The initial three rounds must have finished
+// bursting (not merely launched), and every area must currently be
+// tape-complete and currently photographed — so a broken tape disarms
+// the doors until it is repaired and, when a replaced post bumped
+// postRevision, rephotographed. No areas means no tape show to wait
+// for, so the gate is satisfied. A show saved before initialBurstAt
+// existed has no burst time; its rounds launched before the save, so
+// only the tape/photo predicate gates it.
+export function tapeFireworksArmed(g, stackAt) {
+  const root = g.root || g;
+  const areas = root.areas || [];
+  if (!areas.length) return true;
+  const show = root.tapeFireworks;
+  if (!show) return false;
+  if (show.phase === 'initial' || (!show.phase && !show.done && show.queue?.length))
+    return false;
+  if (show.initialBurstAt != null && root.clock < show.initialBurstAt) return false;
+  return areas.every((area) => {
+    const tape = (root.tapes || []).find((t) => t.key === areaMarkKey(area));
+    return tape && tapeComplete(tape) && currentAreaPhoto(root, area, stackAt);
+  });
 }
 
 // `opts.continuation`: the level is solved and no truck is parked yet, so
@@ -789,10 +819,14 @@ export function stepTapeFireworks(g, stackAt, opts = {}) {
       round: p.round, color: p.color, order: p.order });
     if (p.order !== undefined) show.recent = [...show.recent, p.order].slice(-FIREWORK_GATE);
     show.nextAt += 1 / (p.cont ? FIREWORK_CONTINUE_RATE : FIREWORK_RATE);
-    // The launch that empties the initial rounds hands over at the slower
-    // continuation spacing, not the initial 10/s spacing.
-    if (!show.queue.length && show.phase === 'initial' && opts.continuation)
-      show.nextAt += 1 / FIREWORK_CONTINUE_RATE - 1 / FIREWORK_RATE;
+    // The launch that empties the initial rounds stamps when they have
+    // finished bursting (the door-salute gate) and hands over at the
+    // slower continuation spacing, not the initial 10/s spacing.
+    if (!show.queue.length && show.phase === 'initial') {
+      show.initialBurstAt = root.clock + FIREWORK_RISE;
+      if (opts.continuation)
+        show.nextAt += 1 / FIREWORK_CONTINUE_RATE - 1 / FIREWORK_RATE;
+    }
   }
 }
 

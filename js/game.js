@@ -6,7 +6,7 @@ import { addDent, dentIndex, toLocalDir } from './dents.js';
 import { BARREL_COLOR, OIL_DRAIN_SIZE, generateLevel } from './level.js';
 import { makeStation, stepRepair, repairable, recordDropAngle, REPAIR_MAST_H } from './repair.js';
 import { clearReportedWonky } from './inspection-findings.js';
-import { BOT_R, botDrawPos, botHeight, bots, botKey, ensureBotSerials, circlesOf, makeHatch, makeBot, makeInspector, makeConeBot, makeTapeBot, makeFixBot, makeSorterBot, makeSorterPads, scaleCleaners, stepBot, stepInspector, stepConeBot, stepTapeBot, stepTapeFireworks, stepFixBot, stepSorterBot, hornGreeting, stepConeCollisions, stepTapeCollisions, stackSig, makePhoto, currentInspection, currentAreaPhoto } from './bot.js';
+import { BOT_R, botDrawPos, botHeight, bots, botKey, ensureBotSerials, circlesOf, makeHatch, makeBot, makeInspector, makeConeBot, makeTapeBot, makeFixBot, makeSorterBot, makeSorterPads, scaleCleaners, stepBot, stepInspector, stepConeBot, stepTapeBot, stepTapeFireworks, tapeFireworksArmed, stepFixBot, stepSorterBot, hornGreeting, stepConeCollisions, stepTapeCollisions, stackSig, makePhoto, currentInspection, currentAreaPhoto } from './bot.js';
 import { newShiftStats, newHitchStats, ensureShift, shiftBump, shiftTruckBump, shiftKindBump, botKindForKey, noteShiftContact, noteWrongWay } from './shiftreport.js';
 import { closingSpeed, contactCorrection, palletSupported, solveContacts, tinesInPallet, supported } from './hard-physics.js';
 import { capturePhotoScene } from './photo-scene.js';
@@ -2203,9 +2203,12 @@ function updateStep(g, input, dt) {
   timedBot('fixBot', () => stepFixBot(root, dt));
   timedBot('sorterBot', () => stepSorterBot(root, dt));
   // Solved door salute: every truck or bot doorway crossing pre-fires
-  // beacon fireworks so they burst between the beacons (doorbeacons.js);
-  // unsolving cancels queued rockets. Bots count only when fully out at
-  // both ends of the tick, so hatch/respawn teleports never salute.
+  // beacon fireworks so they burst between the beacons (doorbeacons.js),
+  // once the tape gate arms them — initial tape rounds burst, every
+  // area tape-complete and currently photographed. Unsolving or a
+  // broken tape disarms and cancels queued rockets. Bots count only
+  // when fully out at both ends of the tick, so hatch/respawn
+  // teleports never salute.
   const botMoves = bots(root).flatMap((b) => {
     const start = doorBotStarts.get(b);
     if (!start || start.show !== 1 || b.show !== 1 || start.floorTile || b.floorTile
@@ -2215,7 +2218,8 @@ function updateStep(g, input, dt) {
       vel: { x: (b.x - start.x) / dt, y: (b.y - start.y) / dt } }];
   });
   stepDoorFireworks(root, [...truckMoves, ...botMoves],
-    !root.endless && root.status === 'play' && isSolved(root) && !isFinished(root));
+    !root.endless && root.status === 'play' && isSolved(root) && !isFinished(root)
+      && tapeFireworksArmed(root, stackAt));
   root.botPlanKeys = { cleaner: root.bot?.planKey, inspector: root.inspector?.planKey, coneBot: root.coneBot?.planKey, tapeBot: root.tapeBot?.planKey, fixBot: root.fixBot?.planKey, sorterBot: root.sorterBot?.planKey };
   if (root.inspector?.show === 1 && botStarts.get(root.inspector)?.show === 1) {
     const start = botStarts.get(root.inspector);
