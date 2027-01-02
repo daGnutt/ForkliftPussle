@@ -11,7 +11,7 @@ import { drawPov3d, drawOverview3d, drawLook3d } from './gl/views.js';
 import { formatTime, timePenalty, finalScore } from './highscores.js';
 import { theme } from './theme.js';
 import { qrMatrix } from './qr.js';
-import { liftedHf, carriedDrawH, carriedWorldOffs, forkHeight, zoneExt, zoneDone, flaggedStacks, stackInZone, score, maxScore, lostBreakdown, isSolved, otherTrucksShown, dropLift, stackZ, fallView, truckView } from './game.js';
+import { liftedHf, carriedDrawH, carriedWorldOffs, forkHeight, zoneExt, zoneDone, flaggedStacks, stackInZone, tineGuideCandidates, score, maxScore, lostBreakdown, isSolved, otherTrucksShown, dropLift, stackZ, fallView, truckView } from './game.js';
 import { BOX_HALF_X, halfY, LEVEL_H } from './geom.js';
 import { pauseBannerRect } from './autopause.js';
 
@@ -673,7 +673,7 @@ export function drawForkGauge(ctx, g, gx, gy) {
     ctx.fillStyle = COLORS[color];
     ctx.fillRect(gx + 3, yOf(lvl) + 3, 24, cell - 8);
     ctx.globalAlpha = 1;
-    if (pen?.open) { // open-top box: nothing can be stacked on it
+    if (pen?.open) {
       ctx.font = '15px sans-serif';
       ctx.fillText('🚫', gx + 15, yOf(lvl) + cell / 2);
       ctx.font = '12px sans-serif';
@@ -685,13 +685,109 @@ export function drawForkGauge(ctx, g, gx, gy) {
     icons.forEach((kind, i) => drawBoxStatus(ctx, xs[i], yOf(lvl) + cell / 2, kind));
   };
   const under = stackInZone(g);
-  if (under) under.layers.forEach((c, i) => cellBox(i, c, 0.85, under.pen?.[i]));
+  if (under) under.layers.forEach((c, i) => cellBox(i, c, 0.35, under.pen?.[i]));
+
+  // Interaction map: every candidate at every height. Two split vertically,
+  // three as a pyramid (chosen/would-lift on top), four-plus as 2x2 with +n.
+  const byLevel = new Map();
+  for (const x of tineGuideCandidates(g)) {
+    if (x.level > top) continue;
+    if (!byLevel.has(x.level)) byLevel.set(x.level, []);
+    byLevel.get(x.level).push(x);
+  }
+  const segmentRects = (n, lvl) => {
+    const x = gx + 3, y = yOf(lvl) + 3, w = 24, h = cell - 8;
+    if (n === 1) return [{ x, y, w, h }];
+    if (n === 2) return [{ x, y, w: w / 2 - 1, h }, { x: x + w / 2 + 1, y, w: w / 2 - 1, h }];
+    if (n === 3) return [
+      { x: x + w / 4, y, w: w / 2, h: h / 2 - 1 },
+      { x, y: y + h / 2 + 1, w: w / 2 - 1, h: h / 2 - 1 },
+      { x: x + w / 2 + 1, y: y + h / 2 + 1, w: w / 2 - 1, h: h / 2 - 1 },
+    ];
+    return [0, 1, 2, 3].map((i) => ({ x: x + (i % 2) * (w / 2 + 1), y: y + Math.floor(i / 2) * (h / 2 + 1), w: w / 2 - 1, h: h / 2 - 1 }));
+  };
+  const drawCandidate = (x, r, extra = 0) => {
+    const alpha = x.current ? 0.95 : 0.5;
+    ctx.save();
+    ctx.beginPath(); ctx.rect(r.x, r.y, r.w, r.h); ctx.clip();
+    ctx.translate(r.x + r.w / 2, r.y + r.h / 2);
+    if (x.outcome === 'topple' || x.outcome === 'lean') {
+      const lateral = -x.dx * Math.sin(g.fl.a) + x.dy * Math.cos(g.fl.a);
+      ctx.rotate(Math.sign(lateral || 1) * Math.min(0.22, 0.08 + (x.leanAngle || 0)));
+    }
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = COLORS[x.color];
+    ctx.fillRect(-r.w / 2, -r.h / 2, r.w, r.h);
+    ctx.globalAlpha = 1;
+    if (x.outcome === 'topple' || x.outcome === 'blocked' || x.outcome === 'contact') {
+      ctx.strokeStyle = x.outcome === 'contact' ? 'rgba(255,255,255,0.75)' : 'rgba(0,0,0,0.75)';
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash(x.outcome === 'contact' ? [2, 2] : []);
+      for (let d = -r.h; d < r.w + r.h; d += 5) {
+        ctx.beginPath(); ctx.moveTo(-r.w / 2 + d, r.h / 2); ctx.lineTo(-r.w / 2 + d + r.h, -r.h / 2); ctx.stroke();
+      }
+      ctx.setLineDash([]);
+    }
+    // Support outline + CoG dot, schematic: up = tine-tip direction,
+    // right = truck's left-to-right. Dot position carries the meaning.
+    const map = (p) => {
+      const dx = p.x - x.center.x, dy = p.y - x.center.y;
+      const fwd = dx * Math.cos(g.fl.a) + dy * Math.sin(g.fl.a);
+      const lat = -dx * Math.sin(g.fl.a) + dy * Math.cos(g.fl.a);
+      return [Math.max(-r.w / 2 + 1, Math.min(r.w / 2 - 1, lat * r.w * 0.8)),
+        Math.max(-r.h / 2 + 1, Math.min(r.h / 2 - 1, -fwd * r.h * 0.8))];
+    };
+    if (x.support?.length >= 3) {
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      x.support.forEach((p, i) => { const [px, py] = map(p); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); });
+      ctx.closePath(); ctx.stroke();
+    }
+    if (x.cog) {
+      const [px, py] = map(x.cog);
+      ctx.fillStyle = '#fff'; ctx.strokeStyle = '#000'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(px, py, 2.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+    ctx.strokeStyle = '#fff'; ctx.fillStyle = '#fff'; ctx.lineWidth = 1.6;
+    if (x.outcome === 'lift' || x.outcome === 'lean') {
+      ctx.beginPath(); ctx.moveTo(0, 4); ctx.lineTo(0, -4); ctx.lineTo(-2.5, -1); ctx.moveTo(0, -4); ctx.lineTo(2.5, -1); ctx.stroke();
+    } else if (x.outcome === 'topple') {
+      const lat = -x.dx * Math.sin(g.fl.a) + x.dy * Math.cos(g.fl.a);
+      const fwd = x.dx * Math.cos(g.fl.a) + x.dy * Math.sin(g.fl.a);
+      const ax = Math.max(-1, Math.min(1, lat)) * (r.w / 2 - 3), ay = -Math.max(-1, Math.min(1, fwd)) * (r.h / 2 - 3);
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(ax, ay); ctx.stroke();
+      ctx.beginPath(); ctx.arc(ax, ay, 1.8, 0, Math.PI * 2); ctx.fill();
+    } else if (x.outcome === 'blocked') {
+      ctx.fillRect(-4, -1, 8, 2);
+    }
+    if (x.pen?.open) {
+      ctx.strokeStyle = '#000'; ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.moveTo(-r.w / 2 + 2, r.h / 2 - 2); ctx.lineTo(r.w / 2 - 2, -r.h / 2 + 2); ctx.stroke();
+    }
+    if ((x.pen?.reportedDamage && x.pen.crash > 0) || x.pen?.reportedWonky) {
+      ctx.fillStyle = '#ffe082'; ctx.strokeStyle = '#000'; ctx.lineWidth = 0.8;
+      ctx.beginPath(); ctx.arc(r.w / 2 - 3, -r.h / 2 + 3, 2.4, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+    if (extra > 0) {
+      ctx.fillStyle = '#fff'; ctx.font = 'bold 8px sans-serif';
+      ctx.fillText(`+${extra}`, 0, 0);
+    }
+    ctx.restore();
+    ctx.strokeStyle = x.chosen ? '#fff' : 'rgba(255,255,255,0.45)';
+    ctx.lineWidth = x.chosen ? 2.4 : 1;
+    ctx.strokeRect(r.x, r.y, r.w, r.h);
+  };
+  for (const [lvl, candidates] of byLevel) {
+    const ordered = [...candidates].sort((a, b) => Number(b.chosen) - Number(a.chosen) || a.side - b.side);
+    const shown = ordered.slice(0, 4), rects = segmentRects(shown.length, lvl);
+    shown.forEach((x, i) => drawCandidate(x, rects[i], i === 3 ? ordered.length - 4 : 0));
+  }
   if (g.carried) g.carried.forEach((c, i) => cellBox(g.H + i, c, 1, g.carriedPen?.[i]));
   ctx.strokeStyle = tc.body;
   ctx.lineWidth = 3;
   ctx.strokeRect(gx - 3, yOf(g.H) - 2, 36, cell + 2);
   ctx.fillStyle = tc.body;
-  if (g.hard) ctx.fillRect(gx + 34, yOf(forkHeight(g)) + cell - 4, 8, 4); // exact box-bottom height between levels
+  if (g.hard) ctx.fillRect(gx + 34, yOf(forkHeight(g)) + cell - 4, 8, 4);
 }
 
 function drawCompass(ctx, g, view, width, height) {

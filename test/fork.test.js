@@ -16,7 +16,7 @@ import { createPredictor } from '../js/net/predict.js';
 import { applySnapshot, createInterpolator, snapshot } from '../js/net/protocol.js';
 import { rectPoly, sat } from '../js/geom.js';
 import { TRUCK_BONUS, lorryHonks, newEndless, stepEndless, endEndless, rampDecals, truckRoofs, numberRects, dockWaits, truckGeom, unloadRate, interval, endlessScore, animatedDoors } from '../js/endless.js';
-import { carriedDrawH, dropLift, liftedHf, newGame, update, addTruck, removeTruck, truckView, isGhost, ghostBetween, forkUp, forkDown, stackInZone, isParked, isFinished, score, maxScore, lostBreakdown, zoneWonky, zoneDone, zonePoints, zoneLabelPos, stackZ, wonkyStack, fallView } from '../js/game.js';
+import { carriedDrawH, dropLift, liftedHf, newGame, update, addTruck, removeTruck, truckView, isGhost, ghostBetween, forkUp, forkDown, stackInZone, isParked, isFinished, score, maxScore, lostBreakdown, zoneWonky, zoneDone, zonePoints, zoneLabelPos, stackZ, wonkyStack, fallView, tineGuideCandidates } from '../js/game.js';
 
 import { TAP_S, crashAlert } from '../js/game.js';
 import { FORK_CLEARANCE } from '../js/geom.js';
@@ -661,8 +661,11 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.ok(oneTine.stacks[0].pen[0].crash > 0, 'and was damaged');
   const held = game(true, 5.5);
   run(held, { forkUp: true }, TAP_S + 0.5);
-  assert.equal(held.carried, null, 'a held key topples it too');
-  assert.ok(Math.hypot(held.stacks[0].x - 10, held.stacks[0].y - 5) > 0.9);
+  assert.equal(held.carried, null, 'a held key does not lift it');
+  assert.ok(held.fk.lean?.angle > 0, 'a slow held raise leans first');
+  assert.ok(Math.hypot(held.stacks[0].x - 10, held.stacks[0].y - 5) < 0.1, 'leaning has not toppled yet');
+  run(held, { forkUp: true }, 2.5);
+  assert.ok(Math.hypot(held.stacks[0].x - 10, held.stacks[0].y - 5) > 0.9, 'holding past the lean limit topples it');
   const tower = game(true, 5.5);
   tower.stacks[0].layers = [0, 1]; tower.stacks[0].rots = [0, 0];
   forkUp(tower);
@@ -673,6 +676,46 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   const easy = game(false, 5.4);
   forkUp(easy);
   assert.deepEqual(easy.carried, [0], 'easy mode retains its permissive pickup');
+}
+
+
+// CoG over the tine support hull: tips past the centre lift, short tips lean/topple,
+// one tine under each of two boxes double-topples on a tap, runner/tip contact blocks.
+{
+  const mk = (stacks, ty = 5) => {
+    const g = newGame(1, 0, true);
+    flatWorld(g);
+    g.stacks = stacks;
+    Object.assign(g.fl, { x: 9, y: ty, a: 0, speed: 0 });
+    return g;
+  };
+  assert.equal(tineGuideCandidates(mk([{ x: 10.5, y: 5, layers: [0], a: 0 }]))[0].outcome, 'lean', 'tips at the centre are marginal');
+  assert.equal(tineGuideCandidates(mk([{ x: 10.65, y: 5, layers: [0], a: 0 }]))[0].outcome, 'topple', 'short tips leave CoG outside support');
+  assert.equal(tineGuideCandidates(mk([{ x: 10, y: 5.45, layers: [0], a: 0 }]))[0].outcome, 'blocked', 'runner contact blocks');
+  const higher = mk([{ x: 10, y: 5, layers: [0, 1], a: 0, offs: [{ x: 0, y: 0 }, { x: 0.65, y: 0 }] }]);
+  assert.deepEqual(tineGuideCandidates(higher).map((x) => [x.level, x.outcome]), [[0, 'lift'], [1, 'topple']],
+    'guide shows a higher offset box the tines would meet after raising');
+  const double = mk([{ x: 10, y: 4.5, layers: [0], a: 0 }, { x: 10, y: 5.5, layers: [1], a: 0 }]);
+  assert.deepEqual(tineGuideCandidates(double).map((x) => x.outcome), ['topple', 'topple']);
+  forkUp(double);
+  assert.deepEqual(double.stacks.map((s) => Math.round(s.y)).sort(), [4, 7], 'one tap topples both away from their tine');
+  const recover = mk([{ x: 10.65, y: 5, layers: [0], a: 0 }]);
+  run(recover, { forkUp: true }, 0.8);
+  assert.ok(recover.fk.lean?.angle > 0 && recover.stacks[0].forkLean, 'slow raise shows lean');
+  run(recover, { forkDown: true }, 1);
+  assert.equal(recover.fk.lean, null, 'lowering recovers');
+  assert.ok(recover.stacks[0].x > 10.65 && recover.stacks[0].rots[0] !== 0, 'recovery settles wonky');
+  const drive = mk([{ x: 10.65, y: 5, layers: [0], a: 0 }]);
+  run(drive, { forkUp: true }, 0.8);
+  run(drive, { forkDown: true }, 0.25);
+  for (let i = 0; i < 120 && drive.fk.lean; i++) update(drive, { up: true }, 1 / 60);
+  assert.equal(drive.fk.lean, null, 'driving more tine under it recovers');
+  assert.equal(tineGuideCandidates(drive)[0].outcome, 'lift');
+  const easy = newGame(1, 0, false);
+  flatWorld(easy);
+  easy.stacks = [{ x: 10.65, y: 5, layers: [0], a: 0 }];
+  Object.assign(easy.fl, { x: 9, y: 5, a: 0, speed: 0 });
+  assert.equal(tineGuideCandidates(easy)[0].outcome, 'contact', 'easy mode shows contact, never topple');
 }
 
 // Large hard-mode updates cross the same fork boundaries as fixed simulation steps.

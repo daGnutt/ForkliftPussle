@@ -1,6 +1,6 @@
 import { overlapArea, sat } from './geom.js';
 
-export const HARD_PHYSICS_VERSION = 7;
+export const HARD_PHYSICS_VERSION = 8;
 const SUPPORT_EPS = 1e-8;
 const MIN_CONTACT_AREA = 0.01;
 const TINE_OVERLAP = 0.01;
@@ -73,4 +73,47 @@ export function supported(polys, pens, from) {
   }
   const center = { x: x / mass, y: y / mass };
   return contains(upper, center) && contains(lower, center);
+}
+
+
+// Convex hull of contact-patch points: the support outline a lifted group's
+// centre of gravity must stay over. Duplicate/collinear points are dropped.
+export function supportHull(points) {
+  const pts = [...new Map(points.map((p) => [`${p.x.toFixed(9)},${p.y.toFixed(9)}`, p])).values()]
+    .sort((a, b) => a.x - b.x || a.y - b.y);
+  if (pts.length < 3) return pts;
+  const cross = (o, a, b) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+  const lower = [], upper = [];
+  for (const p of pts) {
+    while (lower.length >= 2 && cross(lower.at(-2), lower.at(-1), p) <= 1e-12) lower.pop();
+    lower.push(p);
+  }
+  for (let i = pts.length - 1; i >= 0; i--) {
+    const p = pts[i];
+    while (upper.length >= 2 && cross(upper.at(-2), upper.at(-1), p) <= 1e-12) upper.pop();
+    upper.push(p);
+  }
+  lower.pop(); upper.pop();
+  return lower.concat(upper);
+}
+
+// Signed CoG margin against a support hull: positive inside (distance to the
+// nearest edge), negative outside. `closest` is the nearest support point, so
+// CoG - closest is the fall direction when the margin is negative.
+export function cogMargin(hull, cog) {
+  if (!hull.length) return { margin: -Infinity, closest: cog, dx: 0, dy: 1 };
+  let best = null;
+  for (let i = 0; i < hull.length; i++) {
+    const a = hull[i], b = hull[(i + 1) % hull.length];
+    const vx = b.x - a.x, vy = b.y - a.y, len2 = vx * vx + vy * vy;
+    const t = len2 ? Math.max(0, Math.min(1, ((cog.x - a.x) * vx + (cog.y - a.y) * vy) / len2)) : 0;
+    const q = { x: a.x + vx * t, y: a.y + vy * t };
+    const d = Math.hypot(cog.x - q.x, cog.y - q.y);
+    if (!best || d < best.d) best = { d, q };
+  }
+  const inside = hull.length >= 3 && contains(hull, cog);
+  let dx = cog.x - best.q.x, dy = cog.y - best.q.y;
+  const len = Math.hypot(dx, dy);
+  if (len > 1e-9) { dx /= len; dy /= len; } else { dx = 0; dy = 1; }
+  return { margin: inside ? best.d : -best.d, closest: best.q, dx, dy };
 }

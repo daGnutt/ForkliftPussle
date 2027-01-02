@@ -72,7 +72,7 @@ export function pointRectDist(px, py, r) {
 }
 
 // Intersection of two convex polygons (Sutherland-Hodgman clipping).
-function intersection(a, b) {
+export function intersection(a, b) {
   const sgn = (p) => { let t = 0; for (let i = 0; i < p.length; i++) { const u = p[i], v = p[(i + 1) % p.length]; t += u.x * v.y - v.x * u.y; } return t >= 0 ? 1 : -1; };
   const k = sgn(b);
   let out = a;

@@ -72,6 +72,7 @@ const DYNAMIC = ['stacks', 'fl', 'carried', 'carriedRel', 'carriedRots', 'carrie
 export function serializeGame(g, seedText = '') {
   const state = {};
   for (const k of DYNAMIC) if (g[k] !== undefined) state[k] = clone(g[k]);
+  for (const st of state.stacks || []) delete st.forkLean; // transient lean visual; fk.lean is not saved
   return { version: SAVE_VERSION, layoutVersion: LEVEL_LAYOUT_VERSION, inspectionVersion: INSPECTION_VERSION, hatchVersion: HATCH_VERSION, ...(g.hard && { hardPhysicsVersion: HARD_PHYSICS_VERSION }), level: g.level, seed: g.seed, seedText, hard: g.hard, state };
 }
 
@@ -220,7 +221,7 @@ function restoreForkHeight(g, version) {
 export function deserializeGame(data, serialBase = undefined) {
   if (!data || data.version !== SAVE_VERSION || !data.state) throw new Error('Unknown save format');
   const { level, seed, hard, state: s } = data;
-  if (hard && data.hardPhysicsVersion !== undefined && ![1, 2, 3, 4, 5, 6, HARD_PHYSICS_VERSION].includes(data.hardPhysicsVersion)) throw new HardPhysicsVersionError();
+  if (hard && data.hardPhysicsVersion !== undefined && ![1, 2, 3, 4, 5, 6, 7, HARD_PHYSICS_VERSION].includes(data.hardPhysicsVersion)) throw new HardPhysicsVersionError();
   if (!Number.isInteger(level) || level < 1 || !num(seed)) throw new Error('Bad level or seed');
   if (data.layoutVersion !== LEVEL_LAYOUT_VERSION) {
     throw new Error('Saved level layout is no longer compatible');
@@ -231,6 +232,7 @@ export function deserializeGame(data, serialBase = undefined) {
   if (boxes(s.stacks, s.carried, s.fixBot?.carry?.layers, s.sorterBot?.carry?.layers) !== boxes(g.stacks, null)) throw new Error('State does not match level');
   if (s.repair !== undefined && setStation(g, s.repair)) g.hatch = makeHatch(g);
   Object.assign(g, clone(s));
+  for (const st of g.stacks) delete st.forkLean;
   if (!g.bot) g.bot = makeBot(g);
   if (s.botSerialNext === undefined) delete g.botSerialNext; // fresh-game counter, not the save's
   ensureBotSerials(g, serialBase ?? Math.max(0, level | 0)); // old saves: base + generation fallback
@@ -443,18 +445,20 @@ const ENDLESS_VERSION = 1;
 export function serializeEndless(g) {
   const state = {};
   for (const k of DYNAMIC) if (g[k] !== undefined) state[k] = clone(g[k]);
+  for (const st of state.stacks || []) delete st.forkLean; // transient lean visual; fk.lean is not saved
   return { version: ENDLESS_VERSION, inspectionVersion: INSPECTION_VERSION, hatchVersion: HATCH_VERSION, ...(g.hard && { hardPhysicsVersion: HARD_PHYSICS_VERSION }), seed: g.seed, hard: g.hard, state, endless: clone(endlessSnapshot(g)) };
 }
 
 // Returns the resumed endless game, or throws if the data is not a valid snapshot.
 export function deserializeEndless(data) {
   if (!data || data.version !== ENDLESS_VERSION || !data.state || !data.endless || !num(data.seed)) throw new Error('Unknown save format');
-  if (data.hard && data.hardPhysicsVersion !== undefined && ![1, 2, 3, 4, 5, 6, HARD_PHYSICS_VERSION].includes(data.hardPhysicsVersion)) throw new HardPhysicsVersionError();
+  if (data.hard && data.hardPhysicsVersion !== undefined && ![1, 2, 3, 4, 5, 6, 7, HARD_PHYSICS_VERSION].includes(data.hardPhysicsVersion)) throw new HardPhysicsVersionError();
   const s = data.state;
   checkState(s);
   if (s.status !== 'play') throw new Error('Corrupt state');
   const g = newEndless(data.seed, !!data.hard);
   Object.assign(g, clone(s));
+  for (const st of g.stacks) delete st.forkLean;
   if (!g.bot) g.bot = makeBot(g);
   if (s.botSerialNext === undefined) delete g.botSerialNext;
   ensureBotSerials(g, 0); // endless serials start at 0; old saves fall back to generation

@@ -1,5 +1,5 @@
 import { boxDecalKind } from './decals.js';
-import { rectPoly, sat, overlapArea, intersectionCenter, BOX_HALF_X, halfY, palletRunnerDims, zoneExt, FORK_CLEARANCE, TINE_H, LEVEL_H } from './geom.js';
+import { rectPoly, sat, overlapArea, intersection, intersectionCenter, BOX_HALF_X, halfY, palletRunnerDims, zoneExt, FORK_CLEARANCE, TINE_H, LEVEL_H } from './geom.js';
 export { zoneExt } from './geom.js';
 import { FL, MAX_H, MAX_LAYERS, MAX_PLAYERS, makeForklift, drive, toWorld, toLocal, wheelPoints, maxSteerFor, topSpeed } from './forklift.js';
 import { addDent, dentIndex, toLocalDir } from './dents.js';
@@ -8,7 +8,7 @@ import { makeStation, stepRepair, repairable, recordDropAngle, REPAIR_MAST_H } f
 import { clearReportedWonky } from './inspection-findings.js';
 import { BOT_R, botDrawPos, botHeight, bots, botKey, ensureBotSerials, circlesOf, makeHatch, makeBot, makeInspector, makeConeBot, makeTapeBot, makeFixBot, makeSorterBot, makeSorterPads, scaleCleaners, stepBot, stepInspector, stepConeBot, stepTapeBot, stepTapeFireworks, tapeFireworksArmed, stepFixBot, stepSorterBot, hornGreeting, stepConeCollisions, stepTapeCollisions, stackSig, makePhoto, currentInspection, currentAreaPhoto } from './bot.js';
 import { newShiftStats, newHitchStats, ensureShift, shiftBump, shiftTruckBump, shiftKindBump, botKindForKey, noteShiftContact, noteWrongWay } from './shiftreport.js';
-import { closingSpeed, contactCorrection, palletSupported, solveContacts, tinesInPallet, supported } from './hard-physics.js';
+import { closingSpeed, cogMargin, contactCorrection, solveContacts, supportHull, tinesInPallet, supported } from './hard-physics.js';
 import { capturePhotoScene } from './photo-scene.js';
 import { explodeBot, stepBotExplosions, stepBotImpacts } from './bot/recovery.js';
 import { beginRouteTick, endRouteTick } from './bot/nav.js';
@@ -562,7 +562,13 @@ export function fallView(g, s0) {
 
 function fallBase(g, s) {
   const f = s.fall;
-  if (!f) return s;
+  if (!f) {
+    const lean = s.forkLean;
+    if (!lean?.angle) return s;
+    return { ...s, offs: s.offs.map((o, i) => i >= lean.from
+      ? { x: o.x + lean.dx * Math.tan(lean.angle) * (i - lean.from + 0.5), y: o.y + lean.dy * Math.tan(lean.angle) * (i - lean.from + 0.5) }
+      : o) };
+  }
   const p = Math.min(1, ((g.root || g).clock - f.t0) / FALL_TIME);
   if (p >= 1) return s;
   const e = 1 - (1 - p) ** 2, k = 1 - e;
@@ -1059,7 +1065,7 @@ function forkShapes(g) {
       shapes.push({ poly: boxPoly(c.x, c.y, f.a + g.carriedRel, g.carriedPen?.[0]), stackFilter: (s) => s.layers.length > level, carried: true, targets: boxes(level) });
     }
   }
-  const blocks = (s) => s.layers.length > g.H && s.pen?.[g.H]?.barrelPart !== 'top' && g.hard;
+  const blocks = (s) => s.layers.length > g.H && s.pen?.[g.H]?.barrelPart !== 'top' && g.hard && !s.forkLean; // a leaning group is on the tines, not pushed by them
   // Tines above the pallet's clearance hit its deck rather than entering the slots.
   const raised = g.hy - g.H > FORK_CLEARANCE + 1e-6;
   const tineTargets = (s) => raised ? [{ poly: boxPoly(boxPos(s, g.H).x, boxPos(s, g.H).y, s.rots[g.H], s.pen?.[g.H]), from: g.H }] : palletRunners(g, s).map((poly) => ({ poly, from: g.H }));
@@ -1071,9 +1077,8 @@ function catchFallingBoxes(g, S, from) {
   const count = S.layers.length - from;
   if (!g.hard || g.carried || g.lifting >= 0 || g.H !== from || g.H + count >= CEILING_LEVELS) return false;
   const c = boxPos(S, from);
-  const box = boxPoly(c.x, c.y, S.rots[from], S.pen[from]);
-  const tines = forkShapes(g).filter((shape) => shape.tine).map((shape) => shape.poly);
-  if (!palletSupported(tines, box, palletRunners(g, S))) return false;
+  const candidate = tineGuideCandidates(g).find((x) => x.stack === S && x.level === from);
+  if (candidate?.outcome !== 'lift') return false;
 
   liftBoxes(g, S, from);
   return true;
@@ -1110,9 +1115,9 @@ function liftBoxes(g, S, from) {
 
 // A pallet is three runners along the box's local x axis (perpendicular to its tape) with a slot for each tine between them,
 // so tines only fit when driving along that axis (either way); from the sides they hit the runners.
-function palletRunners(g, s) {
+function palletRunners(g, s, k = g.H) {
   ensure(s);
-  const k = g.H, ang = s.rots[k], c = boxPos(s, k);
+  const ang = s.rots[k], c = boxPos(s, k);
   const ux = Math.cos(ang), uy = Math.sin(ang);
   return palletRunnerDims(s.pen[k]).map(([off, hw]) => rectPoly(c.x - uy * off, c.y + ux * off, BOX_HALF_X, hw, ang));
 }
@@ -2451,6 +2456,7 @@ function stepTruck(g, input, dt) {
   g.horn = hornOn;
   syncHy(g);
   stepForks(g, input, dt);
+  stepForkLean(g, input, dt);
   if (g.liftedBy >= 0) { // riding on another truck's tines: no driving until it is put down
     const c = g.root.trucks[g.liftedBy];
     if (c && !c.gone) syncLifted(g.root, c);
@@ -2570,67 +2576,154 @@ export function stackInZone(g) {
   return best;
 }
 
+
+const COG_LEAN_MARGIN = 0.08; // CoG this close to the support edge reads as lean, not a clean lift
+const tinePolys = (g) => forkShapes(g).filter((shape) => shape.tine).map((shape) => shape.poly);
+const groupCog = (centers, pens) => {
+  let x = 0, y = 0, mass = 0, height = 0;
+  centers.forEach((c, i) => {
+    const m = pens[i]?.wide ? 2 : 1;
+    x += c.x * m; y += c.y * m; mass += m; height += (i + 0.5) * m;
+  });
+  return { x: x / mass, y: y / mass, height: height / mass };
+};
+
+// Every box the tines could interact with, at every height, judged by the
+// same geometry the fork action uses. Hard mode: support hull of the tine
+// contact patches versus the lifted group's centre of gravity. Outcomes:
+// lift (CoG over support), lean (near the edge), topple (CoG outside),
+// blocked (runner/tip contact only). Easy mode never topples or blocks:
+// centre pickup is lift, tine contact alone is a dotted contact.
+export function tineGuideCandidates(g) {
+  if (g.lifting >= 0) return [];
+  const tines = tinePolys(g), out = [];
+  const local = (c) => toLocal(g.fl, c.x, c.y);
+  if (g.carried) {
+    const bottom = carriedPoly(g, 0), cog = groupCog(g.carried.map((_, i) => carriedCenter(g, i)), g.carriedPen || []);
+    for (const s of g.stacks) {
+      if (s.ghost?.includes(g.truck.id) || s.leaving) continue;
+      ensure(s);
+      const level = s.layers.length - 1, c = boxPos(s, level);
+      if (Math.abs(c.x - g.fl.x) > 3 || Math.abs(c.y - g.fl.y) > 3) continue;
+      const box = boxPoly(c.x, c.y, s.rots[level], s.pen[level]);
+      const patch = intersection(bottom, box);
+      if (!patch.length || overlapArea(bottom, box) < 0.01) continue;
+      const support = supportHull(patch), m = cogMargin(support, cog);
+      const mergeable = s.layers.length === g.H && s.layers.length + g.carried.length <= MAX_LAYERS &&
+        !blocksStacking(s.pen) && wideBox(s.pen) === wideBox(g.carriedPen);
+      out.push({ stack: s, level, color: s.layers[level], pen: s.pen[level], center: c, angle: s.rots[level],
+        outcome: mergeable ? 'lift' : 'blocked', margin: m.margin, cog, support, dx: m.dx, dy: m.dy,
+        current: level === g.H - 1 || s.layers.length === g.H, side: local(c).y, carriedSupport: true });
+    }
+  } else {
+    for (const s of g.stacks) {
+      if (s.ghost?.includes(g.truck.id) || s.leaving) continue;
+      ensure(s);
+      for (let level = 0; level < s.layers.length; level++) {
+        if (s.pen[level]?.barrelPart === 'top' || isToppled(s.pen[level])) continue;
+        const c = boxPos(s, level);
+        if (Math.abs(c.x - g.fl.x) > 3 || Math.abs(c.y - g.fl.y) > 3) continue;
+        const box = boxPoly(c.x, c.y, s.rots[level], s.pen[level]);
+        const patches = tines.map((tine) => intersection(tine, box));
+        const overlaps = patches.map((patch, i) => overlapArea(tines[i], box));
+        if (!overlaps.some((a) => a > 1e-9)) continue;
+        const cog = groupCog(s.layers.slice(level).map((_, j) => boxPos(s, level + j)), s.pen.slice(level));
+        let outcome, support = [], m = { margin: -Infinity, dx: 0, dy: 1 };
+        if (!g.hard) {
+          const l = local(c);
+          const centred = Math.abs(l.x - FL.carryX) < 0.55 && Math.abs(l.y) < (s.pen[level]?.wide ? 0.6 : 0.5);
+          outcome = centred && level === g.H ? 'lift' : 'contact';
+          support = supportHull(patches.flat());
+          if (support.length >= 3) m = cogMargin(support, cog);
+        } else {
+          const runners = palletRunners(g, s, level);
+          const inside = tinesInPallet(tines, box, runners);
+          const runnerHit = tines.some((tine) => runners.some((runner) => (sat(tine, runner)?.depth || 0) > 1e-4));
+          if (!inside.some(Boolean) || runnerHit) outcome = 'blocked';
+          else {
+            support = supportHull(patches.filter((_, i) => inside[i]).flat());
+            m = cogMargin(support, cog);
+            outcome = m.margin < 0 ? 'topple' : m.margin <= COG_LEAN_MARGIN ? 'lean' : 'lift';
+          }
+          if (outcome === 'blocked') {
+            support = supportHull(patches.flat());
+            if (support.length >= 3) m = cogMargin(support, cog);
+          }
+        }
+        out.push({ stack: s, level, color: s.layers[level], pen: s.pen[level], center: c, angle: s.rots[level],
+          outcome, margin: m.margin, cog, support, dx: m.dx, dy: m.dy, current: level === g.H,
+          side: local(c).y, leanAngle: s.forkLean?.from === level ? s.forkLean.angle : 0,
+          distance: Math.hypot(local(c).x - FL.carryX, local(c).y) });
+      }
+    }
+  }
+  // Priority at the current height matches the real action: a lift wins,
+  // then every topple, then blocked. Other heights are faint potential.
+  const current = out.filter((x) => x.current);
+  const lift = current.filter((x) => x.outcome === 'lift' || x.outcome === 'lean')
+    .sort((a, b) => (a.distance ?? 0) - (b.distance ?? 0))[0];
+  for (const x of out) x.chosen = x === lift || (!lift && x.current && x.outcome === 'topple');
+  return out.sort((a, b) => a.level - b.level || a.side - b.side);
+}
+
+const currentCandidates = (g, outcomes) => tineGuideCandidates(g)
+  .filter((x) => x.current && outcomes.includes(x.outcome));
+
 // Fork level H (0..5) is a whole number of box heights above the floor, so a
 // stack on the floor spans heights 0..n (layer i is between i-1 and i). The
 // tines at level H are under the box at height H: raising the forks lifts
-// every box at height H and above. Level 0 is the floor. Tines do not collide
-// with boxes. A carried stack's bottom is at height H.
-// The stack whose box at the current fork level the tines are in, or null.
+// every box at height H and above. Level 0 is the floor.
 function forkedStack(g) {
-  if (g.hard) {
-    if (g.carried || g.lifting >= 0) return null;
-    if (g.hy - g.H > FORK_CLEARANCE + 1e-6) return null;
-    const tines = forkShapes(g).filter((shape) => shape.tine).map((shape) => shape.poly);
-    let best = null, distance = Infinity;
-    for (const s of g.stacks) {
-      if (s.layers.length <= g.H || s.ghost?.includes(g.truck.id)) continue;
-      ensure(s);
-      if (s.pen[g.H]?.barrelPart === 'top') continue;
-      const c = boxPos(s, g.H);
-      if (Math.abs(c.x - g.fl.x) > 3 || Math.abs(c.y - g.fl.y) > 3) continue;
-      const box = boxPoly(c.x, c.y, s.rots[g.H], s.pen[g.H]);
-      if (!palletSupported(tines, box, palletRunners(g, s))) continue;
-      const l = toLocal(g.fl, c.x, c.y), d = Math.hypot(l.x - FL.carryX, l.y);
-      if (d < distance) { best = s; distance = d; }
-    }
-    return best;
+  if (g.carried || g.lifting >= 0) return null;
+  if (g.hard && g.hy - g.H > FORK_CLEARANCE + 1e-6 && !g.fk.lean) return null;
+  if (!g.hard) {
+    const S = stackInZone(g);
+    if (S) ensure(S);
+    return S && S.layers.length > g.H && S.pen[g.H]?.barrelPart !== 'top' ? S : null;
   }
-  const S = stackInZone(g);
-  if (S) ensure(S);
-  return S && S.layers.length > g.H && S.pen[g.H]?.barrelPart !== 'top' ? S : null;
+  return currentCandidates(g, ['lift', 'lean']).sort((a, b) => a.distance - b.distance)[0]?.stack || null;
 }
 
-// Hard mode: raising forks with only one tine in a pallet (the other beside it) tips the box off. Returns true when it did.
+function clearForkLean(g, settleWonky = false) {
+  const lean = g.fk.lean;
+  if (!lean) return;
+  for (const item of lean.items) {
+    const s = item.stack;
+    if (s.forkLean) delete s.forkLean;
+    if (!settleWonky || !g.stacks.includes(s) || lean.angle < 0.01) continue;
+    const shift = Math.min(0.18, Math.tan(lean.angle) * 0.35);
+    shiftBoxes(s, item.level, item.dx * shift, item.dy * shift);
+    const turn = Math.min(0.08, lean.angle * 0.25) * Math.sign(item.dx * item.dy || 1);
+    s.rots = s.rots.map((r, i) => i >= item.level ? r + turn : r);
+    if (item.level === 0) s.a = (s.a || 0) + turn;
+    settle(g, s);
+  }
+  g.fk.lean = null;
+}
+
+function toppleCandidates(g, candidates) {
+  let toppled = false;
+  for (const x of candidates) {
+    if (!g.stacks.includes(x.stack)) continue;
+    const pen = x.stack.pen.slice(x.level);
+    if (fallOff(g, x.stack, x.level, x.dx, x.dy) === false) continue;
+    touchBarrel(pen, 0);
+    toppled = true;
+  }
+  return toppled;
+}
+
+// Tap: instant CoG outcome. Every unsupported candidate topples in the same
+// action, including one tine under each of two boxes.
 function toppleOffOneTine(g) {
   if (!g.hard || g.carried || g.lifting >= 0 || g.hy - g.H > FORK_CLEARANCE + 1e-6) return false;
-  const tines = forkShapes(g).filter((shape) => shape.tine).map((shape) => shape.poly);
-  for (const s of g.stacks) {
-    if (s.layers.length <= g.H || s.ghost?.includes(g.truck.id) || s.leaving) continue;
-    ensure(s);
-    if (s.pen[g.H]?.barrelPart === 'top' || isToppled(s.pen[g.H])) continue;
-    const c = boxPos(s, g.H);
-    if (Math.abs(c.x - g.fl.x) > 3 || Math.abs(c.y - g.fl.y) > 3) continue;
-    const box = boxPoly(c.x, c.y, s.rots[g.H], s.pen[g.H]);
-    const inside = tinesInPallet(tines, box, palletRunners(g, s));
-    if (inside.filter(Boolean).length !== 1) continue;
-    const side = inside[0] ? -1 : 1, ux = -Math.sin(g.fl.a) * side, uy = Math.cos(g.fl.a) * side;
-    const pen = s.pen.slice(g.H);
-    if (fallOff(g, s, g.H, ux, uy) === false) continue;
-    touchBarrel(pen, 0);
-    return true;
-  }
-  return false;
+  if (forkedStack(g)) return false;
+  return toppleCandidates(g, currentCandidates(g, ['topple']));
 }
 
 function forkObstructed(g) {
-  const tines = forkShapes(g).filter((shape) => shape.tine);
-  return g.stacks.some((s) => {
-    if (s.layers.length <= g.H || s.ghost?.includes(g.truck.id)) return false;
-    const c = boxPos(s, g.H);
-    if (Math.abs(c.x - g.fl.x) > 3 || Math.abs(c.y - g.fl.y) > 3) return false;
-    const box = boxPoly(c.x, c.y, s.rots[g.H], s.pen[g.H]);
-    return tines.some((tine) => sat(tine.poly, box));
-  });
+  return !forkedStack(g) && currentCandidates(g, ['blocked']).length > 0 &&
+    !currentCandidates(g, ['topple']).length;
 }
 
 // Moves the boxes from index `k` up of the stack on `from`'s forks onto `to`'s forks (k > 0 splits the stack), keeping their
@@ -2782,6 +2875,7 @@ function forkUpStep(g) {
     return;
   }
   const S = forkedStack(g);
+  if (g.fk.lean) clearForkLean(g, true);
   if (!S && toppleOffOneTine(g)) { g.H = Math.min(MAX_H, g.H + 1); return; }
   if (g.hard && !S && forkObstructed(g)) return 'blocked';
   if (S && pickUp(g, S) === 'blocked') return 'blocked';
@@ -2919,10 +3013,17 @@ function fluidUp(g, k, dt) {
   const hy = Math.min(MAX_H, g.hy + FORK_RATE * dt);
   const S = forkedStack(g);
   if (!S && hy - g.H >= FORK_CLEARANCE - 1e-6) {
-    if (toppleOffOneTine(g)) { if (hy > g.hy) g.dropH = null; setHy(g, hy); return; }
+    const topples = currentCandidates(g, ['topple']);
+    if (topples.length) {
+      if (!g.fk.lean) g.fk.lean = { level: g.H, angle: 0, items: topples.map((x) => ({ stack: x.stack, level: x.level, dx: x.dx, dy: x.dy })) };
+      if (hy > g.hy) g.dropH = null;
+      setHy(g, Math.min(hy, g.H + FORK_CLEARANCE + 0.045));
+      return;
+    }
     if (forkObstructed(g)) return 'blocked';
   }
   if (S && hy - g.H >= FORK_CLEARANCE - 1e-6) {
+    if (g.fk.lean) clearForkLean(g, true);
     if (pickUp(g, S) === 'blocked') return 'blocked';
     k.last = 1;
     setHy(g, Math.max(g.H, hy - FORK_CLEARANCE));
@@ -2932,7 +3033,48 @@ function fluidUp(g, k, dt) {
   setHy(g, hy);
 }
 
+
+// Slow fluid raise of an unsupported group: it leans toward the CoG fall
+// direction instead of toppling at once. Lowering settles it wonky; driving
+// more tine under it until the CoG is supported recovers it. Past the lean
+// limit (smaller for taller groups) it falls.
+function stepForkLean(g, input, dt) {
+  const lean = g.fk.lean;
+  if (!lean || g.carried) return;
+  const candidates = currentCandidates(g, ['lift', 'lean', 'topple']);
+  const lift = candidates.find((x) => x.outcome !== 'topple');
+  if (lift) {
+    lean.angle = Math.max(0, lean.angle - dt * 0.6);
+    for (const item of lean.items) if (item.stack.forkLean) item.stack.forkLean.angle = lean.angle;
+    if (lean.angle <= 0.01 || (g.fk.fluid && g.fk.dir > 0)) clearForkLean(g, true);
+    return;
+  }
+  const topples = candidates.filter((x) => x.outcome === 'topple');
+  if (!topples.length) {
+    if (g.hy <= lean.level + FORK_CLEARANCE + 0.01) clearForkLean(g, true);
+    return;
+  }
+  lean.items = topples.map((x) => ({ stack: x.stack, level: x.level, dx: x.dx, dy: x.dy, margin: x.margin, cogHeight: x.cog.height }));
+  const raising = g.fk.fluid && g.fk.dir > 0;
+  const excess = Math.max(...topples.map((x) => -x.margin));
+  lean.angle += dt * (0.08 + excess * 0.9) * (raising ? 1 : 0.45);
+  for (const item of lean.items) item.stack.forkLean = { from: item.level, angle: lean.angle, dx: item.dx, dy: item.dy };
+  const limit = Math.min(...topples.map((x) => Math.max(0.07, Math.min(0.34,
+    Math.atan2(0.16, Math.max(0.5, x.cog.height))))));
+  if (lean.angle >= limit) {
+    const items = topples;
+    clearForkLean(g, false);
+    toppleCandidates(g, items);
+  }
+}
+
 function fluidDown(g, k, dt) {
+  if (g.fk.lean && !g.carried) {
+    const hy = Math.max(g.fk.lean.level, g.hy - FORK_RATE * dt);
+    setHy(g, hy);
+    if (hy <= g.fk.lean.level + 0.01) clearForkLean(g, true);
+    return;
+  }
   if (g.carried) {
     const { S, n, minH } = carriedRest(g);
     const from = forkHeight(g), hy = from - FORK_RATE * dt;

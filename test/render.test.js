@@ -4689,6 +4689,34 @@ console.log('render tests passed');
   assert.deepEqual([warnings, diamonds], [1, 2], 'the carried stack displays its known warnings');
 }
 
+
+// Tine guide interaction map splits two candidates vertically and three as a pyramid.
+{
+  const widths = (stacks) => {
+    const g = newGame(1, 0, true);
+    flatWorld(g);
+    g.stacks = stacks;
+    Object.assign(g.fl, { x: 9, y: 5, a: 0, speed: 0 });
+    const rects = [];
+    const ctx = new Proxy({}, {
+      get: (t, k) => k === 'strokeRect' ? (x, y, w, h) => rects.push([x, y, w, h]) : () => {},
+      set: () => true,
+    });
+    drawForkGauge(ctx, g, 100, 100);
+    return rects.filter(([x, y, w, h]) => x >= 103 && w < 24 && h <= 18);
+  };
+  const two = widths([{ x: 10, y: 4.5, layers: [0], a: 0 }, { x: 10, y: 5.5, layers: [1], a: 0 }]);
+  assert.equal(two.length, 2, 'two candidates draw two segments');
+  assert.ok(two[0][0] < two[1][0] && two[0][2] < 12, 'two segments split vertically');
+  const three = widths([
+    { x: 10, y: 4.5, layers: [0], a: 0 },
+    { x: 10, y: 5.5, layers: [1], a: 0 },
+    { x: 10.65, y: 5, layers: [2], a: 0 },
+  ]);
+  assert.equal(three.length, 3, 'three candidates draw three segments');
+  assert.ok(three.some(([x, y, w, h]) => x > 103 && h < 10), 'pyramid has a centred top segment');
+}
+
 { // tape strips stay on the lid and grow with the repair
   const sizes = [1, 2, 6].map((n) => tapeShapes({ tape: n }));
   assert.deepEqual(sizes.map((a) => a.length), [1, 2, 6]);
