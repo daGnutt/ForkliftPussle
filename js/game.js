@@ -2578,6 +2578,8 @@ export function stackInZone(g) {
 
 
 const COG_LEAN_MARGIN = 0.08; // CoG this close to the support edge reads as lean, not a clean lift
+export const LEAN_SKID_ANGLE = Math.PI / 12; // 15 degrees: friction holds until here, only then does the group slip
+const LEAN_TOPPLE_ANGLE = 22 * Math.PI / 180; // default fall angle when no stacked layer gives a smaller individual-CoG limit
 const tinePolys = (g) => forkShapes(g).filter((shape) => shape.tine).map((shape) => shape.poly);
 const groupCog = (centers, pens) => {
   let x = 0, y = 0, mass = 0, height = 0;
@@ -2650,8 +2652,31 @@ export function tineGuideCandidates(g) {
             if (support.length >= 3) m = cogMargin(support, cog);
           }
         }
+        // Individual layers above the tines: each subgroup's CoG against the
+        // footprint of the box below it. A subgroup already past that support
+        // topples on a slow lift even when the whole group is tine-supported;
+        // a subgroup still inside gives the lean angle at which its CoG
+        // reaches the support edge (atan(margin / CoG height)).
+        const layerChecks = [];
+        if (g.hard) for (let j = level + 1; j < s.layers.length; j++) {
+          if (s.pen[j]?.barrelPart === 'top' || isToppled(s.pen[j])) continue;
+          const upper = boxPos(s, j), lower = boxPos(s, j - 1);
+          const patch = intersection(boxPoly(upper.x, upper.y, s.rots[j], s.pen[j]),
+            boxPoly(lower.x, lower.y, s.rots[j - 1], s.pen[j - 1]));
+          const subCog = groupCog(s.layers.slice(j).map((_, q) => boxPos(s, j + q)), s.pen.slice(j));
+          const lm = patch.length >= 3 ? cogMargin(supportHull(patch), subCog)
+            : { margin: -Infinity, dx: upper.x - lower.x, dy: upper.y - lower.y };
+          const len = Math.hypot(lm.dx, lm.dy) || 1;
+          layerChecks.push({ level: j, margin: lm.margin, dx: lm.dx / len, dy: lm.dy / len,
+            cogHeight: subCog.height, criticalAngle: Math.atan2(lm.margin, subCog.height) });
+        }
+        const unstableLayers = layerChecks.filter((x) => x.margin < 0);
+        const positiveCritical = layerChecks.filter((x) => x.margin > 0).map((x) => x.criticalAngle);
+        const toppleAngle = positiveCritical.length && Math.min(...positiveCritical) < LEAN_TOPPLE_ANGLE
+          ? Math.min(...positiveCritical) : LEAN_TOPPLE_ANGLE;
         out.push({ stack: s, level, color: s.layers[level], pen: s.pen[level], center: c, angle: s.rots[level],
           outcome, margin: m.margin, cog, support, dx: m.dx, dy: m.dy, current: level === g.H,
+          layerChecks, unstableLayers, toppleAngle,
           side: local(c).y, leanAngle: s.forkLean?.from === level ? s.forkLean.angle : 0,
           skidSpeed: s.forkLean?.from === level ? (s.forkLean.skidSpeed || 0) : 0,
           distance: Math.hypot(local(c).x - FL.carryX, local(c).y) });
@@ -3025,6 +3050,15 @@ function fluidUp(g, k, dt) {
     if (forkObstructed(g)) return 'blocked';
   }
   if (S && hy - g.H >= FORK_CLEARANCE - 1e-6) {
+    // Slow lift only: a stacked subgroup already past its individual CoG
+    // support leans and topples instead of being carried away cleanly.
+    const cand = currentCandidates(g, ['lift', 'lean']).find((x) => x.stack === S);
+    if (cand?.unstableLayers?.length) {
+      if (!g.fk.lean) g.fk.lean = { level: g.H, angle: 0, items: cand.unstableLayers.map((x) => ({ stack: S, level: x.level, dx: x.dx, dy: x.dy })) };
+      if (hy > g.hy) g.dropH = null;
+      setHy(g, Math.min(hy, g.H + FORK_CLEARANCE + 0.045));
+      return;
+    }
     if (g.fk.lean) clearForkLean(g, true);
     if (pickUp(g, S) === 'blocked') return 'blocked';
     k.last = 1;
@@ -3045,7 +3079,9 @@ function stepForkLean(g, input, dt) {
   if (!lean || g.carried) { g.leanSkid = 0; return; }
   const candidates = currentCandidates(g, ['lift', 'lean', 'topple']);
   const lift = candidates.find((x) => x.outcome !== 'topple');
-  if (lift) {
+  const unstable = (lift?.unstableLayers || []).map((x) => ({ stack: lift.stack, level: x.level,
+    dx: x.dx, dy: x.dy, margin: x.margin, cog: { height: x.cogHeight }, toppleAngle: LEAN_TOPPLE_ANGLE }));
+  if (lift && !unstable.length) {
     g.leanSkid = 0; // friction holds again once the CoG is back over support
     lean.angle = Math.max(0, lean.angle - dt * 0.6);
     for (const item of lean.items) if (item.stack.forkLean) {
@@ -3055,41 +3091,45 @@ function stepForkLean(g, input, dt) {
     if (lean.angle <= 0.01 || (g.fk.fluid && g.fk.dir > 0)) clearForkLean(g, true);
     return;
   }
-  const topples = candidates.filter((x) => x.outcome === 'topple');
+  // Nested unstable layers fall with the lowest one; never topple twice.
+  const topples = [...candidates.filter((x) => x.outcome === 'topple'), ...unstable]
+    .filter((x, i, all) => !all.some((y) => y !== x && y.stack === x.stack && y.level < x.level));
   if (!topples.length) {
     g.leanSkid = 0;
     if (g.hy <= lean.level + FORK_CLEARANCE + 0.01) clearForkLean(g, true);
     return;
   }
-  const byStack = new Map(lean.items.map((item) => [item.stack, item]));
   lean.items = topples.map((x) => ({ stack: x.stack, level: x.level, dx: x.dx, dy: x.dy, margin: x.margin,
-    cogHeight: x.cog.height, skid: byStack.get(x.stack)?.level === x.level ? (byStack.get(x.stack).skid || 0) : 0 }));
+    cogHeight: x.cog.height, toppleAngle: x.toppleAngle ?? LEAN_TOPPLE_ANGLE,
+    skid: lean.items.find((item) => item.stack === x.stack && item.level === x.level)?.skid || 0 }));
   const raising = g.fk.fluid && g.fk.dir > 0;
   const lowering = g.fk.fluid && g.fk.dir < 0;
-  const excess = Math.max(...topples.map((x) => -x.margin));
+  const excess = Math.max(...topples.map((x) => Math.min(0.5, -x.margin)));
   lean.angle += dt * (0.08 + excess * 0.9) * (raising ? 1 : 0.45);
-  // Past a small lean, static friction breaks and the unsupported group
+  // Friction holds until a 15-degree lean: no slip at all below that, however
+  // far past its CoG the group is. Past 15 degrees the unsupported group
   // skids physically along its fall direction, away from the support edge.
   // The movement is real (not just the lean drawing): it worsens the CoG
   // margin, remains as wonkiness on recovery, and is capped so a rescue is
-  // still possible before the lean limit. Lowering re-seats it: no skid.
+  // still possible before the topple angle. Lowering re-seats it: no skid.
   g.leanSkid = 0;
   for (const item of lean.items) {
-    const itemExcess = Math.max(0, -item.margin);
-    const speed = lowering ? 0 : Math.min(0.10,
-      Math.max(0, lean.angle - 0.055) * 0.35 + itemExcess * 0.12) * (raising ? 1 : 0.45);
+    const speed = lowering || lean.angle < LEAN_SKID_ANGLE ? 0
+      : Math.min(0.08, (lean.angle - LEAN_SKID_ANGLE) * 0.5) * (raising ? 1 : 0.45);
     const move = Math.min(speed * dt, Math.max(0, 0.10 - item.skid));
     if (move > 0) {
       shiftBoxes(item.stack, item.level, item.dx * move, item.dy * move);
       item.skid += move;
     }
     item.skidSpeed = dt > 0 ? move / dt : 0;
-    g.leanSkid = Math.max(g.leanSkid, Math.min(1, item.skidSpeed / 0.10));
+    g.leanSkid = Math.max(g.leanSkid, Math.min(1, item.skidSpeed / 0.06));
     item.stack.forkLean = { from: item.level, angle: lean.angle, dx: item.dx, dy: item.dy,
       skid: item.skid, skidSpeed: item.skidSpeed };
   }
-  const limit = Math.min(...topples.map((x) => Math.max(0.07, Math.min(0.34,
-    Math.atan2(0.16, Math.max(0.5, x.cog.height))))));
+  // Topple angle: the smallest individual-layer CoG limit in the stack
+  // (a tall aligned stack reaches it before 15 degrees and never slips),
+  // otherwise 22 degrees, leaving a 15-22 degree slipping window.
+  const limit = Math.min(...lean.items.map((x) => x.toppleAngle));
   if (lean.angle >= limit) {
     const items = topples;
     clearForkLean(g, false);
