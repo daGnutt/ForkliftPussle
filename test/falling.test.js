@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { newGame, update, forkUp, forkDown, zoneDone } from '../js/game.js';
 import { makeBody, stepBodies, bodyAsleep, bodyUp, bodySpin, impactDamage, quatAxisAngle } from '../js/falling.js';
 import { Mesh } from '../js/gl/mesh.js';
-import { addStack } from '../js/gl/models.js';
+import { addStack, addPallet } from '../js/gl/models.js';
 import { serializeGame, deserializeGame } from '../js/savestate.js';
 import { snapshot, applySnapshot, createInterpolator } from '../js/net/protocol.js';
 import { FL } from '../js/forklift.js';
@@ -228,6 +228,45 @@ const oneTine = (hard = true) => {
   const dot = Math.abs(firstCarryQ.reduce((sum, v, i) => sum + v * restQ[i], 0));
   assert.ok(dot > 0.999, 'beam pickup starts from the exact resting pose');
   assert.ok(righted, 'beam rights the exact pose to upright');
+}
+
+// Solid undersides in every pose. Regression: box bottoms were emitted only
+// for tilt/raised level-0 cargo, so a palletless tumbling/resting box (and
+// upper layers, wide boxes and barrels) was hollow viewed from underneath.
+{
+  const faceArea = (m, nz) => {
+    let area = 0, largest = 0;
+    for (let i = 0; i < m.n; i += 30) {
+      if (![0, 1, 2].every((k) => Math.abs(m.a[i + k * 10 + 5] - nz) < 0.01)) continue;
+      const a = [m.a[i], m.a[i + 1], m.a[i + 2]], b = [m.a[i + 10], m.a[i + 11], m.a[i + 12]],
+        c = [m.a[i + 20], m.a[i + 21], m.a[i + 22]];
+      const u = b.map((v, k) => v - a[k]), v = c.map((x, k) => x - a[k]);
+      const tri = Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]) / 2;
+      area += tri; largest = Math.max(largest, tri);
+    }
+    return { area, largest };
+  };
+  const upsideDown = (layers, pens) => {
+    const m = new Mesh(), tm = new Mesh();
+    addStack(m, tm, 0, 0, layers.map(() => 0), layers, 0, [], 0, 0, pens, null,
+      { q: quatAxisAngle({ x: 1, y: 0, z: 0 }, Math.PI), z: 0 });
+    return faceArea(m, 1); // original undersides now face up
+  };
+  const loose = { crash: 0, sq: 0, loose: { x: 2, y: 0, a: 0, bare: true } };
+  assert.ok(upsideDown([0], [loose]).largest > 0.49, 'palletless box has a full bottom face');
+  assert.ok(upsideDown([0], [{ ...loose, wide: true }]).largest > 0.99, 'wide box has a full bottom face');
+  const barrel = upsideDown([6, 6], [
+    { crash: 0, sq: 0, barrelPart: 'base', barrelId: 'b', loose: loose.loose },
+    { crash: 0, sq: 0, barrelPart: 'top', barrelId: 'b' },
+  ]);
+  assert.ok(barrel.area > 0.4, 'barrel has a solid base cap');
+  const pallet = new Mesh();
+  addPallet(pallet, 0, 0, 0, 0, {});
+  assert.ok(faceArea(pallet, -1).area > 1.0, 'pallet runners and deck slats have undersides');
+  const stack = new Mesh(), stm = new Mesh();
+  addStack(stack, stm, 0, 0, [0, 0], [0, 1], 0, [], 0, 0,
+    [{ crash: 0, sq: 0 }, { crash: 0, sq: 0 }]);
+  assert.ok(faceArea(stack, -1).area > 2.2, 'upper-layer boxes and pallets have undersides too');
 }
 
 console.log('falling ok');

@@ -77,10 +77,10 @@ function addBarrelDecals(m, x, y, z0, r, rot) {
 
 // Pallet with box on top: three runners, five deck slats, a taped cardboard box with a lid.
 // `dent`/`deco` decals go to the transparent mesh `tm` (drawn after, blended over the box top).
-export function addPallet(m, x, y, r, z, pen, bottom, sink = 0) {
+export function addPallet(m, x, y, r, z, pen, sink = 0) {
   const co = Math.cos(r), si = Math.sin(r), wood = parseColor(PALLET_COLOR), scale = BOX_SCALE, hx = BOX_HALF_X, hy = halfY(pen), z0 = z + PAL;
-  for (const [off, hw] of palletRunnerDims(pen)) m.cuboid(x - si * off, y + co * off, r, hx, hw, z, z0 - 0.025, shade(wood, 0.82), { top: false, bottom });
-  SLATS.forEach((u, i) => m.cuboid(x + co * u * scale, y + si * u * scale, r, 0.075 * scale, hy, z0 - PALLET_DECK_H - sink, z0 - sink, shade(wood, i & 1 ? 1 : 0.92), { bottom: false }));
+  for (const [off, hw] of palletRunnerDims(pen)) m.cuboid(x - si * off, y + co * off, r, hx, hw, z, z0 - 0.025, shade(wood, 0.82), {});
+  SLATS.forEach((u, i) => m.cuboid(x + co * u * scale, y + si * u * scale, r, 0.075 * scale, hy, z0 - PALLET_DECK_H - sink, z0 - sink, shade(wood, i & 1 ? 1 : 0.92)));
 }
 
 // A box that tumbled lies on its side or upside down (`pen.tip`, `tipShow` while it rolls over) and may have lost its pallet
@@ -89,7 +89,7 @@ export function addPallet(m, x, y, r, z, pen, bottom, sink = 0) {
 // damage, tape, decals, level) as a template mesh and stamp it out. The dent
 // pattern is seeded from the pen (dentSeed, inside the key's pen JSON), not
 // the level, so a box keeps its crumples wherever it sits; level stays in
-// the key only for the pallet/bottom faces that genuinely differ by height.
+// the key only because decals are seeded by level.
 const boxCache = new Map();
 function addBox(m, tm, x, y, r, z, col, pen, level) {
   const loose = pen?.loose, tilt = pen?.tipShow ?? [0, Math.PI / 2, Math.PI][pen?.tip || 0];
@@ -119,7 +119,7 @@ function addBox(m, tm, x, y, r, z, col, pen, level) {
     // separately; at rest it lies flat where physics left it.
     const pose = m.pose, tilt = m.tilt;
     m.pose = null; m.tilt = undefined;
-    addPallet(m, loose.x, loose.y, loose.a, loose.lift || 0, pen, true);
+    addPallet(m, loose.x, loose.y, loose.a, loose.lift || 0, pen);
     m.pose = pose; m.tilt = tilt;
   }
   if (!tilt) { addParts(m, tm, x, y, r, z, col, pen, level, !loose); return; }
@@ -135,15 +135,15 @@ function addBox(m, tm, x, y, r, z, col, pen, level) {
 // color. Shared by closed and open-top boxes.
 function addLidTape(m, x, y, r, halfLength, zBottom, zTop) {
   const scale = BOX_SCALE;
-  m.cuboid(x, y, r, 0.095 * scale, halfLength - 0.002 * scale, zBottom, zTop - 0.002, '#2b2b2b', { bottom: false });
-  m.cuboid(x, y, r, 0.07 * scale, halfLength + 0.002 * scale, zBottom, zTop, '#f5f5f5', { bottom: false });
+  m.cuboid(x, y, r, 0.095 * scale, halfLength - 0.002 * scale, zBottom - 0.001, zTop - 0.002, '#2b2b2b');
+  m.cuboid(x, y, r, 0.07 * scale, halfLength + 0.002 * scale, zBottom - 0.002, zTop, '#f5f5f5');
 }
 
 function addParts(m, tm, x, y, r, z, col, pen, level, withPallet) {
   const co = Math.cos(r), si = Math.sin(r);
   const scale = BOX_SCALE, hx = BOX_HALF_X, hy = halfY(pen);
   const z0 = withPallet ? z + PAL : z, z1 = z0 + BOX_H;
-  if (withPallet) addPallet(m, x, y, r, z, pen, level === 0, m.tilt ? 0.004 : 0); // tumbled: deck sinks a hair so it does not z-fight the box face it rests against
+  if (withPallet) addPallet(m, x, y, r, z, pen, m.tilt ? 0.004 : 0); // tumbled: deck sinks a hair so it does not z-fight the box face it rests against
   const dented = !!pen?.dent;
   const base = parseColor(COLORS[col]);
   const body = dented ? shade(base, 0.82) : base;
@@ -164,19 +164,23 @@ function addParts(m, tm, x, y, r, z, col, pen, level, withPallet) {
     const ring = taped ? mix(parseColor('#a8afb0'), WHITE, 0.25) : '#a8afb0';
     if (levelFrac > 0) m.cylinder(x, y, z0, fillZ, 0.38, fill, 16, r);
     if (levelFrac < 1) m.cylinder(x, y, Math.max(z0, fillZ), top, 0.38, shell, 16, r);
-    for (const h of [0.26, 0.74]) m.cylinder(x, y, z0 + h * (top - z0), z0 + h * (top - z0) + 0.035, 0.395, ring, 16, r);
+    for (const h of [0.26, 0.74]) {
+      const rz = z0 + h * (top - z0);
+      m.cylinder(x, y, rz, rz + 0.035, 0.395, ring, 16, r);
+      m.poly(Array.from({ length: 16 }, (_, i) => [x + Math.cos(r + i * Math.PI / 8) * 0.395, y + Math.sin(r + i * Math.PI / 8) * 0.395]), rz, ring, false);
+    }
     m.disc(x, y, top + 0.008, 0.13, ring, 12);
-    if (m.tilt) m.poly(Array.from({ length: 16 }, (_, i) => [x + Math.cos(r + i * Math.PI / 8) * 0.38, y + Math.sin(r + i * Math.PI / 8) * 0.38]), z0, fill, false);
+    m.poly(Array.from({ length: 16 }, (_, i) => [x + Math.cos(r + i * Math.PI / 8) * 0.38, y + Math.sin(r + i * Math.PI / 8) * 0.38]), z0, levelFrac > 0 ? fill : shell, false); // solid base, tumbling or palletless
     if (taped) addBarrelTapeStripes(tm, x, y, r, z0, top - z0);
     if (decalsEnabled()) addBarrelDecals(m, x, y, z0, 0.38, r);
     return;
   }
-  m.cuboid(x, y, r, hx, hy, z0, z1, body, { bottom: !!m.tilt || (level === 0 && z > 0.02) }); // an underside for raised cargo: the shadow height maps need it
+  m.cuboid(x, y, r, hx, hy, z0, z1, body); // solid bottom in every pose: tumbling, resting, carried, photographed
   if (pen?.open) {
     m.cuboid(x, y, r, 0.4 * scale, 0.4 * scale, z1, z1 + 0.012, shade(body, 0.2), { bottom: false });
   } else {
     m.cuboid(x, y, r, 0.46 * scale, hy - 0.04 * scale, z1, z1 + 0.012, shade(mix(body, WHITE, 0.18), 1), { bottom: false });
-    if (pen?.wide) m.cuboid(x, y, r, 0.505 * scale, 0.012 * scale, z0, z1 + 0.016, shade(body, 0.55), { bottom: false }); // seam between the two pallets
+    if (pen?.wide) m.cuboid(x, y, r, 0.505 * scale, 0.012 * scale, z0 - 0.001, z1 + 0.016, shade(body, 0.55)); // seam between the two pallets, across the underside too
   }
   addLidTape(m, x, y, r, hy + 0.004 * scale, z0, z1 + 0.018);
   const top = z1 + (pen?.open ? 0.03 : 0.02);

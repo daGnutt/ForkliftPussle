@@ -101,7 +101,7 @@ export function addFixBotMeshes(om, tm, g, { addPallet, addStack }) {
   if (b.carry) {
     const k = b.carry, pens = k.pen.map((p) => ({ ...p, loose: p.loose && { ...p.loose, bare: true } }));
     const l = k.pen[0].loose;
-    if (l) addPallet(om, l.x, l.y, l.a, 0, k.pen[0], true);
+    if (l) addPallet(om, l.x, l.y, l.a, 0, k.pen[0]);
     // Exact fallen pose is the pickup state: the beam rights that quaternion
     // itself, rather than snapping to a generic side/upside-down tip drawing.
     addStack(om, tm, k.x, k.y, k.rots || [], k.layers, (b.carryZ || 0) / (BOX_H + PAL), k.offs, 0, 0, pens,

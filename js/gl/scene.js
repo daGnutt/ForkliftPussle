@@ -684,7 +684,7 @@ export function dynamicMeshes(g, mode, eye, driverCamera = null, reusable = fals
   }
   for (const pallet of g.palletBodies || []) {
     om.pose = tm.pose = { x: pallet.x, y: pallet.y, z: pallet.z, q: pallet.q };
-    addPallet(om, pallet.x, pallet.y, 0, pallet.z - pallet.hz, pallet.ownerPen || {}, true);
+    addPallet(om, pallet.x, pallet.y, 0, pallet.z - pallet.hz, pallet.ownerPen || {});
     om.pose = tm.pose = null;
   }
   addRepairFilm(tm, g);
