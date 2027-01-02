@@ -72,11 +72,32 @@ export class Mesh {
     const dst = this.a, co = Math.cos(angle), si = Math.sin(angle), tr = this.transform, alpha = this.alpha;
     for (let i = 0, j = this.n; i < mesh.n; i += STRIDE, j += STRIDE) {
       let px = x + src[i] * co - src[i + 1] * si, py = y + src[i] * si + src[i + 1] * co, pz = z + src[i + 2];
+      let nx = src[i + 3] * co - src[i + 4] * si;
+      let ny = src[i + 3] * si + src[i + 4] * co;
+      let nz = src[i + 5];
+      // Cached templates must obey the same exact pose/tilt as geometry
+      // built vertex-by-vertex; otherwise a tumbling or resting rigid body
+      // is stamped upright/flat even though its quaternion says otherwise.
+      if (this.pose) {
+        const p = this.posePoint([px, py, pz]); px = p[0]; py = p[1]; pz = p[2];
+        if (nx || ny || nz) { const n = this.poseNormal([nx, ny, nz]); nx = n[0]; ny = n[1]; nz = n[2]; }
+      }
+      const tl = this.tilt;
+      if (tl) {
+        const turn = (a, b, c) => {
+          const u = a * Math.cos(tl.r) + b * Math.sin(tl.r), v = -a * Math.sin(tl.r) + b * Math.cos(tl.r);
+          const v2 = v * tl.c - c * tl.s, w2 = v * tl.s + c * tl.c;
+          return [u * Math.cos(tl.r) - v2 * Math.sin(tl.r), u * Math.sin(tl.r) + v2 * Math.cos(tl.r), w2];
+        };
+        const p = turn(px - tl.x, py - tl.y, pz - tl.z);
+        px = tl.x + p[0]; py = tl.y + p[1]; pz = tl.z + p[2] + tl.dz;
+        if (nx || ny || nz) { const n = turn(nx, ny, nz); nx = n[0]; ny = n[1]; nz = n[2]; }
+      }
       if (tr) { px = tr.x + (px - tr.x) * tr.scale; py = tr.y + (py - tr.y) * tr.scale; pz = tr.z + (pz - tr.z) * tr.scale; }
       dst[j] = px; dst[j + 1] = py; dst[j + 2] = pz;
-      dst[j + 3] = src[i + 3] * co - src[i + 4] * si;
-      dst[j + 4] = src[i + 3] * si + src[i + 4] * co;
-      dst[j + 5] = src[i + 5];
+      dst[j + 3] = nx;
+      dst[j + 4] = ny;
+      dst[j + 5] = nz;
       dst[j + 6] = color ? color[0] : src[i + 6];
       dst[j + 7] = color ? color[1] : src[i + 7];
       dst[j + 8] = color ? color[2] : src[i + 8];

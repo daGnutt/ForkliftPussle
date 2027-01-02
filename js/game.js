@@ -1,6 +1,6 @@
 import { boxDecalKind } from './decals.js';
 import { rectPoly, sat, overlapArea, intersection, intersectionCenter, BOX_HALF_X, halfY, palletRunnerDims, zoneExt, FORK_CLEARANCE, TINE_H, LEVEL_H, BOX_H, PAL } from './geom.js';
-import { makeBody, stepBodies, bodyAsleep, bodyUp, impactDamage, contactClass, quatAxisAngle, quatMul, quatYaw } from './falling.js';
+import { makeBody, stepBodies, bodyAsleep, bodyUp, bodyVertices, impactDamage, contactClass, quatAxisAngle, quatMul, quatYaw } from './falling.js';
 export { zoneExt } from './geom.js';
 import { FL, MAX_H, MAX_LAYERS, MAX_PLAYERS, makeForklift, drive, toWorld, toLocal, wheelPoints, maxSteerFor, topSpeed } from './forklift.js';
 import { addDent, dentIndex, toLocalDir } from './dents.js';
@@ -663,13 +663,27 @@ function settle(g, S) {
 // how it lies and what each impact costs; on sleep it converts back to a
 // logical stack with its exact resting pose (s.pose).
 let fallingSeq = 0;
-function spawnFalling(g, S, i, dx, dy, startHeight = null, floorOnly = false, cause = 'topple') {
+function spawnFalling(g, S, i, dx, dy, startHeight = null, floorOnly = false, cause = 'topple', opts = {}) {
   ensure(S);
   const len = Math.hypot(dx, dy) || 1; dx /= len; dy /= len;
   if (i > 0) clearReportedWonky(S.pen);
-  const lean = S.forkLean?.from <= i ? S.forkLean : null;
+  const lean = opts.lean || (S.forkLean?.from <= i ? S.forkLean : null);
   const pen = S.pen.splice(i), offs = S.offs.splice(i), rots = S.rots.splice(i), layers = S.layers.splice(i);
   const fallen = [];
+  // The group pivots on its downhill bottom edge. Every layer starts on
+  // that same arc (centres along the leaning stack axis, not stacked in
+  // world z through each other), with the centre velocity that rotation
+  // about the pivot implies. Upper layers leave faster and spin harder:
+  // a toppling stack peels and tumbles, it does not drop as a flat slab.
+  const baseX = S.x + (offs[0]?.x || 0), baseY = S.y + (offs[0]?.y || 0);
+  const baseYaw = rots[0] || 0;
+  const extent = BOX_HALF_X * Math.abs(Math.cos(baseYaw) * dx + Math.sin(baseYaw) * dy)
+    + halfY(pen[0]) * Math.abs(-Math.sin(baseYaw) * dx + Math.cos(baseYaw) * dy);
+  const pivot = {
+    x: opts.pivotX ?? lean?.pivotX ?? baseX + dx * extent,
+    y: opts.pivotY ?? lean?.pivotY ?? baseY + dy * extent,
+    z: (startHeight ?? i) * LEVEL_H,
+  };
   for (let j = 0; j < layers.length; j += pen[j].barrelPart === 'base' ? 2 : 1) {
     const n = pen[j].barrelPart === 'base' ? 2 : 1;
     const ps = pen.slice(j, j + n), ls = layers.slice(j, j + n), rs = rots.slice(j, j + n);
@@ -677,22 +691,47 @@ function spawnFalling(g, S, i, dx, dy, startHeight = null, floorOnly = false, ca
     const hz = n * LEVEL_H / 2;
     const baseZ = (startHeight ?? i) + j;
     const topple = cause === 'topple' || cause === 'chain';
-    const speed = topple ? 0.55 + j * 0.08 : 0.12;
     const axis = { x: -dy, y: dx, z: 0 };
-    const leanAngle = lean ? Math.max(lean.angle, 0.42) : topple ? 0.42 : 0;
+    const leanAngle = topple
+      ? Math.max(0.32, Math.min(0.58, (opts.angle ?? lean?.angle ?? 0.32) + 0.05))
+      : Math.min(0.3, 0.14 + Math.max(0, startHeight || 0) * 0.035 + j * 0.04);
     const q = quatMul(quatAxisAngle(axis, leanAngle), quatYaw(rs[0] || 0));
-    const spin = topple ? 2.8 + j * 0.25 : 0.12;
-    const st = { x, y, layers: ls, rots: rs, pen: ps, a: rs[0] || 0,
+    const spin = topple ? 2.78 + j * 0.34 : Math.min(2.9, 1.45 + Math.max(0, startHeight || 0) * 0.22 + j * 0.32);
+    const yawSpin = (j % 2 ? -1 : 1) * (0.28 + j * 0.14) * (dx * dy >= 0 ? 1 : -1);
+    const w = { x: axis.x * spin, y: axis.y * spin, z: yawSpin };
+    // Rotate this unit's centre about the pivot edge by the lean angle.
+    const r0 = { x: x - pivot.x, y: y - pivot.y, z: hz + j * LEVEL_H };
+    const c = Math.cos(leanAngle), sn = Math.sin(leanAngle);
+    const cross = { x: axis.y * r0.z - axis.z * r0.y, y: axis.z * r0.x - axis.x * r0.z, z: axis.x * r0.y - axis.y * r0.x };
+    const along = axis.x * r0.x + axis.y * r0.y + axis.z * r0.z;
+    const r = {
+      x: r0.x * c + cross.x * sn + axis.x * along * (1 - c),
+      y: r0.y * c + cross.y * sn + axis.y * along * (1 - c),
+      z: r0.z * c + cross.z * sn + axis.z * along * (1 - c),
+    };
+    // A dropped unit starts exactly at its carried height (its bottom is
+    // the fallZ the renderer/tests read); only a topple starts on the
+    // pivot arc. Both tumble from there.
+    const centre = topple
+      ? { x: pivot.x + r.x, y: pivot.y + r.y, z: pivot.z + r.z }
+      : { x, y, z: baseZ * LEVEL_H + hz };
+    // Centre velocity from tumbling about the pivot, plus a small shove in
+    // the fall direction so the group clears the edge it pivoted on.
+    const shove = topple ? 0.14 + j * 0.1 : 0.14 + j * 0.08;
+    const velK = 0.58 / (1 + j * 0.3);
+    const vel = {
+      x: (w.y * r.z - w.z * r.y) * velK + dx * shove,
+      y: (w.z * r.x - w.x * r.z) * velK + dy * shove,
+      z: (w.x * r.y - w.y * r.x) * velK + (topple ? 0.04 : -0.05),
+    };
+    const st = { x: centre.x, y: centre.y, layers: ls, rots: rs, pen: ps, a: rs[0] || 0,
       offs: ps.map(() => ({ x: 0, y: 0 })), fall: { t0: g.clock, from: 0, physics: true } };
-    st.body = makeBody({ x, y, z: baseZ * LEVEL_H + hz, hx: BOX_HALF_X, hy: halfY(ps[0]), hz,
-      q, vx: dx * speed, vy: dy * speed, vz: topple ? 0 : -0.05,
-      wx: axis.x * spin, wy: axis.y * spin, wz: topple ? (dx * dy >= 0 ? 0.08 : -0.08) : 0,
+    st.body = makeBody({ x: centre.x, y: centre.y, z: centre.z, hx: BOX_HALF_X, hy: halfY(ps[0]), hz,
+      q, vx: vel.x, vy: vel.y, vz: vel.z, wx: w.x, wy: w.y, wz: w.z,
       mass: (ps[0]?.wide ? 2 : 1) * (n === 2 ? 1.6 : 1), kind: n === 2 ? 'barrel' : 'box' });
-    if (topple) {
-      st.body.x += dx * Math.sin(leanAngle) * hz;
-      st.body.y += dy * Math.sin(leanAngle) * hz;
-      st.body.z += Math.sin(leanAngle) * 0.5 + 0.01;
-    }
+    // Never spawn interpenetrating the surface it toppled from.
+    const minZ = Math.min(...bodyVertices(st.body).map((v) => v.z));
+    if (topple && minZ < pivot.z + 0.004) st.body.z += pivot.z + 0.004 - minZ;
     // A wonky logical offset must not teleport the body far from its stack.
     {
       const ox = st.body.x - S.x, oy = st.body.y - S.y, ol = Math.hypot(ox, oy);
@@ -723,8 +762,8 @@ function spawnFalling(g, S, i, dx, dy, startHeight = null, floorOnly = false, ca
   return fallen;
 }
 
-function fallOff(g, S, i, dx, dy, startHeight = null, floorOnly = false) {
-  spawnFalling(g, S, i, dx, dy, startHeight, floorOnly, startHeight == null ? 'topple' : 'drop');
+function fallOff(g, S, i, dx, dy, startHeight = null, floorOnly = false, opts = {}) {
+  spawnFalling(g, S, i, dx, dy, startHeight, floorOnly, startHeight == null ? 'topple' : 'drop', opts);
   return true;
 }
 
@@ -804,7 +843,7 @@ function fallingColliders(g, owner) {
 function separatePallet(g, st, event) {
   const body = st.body;
   if (!body || body.palletLoose || st.pen[0]?.barrelPart || st.pen[0]?.loose) return;
-  if (event.deltaV < (g.hard ? 1.55 : 2.1)) return;
+  if (event.deltaV < (g.hard ? 2.05 : 2.6)) return;
   body.palletLoose = true;
   const pallet = makeBody({ x: body.x, y: body.y, z: Math.max(PAL / 2, body.z - body.hz + PAL / 2),
     hx: BOX_HALF_X, hy: halfY(st.pen[0]), hz: PAL / 2, q: body.q,
@@ -3028,7 +3067,8 @@ function toppleCandidates(g, candidates) {
   for (const x of candidates) {
     if (!g.stacks.includes(x.stack)) continue;
     const pen = x.stack.pen.slice(x.level);
-    if (fallOff(g, x.stack, x.level, x.dx, x.dy) === false) continue;
+    if (fallOff(g, x.stack, x.level, x.dx, x.dy, null, false,
+      { angle: x.angle, pivotX: x.pivotX, pivotY: x.pivotY }) === false) continue;
     touchBarrel(pen, 0);
     toppled = true;
   }
@@ -3455,7 +3495,8 @@ function stepForkLean(g, input, dt) {
   if (fallen.length) {
     lean.items = lean.items.filter((item) => !fallen.includes(item));
     for (const item of fallen) if (item.stack.forkLean) delete item.stack.forkLean;
-    toppleCandidates(g, fallen.map((x) => ({ stack: x.stack, level: x.level, dx: x.dx, dy: x.dy })));
+    toppleCandidates(g, fallen.map((x) => ({ stack: x.stack, level: x.level, dx: x.dx, dy: x.dy,
+      angle: x.angle, pivotX: x.pivotX, pivotY: x.pivotY })));
     if (!lean.items.length) {
       const level = lean.level, contactHy = lean.contactHy;
       g.fk.lean = null;

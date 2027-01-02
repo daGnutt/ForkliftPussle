@@ -9,8 +9,8 @@
 // a fall in progress exactly.
 
 export const FALL_GRAVITY = 6.2; // tiles/s^2, tuned to the game's scale
-const RESTITUTION = 0.12;
-const FRICTION = 0.72;
+const RESTITUTION = 0.13;
+const FRICTION = 0.7;
 const SLOP = 0.002;
 const MAX_SPEED = 9;
 
@@ -140,7 +140,7 @@ function obbContact(a, b) {
   return { ...best, point: scale(add(pa, pb), 0.5) };
 }
 
-function solveContact(body, other, contact, dt, events) {
+function solveContact(body, other, contact, dt, events, applyFriction = true) {
   // Normal points body -> other; impulse on body is along -normal.
   const n = contact.normal, point = contact.point;
   const otherVel = other.body ? velocityAt(other.body, point) : vec(other.vx || 0, other.vy || 0, other.vz || 0);
@@ -159,7 +159,7 @@ function solveContact(body, other, contact, dt, events) {
     const rel2 = sub(velocityAt(body, point), other.body ? velocityAt(other.body, point) : otherVel);
     const tangent = sub(rel2, scale(n, dot(rel2, n)));
     const tl = len(tangent);
-    if (tl > 1e-6 && impulseMag > 0) {
+    if (applyFriction && tl > 1e-6 && impulseMag > 0) {
       const tImpulse = Math.min(tl / invMass, impulseMag * (other.friction ?? FRICTION));
       const f = scale(tangent, -tImpulse / tl);
       applyImpulse(body, f, point);
@@ -208,17 +208,19 @@ export function stepBodies(bodies, dt, collidersFor, onImpact = () => {}) {
       if (body.supportKind && body.age > 0.08) {
         const up = bodyUp(body);
         if (up.z > 0.15 && up.z < 0.985) {
-          const k = 42 * (1 - up.z) * h;
+          const k = 40 * (1 - up.z) * h;
           body.wx += -up.y * k; body.wy += up.x * k;
         }
       }
       body.support = null; body.supportKind = null; body.supportId = null;
       body.vz -= FALL_GRAVITY * h;
-      const damp = Math.exp(-0.08 * h), spinDamp = Math.exp(-0.25 * h);
+      const damp = Math.exp(-0.08 * h), spinDamp = Math.exp(-0.12 * h);
       body.vx *= damp; body.vy *= damp; body.vz *= Math.exp(-0.02 * h);
       body.wx *= spinDamp; body.wy *= spinDamp; body.wz *= spinDamp;
       const sp = bodySpeed(body);
       if (sp > MAX_SPEED) { const k = MAX_SPEED / sp; body.vx *= k; body.vy *= k; body.vz *= k; }
+      const spinNow = bodySpin(body);
+      if (spinNow > 5.2) { const k = 5.2 / spinNow; body.wx *= k; body.wy *= k; body.wz *= k; }
       body.x += body.vx * h; body.y += body.vy * h; body.z += body.vz * h;
       const w = vec(body.wx, body.wy, body.wz), wl = len(w);
       if (wl > 1e-9) body.q = quatNorm(quatMul(quatAxisAngle(w, wl * h), body.q));
@@ -229,19 +231,19 @@ export function stepBodies(bodies, dt, collidersFor, onImpact = () => {}) {
         // Floor plane z=0.
         for (const v of bodyVertices(body)) if (v.z < 0.004) {
           solveContact(body, { kind: 'floor', id: 'floor' },
-            { depth: Math.max(0, -v.z), normal: vec(0, 0, -1), point: v }, h, iter === 0 ? events : []);
+            { depth: Math.max(0, -v.z), normal: vec(0, 0, -1), point: v }, h, iter === 0 ? events : [], iter === 0);
         }
         for (const collider of collidersFor(body)) {
           if (Math.abs(collider.x - body.x) > 3 || Math.abs(collider.y - body.y) > 3 || Math.abs(collider.z - body.z) > 3) continue;
           const contact = obbContact(body, collider);
-          if (contact) solveContact(body, collider, contact, h, iter === 0 ? events : []);
+          if (contact) solveContact(body, collider, contact, h, iter === 0 ? events : [], iter === 0);
         }
       }
       for (let i = 0; i < bodies.length; i++) for (let j = i + 1; j < bodies.length; j++) {
         const a = bodies[i], b = bodies[j];
         if (Math.abs(a.x - b.x) > 3 || Math.abs(a.y - b.y) > 3 || Math.abs(a.z - b.z) > 3) continue;
         const contact = obbContact(a, b);
-        if (contact) solveContact(a, b === a ? b : { body: b, kind: b.kind, id: b.id }, contact, h, iter === 0 ? events : []);
+        if (contact) solveContact(a, b === a ? b : { body: b, kind: b.kind, id: b.id }, contact, h, iter === 0 ? events : [], iter === 0);
       }
     }
     for (const event of events) onImpact(event);

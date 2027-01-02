@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { newGame, update, forkUp, forkDown, zoneDone } from '../js/game.js';
-import { makeBody, stepBodies, bodyAsleep, bodyUp, impactDamage } from '../js/falling.js';
+import { makeBody, stepBodies, bodyAsleep, bodyUp, bodySpin, impactDamage, quatAxisAngle } from '../js/falling.js';
+import { Mesh } from '../js/gl/mesh.js';
+import { addStack } from '../js/gl/models.js';
 import { serializeGame, deserializeGame } from '../js/savestate.js';
 import { snapshot, applySnapshot, createInterpolator } from '../js/net/protocol.js';
 import { FL } from '../js/forklift.js';
@@ -163,6 +165,69 @@ const oneTine = (hard = true) => {
   const body = gg.stacks.find((x) => x.body)?.body;
   assert.ok(body && Number.isFinite(body.z) && body.q.every(Number.isFinite),
     'guest interpolation blends the falling body');
+}
+
+
+// Rendered pose is the body pose at every angle. Regression: cached box
+// templates were stamped through Mesh.append, which ignored pose, so a
+// tumbling/resting box drew flat and upright until the fixer beamed it.
+{
+  const extents = (deg) => {
+    const m = new Mesh(), tm = new Mesh();
+    addStack(m, tm, 10, 5, [0], [0], 0, [], 0, 0, [{ crash: 0, sq: 0 }], null,
+      { q: quatAxisAngle({ x: 1, y: 0, z: 0 }, deg * Math.PI / 180), z: 0.27 });
+    const ys = [], zs = [];
+    for (let i = 0; i < m.n; i += 10) { ys.push(m.a[i + 1]); zs.push(m.a[i + 2]); }
+    return { y: Math.max(...ys) - Math.min(...ys), z: Math.max(...zs) - Math.min(...zs) };
+  };
+  const upright = extents(0), side = extents(90), diagonal = extents(45);
+  assert.ok(Math.abs(side.y - upright.y) > 0.25, 'side pose renders narrower than upright');
+  assert.ok(diagonal.z > upright.z + 0.2, 'diagonal tumble renders taller than upright');
+}
+
+// A toppling stack visibly tumbles: orientation rotates through the side,
+// upper layers separate with their own spin, and the fixer starts its beam
+// from the exact resting quaternion before righting the box.
+{
+  const g = newGame(1, 0, true);
+  flatWorld(g);
+  g.stacks = [{ x: 10, y: 8, layers: [0, 1, 2], rots: [0, 0, 0], a: 0,
+    pen: [{ crash: 0, sq: 0 }, { crash: 0, sq: 0 }, { crash: 0, sq: 0 }] }];
+  Object.assign(g.fl, { x: 9, y: 8.5, a: 0, speed: 0 });
+  forkUp(g);
+  assert.ok(g.stacks.every((s) => s.body && bodySpin(s.body) > 2.5), 'every layer leaves spinning');
+  assert.ok(bodySpin(g.stacks[2].body) > bodySpin(g.stacks[0].body), 'upper layers tumble harder');
+  let sawSide = false, sawSeparation = false;
+  for (let i = 0; i < 360 && g.stacks.some((s) => s.body); i++) {
+    update(g, {}, 1 / 120);
+    sawSide ||= g.stacks.some((s) => s.body && Math.abs(bodyUp(s.body).z) < 0.35);
+    const ys = g.stacks.map((s) => s.body?.y ?? s.y);
+    sawSeparation ||= Math.max(...ys) - Math.min(...ys) > 1.2;
+  }
+  assert.ok(sawSide, 'bodies rotate through a side orientation');
+  assert.ok(sawSeparation, 'stack layers separate while tumbling');
+  settleFalling(g);
+  assert.ok(g.stacks.every((s) => s.pose?.q), 'every layer rests in an exact pose');
+
+  const single = oneTine(true);
+  single.stacks[0].y = 8;
+  single.fl.y = 8.5;
+  forkUp(single);
+  settleFalling(single);
+  const restQ = [...single.stacks[0].pose.q];
+  assert.ok(Math.abs(bodyUp({ q: restQ }).z) < 0.75, 'resting box is visibly fallen');
+  single.fl.x = 5; single.fl.y = 12;
+  let firstCarryQ = null, righted = false;
+  for (let i = 0; i < 120 * 90; i++) {
+    update(single, {}, 1 / 120);
+    if (single.fixBot?.carry?.pose && !firstCarryQ) firstCarryQ = [...single.fixBot.carry.pose.q];
+    if (firstCarryQ && single.fixBot?.carry?.pose && bodyUp({ q: single.fixBot.carry.pose.q }).z > 0.95) righted = true;
+    if (firstCarryQ && !single.fixBot?.carry) break;
+  }
+  assert.ok(firstCarryQ, 'fixer eventually beams the fallen box');
+  const dot = Math.abs(firstCarryQ.reduce((sum, v, i) => sum + v * restQ[i], 0));
+  assert.ok(dot > 0.999, 'beam pickup starts from the exact resting pose');
+  assert.ok(righted, 'beam rights the exact pose to upright');
 }
 
 console.log('falling ok');

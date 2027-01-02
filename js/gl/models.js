@@ -113,7 +113,15 @@ function addBox(m, tm, x, y, r, z, col, pen, level) {
     tm.append(template.tm, x, y, z, r);
     return;
   }
-  if (loose && !loose.bare) addPallet(m, loose.x, loose.y, loose.a, loose.lift || 0, pen, true);
+  if (loose && !loose.bare && !loose.body) {
+    // A separated pallet has its own floor/body pose. Never put it through
+    // the box's rigid-body pose: while it is a pallet body scene.js draws it
+    // separately; at rest it lies flat where physics left it.
+    const pose = m.pose, tilt = m.tilt;
+    m.pose = null; m.tilt = undefined;
+    addPallet(m, loose.x, loose.y, loose.a, loose.lift || 0, pen, true);
+    m.pose = pose; m.tilt = tilt;
+  }
   if (!tilt) { addParts(m, tm, x, y, r, z, col, pen, level, !loose); return; }
   const barrel = pen?.barrelPart === 'base', zb = z;
   const full = barrel ? 2 * (BOX_H + PAL) : BOX_H + PAL, ht = loose ? full - PAL : full, half = ht / 2;

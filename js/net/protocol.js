@@ -9,6 +9,7 @@ import { endlessSnapshot, restoreEndless } from '../endless.js';
 import { setStation } from '../repair.js';
 import { BOT_KEYS } from '../bot/common.js';
 import { normalizeShift } from '../shiftreport.js';
+import { quatSlerp } from '../falling.js';
 
 const TRUCK_FIELDS = ['id', 'color', 'name', 'gone', 'fl', 'carried', 'carriedRel', 'carriedRots', 'carriedPen', 'carriedOffs', 'carriedRest', 'bonks', 'bonkPower', 'bonkAt', 'scrape', 'leanSkid', 'contact', 'slip', 'H', 'hy', 'hf', 'dropH', 'ef', 'hitAt', 'horn', 'lifting', 'liftedBy', 'liftRel', 'perchZ', 'rideLv', 'rideOff', 'cameraLook'];
 export const SNAPSHOT_HZ = 30;
@@ -154,7 +155,15 @@ const lerpAngle = (a, b, k) => a + (((b - a + Math.PI) % (2 * Math.PI) + 2 * Mat
 
 function interpolateBot(a, b, k) {
   if (!a || !b || !(a.show > 0) || !(b.show > 0) || (a.generation || 0) !== (b.generation || 0)) return a;
-  return { ...a, x: lerp(a.x, b.x, k), y: lerp(a.y, b.y, k), a: lerpAngle(a.a, b.a, k) };
+  const out = { ...a, x: lerp(a.x, b.x, k), y: lerp(a.y, b.y, k), a: lerpAngle(a.a, b.a, k) };
+  if (a.carry && b.carry) {
+    out.carryZ = lerp(a.carryZ || 0, b.carryZ || 0, k);
+    out.carry = { ...a.carry, x: lerp(a.carry.x, b.carry.x, k), y: lerp(a.carry.y, b.carry.y, k),
+      a: lerpAngle(a.carry.a || 0, b.carry.a || 0, k),
+      ...(a.carry.pose && b.carry.pose && { pose: { ...a.carry.pose,
+        q: quatSlerp(a.carry.pose.q, b.carry.pose.q, k), z: lerp(a.carry.pose.z, b.carry.pose.z, k) } }) };
+  }
+  return out;
 }
 
 // Guests render slightly in the past, blending between the two snapshots around that time.
@@ -206,8 +215,8 @@ export function createInterpolator(delay = 0.1) {
               a: lerpAngle(s.a || 0, sb[j].a || 0, k),
               rots: (s.rots || []).map((r, i) => lerpAngle(r, sb[j].rots?.[i] ?? r, k)) };
             if (s.body && sb[j].body) out.body = { ...s.body, x: out.x, y: out.y, z: lerp(s.body.z, sb[j].body.z, k),
-              q: s.body.q.map((v, i) => v + ((sb[j].body.q[i] * (s.body.q.reduce((sum, u, m) => sum + u * sb[j].body.q[m], 0) < 0 ? -1 : 1)) - v) * k) };
-            if (s.pose && sb[j].pose) out.pose = { ...s.pose, z: lerp(s.pose.z, sb[j].pose.z, k) };
+              q: quatSlerp(s.body.q, sb[j].body.q, k) };
+            if (s.pose && sb[j].pose) out.pose = { ...s.pose, q: quatSlerp(s.pose.q, sb[j].pose.q, k), z: lerp(s.pose.z, sb[j].pose.z, k) };
             return out;
           });
         }

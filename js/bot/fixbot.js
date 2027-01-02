@@ -6,6 +6,7 @@ import { BOX_H, BOX_HALF_X, halfY, PAL } from '../geom.js';
 import { addBotShape, addLightbar, addTrackTreads } from './mesh.js';
 import { beaconPulse, stepGreetPause } from './state.js';
 import { shiftBump } from '../shiftreport.js';
+import { quatAxisAngle, quatMul, quatSlerp, quatYaw } from '../falling.js';
 
 export const FIX_HOVER = 0.4, FIX_H_FOLDED = 0.5, FIX_H_OPEN = 2.2;
 export const FIX_BEAM_SECS = 0.9, FIX_UNFOLD_SECS = 0.7, FIX_GIVE_UP = 90, FIX_REACH = 2.1;
@@ -14,6 +15,15 @@ export const smooth = (p) => p * p * (3 - 2 * p);
 export const lerp = (a, b, t) => a + (b - a) * t;
 export const toppled = (p) => !!p?.tip || !!p?.loose;
 export const TIP_ANGLE = [0, Math.PI / 2, Math.PI];
+
+// The pose the tractor beam starts from. Physics-rested stacks carry their
+// exact quaternion; legacy tip-only stacks get the equivalent side/inverted
+// quaternion so pickup still begins from the state the player sees.
+export function fixPickupPose(s) {
+  if (s.pose?.q) return { q: [...s.pose.q], z: s.pose.z || 0 };
+  const tip = s.pen?.[0]?.tip || 0, yaw = s.rots?.[0] ?? s.a ?? 0;
+  return { q: quatMul(quatYaw(yaw), quatAxisAngle({ x: 1, y: 0, z: 0 }, TIP_ANGLE[tip] || 0)), z: 0 };
+}
 
 function fixLegSpacing(bot, f) {
   const normal = lerp(0.12, 0.7, f), leave = bot?.fixLeave;
@@ -92,7 +102,10 @@ export function addFixBotMeshes(om, tm, g, { addPallet, addStack }) {
     const k = b.carry, pens = k.pen.map((p) => ({ ...p, loose: p.loose && { ...p.loose, bare: true } }));
     const l = k.pen[0].loose;
     if (l) addPallet(om, l.x, l.y, l.a, 0, k.pen[0], true);
-    addStack(om, tm, k.x, k.y, k.rots || [], k.layers, (b.carryZ || 0) / (BOX_H + PAL), k.offs, 0, 0, pens);
+    // Exact fallen pose is the pickup state: the beam rights that quaternion
+    // itself, rather than snapping to a generic side/upside-down tip drawing.
+    addStack(om, tm, k.x, k.y, k.rots || [], k.layers, (b.carryZ || 0) / (BOX_H + PAL), k.offs, 0, 0, pens,
+      null, k.pose || null);
   }
   const beam = fixBotBeam(b, shape, g);
   if (!beam) return;
@@ -287,9 +300,10 @@ function fixBotStep(g, dt) {
   const working = !!job && job.phase !== 'go' && job.phase !== 'face' && bot.show === 1 && bot.state !== 'loiter';
   bot.unfold = Math.max(0, Math.min(1, bot.unfold + (working ? 1 : -1) * dt / FIX_UNFOLD_SECS));
   if (!job) return;
-  const move = (x, y, a, z) => {
+  const move = (x, y, a, z, pose = null) => {
     if (bot.carry) {
       Object.assign(bot.carry, { x, y, a }); bot.carry.rots = bot.carry.rots.map(() => a); bot.carryZ = z;
+      bot.carry.pose = pose || { q: quatYaw(a), z };
     } else if (s) setLoose(s, { x, y, a, lift: z });
     bot.beam = { x, y, z };
   };
@@ -316,6 +330,7 @@ function fixBotStep(g, dt) {
       g.stacks.splice(g.stacks.indexOf(s), 1);
       delete s.roll; delete s.fall;
       bot.carry = s; job.ox = s.x; job.oy = s.y; job.oa = s.a || 0;
+      job.fromPose = fixPickupPose(s); s.pose = { ...job.fromPose, q: [...job.fromPose.q] };
     } else { const l = s.pen[0].loose; job.ox = l.x; job.oy = l.y; job.oa = l.a; }
   } else if (job.phase === 'up') {
     if (bot.state !== 'flee' && bot.unfold >= 1) job.t += dt * boostFactor(g, bot); // beam lift/lower rate
@@ -325,8 +340,12 @@ function fixBotStep(g, dt) {
       // legs: rotating while translating sweeps its corners through the legs.
       const turn = job.carryOff ? smooth(Math.min(1, p * 1.7)) : e;
       const pull = job.carryOff ? smooth(Math.max(0, (p - 0.45) / 0.55)) : e;
-      move(lerp(job.ox, bot.x, pull), lerp(job.oy, bot.y, pull), job.oa + angDiff(job.oa, bot.a + (job.carryOff || 0)) * turn, FIX_HOVER * e);
-      if (bot.carry) for (const q of bot.carry.pen) if (q.tip) q.tipShow = TIP_ANGLE[q.tip] * (1 - e);
+      const targetA = bot.a + (job.carryOff || 0);
+      const from = job.fromPose || (bot.carry ? fixPickupPose(bot.carry) : null);
+      const pose = from ? { q: quatSlerp(from.q, quatYaw(targetA), e), z: lerp(from.z || 0, FIX_HOVER, e) } : null;
+      move(lerp(job.ox, bot.x, pull), lerp(job.oy, bot.y, pull),
+        job.oa + angDiff(job.oa, targetA) * turn, FIX_HOVER * e, pose);
+      if (bot.carry) for (const q of bot.carry.pen) delete q.tipShow;
     }
     if (p >= 1) {
       job.phase = 'carry'; job.t = 0;
