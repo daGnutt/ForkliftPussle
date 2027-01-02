@@ -39,10 +39,28 @@ export class Mesh {
     this.alpha = 1;
     this.transform = null;
     this.tilt = undefined;
+    this.pose = null;
     return this;
   }
 
   get count() { return this.n / STRIDE; }
+
+  // Exact rigid-body pose: rotate about pose centre by quaternion q, then
+  // translate to pose centre. Geometry is built around the body centre.
+  posePoint(p) {
+    const pose = this.pose, q = pose.q;
+    const x = p[0] - pose.x, y = p[1] - pose.y, z = p[2] - pose.z;
+    const [qx, qy, qz, qw] = q;
+    const uvx = qy * z - qz * y, uvy = qz * x - qx * z, uvz = qx * y - qy * x;
+    const uuvx = qy * uvz - qz * uvy, uuvy = qz * uvx - qx * uvz, uuvz = qx * uvy - qy * uvx;
+    return [pose.x + x + 2 * (qw * uvx + uuvx), pose.y + y + 2 * (qw * uvy + uuvy), pose.z + z + 2 * (qw * uvz + uuvz)];
+  }
+  poseNormal(n) {
+    const [qx, qy, qz, qw] = this.pose.q;
+    const uvx = qy * n[2] - qz * n[1], uvy = qz * n[0] - qx * n[2], uvz = qx * n[1] - qy * n[0];
+    const uuvx = qy * uvz - qz * uvy, uuvy = qz * uvx - qx * uvz, uuvz = qx * uvy - qy * uvx;
+    return [n[0] + 2 * (qw * uvx + uuvx), n[1] + 2 * (qw * uvy + uuvy), n[2] + 2 * (qw * uvz + uuvz)];
+  }
 
   append(mesh, x, y, z, angle, color = null) {
     const src = mesh.a, end = this.n + mesh.n;
@@ -68,6 +86,7 @@ export class Mesh {
   }
 
   vert(p, n, c) {
+    if (this.pose) { p = this.posePoint(p); if (n[0] || n[1] || n[2]) n = this.poseNormal(n); }
     const tl = this.tilt;
     if (tl) {
       const turn = (a, b, c, k) => { // roll about the horizontal axis (cos r, sin r) through the box centre
@@ -90,6 +109,10 @@ export class Mesh {
   }
 
   vert3(px, py, pz, nx, ny, nz, c) {
+    if (this.pose) {
+      const p = this.posePoint([px, py, pz]); px = p[0]; py = p[1]; pz = p[2];
+      if (nx || ny || nz) { const n = this.poseNormal([nx, ny, nz]); nx = n[0]; ny = n[1]; nz = n[2]; }
+    }
     const tl = this.tilt;
     if (tl) {
       const turn = (a, b, d, k) => {

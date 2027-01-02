@@ -69,7 +69,7 @@ export function setStation(g, station) {
 export const isBarrelPair = (s) => s.layers.length === 2 && s.pen?.[0]?.barrelPart === 'base' && s.pen?.[1]?.barrelPart === 'top'
   && !s.pen.some((q) => q.tip || q.loose);
 export const boxOnPad = (g) => g.stacks.find((s) => s.pen?.[0] && !s.pen[0].wide
-  && (s.layers.length === 1 || isBarrelPair(s)) && Math.hypot(s.x - g.repair.x, s.y - g.repair.y) < 0.5);
+  && !s.body && !s.pose && (s.layers.length === 1 || isBarrelPair(s)) && Math.hypot(s.x - g.repair.x, s.y - g.repair.y) < 0.5);
 
 // Whatever stack is centred on the pad, serviceable or not: the beacon
 // reads it. Falling/rolling/ghosted cargo is transient and ignored, so
@@ -78,7 +78,7 @@ export function repairPadStack(g) {
   if (!g.repair) return null;
   let best = null, bd = 0.5;
   for (const s of g.stacks || []) {
-    if (!s.layers?.length || s.roll || s.fall || s.leaving || s.ghost?.length) continue;
+    if (!s.layers?.length || s.roll || s.fall || s.body || s.leaving || s.ghost?.length) continue;
     const d = Math.hypot(s.x - g.repair.x, s.y - g.repair.y);
     if (d < bd) { best = s; bd = d; }
   }

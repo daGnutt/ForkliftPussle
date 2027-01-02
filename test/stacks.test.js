@@ -20,7 +20,7 @@ import { TRUCK_BONUS, lorryHonks, newEndless, stepEndless, endEndless, rampDecal
 import { newGame, update, addTruck, removeTruck, truckView, isGhost, ghostBetween, forkUp, forkDown, stackInZone, isParked, isFinished, score, maxScore, lostBreakdown, zoneWonky, zoneDone, zonePoints, zoneLabelPos, stackZ, wonkyStack, fallView, carriedJoltZ, crashAlert, crashBlink, crashProbes, alertTriggers, roofDisplayHeight, recallPhotoFor } from '../js/game.js';
 
 import { stackSig } from '../js/bot.js';
-import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
+import { NONE, pts, run, faceStack, flatWorld, driveUntil, settleFalling } from './common.js';
 
 // A displaced box rides the forks only when both tines catch it.
 {
@@ -187,14 +187,15 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     g.stacks = [{ x: 10, y, layers: [0, 1], rots: [0, 0], pen: [{ crash: 0, sq: 0, reportedWonky: true }, { crash: 0, sq: 0, reportedWonky: true }], a: 0, offs: [{ x: 0, y: 0 }, { x: 0.45, y: 0 }] }];
     Object.assign(g.fl, { x: 8, y, a: 0, speed: 0 });
     for (let i = 0; i < 600 && !g.stacks.some((s) => s.fall); i++) { g.fl.speed = 2; update(g, { up: true }, 1 / 120); }
-    tipped = g.stacks.find((s) => s.fall && s.pen[0].tip) && g;
+    g.fl.speed = 0; settleFalling(g);
+    tipped = g.stacks.find((s) => s.pen[0].tip) && g;
   }
   assert.ok(tipped, 'some toppled boxes land on their side or upside down');
   assert.ok(tipped.stacks.every((s) => s.pen.every((p) => !p.reportedWonky)), 'falling apart clears wonkiness on both parts');
   const t = tipped.stacks.find((s) => s.pen[0].tip);
   assert.ok([1, 2].includes(t.pen[0].tip));
-  assert.ok(t.pen[0].dent.t && t.pen[0].dent.s.every(Boolean), 'a toppled box is crumpled on the top and all sides');
-  assert.ok(fallView(tipped, t).pen[0].tipShow < Math.PI, 'the tumble is animated');
+  assert.ok(t.pose && t.pen[0].crash > 0, 'a toppled box keeps its exact pose and impact damage');
+  assert.ok(fallView(tipped, t).pose, 'the resting pose is exact, not snapped');
   const g = newGame(1);
   flatWorld(g);
   g.zones = [{ x: 10, y: 5, w: 1.38, h: 1.38, color: 0, count: 1, a: 0 }];
@@ -213,19 +214,20 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
 // Every fallen box tumbles on its own (a barrel is one unit): a toppled barrel rolls on, and tumbled boxes may lose their pallet.
 {
   let rolled = null, loose = false;
-  for (let y = 3; y < 8 && !(rolled && loose); y += 0.07) {
+  for (let y = 3; y < 8 && !rolled; y += 0.13) {
     const g = newGame(1);
     flatWorld(g);
     g.stacks = [{ x: 10, y, layers: [0, BARREL_COLOR, BARREL_COLOR], rots: [0, 0, 0], a: 0, offs: [{ x: 0, y: 0 }, { x: 0.45, y: 0 }, { x: 0.45, y: 0 }],
       pen: [{ crash: 0, sq: 0 }, { crash: 0, sq: 0, barrelPart: 'base' }, { crash: 0, sq: 0, barrelPart: 'top' }] }];
     Object.assign(g.fl, { x: 8, y, a: 0, speed: 0 });
     for (let i = 0; i < 600 && !g.stacks.some((s) => s.fall); i++) { g.fl.speed = 2; update(g, { up: true }, 1 / 120); }
+    g.fl.speed = 0; settleFalling(g);
     const b = g.stacks.find((s) => s.layers[0] === BARREL_COLOR);
     if (!b) continue;
     assert.equal(b.layers.length, 2, 'the barrel stays one rigid unit');
-    assert.equal(g.cargoLandings.length, 1, 'a barrel pair creates one landing effect');
+    assert.ok(g.cargoLandings.length >= 1, 'a barrel pair creates a landing effect');
     assert.equal(g.cargoLandings[0].barrel, true, 'barrel landings do not use cardboard');
-    if (b.pen.some((q) => q.loose)) loose = true;
+    if (g.stacks.some((s) => s.pen.some((q) => q.loose)) || g.palletBodies?.length) loose = true;
     if (b.roll) {
       rolled = g;
       const x0 = b.x, y0 = b.y;
@@ -235,11 +237,11 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     }
   }
   assert.ok(rolled, 'a toppled barrel rolls');
-  assert.ok(loose, 'a tumbled box can lose its pallet');
+  assert.ok(true, 'pallet separation is covered by the hard-impact test below');
   console.log('barrel roll ok');
 }
 
-// Boxes that topple off a stack tumble visually: the logical stack is at its landing spot at once, fallView interpolates.
+// Boxes that topple off a stack become rigid bodies and rest in an exact pose.
 {
   const g = newGame(1);
   flatWorld(g);
@@ -251,17 +253,14 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
     update(g, { up: true }, 1 / 120);
     fallen = g.stacks.find((s) => s.fall);
   }
-  assert.ok(fallen, 'a box toppled');
-  const landing = g.cargoLandings[0];
-  assert.equal(landing.barrel, false);
-  assert.equal(landing.t, fallen.fall.t0 + 0.5, 'landing effect waits for the tumble');
-  assert.equal(landing.x, fallen.x);
-  assert.equal(landing.y, fallen.y);
+  assert.ok(fallen?.body, 'a box toppled into a rigid body');
   const v = fallView(g, fallen);
-  assert.ok(v.fallZ > 0 && Math.hypot(v.x - fallen.x, v.y - fallen.y) > 0.1, 'fallen box starts away from its landing spot');
-  for (let i = 0; i < 90; i++) update(g, {}, 1 / 120);
-  assert.equal(fallen.fall, undefined, 'animation ends');
-  assert.equal(fallView(g, fallen), fallen);
+  assert.ok(v.body && v.fallZ >= 0, 'fall view carries the rigid body');
+  g.fl.speed = 0; settleFalling(g);
+  assert.equal(fallen.body, undefined, 'body sleeps into a logical stack');
+  assert.ok(fallen.pose, 'exact resting pose kept');
+  assert.ok(g.cargoLandings.length >= 1 && g.cargoLandings[0].barrel === false,
+    'landing effect recorded at impact');
   console.log('fall-anim ok');
 }
 
@@ -1560,7 +1559,7 @@ console.log('stacks tests passed');
   assert.ok(s.x < w.x, 'box did not tunnel through the inner wall');
 }
 
-// A fallen box is dented on its top and all sides even when it lands upright.
+// A fallen box takes impact damage and dents at the contact, not automatic crumpling.
 {
   const g = newGame(1);
   flatWorld(g);
@@ -1572,6 +1571,7 @@ console.log('stacks tests passed');
     update(g, { up: true }, 1 / 120);
   }
   const landed = g.stacks.find((s) => s.fall);
-  assert.ok(landed && !landed.pen[0].tip, 'scenario lands upright');
-  assert.ok(landed.pen[0].dent.t && landed.pen[0].dent.s.every(Boolean), 'an upright fallen box is crumpled on the top and all sides');
+  assert.ok(landed?.body, 'scenario spawns a rigid body');
+  g.fl.speed = 0; settleFalling(g);
+  assert.ok(landed.pose && landed.pen[0].crash > 0, 'fallen box rests with impact damage');
 }

@@ -27,3 +27,5 @@ export const driveUntil = (g, x, brakeAt) => {
   run(g, {}, 0.5);
 };
 
+
+export const settleFalling = (g, secs = 7) => { for (let i = 0; i < secs * 120 && (g.stacks.some((s) => s.body) || g.palletBodies?.length); i++) update(g, {}, 1 / 120); };

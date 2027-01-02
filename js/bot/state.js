@@ -222,6 +222,7 @@ export function threatOf(g, bot, preview = false, rawTruckThreat = false) {
   const was = bot.state === 'flee';
   const layingTape = bot === g.tapeBot && tapeDeploying(bot);
   const out = { speed: 0, kind: null, keys: [] };
+  if (!preview && bot.fallThreatUntil > g.clock) { out.speed = FLEE_SPEED; out.kind = 'truck'; bot.spookedUntil = Math.max(bot.spookedUntil || 0, g.clock + 1); return out; }
   const activelyFleeing = was && bot.fleePath && bot.fleeKind === 'truck';
   const progress = laneEscapeProgress.get(bot);
   // Personal space floor, independent of the approaching gate below: a bot

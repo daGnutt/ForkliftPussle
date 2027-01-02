@@ -1,5 +1,6 @@
 import { boxDecalKind } from './decals.js';
-import { rectPoly, sat, overlapArea, intersection, intersectionCenter, BOX_HALF_X, halfY, palletRunnerDims, zoneExt, FORK_CLEARANCE, TINE_H, LEVEL_H } from './geom.js';
+import { rectPoly, sat, overlapArea, intersection, intersectionCenter, BOX_HALF_X, halfY, palletRunnerDims, zoneExt, FORK_CLEARANCE, TINE_H, LEVEL_H, BOX_H, PAL } from './geom.js';
+import { makeBody, stepBodies, bodyAsleep, bodyUp, impactDamage, contactClass, quatAxisAngle, quatMul, quatYaw } from './falling.js';
 export { zoneExt } from './geom.js';
 import { FL, MAX_H, MAX_LAYERS, MAX_PLAYERS, makeForklift, drive, toWorld, toLocal, wheelPoints, maxSteerFor, topSpeed } from './forklift.js';
 import { addDent, dentIndex, toLocalDir } from './dents.js';
@@ -367,7 +368,7 @@ export function sensorStack(g) {
   const reach = 4.2 + Math.max(0, f.speed); // bounds every probe (incl. carried offset) plus a stack's half diagonal
   let best = null;
   for (const s of g.stacks) {
-    if (best && s.layers.length <= best.layers.length) continue;
+    if (s.body || (best && s.layers.length <= best.layers.length)) continue;
     const dx = s.x - f.x, dy = s.y - f.y;
     if (dx * dx + dy * dy > reach * reach) continue;
     if (probes.some((p) => sat(p, stackPoly(s)))) best = s;
@@ -381,7 +382,7 @@ export const roofDisplayHeight = (g) => sensorStack(g)?.layers.length || 0;
 export function alertTriggers(g) {
   const probes = crashProbes(g);
   if (!probes.length) return hoverStack(g) ? [hoverStack(g)] : [];
-  const hit = g.stacks.filter((s) => s.layers.length > carriedLevel(g) && probes.some((p) => sat(p, stackPoly(s))));
+  const hit = g.stacks.filter((s) => !s.body && s.layers.length > carriedLevel(g) && probes.some((p) => sat(p, stackPoly(s))));
   const low = hoverStack(g);
   return low && !hit.includes(low) ? [...hit, low] : hit;
 }
@@ -400,7 +401,9 @@ export const crashAlert = (g) => alertTriggers(g).length > 0;
 export const crashBlink = (g) => crashAlert(g) && Math.floor((g.clock || 0) * 6) % 2 === 0;
 
 // Drawing-only height on copies made by fallView; floor stacks have no logical elevation.
-export const stackZ = (s) => s.fallZ || 0;
+export const stackZ = (s) => s.body ? Math.max(0, (s.body.z - s.body.hz) / LEVEL_H) : s.pose ? s.pose.z / LEVEL_H : s.fallZ || 0;
+// Exact resting pose is upright enough to treat as a normal stack.
+export const poseUpright = (s) => !s.pose || (s.pose.z < 0.12 && bodyUp({ q: s.pose.q }).z > 0.92);
 
 function ensure(S) {
   if (!S.rots) S.rots = S.layers.map(() => S.a || 0);
@@ -561,6 +564,8 @@ export function fallView(g, s0, leanOffset = true) {
 }
 
 function fallBase(g, s, leanOffset = true) {
+  if (s.body) return { ...s, x: s.body.x, y: s.body.y, fallZ: Math.max(0, (s.body.z - s.body.hz) / LEVEL_H) };
+  if (s.pose) return { ...s, fallZ: s.pose.z / LEVEL_H };
   const f = s.fall;
   if (!f) {
     const lean = s.forkLean;
@@ -623,6 +628,7 @@ function scatterSpot(g, x, y, a, pen, taken) {
 
 // Unsupported boxes fall together, taking maximum damage.
 function settle(g, S) {
+  if (S.body) return;
   ensure(S);
   for (let level = 1; level < S.layers.length; level++) {
     const i = g.hard ? S.layers.length - level : level;
@@ -650,71 +656,317 @@ function settle(g, S) {
   }
 }
 
-// Boxes `from` and up slide off their stack and tumble to the floor (`from` 0: the whole stack, which then ceases to be one).
-// Returns false when a hard-mode box finds nowhere to land.
-function fallOff(g, S, i, dx, dy, startHeight = null, floorOnly = false) {
-  const a = boxPos(S, i);
-  const target = g.hard ? hardFallSpot(g, S, i, dx, dy, floorOnly) : null;
-  if (g.hard && !target) return false;
+
+// Hybrid falling physics: a toppled/dropped unit leaves the logical stack
+// and becomes a rigid body (still carried in g.stacks, so identity, score,
+// save and host snapshots travel with it). Physics decides where it lands,
+// how it lies and what each impact costs; on sleep it converts back to a
+// logical stack with its exact resting pose (s.pose).
+let fallingSeq = 0;
+function spawnFalling(g, S, i, dx, dy, startHeight = null, floorOnly = false, cause = 'topple') {
+  ensure(S);
+  const len = Math.hypot(dx, dy) || 1; dx /= len; dy /= len;
   if (i > 0) clearReportedWonky(S.pen);
-  const startZ = startHeight ?? Math.max(i, 1);
-  if (i > 0) addDent(S.pen[i - 1], 't');
-  const pen = S.pen.splice(i);
-  const offs = S.offs.splice(i);
-  const rots = S.rots.splice(i);
-  const { x: nx, y: ny } = target || fallSpot(g, S, dx, dy, rots[0], pen[0]);
-  hurt(g, pen, CRASH_POINTS, target ? nx : S.x + dx * 1.45, target ? ny : S.y + dy * 1.45, pen.length);
-  const layers = S.layers.splice(i);
-  const rel = offs.map((o) => ({ x: o.x - offs[0].x, y: o.y - offs[0].y }));
-  // Landing within stackable reach of another stack's top box, the fallen boxes come to rest on it.
-  const under0 = floorOnly ? null : g.hard ? target.under : g.stacks.find((t) => {
-    if (t === S || t.layers.length + layers.length > MAX_LAYERS || blocksStacking(t.pen) || wideBox(t.pen) !== wideBox(pen)) return false;
-    const c = boxPos(t, t.layers.length - 1);
-    return Math.abs(c.x - nx) < 0.55 && Math.abs(c.y - ny) < 0.55;
-  });
-  const under = under0;
-  if (!under && pen.some((p, j) => j > 0 && p.barrelPart !== 'top')) clearReportedWonky(pen);
-  const fall = (from, z, ox = a.x, oy = a.y, nx2 = nx, ny2 = ny) => ({ t0: g.clock, dx: ox - nx2, dy: oy - ny2, dr: 0.7 * Math.sign(dx * dy || 1), z, from });
-  if (under) {
-    for (let j = 0; j < layers.length; j += pen[j].barrelPart === 'base' ? 2 : 1) {
-      recordLanding(g, nx + rel[j].x, ny + rel[j].y, (under.layers.length + j) * LEVEL_H, pen[j].barrelPart === 'base', under);
+  const lean = S.forkLean?.from <= i ? S.forkLean : null;
+  const pen = S.pen.splice(i), offs = S.offs.splice(i), rots = S.rots.splice(i), layers = S.layers.splice(i);
+  const fallen = [];
+  for (let j = 0; j < layers.length; j += pen[j].barrelPart === 'base' ? 2 : 1) {
+    const n = pen[j].barrelPart === 'base' ? 2 : 1;
+    const ps = pen.slice(j, j + n), ls = layers.slice(j, j + n), rs = rots.slice(j, j + n);
+    const x = S.x + offs[j].x, y = S.y + offs[j].y;
+    const hz = n * LEVEL_H / 2;
+    const baseZ = (startHeight ?? i) + j;
+    const topple = cause === 'topple' || cause === 'chain';
+    const speed = topple ? 0.55 + j * 0.08 : 0.12;
+    const axis = { x: -dy, y: dx, z: 0 };
+    const leanAngle = lean ? Math.max(lean.angle, 0.42) : topple ? 0.42 : 0;
+    const q = quatMul(quatAxisAngle(axis, leanAngle), quatYaw(rs[0] || 0));
+    const spin = topple ? 2.8 + j * 0.25 : 0.12;
+    const st = { x, y, layers: ls, rots: rs, pen: ps, a: rs[0] || 0,
+      offs: ps.map(() => ({ x: 0, y: 0 })), fall: { t0: g.clock, from: 0, physics: true } };
+    st.body = makeBody({ x, y, z: baseZ * LEVEL_H + hz, hx: BOX_HALF_X, hy: halfY(ps[0]), hz,
+      q, vx: dx * speed, vy: dy * speed, vz: topple ? 0 : -0.05,
+      wx: axis.x * spin, wy: axis.y * spin, wz: topple ? (dx * dy >= 0 ? 0.08 : -0.08) : 0,
+      mass: (ps[0]?.wide ? 2 : 1) * (n === 2 ? 1.6 : 1), kind: n === 2 ? 'barrel' : 'box' });
+    if (topple) {
+      st.body.x += dx * Math.sin(leanAngle) * hz;
+      st.body.y += dy * Math.sin(leanAngle) * hz;
+      st.body.z += Math.sin(leanAngle) * 0.5 + 0.01;
     }
-    under.fall = fall(under.layers.length, 0);
-    under.layers.push(...layers); under.rots.push(...rots); under.pen.push(...pen);
-    under.offs.push(...rel.map((o) => ({ x: nx + o.x - under.x, y: ny + o.y - under.y })));
-    settle(g, under);
-  } else {
-    // Every fallen box (a barrel is one unit of two layers) tumbles on its own: it lands beside the others, upright, on its side or
-    // upside down, and may lose its pallet. A barrel on its side rolls on.
-    const taken = [], fallen = [];
-    for (let j = 0; j < layers.length; j += pen[j].barrelPart === 'base' ? 2 : 1) {
-      const n = pen[j].barrelPart === 'base' ? 2 : 1, ps = pen.slice(j, j + n);
-      const spot = j === 0 ? { x: nx, y: ny } : scatterSpot(g, nx, ny, rots[j], pen[j], taken) || { x: nx + rel[j].x, y: ny + rel[j].y };
-      taken.push(boxPoly(spot.x, spot.y, rots[j], pen[j]));
-      const tip = tipOnLanding(spot.x, spot.y, startZ + j), rolls = tip === 1 && n === 2;
-      const gone = looseOnLanding(spot.x, spot.y, startZ + j, tip);
-      const ang = rolls ? Math.atan2(dy, dx) : rots[j];
-      for (const q of ps) {
-        if (tip) q.tip = tip;
-        if (!q.barrelPart) {
-          addDent(q, 't');
-          for (let side = 0; side < 4; side++) addDent(q, 's', side);
-        }
-        if (gone) q.loose = { x: spot.x + gone.x, y: spot.y + gone.y, a: gone.a };
+    // A wonky logical offset must not teleport the body far from its stack.
+    {
+      const ox = st.body.x - S.x, oy = st.body.y - S.y, ol = Math.hypot(ox, oy);
+      if (ol > 0.9 && cause !== 'drop') { st.body.x = S.x + ox / ol * 0.9; st.body.y = S.y + oy / ol * 0.9; st.x = st.body.x; st.y = st.body.y; }
+    }
+    // A wonky logical offset must not spawn the body inside/past a wall.
+    for (const w of g.walls) {
+      if (st.body.x > w.x - st.body.hx && st.body.x < w.x + w.w + st.body.hx &&
+          st.body.y > w.y - st.body.hy && st.body.y < w.y + w.h + st.body.hy) {
+        if (Math.abs(dx) >= Math.abs(dy)) st.body.x = dx > 0 ? w.x - st.body.hx - 0.01 : w.x + w.w + st.body.hx + 0.01;
+        else st.body.y = dy > 0 ? w.y - st.body.hy - 0.01 : w.y + w.h + st.body.hy + 0.01;
+        st.x = st.body.x; st.y = st.body.y;
       }
-      const st = { x: spot.x, y: spot.y, layers: layers.slice(j, j + n), rots: rots.slice(j, j + n).map(() => ang), pen: ps, a: ang,
-        offs: ps.map(() => ({ x: 0, y: 0 })), fall: fall(0, startZ + j, S.x + offs[j].x, S.y + offs[j].y, spot.x, spot.y) };
-      recordLanding(g, spot.x, spot.y, 0, n === 2, st);
-      if (rolls) st.roll = { vx: dx * ROLL_SPEED, vy: dy * ROLL_SPEED };
-      g.stacks.push(st); fallen.push(st);
     }
-    if (g.coneBot && fallen.length) {
-      const id = `${g.clock},${g.coneBot.crashSeq = (g.coneBot.crashSeq || 0) + 1}`;
-      fallen.forEach((s, i) => { s.crashGroup = id; s.crashItem = `${id},${i}`; });
+    st.body.id = `fall:${g.clock}:${fallingSeq++}`;
+    st.body.floorOnly = floorOnly;
+    if (cause === 'topple') st.body.ignoreTinesUntil = g.clock + 9999; // leaving the tines: they must not catch it back
+    st.body.cause = cause;
+    for (const qpen of ps) { delete qpen.tip; delete qpen.loose; delete qpen.tipShow; }
+    g.stacks.push(st); fallen.push(st);
+  }
+  if (g.coneBot && fallen.length) {
+    const id = `${g.clock},${g.coneBot.crashSeq = (g.coneBot.crashSeq || 0) + 1}`;
+    fallen.forEach((st, k) => { st.crashGroup = id; st.crashItem = `${id},${k}`; });
+  }
+  if (!S.layers.length) { const k = g.stacks.indexOf(S); if (k >= 0) g.stacks.splice(k, 1); }
+  else if (g.hard && S.layers.length > 1 && cause !== 'chain') settle(g, S);
+  return fallen;
+}
+
+function fallOff(g, S, i, dx, dy, startHeight = null, floorOnly = false) {
+  spawnFalling(g, S, i, dx, dy, startHeight, floorOnly, startHeight == null ? 'topple' : 'drop');
+  return true;
+}
+
+function fallingColliders(g, owner) {
+  const out = [];
+  for (const w of g.walls) {
+    // Thin walls get a thicker physics hull so depenetration cannot
+    // push a body out the far side; the face stays where it is drawn
+    // only approximately, which beats tunnelling.
+    out.push({ kind: 'wall', id: `wall:${w.x},${w.y},${w.w},${w.h}`,
+      x: w.x + w.w / 2, y: w.y + w.h / 2, z: 1.5,
+      hx: w.w <= w.h ? Math.max(w.w / 2, 0.4) : Math.max(w.w / 2, 0.02),
+      hy: w.h < w.w ? Math.max(w.h / 2, 0.4) : Math.max(w.h / 2, 0.02), hz: 1.5,
+      q: quatYaw(0), friction: 0.55 });
+  }
+  // Map bounds as walls so physics can never lose a box outside.
+  out.push(
+    { kind: 'wall', id: 'bound:w', x: -0.25, y: g.h / 2, z: 1.5, hx: 0.25, hy: g.h / 2, hz: 1.5, q: quatYaw(0) },
+    { kind: 'wall', id: 'bound:e', x: g.w + 0.25, y: g.h / 2, z: 1.5, hx: 0.25, hy: g.h / 2, hz: 1.5, q: quatYaw(0) },
+    { kind: 'wall', id: 'bound:s', x: g.w / 2, y: -0.25, z: 1.5, hx: g.w / 2, hy: 0.25, hz: 1.5, q: quatYaw(0) },
+    { kind: 'wall', id: 'bound:n', x: g.w / 2, y: g.h + 0.25, z: 1.5, hx: g.w / 2, hy: 0.25, hz: 1.5, q: quatYaw(0) });
+  for (const s of g.stacks) {
+    if (s === owner || s.body || s.leaving) continue;
+    ensure(s);
+    const base = s.pose ? s.pose.z : 0;
+    for (let i = 0; i < s.layers.length; i++) {
+      if (s.pen[i]?.barrelPart === 'top') continue;
+      const n = s.pen[i]?.barrelPart === 'base' ? 2 : 1;
+      const c = boxPos(s, i);
+      out.push({ kind: 'stack', id: `stack:${g.stacks.indexOf(s)}:${i}`, stack: s, layer: i,
+        x: c.x, y: c.y, z: base + (i + n / 2) * LEVEL_H,
+        hx: BOX_HALF_X, hy: halfY(s.pen[i]), hz: n * LEVEL_H / 2,
+        q: s.pose?.q || quatYaw(s.rots[i] || 0), friction: 0.8 });
+    }
+    const loose = s.pen?.[0]?.loose;
+    if (loose && !loose.lift && !loose.body) {
+      out.push({ kind: 'pallet', id: `loose:${g.stacks.indexOf(s)}`, stack: s,
+        x: loose.x, y: loose.y, z: PAL / 2, hx: BOX_HALF_X, hy: halfY(s.pen[0]), hz: PAL / 2,
+        q: quatYaw(loose.a || 0), friction: 0.85 });
     }
   }
-  if (!S.layers.length) g.stacks.splice(g.stacks.indexOf(S), 1);
-  else if (g.hard && S.layers.length > 1) settle(g, S);
+  g.trucks.forEach((t, ti) => {
+    if (t.gone) return;
+    const v = truckView(g, ti), f = t.fl;
+    const vel = { vx: Math.cos(f.a) * f.speed, vy: Math.sin(f.a) * f.speed, vz: 0 };
+    const c = toWorld(f, (FL.back + FL.front) / 2, 0);
+    out.push({ kind: 'truck', id: `truck:${ti}`, truck: t, truckIndex: ti, ...vel,
+      x: c.x, y: c.y, z: 0.75, hx: (FL.front - FL.back) / 2, hy: FL.halfW, hz: 0.75, q: quatYaw(f.a), friction: 0.65 });
+    // Tines as two catch rails (not a filled platform: a box toppling
+    // off one tine must not be propped by the gap between them).
+    const forkZ = (v.hf ?? t.hf ?? 0) * LEVEL_H;
+    for (const side of [-1, 1]) {
+      if (owner?.body?.ignoreTinesUntil > g.clock) break;
+      const tc = toWorld(f, (FL.tineX0 + FL.tineX1) / 2, side * FL.tineOff);
+      out.push({ kind: 'tines', id: `tines:${ti}`, truck: t, truckIndex: ti, ...vel,
+        x: tc.x, y: tc.y, z: forkZ + TINE_H / 2, hx: (FL.tineX1 - FL.tineX0) / 2, hy: FL.tineHalf,
+        hz: TINE_H / 2, q: quatYaw(f.a), friction: 0.9 });
+    }
+    if (t.carried) for (let i = 0; i < t.carried.length; i++) {
+      if (t.carriedPen?.[i]?.barrelPart === 'top') continue;
+      const n = t.carriedPen?.[i]?.barrelPart === 'base' ? 2 : 1;
+      const cc = carriedCenter(t, i);
+      out.push({ kind: 'carried', id: `carried:${ti}:${i}`, truck: t, truckIndex: ti, layer: i, ...vel,
+        x: cc.x, y: cc.y, z: ((v.hf ?? 0) + i + n / 2) * LEVEL_H,
+        hx: BOX_HALF_X, hy: halfY(t.carriedPen?.[i]), hz: n * LEVEL_H / 2,
+        q: quatYaw(f.a + (t.carriedRots?.[i] ?? t.carriedRel ?? 0)), friction: 0.8 });
+    }
+  });
+  for (const bot of bots(g)) {
+    if (!bot || bot.show !== 1 || bot.floorTile) continue;
+    out.push({ kind: 'bot', id: `bot:${botKey(g, bot)}`, bot,
+      x: bot.x, y: bot.y, z: 0.28, hx: 0.24, hy: 0.24, hz: 0.28, q: quatYaw(bot.a || 0), friction: 0.4 });
+  }
+  return out;
+}
+
+function separatePallet(g, st, event) {
+  const body = st.body;
+  if (!body || body.palletLoose || st.pen[0]?.barrelPart || st.pen[0]?.loose) return;
+  if (event.deltaV < (g.hard ? 1.55 : 2.1)) return;
+  body.palletLoose = true;
+  const pallet = makeBody({ x: body.x, y: body.y, z: Math.max(PAL / 2, body.z - body.hz + PAL / 2),
+    hx: BOX_HALF_X, hy: halfY(st.pen[0]), hz: PAL / 2, q: body.q,
+    vx: body.vx * 0.55 - event.normal.x * 0.35, vy: body.vy * 0.55 - event.normal.y * 0.35, vz: 0.25,
+    wx: body.wx * 0.4, wy: body.wy * 0.4, wz: body.wz + 0.7, mass: 0.35, kind: 'pallet' });
+  pallet.id = `${body.id}:pallet`;
+  pallet.ownerPen = st.pen[0];
+  (g.palletBodies ||= []).push(pallet);
+  st.pen[0].loose = { x: pallet.x, y: pallet.y, a: st.rots[0] || 0, body: true };
+}
+
+function fallingImpact(g, queue) {
+  return (event) => {
+    const owner = g.stacks.find((s) => s.body === event.body) ||
+      (g.palletBodies || []).find((b) => b === event.body);
+    const cls = contactClass(event.body, event.point);
+    event.corner = cls.corner; event.edge = cls.edge;
+    const key = `${event.other.kind}:${event.other.id || ''}`;
+    const last = event.body.impacts[key] ?? -9;
+    const cooled = g.clock - last < 0.16; // damage cooldown only; chain/bonk/landing still see hard hits
+    if (!cooled) event.body.impacts[key] = g.clock;
+    const pts = impactDamage(event, !g.hard);
+    if (!cooled && owner?.pen && pts > 0) {
+      hurt(g, owner.pen, pts, event.point.x, event.point.y, Math.max(1, event.point.z / LEVEL_H), owner);
+      if (owner.pen[0]?.barrelPart === 'base') {
+        owner.pen[0].oilFraction = (owner.pen[0].oilFraction || 0) + pts / 18;
+      } else if (pts >= 3) {
+        dentBoxes(owner.pen, 1, { kind: cls.corner ? 'c' : 's',
+          dx: -event.normal.x, dy: -event.normal.y, rots: [owner.rots[0] || 0] });
+      }
+      separatePallet(g, owner, event);
+    }
+    if (!cooled && (event.other.kind === 'floor' || event.other.kind === 'stack') && event.deltaV > 0.35) {
+      recordLanding(g, event.point.x, event.point.y, Math.max(0, event.point.z),
+        event.body.kind === 'barrel', owner?.pen ? owner : g.stacks[0]);
+      const ev = g.cargoLandings.at(-1); if (ev) ev.t = g.clock;
+    }
+    if (event.other.kind === 'stack' && event.other.stack) {
+      const under = event.other.stack;
+      under.jolt = g.clock;
+      if (!cooled && event.deltaV > 0.7) hurt(g, under.pen.slice(event.other.layer), Math.min(18, Math.round(pts * 0.55)),
+        event.point.x, event.point.y, under.layers.length, under);
+      // Chain reaction: a hard hit can knock the struck stack's upper boxes
+      // over. Queued so the solver's body list is not mutated mid-step.
+      if (event.deltaV > 0.4 && under.layers.length > 1 && !under.body) {
+        // Chain reaction: the hit shoves the struck stack's upper boxes;
+        // settle() then decides whether they topple. Queued so the
+        // solver's body list is not mutated mid-step.
+        const layer = Math.min(under.layers.length - 1, Math.max(1, event.other.layer));
+        let dx = event.body.vx, dy = event.body.vy;
+        if (Math.hypot(dx, dy) < 0.15) { dx = -event.normal.x; dy = -event.normal.y; }
+        const dl = Math.hypot(dx, dy) || 1, shove = Math.min(0.2, event.deltaV * 0.09);
+        ensure(under);
+        for (let i = layer; i < under.layers.length; i++) {
+          under.offs[i].x += dx / dl * shove; under.offs[i].y += dy / dl * shove;
+        }
+        if (!queue.some((q) => q.stack === under)) {
+          // A really hard hit knocks the upper boxes straight over;
+          // a lesser one only shoves them and settle() judges.
+          if (event.deltaV > 0.65) queue.push({ stack: under, layer, dx: dx / dl, dy: dy / dl });
+          else queue.push({ stack: under, settle: true });
+        }
+      }
+    }
+    if (event.other.kind === 'bot' && event.other.bot && !(bot => bot.fallThreatUntil > g.clock)(event.other.bot)) {
+      const bot = event.other.bot;
+      bot.spookedUntil = g.clock + 2.5;
+      bot.fallThreatUntil = g.clock + 1.6;
+      bot.x -= event.normal.x * 0.08; bot.y -= event.normal.y * 0.08; // bonk, no injury
+    }
+    if ((event.other.kind === 'truck' || event.other.kind === 'carried') && event.other.truck &&
+        g.clock - (event.other.truck.bonkAt ?? -9) > 0.25) {
+      const t = event.other.truck;
+      t.fl.speed *= Math.max(0.35, 1 - event.deltaV * 0.16);
+      t.bonks = (t.bonks || 0) + 1; t.bonkPower = Math.min(1, event.deltaV / 3); t.bonkAt = g.clock;
+    }
+  };
+}
+
+function restFalling(g, st) {
+  const body = st.body, up = bodyUp(body);
+  st.x = body.x; st.y = body.y;
+  st.pose = { q: [...body.q], z: Math.max(0, body.z - body.hz), support: body.supportKind };
+  // Logical tip class for cone/fix bots, from the exact pose's up vector.
+  const tip = up.z < -0.55 ? 2 : up.z < 0.55 ? 1 : 0;
+  for (const p of st.pen) { if (tip) p.tip = tip; else delete p.tip; delete p.tipShow; }
+  if (tip === 1 && st.pen[0]?.barrelPart === 'base') {
+    // A side-landed barrel rolls on: keep its residual velocity, or roll
+    // perpendicular to its axis if the solver already damped it to sleep.
+    const sp = Math.hypot(body.vx, body.vy);
+    if (sp > 0.18) st.roll = { vx: body.vx, vy: body.vy };
+    else {
+      const px = -up.y, py = up.x, pl = Math.hypot(px, py) || 1;
+      const sign = (body.vx * px + body.vy * py) < 0 ? -1 : 1;
+      st.roll = { vx: sign * px / pl * 0.65, vy: sign * py / pl * 0.65 };
+    }
+  }
+  // Caught on empty tines, upright enough: it becomes the carried load.
+  if (body.supportKind === 'tines' && tip === 0) {
+    const ti = Number(String(body.supportId || '').split(':')[1]);
+    const t = g.trucks[ti], v = Number.isInteger(ti) ? truckView(g, ti) : null;
+    const local0 = t ? toLocal(t.fl, body.x, body.y) : null;
+    if (t && v && !t.carried && !t.gone && up.z > 0.86 &&
+        Math.abs(local0.x - FL.carryX) < 0.45 && Math.abs(local0.y) < 0.38) {
+      const local = local0;
+      v.carried = st.layers; v.carriedPen = st.pen;
+      v.carriedRots = st.rots.map((r) => r - t.fl.a);
+      v.carriedRel = v.carriedRots[0] || 0;
+      v.carriedOffs = st.layers.map(() => ({ x: local.x - FL.carryX, y: local.y }));
+      v.carriedRest = Math.round((v.hf || 0));
+      g.stacks.splice(g.stacks.indexOf(st), 1);
+      return;
+    }
+  }
+  // Upright on a stack top, supported: merge back into that stack.
+  if (body.supportKind === 'stack' && tip === 0 && !body.floorOnly) {
+    const under = g.stacks.find((s) => s !== st && !s.body && !s.leaving &&
+      s.layers.length + st.layers.length <= MAX_LAYERS && !blocksStacking(s.pen) &&
+      wideBox(s.pen) === wideBox(st.pen) &&
+      Math.abs(boxPos(s, s.layers.length - 1).x - body.x) < 0.58 &&
+      Math.abs(boxPos(s, s.layers.length - 1).y - body.y) < 0.58 &&
+      Math.abs((s.pose?.z || 0) + s.layers.length * LEVEL_H - st.pose.z) < 0.22);
+    if (under) {
+      const from = under.layers.length;
+      under.layers.push(...st.layers); under.pen.push(...st.pen); under.rots.push(...st.rots);
+      under.offs.push(...st.layers.map(() => ({ x: body.x - under.x, y: body.y - under.y })));
+      delete under.pose; under.jolt = g.clock;
+      g.stacks.splice(g.stacks.indexOf(st), 1);
+      settle(g, under);
+      return;
+    }
+  }
+  delete st.body; delete st.fall;
+  if (st.pen[0]?.loose?.body) { /* pallet body keeps updating pen.loose */ }
+  settle(g, st);
+}
+
+function stepFalling(g, dt) {
+  const falling = g.stacks.filter((s) => s.body);
+  const pallets = g.palletBodies || [];
+  if (!falling.length && !pallets.length) return;
+  const queue = [];
+  const bodies = [...falling.map((s) => s.body), ...pallets];
+  const ownerOf = new Map(falling.map((s) => [s.body, s]));
+  stepBodies(bodies, dt, (body) => fallingColliders(g, ownerOf.get(body)), fallingImpact(g, queue));
+  for (const st of falling) { st.x = st.body.x; st.y = st.body.y; }
+  for (const pallet of [...pallets]) {
+    const pen = pallet.ownerPen;
+    if (pen?.loose) Object.assign(pen.loose, { x: pallet.x, y: pallet.y, z: Math.max(0, pallet.z - pallet.hz), q: [...pallet.q] });
+    if (bodyAsleep(pallet)) {
+      if (pen?.loose) { delete pen.loose.body; delete pen.loose.q; delete pen.loose.z; }
+      g.palletBodies.splice(g.palletBodies.indexOf(pallet), 1);
+    }
+  }
+  for (const st of [...falling]) if (g.stacks.includes(st) && bodyAsleep(st.body)) restFalling(g, st);
+  for (const item of queue) {
+    if (!g.stacks.includes(item.stack) || item.stack.body) continue;
+    if (item.settle) settle(g, item.stack);
+    else if (item.stack.layers.length > item.layer) {
+      spawnFalling(g, item.stack, item.layer, item.dx, item.dy, null, false, 'chain');
+    }
+  }
 }
 
 export function dropSorterCargo(g, bot) {
@@ -725,14 +977,7 @@ export function dropSorterCargo(g, bot) {
   delete cargo.sorterToken; delete cargo.safe;
   g.stacks.push(cargo);
   ensure(cargo);
-  if (fallOff(g, cargo, 0, Math.cos(bot.a), Math.sin(bot.a), height, true) === false) {
-    hurt(g, cargo.pen, CRASH_POINTS, cargo.x, cargo.y, cargo.layers.length);
-    cargo.fall = { t0: g.clock, dx: 0, dy: 0, dr: 0, z: height, from: 0 };
-    for (let i = 0; i < cargo.layers.length; i += cargo.pen[i]?.barrelPart === 'base' ? 2 : 1) {
-      recordLanding(g, cargo.x + cargo.offs[i].x, cargo.y + cargo.offs[i].y, 0,
-        cargo.pen[i]?.barrelPart === 'base', cargo);
-    }
-  }
+  fallOff(g, cargo, 0, Math.cos(bot.a), Math.sin(bot.a), height, true);
 }
 
 
@@ -1093,6 +1338,7 @@ function releaseCrashBox(s) {
 }
 
 function liftBoxes(g, S, from) {
+  if (from === 0) delete S.pose;
   if (from > 0) { clearReportedWonky(S.pen); shiftBump(g.root, 'splits'); }
   shiftBump(g.root, 'boxesCarried', S.layers.length - from);
   markPlayerPens(S.pen, g.truck.id, g.clock);
@@ -1391,7 +1637,7 @@ const crossesWall = (a, b, w) => {
 
 function containStacks(g) {
   for (const s of g.stacks) {
-    if (s.leaving) continue;
+    if (s.leaving || s.body) continue;
     ensure(s);
     const safe = s.safe;
     if (safe && safe.offs.length === s.layers.length && safe.rots.length === s.rots.length) {
@@ -1533,7 +1779,7 @@ function resolveHard(g, motion) {
       }
     }
     for (const s of g.stacks) {
-      if (Math.abs(s.x - f.x) > 5 || Math.abs(s.y - f.y) > 5 || s.ghost?.includes(g.truck.id)) continue;
+      if (s.body || Math.abs(s.x - f.x) > 5 || Math.abs(s.y - f.y) > 5 || s.ghost?.includes(g.truck.id)) continue;
       let tine = false;
       for (let i = 0; i < shapes.length; i++) {
         const sh = shapes[i];
@@ -1553,7 +1799,7 @@ function resolveHard(g, motion) {
       if (tine) contacts.push({ kind: 'tines', stack: s });
     }
     for (const s of g.stacks) {
-      if (s.leaving) continue;
+      if (s.leaving || s.body) continue;
       for (let i = 0; i < s.layers.length; i++) {
         const c = boxPos(s, i), r = Math.hypot(BOX_HALF_X, halfY(s.pen[i]));
         for (const w of solid) {
@@ -1570,7 +1816,7 @@ function resolveHard(g, motion) {
       extents.set(s, { x, y, reach: reach(s) });
     }
     for (let i = 0; i < g.stacks.length; i++) for (let j = i + 1; j < g.stacks.length; j++) {
-      const a = g.stacks[i], b = g.stacks[j], ea = extents.get(a), eb = extents.get(b), r = ea.reach + eb.reach;
+      const a = g.stacks[i], b = g.stacks[j]; if (a.body || b.body) continue; const ea = extents.get(a), eb = extents.get(b), r = ea.reach + eb.reach;
       if (Math.abs(a.x - b.x) >= r + ea.x + eb.x || Math.abs(a.y - b.y) >= r + ea.y + eb.y) continue;
       for (let k = 0; k < Math.min(a.layers.length, b.layers.length); k++) {
         const ac = boxPos(a, k), bc = boxPos(b, k);
@@ -1763,7 +2009,7 @@ function resolve(g, motion) {
     }
 
     for (const s of g.stacks) {
-      if (Math.abs(s.x - f.x) > 5 || Math.abs(s.y - f.y) > 5 || s.ghost?.includes(g.truck.id)) continue;
+      if (s.body || Math.abs(s.x - f.x) > 5 || Math.abs(s.y - f.y) > 5 || s.ghost?.includes(g.truck.id)) continue;
       const wf = 1 / FORKLIFT_MASS;
       for (const sh of shapes) {
         if (!sh.stackFilter || !sh.stackFilter(s)) continue;
@@ -1810,7 +2056,7 @@ function resolve(g, motion) {
     resolveStackWalls(g);
     for (let i = 0; i < g.stacks.length; i++) {
       for (let j = i + 1; j < g.stacks.length; j++) {
-        const a = g.stacks[i], b = g.stacks[j];
+        const a = g.stacks[i], b = g.stacks[j]; if (a.body || b.body) continue;
         const rr = reach(a) + reach(b);
         if (Math.abs(a.x - b.x) >= rr || Math.abs(a.y - b.y) >= rr) continue;
         const m = sat(stackPoly(a), stackPoly(b));
@@ -2108,7 +2354,7 @@ function updateStep(g, input, dt) {
   if (root.cargoLandings?.length) root.cargoLandings = root.cargoLandings.filter((event) => root.clock - event.t < 1);
   stepBotExplosions(root);
   for (const s of root.stacks) {
-    if (s.fall && root.clock - s.fall.t0 >= FALL_TIME) delete s.fall;
+    if (s.fall && !s.body && root.clock - s.fall.t0 >= FALL_TIME) delete s.fall;
     if (s.jolt != null && root.clock - s.jolt >= JOLT_TIME) delete s.jolt;
     if (s.roll) stepRoll(root, s, dt);
   }
@@ -2145,6 +2391,7 @@ function updateStep(g, input, dt) {
       }
     }
   });
+  stepFalling(root, dt);
   // Bots run over: truck/body contact while moving, latched per episode.
   bots(root).forEach((bot, bi) => {
     const kind = botKindForKey(botKey(root, bot));
@@ -2565,6 +2812,7 @@ export function stackInZone(g) {
   const o = g.carried ? g.carriedOffs?.[0] : null;
   let best = null, bd = Infinity;
   for (const s of g.stacks) {
+    if (s.body || !poseUpright(s)) continue;
     ensure(s);
     const i = g.carried ? s.layers.length - 1 : Math.min(g.H, s.layers.length - 1);
     const c = boxPos(s, i);
@@ -2621,7 +2869,7 @@ export function tineGuideCandidates(g) {
   if (g.carried) {
     const bottom = carriedPoly(g, 0), cog = groupCog(g.carried.map((_, i) => carriedCenter(g, i)), g.carriedPen || []);
     for (const s of g.stacks) {
-      if (s.ghost?.includes(g.truck.id) || s.leaving) continue;
+      if (s.ghost?.includes(g.truck.id) || s.leaving || s.body) continue;
       ensure(s);
       const level = s.layers.length - 1, c = boxPos(s, level);
       if (Math.abs(c.x - g.fl.x) > 3 || Math.abs(c.y - g.fl.y) > 3) continue;
@@ -2630,14 +2878,14 @@ export function tineGuideCandidates(g) {
       if (!patch.length || overlapArea(bottom, box) < 0.01) continue;
       const support = supportHull(patch), m = cogMargin(support, cog);
       const mergeable = s.layers.length === g.H && s.layers.length + g.carried.length <= MAX_LAYERS &&
-        !blocksStacking(s.pen) && wideBox(s.pen) === wideBox(g.carriedPen);
+        !blocksStacking(s.pen) && wideBox(s.pen) === wideBox(g.carriedPen) && poseUpright(s);
       out.push({ stack: s, level, color: s.layers[level], pen: s.pen[level], center: c, angle: s.rots[level],
         outcome: mergeable ? 'lift' : 'blocked', margin: m.margin, cog, support, dx: m.dx, dy: m.dy,
         current: level === g.H - 1 || s.layers.length === g.H, side: local(c).y, carriedSupport: true });
     }
   } else {
     for (const s of g.stacks) {
-      if (s.ghost?.includes(g.truck.id) || s.leaving) continue;
+      if (s.ghost?.includes(g.truck.id) || s.leaving || s.body || !poseUpright(s)) continue;
       ensure(s);
       for (let level = 0; level < s.layers.length; level++) {
         if (s.pen[level]?.barrelPart === 'top' || isToppled(s.pen[level])) continue;
@@ -2965,7 +3213,7 @@ function forkUpStep(g) {
 // The tines under the box at the fork level lift it and everything above it. Refused ('blocked') when the tines don't both fit under a wide box.
 function pickUp(g, S) {
   const k = g.H;
-  if (isToppled(S.pen?.[k])) return 'blocked';
+  if (S.body || !poseUpright(S) || isToppled(S.pen?.[k])) return 'blocked';
   if (!g.hard && S.pen?.[k]?.wide && Math.abs(Math.sin(g.fl.a - S.rots[k])) > WIDE_ALIGN) return 'blocked';
   const rider = perchedOn(g, S);
   liftBoxes(g, S, k);
@@ -3411,7 +3659,8 @@ export const stackFillsZone = (s, z) => {
     ? z.count === 1 && s.layers.length === 2 && s.layers.every((c) => c === BARREL_COLOR) &&
       s.pen?.[0]?.barrelPart === 'base' && s.pen?.[1]?.barrelPart === 'top'
     : s.layers.length === z.count && s.layers.every((c) => c === z.color);
-  return Math.abs(s.x - z.x) < 0.5 &&
+  return !s.body && poseUpright(s) &&
+    Math.abs(s.x - z.x) < 0.5 &&
     Math.abs(s.y - z.y) < 0.5 &&
     !s.pen?.some(isToppled) &&
     matchesLoad &&

@@ -105,7 +105,7 @@ function soundStack(stack) {
 const separatesDamage = (stack) => !!(stack.pen?.some(repairablyDamaged)
   && stack.pen.some((p) => !repairablyDamaged(p)));
 function eligible(g, s, padOnly) {
-  if (!s.layers.length || s.layers.length > 5 || s.roll || s.fall || s.leaving || s.ghost?.length
+  if (!s.layers.length || s.layers.length > 5 || s.roll || s.fall || s.body || s.pose || s.leaving || s.ghost?.length
     || s.pen?.some((p, i) => p?.tip || p?.loose || p?.open && i !== s.layers.length - 1)) return false;
   const parts = (s.pen || []).filter((p) => p?.barrelPart);
   if (parts.length) {
@@ -162,7 +162,7 @@ export function onDropOffLoaded(g, bot, pad, stack) {
 // barrel is never refilled; it belongs at the repair station first.
 const barrelDropped = (base) => (base?.oilDropped || 0) + (base?.oilFraction || 0);
 function refillable(g, s, pad, ownToken = null) {
-  if (!s || (s.sorterToken && s.sorterToken !== ownToken) || s.roll || s.fall || s.leaving || s.ghost?.length) return false;
+  if (!s || (s.sorterToken && s.sorterToken !== ownToken) || s.roll || s.fall || s.body || s.pose || s.leaving || s.ghost?.length) return false;
   if (s.layers.length !== 2 || s.layers[0] !== BARREL_COLOR || s.layers[1] !== BARREL_COLOR) return false;
   const [base, top] = s.pen || [];
   if (base?.barrelPart !== 'base' || top?.barrelPart !== 'top' || base.barrelId !== top.barrelId) return false;

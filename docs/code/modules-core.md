@@ -18,6 +18,7 @@
 - `js/hallways.js` — transient layout-derived door-to-door convex polygons, footprint overlap queries, and off-hallway-first discretionary destination selection. Door openings are intersected with each room boundary; same-wall pairs are excluded. Geometry is shared by bots and debug drawing, not serialized.
 - `js/doorways.js` — shared doorway local axes, clearance-clipped right-hand lane centers, 1.8-tile approaches, and incoming-only floor arrows. Navigation, safe-passing recognition, and floor decals use the same orientation conventions.
 - `js/hard-physics.js` — hard-mode contacts, support, and collision correction; changing it requires hard-mode, save, and network checks.
+- `js/falling.js` — hybrid falling-box rigid bodies (sequential impulses, friction, restitution, impact damage); only toppled/dropped units are dynamic, normal stacks stay logical. Changing it requires falling, save, and network checks.
 
 ## Input and presentation state
 

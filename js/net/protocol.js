@@ -60,7 +60,7 @@ export function snapshot(g, withStacks = true, withPhotoScenes = true) {
     tapes: r.tapes,
     tapeBreaks: r.tapeBreaks || [],
     fires: r.fires || [],
-    cargoLandings: r.cargoLandings || [],
+    cargoLandings: r.cargoLandings || [], cargoLandingSeq: r.cargoLandingSeq || 0, palletBodies: r.palletBodies || [],
     flareEvents: r.flareEvents || [],
     fireworkEvents: r.fireworkEvents || [],
     tapeFireworks: r.tapeFireworks || null,
@@ -121,7 +121,7 @@ export function applySnapshot(g, s) {
   if (s.tapes) g.tapes = s.tapes;
   g.tapeBreaks = s.tapeBreaks || [];
   g.fires = s.fires || [];
-  g.cargoLandings = s.cargoLandings || [];
+  g.cargoLandings = s.cargoLandings || []; g.cargoLandingSeq = s.cargoLandingSeq || 0; g.palletBodies = s.palletBodies || [];
   g.flareEvents = s.flareEvents || [];
   g.fireworkEvents = s.fireworkEvents || [];
   g.tapeFireworks = s.tapeFireworks || null;
@@ -200,7 +200,16 @@ export function createInterpolator(delay = 0.1) {
         if (a.snap.extraCleaners) g.extraCleaners = a.snap.extraCleaners.map((bot, j) => interpolateBot(bot, b.snap.extraCleaners?.[j], k));
         const sa = a.snap.stacks, sb = b.snap.stacks;
         if (sa && sb && sa.length === sb.length) {
-          g.stacks = sa.map((s, j) => (sb[j].layers.length === s.layers.length ? { ...s, x: lerp(s.x, sb[j].x, k), y: lerp(s.y, sb[j].y, k) } : s));
+          g.stacks = sa.map((s, j) => {
+            if (sb[j].layers.length !== s.layers.length) return s;
+            const out = { ...s, x: lerp(s.x, sb[j].x, k), y: lerp(s.y, sb[j].y, k),
+              a: lerpAngle(s.a || 0, sb[j].a || 0, k),
+              rots: (s.rots || []).map((r, i) => lerpAngle(r, sb[j].rots?.[i] ?? r, k)) };
+            if (s.body && sb[j].body) out.body = { ...s.body, x: out.x, y: out.y, z: lerp(s.body.z, sb[j].body.z, k),
+              q: s.body.q.map((v, i) => v + ((sb[j].body.q[i] * (s.body.q.reduce((sum, u, m) => sum + u * sb[j].body.q[m], 0) < 0 ? -1 : 1)) - v) * k) };
+            if (s.pose && sb[j].pose) out.pose = { ...s.pose, z: lerp(s.pose.z, sb[j].pose.z, k) };
+            return out;
+          });
         }
       }
       while (buf.length > 2 && buf[1].t <= rt) buf.shift();

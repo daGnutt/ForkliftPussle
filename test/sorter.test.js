@@ -1782,10 +1782,11 @@ for (const hard of [false, true]) {
     assert.ok(Math.hypot(view.x - starts[i].x, view.y - starts[i].y) < 1e-8);
     assert.ok(Math.abs(view.fallZ - (z + i)) < 1e-8);
   }
-  assert.equal(game.cargoLandings.length, 2);
-  assert.ok(game.cargoLandings.every((landing) => landing.t === game.clock + 0.5));
-  game.clock += 0.4;
-  assert.ok(fallView(game, fallen[0]).fallZ < z, 'the cargo falls toward the floor');
+  assert.ok(fallen.every((s) => s.body), 'dropped cargo becomes rigid bodies');
+  for (let i = 0; i < 48; i++) update(game, {}, 1 / 120);
+  assert.ok(!fallen[0].body || fallView(game, fallen[0]).fallZ < z + 1, 'the cargo falls toward the floor');
+  for (let i = 0; i < 840 && game.stacks.some((s) => s.body); i++) update(game, {}, 1 / 120);
+  assert.ok(fallen.every((s) => !s.body && (s.pose || game.stacks.includes(s))), 'dropped cargo comes to rest');
 }
 
 // Destroying a fleeing sorter starts the tumble at the springing, rotated cargo pose.
@@ -1819,8 +1820,8 @@ for (const hard of [false, true]) {
   assert.equal(total(game), 2);
   assert.equal(game.stacks.length, 1);
   assert.deepEqual(game.stacks[0].pen.map((p) => p.barrelPart), ['base', 'top']);
-  assert.equal(fallView(game, game.stacks[0]).fallZ, 1.2 / LEVEL_H);
-  assert.equal(game.cargoLandings.length, 1);
+  assert.ok(Math.abs(fallView(game, game.stacks[0]).fallZ - 1.2 / LEVEL_H) < 1e-8);
+  assert.ok(game.stacks[0].body, 'constrained cargo still falls as a rigid body');
 }
 
 // A fast forklift destroys the sorter and drops any carried cargo.

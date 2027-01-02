@@ -15,7 +15,7 @@ import { reverseLight } from '../revlight.js';
 import { theme } from '../theme.js';
 import { Mesh, parseColor, shade } from './mesh.js';
 import { shadowsEnabled, shadowQuality } from './shadow.js';
-import { addCabDisplay, addCarried, addFilmWrap, addForklift, addForks, addStack, bareForksEnabled, BOX_H, CARRIAGE_LAMP_UP, LAMP_Y, PAL, ROOF_LAMP_X, ROOF_LAMP_Y, ROOF_LAMP_Z, TAIL_X, TAIL_Z, WALL_H } from './models.js';
+import { addCabDisplay, addCarried, addFilmWrap, addForklift, addForks, addPallet, addStack, bareForksEnabled, BOX_H, CARRIAGE_LAMP_UP, LAMP_Y, PAL, ROOF_LAMP_X, ROOF_LAMP_Y, ROOF_LAMP_Z, TAIL_X, TAIL_Z, WALL_H } from './models.js';
 import { povCamera, syncedChaseDriverCamera } from './camera.js';
 import { addParticles, effectsEnabled } from './particles.js';
 import { chargerDecal, paintWallDecals } from './wall-decals.js';
@@ -679,8 +679,13 @@ export function dynamicMeshes(g, mode, eye, driverCamera = null, reusable = fals
     const ghost = !g.truck.gone && st.ghost?.includes(g.truck.id);
     if (ghost) tm.alpha = 0.4;
     addStack(ghost ? tm : om, tm, st.x, st.y, st.rots || [], st.layers, stackZ(st), st.offs, st.dropFrom ?? 0,
-      dropLift(g, st), st.pen, st.forkLean);
+      dropLift(g, st), st.pen, st.forkLean, st.body ? { q: st.body.q, z: st.body.z - st.body.hz } : st.pose || null);
     tm.alpha = 1;
+  }
+  for (const pallet of g.palletBodies || []) {
+    om.pose = tm.pose = { x: pallet.x, y: pallet.y, z: pallet.z, q: pallet.q };
+    addPallet(om, pallet.x, pallet.y, 0, pallet.z - pallet.hz, pallet.ownerPen || {}, true);
+    om.pose = tm.pose = null;
   }
   addRepairFilm(tm, g);
   addRepairBeacon(om, g);

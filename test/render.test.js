@@ -44,7 +44,7 @@ import { explodeBot, TILE_OPEN_SECS, TILE_SECS } from '../js/bot/recovery.js';
 import { doorwayArrows, doorwayFrame } from '../js/doorways.js';
 import { floorDecals } from '../js/decals.js';
 
-import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
+import { NONE, pts, run, faceStack, flatWorld, driveUntil, settleFalling } from './common.js';
 
 // Doorway arrows agree with right-hand travel and share existing floor decal clearance.
 {

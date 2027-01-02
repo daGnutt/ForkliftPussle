@@ -19,7 +19,7 @@ import { TRUCK_BONUS, lorryHonks, newEndless, stepEndless, endEndless, rampDecal
 import { newGame, update, addTruck, removeTruck, truckView, isGhost, ghostBetween, forkUp, forkDown, stackInZone, isParked, isFinished, score, maxScore, lostBreakdown, zoneWonky, zoneDone, zonePoints, zoneLabelPos, stackZ, wonkyStack, fallView, isInspectedStack } from '../js/game.js';
 import { stackSig } from '../js/bot.js';
 
-import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
+import { NONE, pts, run, faceStack, flatWorld, driveUntil, settleFalling } from './common.js';
 
 // Hard-mode substeps replay identically, including contact events and cargo.
 {
@@ -344,7 +344,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   console.log('stack nudge ok');
 }
 
-// Boxes knocked off a stack land on another stack's top box when it is within stackable reach.
+// Boxes knocked off a stack fall as rigid bodies and rest behind it (merging only if physics lands them upright on top).
 {
   const g = newGame(1);
   flatWorld(g);
@@ -352,7 +352,10 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   g.stacks = [{ x: 10, y: 5, layers: [0, 1, 2, 3] }, { x: 11.5, y: 5, layers: [4] }];
   g.fl.x = 6; g.fl.y = 5; g.fl.a = 0; g.fl.speed = 4;
   run(g, { up: true }, 1.5);
-  assert.ok(g.stacks.some((s) => s.layers.includes(4) && s.layers.length > 1), 'fallen boxes came to rest on the stack behind');
+  g.fl.speed = 0; g.fl.x = 5; settleFalling(g);
+  assert.deepEqual(g.stacks.flatMap((s) => s.layers).sort(), [0, 1, 2, 3, 4], 'physics landing loses no cargo');
+  assert.ok(g.stacks.filter((s) => s.layers[0] > 0).every((s) => s.x > 10.5),
+    'fallen boxes came to rest behind the stack they were knocked from');
   console.log('stack landing ok');
 }
 
@@ -365,6 +368,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   g.stacks = [{ x: 10, y: 5, layers: [0, 1, 2, 3] }];
   g.fl.x = 6; g.fl.y = 5; g.fl.a = 0; g.fl.speed = 4;
   run(g, { up: true }, 1.2);
+  g.fl.speed = 0; settleFalling(g);
   assert.ok(g.stacks.length > 1, 'the upper boxes toppled');
   for (const s of g.stacks) assert.ok(s.x < 11.3, 'fallen boxes stay on the near side of the wall');
   console.log('fall spot ok');

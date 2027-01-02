@@ -203,7 +203,7 @@ function crashSites(g) {
   const hazards = [];
   for (const stack of stacks) {
     const pen = stack.pen?.[0];
-    if (!pen || stack.roll || stack.fall) continue;
+    if (!pen || stack.roll || stack.fall || stack.body) continue;
     if (stack.crashHandled && !damaged(stack)) {
       delete stack.crashGroup; delete stack.crashItem; delete stack.crashHandled;
     }
@@ -387,7 +387,7 @@ export function coneTargets(g, doneZones, stackAt = (z) => g.stacks.find((s) => 
   };
   for (const stack of g.stacks) {
     const pen = stack.pen?.[0];
-    if (!pen || stack.roll || stack.fall) continue;
+    if (!pen || stack.roll || stack.fall || stack.body) continue;
     const barrelId = `barrel:${pen.barrelId || ''}:${stack.x.toFixed(1)},${stack.y.toFixed(1)}`;
     if (pen.barrelPart === 'base' && pen.playerTouched && !pen.tip && !pen.loose
         && !doneZones.some((z) => stackAt(z) === stack)

@@ -1,0 +1,168 @@
+import assert from 'node:assert/strict';
+import { newGame, update, forkUp, forkDown, zoneDone } from '../js/game.js';
+import { makeBody, stepBodies, bodyAsleep, bodyUp, impactDamage } from '../js/falling.js';
+import { serializeGame, deserializeGame } from '../js/savestate.js';
+import { snapshot, applySnapshot, createInterpolator } from '../js/net/protocol.js';
+import { FL } from '../js/forklift.js';
+import { flatWorld, settleFalling, run } from './common.js';
+
+const oneTine = (hard = true) => {
+  const g = newGame(1, 0, hard);
+  flatWorld(g);
+  g.stacks = [{ x: 10, y: 5, layers: [0], rots: [0], a: 0, pen: [{ crash: 0, sq: 0 }] }];
+  Object.assign(g.fl, { x: 9, y: 5.5, a: 0, speed: 0 });
+  return g;
+};
+
+// Slow deliberate floor topple: rigid body, exact side pose, cheap damage.
+{
+  const g = oneTine(true);
+  forkUp(g);
+  assert.ok(g.stacks[0].body, 'topple spawns a rigid body');
+  const t0 = g.clock;
+  settleFalling(g);
+  const s = g.stacks[0];
+  assert.ok(!s.body && s.pose, 'body sleeps into an exact resting pose');
+  assert.equal(s.pen[0].tip, 1, 'lands on its side');
+  assert.ok(s.pen[0].crash > 0 && s.pen[0].crash <= 12,
+    `slow topple is cheap, got ${s.pen[0].crash}`);
+  assert.ok(g.clock - t0 < 4, 'comes to rest promptly');
+  assert.ok(Math.abs(bodyUp({ q: s.pose.q }).z) < 0.55, 'pose is not snapped upright');
+}
+
+// Double topple with a single tap still works, both as rigid bodies.
+{
+  const g = newGame(1, 0, true);
+  flatWorld(g);
+  g.stacks = [
+    { x: 10, y: 4.5, layers: [0], a: 0, pen: [{ crash: 0, sq: 0 }] },
+    { x: 10, y: 5.5, layers: [1], a: 0, pen: [{ crash: 0, sq: 0 }] },
+  ];
+  Object.assign(g.fl, { x: 9, y: 5, a: 0, speed: 0 });
+  forkUp(g);
+  assert.ok(g.stacks.every((s) => s.body), 'one tap spawns both bodies');
+  settleFalling(g);
+  assert.ok(g.stacks[0].y < 4.5 && g.stacks[1].y > 5.5, 'both topple away from their tine');
+}
+
+// Impact damage scales with drop height; Easy is kinder for the same impact.
+{
+  const drop = (z) => {
+    const b = makeBody({ x: 5, y: 5, z, hx: 0.5, hy: 0.5, hz: 0.3 });
+    const ev = [];
+    for (let i = 0; i < 900 && !bodyAsleep(b); i++) stepBodies([b], 1 / 120, () => [], (e) => ev.push(e));
+    return ev.sort((a, c) => c.deltaV - a.deltaV)[0];
+  };
+  const low = drop(0.9), high = drop(3.0);
+  assert.ok(high.deltaV > low.deltaV, 'higher drop hits harder');
+  assert.ok(impactDamage({ ...high, corner: true }) > impactDamage({ ...low, corner: true }));
+  assert.ok(impactDamage({ ...high, corner: true }, true) < impactDamage({ ...high, corner: true }),
+    'Easy damage is kinder');
+  assert.equal(impactDamage({ deltaV: 0.1 }), 0, 'gentle contact is free');
+}
+
+// Hard impact separates the pallet into its own body; gentle topple does not.
+{
+  const g = newGame(1, 0, true);
+  flatWorld(g);
+  g.stacks = [{ x: 10, y: 5, layers: [0, 1, 2], rots: [0, 0, 0], a: 0,
+    pen: [{ crash: 0, sq: 0 }, { crash: 0, sq: 0 }, { crash: 0, sq: 0 }] }];
+  g.carried = [3]; g.carriedRots = [0]; g.carriedPen = [{ crash: 0, sq: 0 }];
+  g.carriedOffs = [{ x: 0.54, y: 0 }]; g.carriedRel = 0;
+  g.fl.a = 0; g.fl.x = 10 - FL.carryX; g.fl.y = 5; g.H = 4; g.hy = 4; g.hf = 4;
+  forkDown(g);
+  assert.ok(g.stacks.some((s) => s.body), 'unsupported drop becomes a body');
+  g.fl.x -= 4;
+  settleFalling(g);
+  const s = g.stacks.find((x) => x.layers[0] === 3);
+  assert.ok(s.pen[0].crash >= 20, `height impact hurts, got ${s.pen[0].crash}`);
+  assert.ok(s.pen[0].loose, 'hard impact separates the pallet');
+  const gentle = oneTine(true);
+  forkUp(gentle);
+  settleFalling(gentle);
+  assert.ok(!gentle.stacks[0].pen[0].loose, 'slow topple keeps its pallet');
+}
+
+// Chain reaction: a falling box knocks the neighbouring stack's top over.
+{
+  const g = newGame(1, 0, true);
+  flatWorld(g);
+  g.stacks = [
+    { x: 10, y: 5, layers: [0], rots: [0], a: 0, pen: [{ crash: 0, sq: 0 }] },
+    { x: 10, y: 3.4, layers: [1, 2], rots: [0, 0], a: 0, pen: [{ crash: 0, sq: 0 }, { crash: 0, sq: 0 }] },
+  ];
+  Object.assign(g.fl, { x: 9, y: 5.5, a: 0, speed: 0 });
+  forkUp(g);
+  settleFalling(g);
+  assert.deepEqual(g.stacks.flatMap((s) => s.layers).sort(), [0, 1, 2], 'no cargo lost');
+  assert.ok(g.stacks.some((s) => s.layers.length === 1 && s.layers[0] === 2),
+    'struck stack loses its top box to the chain reaction');
+}
+
+// Bots bonk and flee from a falling box, but are never injured by it.
+{
+  const g = oneTine(true);
+  if (g.bot) { g.bot.show = 1; g.bot.x = 10; g.bot.y = 4.15; g.bot.state = 'loiter'; }
+  forkUp(g);
+  run(g, {}, 1);
+  assert.ok(g.bot.fallThreatUntil > 0 || g.bot.spookedUntil > g.clock, 'bot is spooked by the fall');
+  settleFalling(g);
+  assert.ok(g.bot && g.bot.show === 1, 'bot survives the falling box');
+}
+
+// Trucks collide with / shove falling bodies and take a bonk.
+{
+  const g = oneTine(true);
+  forkUp(g);
+  g.fl.x = 8; g.fl.y = 4.3; g.fl.a = 0;
+  for (let i = 0; i < 240; i++) { g.fl.speed = 2.5; update(g, { up: true }, 1 / 120); }
+  g.fl.speed = 0;
+  settleFalling(g);
+  assert.ok(g.stacks[0].x > 11, 'truck shoves the fallen box along');
+  assert.ok((g.truck.bonks || 0) > 0, 'truck registers the bonk');
+}
+
+// A falling/airborne stack does not fill a drop point.
+{
+  const g = oneTine(true);
+  g.zones = [{ x: 10, y: 5, w: 1.38, h: 1.38, color: 0, count: 1, a: 0 }];
+  forkUp(g);
+  assert.ok(g.stacks[0].body);
+  assert.ok(!zoneDone(g, g.zones[0]), 'airborne box does not complete the zone');
+  settleFalling(g);
+  assert.ok(!zoneDone(g, g.zones[0]), 'side-landed box does not complete the zone');
+}
+
+// Mid-fall save/load and host snapshot/guest interpolation carry the body.
+{
+  const g = newGame(1, 0, true);
+  const s = g.stacks[0];
+  s.body = makeBody({ x: s.x, y: s.y, z: 1.4, hx: 0.5, hy: 0.5, hz: 0.3, vy: -0.4, wx: 1.2 });
+  s.body.id = 'fall:test';
+  s.fall = { t0: g.clock, from: 0, physics: true };
+  g.palletBodies = [makeBody({ x: s.x + 1, y: s.y, z: 0.4, hx: 0.5, hy: 0.5, hz: 0.06, kind: 'pallet' })];
+  const restored = deserializeGame(JSON.parse(JSON.stringify(serializeGame(g))));
+  assert.ok(restored.stacks.find((x) => x.body), 'save keeps the falling body');
+  assert.equal(restored.palletBodies.length, 1, 'save keeps the pallet body');
+  settleFalling(restored);
+  assert.ok(!restored.stacks.some((x) => x.body), 'restored fall comes to rest');
+
+  const guest = newGame(1, 0, true);
+  applySnapshot(guest, JSON.parse(JSON.stringify(snapshot(g))));
+  assert.ok(guest.stacks.find((x) => x.body), 'snapshot keeps the falling body');
+  assert.equal(guest.palletBodies.length, 1, 'snapshot keeps the pallet body');
+
+  const interp = createInterpolator(0.1);
+  const s1 = JSON.parse(JSON.stringify(snapshot(g)));
+  run(g, {}, 0.2);
+  const s2 = JSON.parse(JSON.stringify(snapshot(g)));
+  interp.push(s1, 0);
+  interp.push(s2, 0.2);
+  const gg = newGame(1, 0, true);
+  interp.apply(gg, 0.2);
+  const body = gg.stacks.find((x) => x.body)?.body;
+  assert.ok(body && Number.isFinite(body.z) && body.q.every(Number.isFinite),
+    'guest interpolation blends the falling body');
+}
+
+console.log('falling ok');

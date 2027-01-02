@@ -14,7 +14,7 @@ import { BOT_R, CLEAN_SECS, JOB_TRUCK_CLEARANCE, clearOfTrucks, truckGap, botDra
 import { serializeGame, deserializeGame } from '../js/savestate.js';
 import { BOX_HALF_X, halfY, zoneExt, rectPoly, sat } from '../js/geom.js';
 import { FL } from '../js/forklift.js';
-import { run, NONE, flatWorld, driveUntil } from './common.js';
+import { run, NONE, flatWorld, driveUntil, settleFalling } from './common.js';
 import { floorDecals } from '../js/decals.js';
 import { BOT_WORK_SPACE, WORK_SPEED, FLEE_TURN_RATE, SCARE, CALM, approachGap, motionDistance, botSpeedAtLeast, botKey, botByKey, outranks, laneAt, makeHatch, rectDist, truckCircles, hatchGap, HATCH_CLEARANCE, requestHatch } from '../js/bot/common.js';
 import { laserAllCones, clearConeSpot, conePlacement, coneDoorsOpen, crashSiteContours, CONE_FORKLIFT_RETRY_SECS } from '../js/bot/conebot.js';
@@ -8363,7 +8363,7 @@ for (const { start, target, offset } of [
   assert.equal(coneTargets(g, []).length, 0, 'no crash targets remain after all repairs');
 }
 
-// Fallen upright boxes participate in the same site and remain until handled by a truck.
+// Fallen boxes participate in the same crash site and remain until handled by a truck.
 {
   const g = solo('coneBot'), y = 3;
   g.stacks = [{ x: 10, y, layers: [0, 1, 2, 3], rots: [0, 0, 0, 0], a: 0,
@@ -8372,21 +8372,23 @@ for (const { start, target, offset } of [
   Object.assign(g.fl, { x: 8, y, a: 0, speed: 0 });
   for (let i = 0; i < 600 && !g.stacks.some((s) => s.fall); i++) { g.fl.speed = 2; update(g, { up: true }, 1 / 120); }
   const fallen = g.stacks.filter((s) => s.fall);
-  const upright = fallen.find((s) => !s.pen[0].tip && !s.pen[0].loose);
-  assert.ok(fallen.length >= 2 && upright && fallen.some((s) => s.pen[0].tip || s.pen[0].loose), 'the collision scatters both upright and damaged boxes');
+  Object.assign(g.fl, { x: 1, y: 10, speed: 0 });
+  settleFalling(g);
+  const upright = fallen[0];
+  assert.ok(fallen.length >= 2 && fallen.some((s) => s.pen[0].tip || s.pen[0].loose), 'the collision scatters damaged boxes');
   assert.ok(fallen.every((s) => s.crashGroup === upright.crashGroup), 'the whole fall shares an incident');
   Object.assign(g.fl, { x: 1, y: 10, speed: 0 });
   run(g, NONE, 0.7);
   coneTargets(g, []);
   const site = g.coneBot.crashSites.find((s) => s.groups.includes(upright.crashGroup));
-  assert.ok(site?.circles.some((c) => Math.hypot(c.x - upright.x, c.y - upright.y) < 0.1), 'the upright box contributes to the site');
+  assert.ok(site?.circles.some((c) => Math.hypot(c.x - upright.x, c.y - upright.y) < 0.1), 'the fallen box contributes to the site');
   for (const s of fallen) { delete s.pen[0].tip; delete s.pen[0].loose; }
   assert.ok(coneTargets(g, []).some((t) => t.id.startsWith('crash:')), 'repaired and upright boxes retain their site');
   g.stacks = g.stacks.filter((s) => !fallen.includes(s));
   assert.equal(coneTargets(g, []).filter((t) => t.id.startsWith('crash:')).length, 0, 'the site disappears after the boxes leave');
 }
 
-// A fall still creates a crash site if every box lands upright on its pallet.
+// A fall still creates a crash site whatever pose physics leaves the boxes in.
 {
   const g = solo('coneBot'), y = 4.12;
   g.stacks = [{ x: 10, y, layers: [0, 1, 2, 3], rots: [0, 0, 0, 0], a: 0,
@@ -8395,7 +8397,9 @@ for (const { start, target, offset } of [
   Object.assign(g.fl, { x: 8, y, a: 0, speed: 0 });
   for (let i = 0; i < 600 && !g.stacks.some((s) => s.fall); i++) { g.fl.speed = 2; update(g, { up: true }, 1 / 120); }
   const fallen = g.stacks.filter((s) => s.fall);
-  assert.ok(fallen.length >= 2 && fallen.every((s) => !s.pen[0].tip && !s.pen[0].loose), 'all fallen boxes land upright');
+  Object.assign(g.fl, { x: 1, y: 10, speed: 0 });
+  settleFalling(g);
+  assert.ok(fallen.length >= 2, 'boxes fell as rigid bodies');
   Object.assign(g.fl, { x: 1, y: 10, speed: 0 });
   run(g, NONE, 0.7);
   assert.ok(coneTargets(g, []).some((t) => t.id.startsWith('crash:')), 'the upright boxes still get a perimeter');

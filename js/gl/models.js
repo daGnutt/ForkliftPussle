@@ -193,12 +193,18 @@ function addParts(m, tm, x, y, r, z, col, pen, level, withPallet) {
 
 // Stack with a pallet under every box; level h sits at height h * (BOX_H + PAL).
 // Boxes from index `from` up are drawn `extra` levels higher (a stack still being lowered).
-export function addStack(m, tm, x0, y0, rots, layers, level, offs = [], from = 0, extra = 0, pens = [], lean = null) {
+export function addStack(m, tm, x0, y0, rots, layers, level, offs = [], from = 0, extra = 0, pens = [], lean = null, pose = null) {
   layers.forEach((col, i) => {
     if (pens[i]?.barrelPart === 'top') return;
     const x = x0 + (offs[i]?.x || 0), y = y0 + (offs[i]?.y || 0);
     const z = (level + i + (i >= from ? extra : 0)) * (BOX_H + PAL);
-    if (lean?.angle && i >= lean.from) {
+    if (pose) {
+      // Geometry built centred on the body, then exact quaternion pose.
+      const hz = layers.length * (BOX_H + PAL) / 2;
+      m.pose = tm.pose = { x: x0, y: y0, z: pose.z + hz, q: pose.q };
+      addBox(m, tm, x0, y0, 0, pose.z + i * (BOX_H + PAL), col, { ...pens[i], tip: 0, tipShow: undefined }, i);
+      m.pose = tm.pose = null;
+    } else if (lean?.angle && i >= lean.from) {
       // Edge lift: rotate the propped group about its downhill pivot edge,
       // raised side opposite the fall direction. Mesh tilt rolls about the
       // horizontal axis (cos r, sin r); r chosen so +lateral is uphill.

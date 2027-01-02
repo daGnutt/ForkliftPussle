@@ -66,7 +66,7 @@ function migrateHatch(g, data) {
   }
 }
 
-const DYNAMIC = ['stacks', 'fl', 'carried', 'carriedRel', 'carriedRots', 'carriedPen', 'carriedOffs', 'carriedRest', 'oil', 'skidMarks', 'cones', 'tapes', 'repair', 'bot', 'extraCleaners', 'botSerialNext', 'inspector', 'inspections', 'shift', 'hitches', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot', 'sorterPads', 'botArrivalTile', 'tapeFireworks', 'doorFireworks', 'fireworkSeq', 'photo', 'photoRunId', 'photoRunStartedAt', 'photoRunStartedAtKnown', 'bonks', 'H', 'hy', 'hf', 'dropH', 'status', 'time', 'scoreTime', 'scoreSigs', 'scoreOil', 'started', 'clock'];
+const DYNAMIC = ['stacks', 'fl', 'carried', 'carriedRel', 'carriedRots', 'carriedPen', 'carriedOffs', 'carriedRest', 'oil', 'skidMarks', 'cones', 'tapes', 'repair', 'bot', 'extraCleaners', 'botSerialNext', 'inspector', 'inspections', 'shift', 'hitches', 'coneBot', 'tapeBot', 'fixBot', 'sorterBot', 'sorterPads', 'botArrivalTile', 'tapeFireworks', 'doorFireworks', 'palletBodies', 'cargoLandingSeq', 'fireworkSeq', 'photo', 'photoRunId', 'photoRunStartedAt', 'photoRunStartedAtKnown', 'bonks', 'H', 'hy', 'hf', 'dropH', 'status', 'time', 'scoreTime', 'scoreSigs', 'scoreOil', 'started', 'clock'];
 
 // Plain-JSON snapshot of a level in progress; the static layout is regenerated from (level, seed, hard).
 export function serializeGame(g, seedText = '') {
@@ -221,7 +221,7 @@ function restoreForkHeight(g, version) {
 export function deserializeGame(data, serialBase = undefined) {
   if (!data || data.version !== SAVE_VERSION || !data.state) throw new Error('Unknown save format');
   const { level, seed, hard, state: s } = data;
-  if (hard && data.hardPhysicsVersion !== undefined && ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, HARD_PHYSICS_VERSION].includes(data.hardPhysicsVersion)) throw new HardPhysicsVersionError();
+  if (hard && data.hardPhysicsVersion !== undefined && ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, HARD_PHYSICS_VERSION].includes(data.hardPhysicsVersion)) throw new HardPhysicsVersionError();
   if (!Number.isInteger(level) || level < 1 || !num(seed)) throw new Error('Bad level or seed');
   if (data.layoutVersion !== LEVEL_LAYOUT_VERSION) {
     throw new Error('Saved level layout is no longer compatible');
@@ -452,7 +452,7 @@ export function serializeEndless(g) {
 // Returns the resumed endless game, or throws if the data is not a valid snapshot.
 export function deserializeEndless(data) {
   if (!data || data.version !== ENDLESS_VERSION || !data.state || !data.endless || !num(data.seed)) throw new Error('Unknown save format');
-  if (data.hard && data.hardPhysicsVersion !== undefined && ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, HARD_PHYSICS_VERSION].includes(data.hardPhysicsVersion)) throw new HardPhysicsVersionError();
+  if (data.hard && data.hardPhysicsVersion !== undefined && ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, HARD_PHYSICS_VERSION].includes(data.hardPhysicsVersion)) throw new HardPhysicsVersionError();
   const s = data.state;
   checkState(s);
   if (s.status !== 'play') throw new Error('Corrupt state');

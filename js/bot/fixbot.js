@@ -109,7 +109,7 @@ export function fixTargets(g, bot) {
   const out = [];
   for (const s of g.stacks) {
     const p = s.pen?.[0];
-    if (!toppled(p) || s.roll || s.fall) continue;
+    if (!toppled(p) || s.roll || s.fall || s.body) continue;
     const kind = p.loose && !p.loose.set ? 'pallet' : 'box';
     const at = kind === 'pallet' ? p.loose : s, key = `${kind}:${s.x.toFixed(2)},${s.y.toFixed(2)}`;
     if (!skipped(g, bot, key) && clearOfTrucks(at, truckCircles(g))) out.push({ kind, key, sx: s.x, sy: s.y, x: at.x, y: at.y });
@@ -163,6 +163,7 @@ export function freeSpot(g, bot, self) {
 
 export const setLoose = (s, patch) => { for (const p of s.pen) p.loose = { ...p.loose, ...patch }; };
 export function placeBox(g, s, spot) {
+  delete s.body; delete s.pose; delete s.fall;
   for (const p of s.pen) { delete p.tip; delete p.loose; delete p.tipShow; }
   s.x = spot.x; s.y = spot.y; s.a = spot.a;
   s.rots = s.rots.map(() => spot.a);
