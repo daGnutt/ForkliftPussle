@@ -303,6 +303,24 @@ function step(s, g, dt) {
     for (let n = accumulate('dust', 12); n > 0; n--) puff(s, x, y, 0.05, { size: 0.08, grow: 0.35, col: [0.76, 0.7, 0.62], a0: 0.35, life: 0.7 });
     if (botSpeedAtLeast(b, 1.2)) sparks(s, x, y, 0.05, -Math.cos(b.a), -Math.sin(b.a), accumulate('spark', 10), 1.4);
   }
+  // Unsupported slow-lift skid: cardboard dust at the pallet contact,
+  // kicked back against the skid direction. forkLean syncs with stacks,
+  // so guests see the same dust without a separate event stream.
+  for (const stack of root.stacks || []) {
+    const lean = stack.forkLean;
+    if (!lean?.skidSpeed) continue;
+    const intensity = Math.min(1, lean.skidSpeed / 0.16);
+    const off = stack.offs?.[lean.from] || { x: 0, y: 0 };
+    const x = stack.x + off.x, y = stack.y + off.y, z = lean.from * LEVEL_H + 0.08;
+    const id = `lean-skid-${root.stacks.indexOf(stack)}-${lean.from}`;
+    const n = (s.acc.get(id) || 0) + (6 + 18 * intensity) * dt;
+    s.acc.set(id, n % 1);
+    for (let i = Math.floor(n); i > 0; i--) {
+      puff(s, x + rnd(-0.35, 0.35), y + rnd(-0.35, 0.35), z,
+        { size: 0.07, grow: 0.35, spread: 0.7, a0: 0.28 + 0.25 * intensity, life: 0.65,
+          vx: -lean.dx * 0.3, vy: -lean.dy * 0.3, col: [0.76, 0.7, 0.62] });
+    }
+  }
   watchHits(s, g);
   watchPops(s, g.root);
   watchTapeBreaks(s, root);

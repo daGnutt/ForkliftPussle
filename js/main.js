@@ -3187,7 +3187,7 @@ function frame(now) {
     }
     hitCount = game.hitCount;
   }
-  let scrapeV = game.scrape, scrapeVol = 1, slipV = game.slip || 0, slipVol = 1;
+  let scrapeV = Math.max(game.scrape, (game.leanSkid || 0) * 1.2), scrapeVol = 1, slipV = game.slip || 0, slipVol = 1;
   for (let i = 0; i < game.trucks.length; i++) {
     const t = game.trucks[i];
     if (!mp?.observer && i === game.self) continue;
@@ -3200,7 +3200,8 @@ function frame(now) {
     if (t.bonks > (otherBonks.get(t.id) ?? t.bonks)) playBonk(t.bonkPower, vol);
     otherBonks.set(t.id, t.bonks);
     if ((t.slip || 0) * vol > slipV * slipVol) { slipV = t.slip; slipVol = vol; }
-    if (t.scrape * vol > scrapeV * scrapeVol) { scrapeV = t.scrape; scrapeVol = vol; }
+    const truckScrape = Math.max(t.scrape || 0, (t.leanSkid || 0) * 1.2);
+    if (truckScrape * vol > scrapeV * scrapeVol) { scrapeV = truckScrape; scrapeVol = vol; }
   }
   setScrape(won ? 0 : scrapeV, scrapeVol);
   setSqueal(won ? 0 : slipV, slipVol);

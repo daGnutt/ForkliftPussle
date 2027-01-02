@@ -760,6 +760,21 @@ export function drawForkGauge(ctx, g, gx, gy) {
     } else if (x.outcome === 'blocked') {
       ctx.fillRect(-4, -1, 8, 2);
     }
+    if (x.skidSpeed > 0) {
+      // Motion ticks behind the segment, opposite the skid direction:
+      // the box is sliding, not only leaning.
+      const lat = -x.dx * Math.sin(g.fl.a) + x.dy * Math.cos(g.fl.a);
+      const fwd = x.dx * Math.cos(g.fl.a) + x.dy * Math.sin(g.fl.a);
+      const len = 2 + Math.min(1, x.skidSpeed / 0.16) * 4;
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.3;
+      for (const side of [-0.35, 0, 0.35]) {
+        const ox = -lat * side * r.w, oy = fwd * side * r.h;
+        ctx.beginPath();
+        ctx.moveTo(ox - lat * len, oy + fwd * len);
+        ctx.lineTo(ox - lat * (len + 2.5), oy + fwd * (len + 2.5));
+        ctx.stroke();
+      }
+    }
     if (x.pen?.open) {
       ctx.strokeStyle = '#000'; ctx.lineWidth = 1.6;
       ctx.beginPath(); ctx.moveTo(-r.w / 2 + 2, r.h / 2 - 2); ctx.lineTo(r.w / 2 - 2, -r.h / 2 + 2); ctx.stroke();

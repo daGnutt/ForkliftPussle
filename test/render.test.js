@@ -2208,6 +2208,18 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.equal(muted.count, 0, 'suppressed landings do not replay');
 }
 
+// Unsupported slow-lift skid kicks up dust at the pallet contact.
+{
+  const g = newGame(1), eye = [8, 5, 3];
+  g.stacks = [{ x: 8, y: 5, layers: [0], rots: [0], a: 0, offs: [{ x: 0, y: 0 }],
+    forkLean: { from: 0, angle: 0.15, dx: 1, dy: 0, skid: 0.04, skidSpeed: 0.12 } }];
+  addParticles(new Mesh(), new Mesh(), g, eye);
+  g.clock = 0.1;
+  const dust = new Mesh();
+  addParticles(new Mesh(), dust, g, eye);
+  assert.ok(dust.count > 0, 'lean skid emits dust');
+}
+
 // Firework bursts are emissive starbursts with a light flash in both
 // themes; the flash alternates blue/orange, never red vs green.
 {

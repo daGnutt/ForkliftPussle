@@ -86,7 +86,8 @@ export function createRumble() {
     },
     // Steady layers from the own truck: scraping a wall (sparks), tyre slip (smoke) and the held horn (`horn`).
     feedTruck(t) {
-      r.set('scrape', t.scrape > 0 ? 0.08 : 0, t.scrape > 0 ? Math.min(0.5, 0.2 + 0.1 * t.scrape) : 0);
+      const scrape = Math.max(t.scrape || 0, (t.leanSkid || 0) * 1.2);
+      r.set('scrape', scrape > 0 ? 0.08 : 0, scrape > 0 ? Math.min(0.5, 0.2 + 0.1 * scrape) : 0);
       const slip = (t.slip || 0) > 0.05 ? clamp01(t.slip) : 0;
       r.set('slip', 0.1 * slip, 0.35 * slip);
       r.set('horn', t.horn ? 0.15 : 0, t.horn ? 0.45 : 0);

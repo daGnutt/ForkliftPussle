@@ -94,7 +94,7 @@ const boxPoints = (pen) => (pen?.wide ? 2 * BOX_POINTS : BOX_POINTS);
 // the local truck (`g.self`): g.fl, g.H, g.carried... forward to `g.trucks[g.self]`, so single-player code and
 // tests just use `g`. `truckView(g, i)` gives the same view for another truck (a Proxy), which every per-truck
 // function (update steps, forkUp/forkDown, resolve) accepts in place of `g`.
-const TRUCK_KEYS = ['fl', 'carried', 'carriedRel', 'carriedRots', 'carriedPen', 'carriedOffs', 'carriedRest', 'bonks', 'bonkPower', 'bonkAt', 'scrape', 'wallPush', 'contact', 'slip', 'H', 'hy', 'hf', 'dropH', 'ef', 'fk', 'hitAt', 'horn', 'lifting', 'liftedBy', 'liftRel', 'perchZ', 'rideLv', 'rideOff'];
+const TRUCK_KEYS = ['fl', 'carried', 'carriedRel', 'carriedRots', 'carriedPen', 'carriedOffs', 'carriedRest', 'bonks', 'bonkPower', 'bonkAt', 'scrape', 'leanSkid', 'wallPush', 'contact', 'slip', 'H', 'hy', 'hf', 'dropH', 'ef', 'fk', 'hitAt', 'horn', 'lifting', 'liftedBy', 'liftRel', 'perchZ', 'rideLv', 'rideOff'];
 const TRUCK_SET = new Set(TRUCK_KEYS);
 
 export function makeTruck(start, id = 0, name = '') {
@@ -102,7 +102,7 @@ export function makeTruck(start, id = 0, name = '') {
     id, color: id, name, gone: false, input: {},
     fl: makeForklift(start.x, start.y, start.a),
     carried: null, carriedRel: 0, carriedRots: [], carriedPen: [], carriedOffs: [], carriedRest: 0,
-    bonks: 0, bonkPower: 0, bonkAt: -1, scrape: 0, wallPush: null,
+    bonks: 0, bonkPower: 0, bonkAt: -1, scrape: 0, leanSkid: 0, wallPush: null,
     contact: null, // last wall hit: { x, y, nx, ny } = point on the truck and the direction the wall pushed it (for sparks)
     slip: 0, // 0..1, how much the tyres are spinning (driving into something that does not give, or being shoved); drives tyre smoke
     H: 0, hy: 0, hf: 0, dropH: null, ef: 0, // hard-mode hy is physical tine height; H is the logical load/pallet level
@@ -2653,6 +2653,7 @@ export function tineGuideCandidates(g) {
         out.push({ stack: s, level, color: s.layers[level], pen: s.pen[level], center: c, angle: s.rots[level],
           outcome, margin: m.margin, cog, support, dx: m.dx, dy: m.dy, current: level === g.H,
           side: local(c).y, leanAngle: s.forkLean?.from === level ? s.forkLean.angle : 0,
+          skidSpeed: s.forkLean?.from === level ? (s.forkLean.skidSpeed || 0) : 0,
           distance: Math.hypot(local(c).x - FL.carryX, local(c).y) });
       }
     }
@@ -2686,12 +2687,13 @@ function forkedStack(g) {
 
 function clearForkLean(g, settleWonky = false) {
   const lean = g.fk.lean;
+  g.leanSkid = 0;
   if (!lean) return;
   for (const item of lean.items) {
     const s = item.stack;
     if (s.forkLean) delete s.forkLean;
     if (!settleWonky || !g.stacks.includes(s) || lean.angle < 0.01) continue;
-    const shift = Math.min(0.18, Math.tan(lean.angle) * 0.35);
+    const shift = Math.max(0, Math.min(0.18, Math.tan(lean.angle) * 0.35) - (item.skid || 0)); // skid already moved it physically
     shiftBoxes(s, item.level, item.dx * shift, item.dy * shift);
     const turn = Math.min(0.08, lean.angle * 0.25) * Math.sign(item.dx * item.dy || 1);
     s.rots = s.rots.map((r, i) => i >= item.level ? r + turn : r);
@@ -3040,25 +3042,52 @@ function fluidUp(g, k, dt) {
 // limit (smaller for taller groups) it falls.
 function stepForkLean(g, input, dt) {
   const lean = g.fk.lean;
-  if (!lean || g.carried) return;
+  if (!lean || g.carried) { g.leanSkid = 0; return; }
   const candidates = currentCandidates(g, ['lift', 'lean', 'topple']);
   const lift = candidates.find((x) => x.outcome !== 'topple');
   if (lift) {
+    g.leanSkid = 0; // friction holds again once the CoG is back over support
     lean.angle = Math.max(0, lean.angle - dt * 0.6);
-    for (const item of lean.items) if (item.stack.forkLean) item.stack.forkLean.angle = lean.angle;
+    for (const item of lean.items) if (item.stack.forkLean) {
+      item.stack.forkLean.angle = lean.angle;
+      item.stack.forkLean.skidSpeed = 0;
+    }
     if (lean.angle <= 0.01 || (g.fk.fluid && g.fk.dir > 0)) clearForkLean(g, true);
     return;
   }
   const topples = candidates.filter((x) => x.outcome === 'topple');
   if (!topples.length) {
+    g.leanSkid = 0;
     if (g.hy <= lean.level + FORK_CLEARANCE + 0.01) clearForkLean(g, true);
     return;
   }
-  lean.items = topples.map((x) => ({ stack: x.stack, level: x.level, dx: x.dx, dy: x.dy, margin: x.margin, cogHeight: x.cog.height }));
+  const byStack = new Map(lean.items.map((item) => [item.stack, item]));
+  lean.items = topples.map((x) => ({ stack: x.stack, level: x.level, dx: x.dx, dy: x.dy, margin: x.margin,
+    cogHeight: x.cog.height, skid: byStack.get(x.stack)?.level === x.level ? (byStack.get(x.stack).skid || 0) : 0 }));
   const raising = g.fk.fluid && g.fk.dir > 0;
+  const lowering = g.fk.fluid && g.fk.dir < 0;
   const excess = Math.max(...topples.map((x) => -x.margin));
   lean.angle += dt * (0.08 + excess * 0.9) * (raising ? 1 : 0.45);
-  for (const item of lean.items) item.stack.forkLean = { from: item.level, angle: lean.angle, dx: item.dx, dy: item.dy };
+  // Past a small lean, static friction breaks and the unsupported group
+  // skids physically along its fall direction, away from the support edge.
+  // The movement is real (not just the lean drawing): it worsens the CoG
+  // margin, remains as wonkiness on recovery, and is capped so a rescue is
+  // still possible before the lean limit. Lowering re-seats it: no skid.
+  g.leanSkid = 0;
+  for (const item of lean.items) {
+    const itemExcess = Math.max(0, -item.margin);
+    const speed = lowering ? 0 : Math.min(0.16,
+      Math.max(0, lean.angle - 0.035) * 0.55 + itemExcess * 0.18) * (raising ? 1 : 0.45);
+    const move = Math.min(speed * dt, Math.max(0, 0.14 - item.skid));
+    if (move > 0) {
+      shiftBoxes(item.stack, item.level, item.dx * move, item.dy * move);
+      item.skid += move;
+    }
+    item.skidSpeed = dt > 0 ? move / dt : 0;
+    g.leanSkid = Math.max(g.leanSkid, Math.min(1, item.skidSpeed / 0.16));
+    item.stack.forkLean = { from: item.level, angle: lean.angle, dx: item.dx, dy: item.dy,
+      skid: item.skid, skidSpeed: item.skidSpeed };
+  }
   const limit = Math.min(...topples.map((x) => Math.max(0.07, Math.min(0.34,
     Math.atan2(0.16, Math.max(0.5, x.cog.height))))));
   if (lean.angle >= limit) {

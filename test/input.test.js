@@ -1179,6 +1179,8 @@ console.log('input tests passed');
   assert.deepEqual(r.mix(), { strong: 0, weak: 0 }, 'horn rumble can be switched off');
   t.scrape = 1; t.slip = 0.5; r.feedTruck(t);
   assert.ok(r.mix().weak > 0.3, 'scrape and slip rumble');
+  t.scrape = 0; t.slip = 0; t.leanSkid = 0.8; r.feedTruck(t);
+  assert.ok(r.mix().weak > 0.1, 'lean skid rumbles through the scrape layer');
 }
 
 // Y on the keyboard player's pad does not swap the camera view
