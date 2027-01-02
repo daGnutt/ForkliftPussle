@@ -193,12 +193,20 @@ function addParts(m, tm, x, y, r, z, col, pen, level, withPallet) {
 
 // Stack with a pallet under every box; level h sits at height h * (BOX_H + PAL).
 // Boxes from index `from` up are drawn `extra` levels higher (a stack still being lowered).
-export function addStack(m, tm, x0, y0, rots, layers, level, offs = [], from = 0, extra = 0, pens = []) {
+export function addStack(m, tm, x0, y0, rots, layers, level, offs = [], from = 0, extra = 0, pens = [], lean = null) {
   layers.forEach((col, i) => {
     if (pens[i]?.barrelPart === 'top') return;
     const x = x0 + (offs[i]?.x || 0), y = y0 + (offs[i]?.y || 0);
     const z = (level + i + (i >= from ? extra : 0)) * (BOX_H + PAL);
-    addBox(m, tm, x, y, rots[i] ?? 0, z, col, pens[i], i);
+    if (lean?.angle && i >= lean.from) {
+      // Edge lift: rotate the propped group about its downhill pivot edge,
+      // raised side opposite the fall direction. Mesh tilt rolls about the
+      // horizontal axis (cos r, sin r); r chosen so +lateral is uphill.
+      m.tilt = tm.tilt = { x: lean.pivotX ?? x, y: lean.pivotY ?? y, z: lean.from * (BOX_H + PAL),
+        r: Math.atan2(lean.dx, -lean.dy), c: Math.cos(lean.angle), s: Math.sin(lean.angle), dz: 0 };
+      addBox(m, tm, x, y, rots[i] ?? 0, z, col, pens[i], i);
+      m.tilt = tm.tilt = null;
+    } else addBox(m, tm, x, y, rots[i] ?? 0, z, col, pens[i], i);
   });
 }
 

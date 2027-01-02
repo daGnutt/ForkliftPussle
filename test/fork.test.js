@@ -660,7 +660,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.ok(Math.hypot(oneTine.stacks[0].x - 10, oneTine.stacks[0].y - 5) > 0.9, 'the box fell off beside the pallet spot');
   assert.ok(oneTine.stacks[0].pen[0].crash > 0, 'and was damaged');
   const held = game(true, 5.5);
-  run(held, { forkUp: true }, TAP_S + 0.5);
+  run(held, { forkUp: true }, TAP_S + 0.3);
   assert.equal(held.carried, null, 'a held key does not lift it');
   assert.ok(held.fk.lean?.angle > 0, 'a slow held raise leans first');
   assert.ok(Math.hypot(held.stacks[0].x - 10, held.stacks[0].y - 5) < 0.1, 'leaning has not toppled yet');
@@ -699,53 +699,67 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   assert.deepEqual(tineGuideCandidates(double).map((x) => x.outcome), ['topple', 'topple']);
   forkUp(double);
   assert.deepEqual(double.stacks.map((s) => Math.round(s.y)).sort(), [4, 7], 'one tap topples both away from their tine');
+  // Edge lift: fork travel props the unsupported edge up; releasing holds
+  // the angle, the bottom box stays pinned, and a centred short-tip single
+  // box topples only when lean carries its CoG past the tine edge.
   const recover = mk([{ x: 10.65, y: 5, layers: [0], a: 0 }]);
-  run(recover, { forkUp: true }, 0.8);
-  assert.ok(recover.fk.lean?.angle > 0 && recover.fk.lean.angle < LEAN_SKID_ANGLE && recover.stacks[0].forkLean, 'slow raise shows lean');
-  assert.equal(recover.stacks[0].x, 10.65, 'friction holds: no slip before a 15-degree lean');
-  assert.equal(recover.fk.lean.items[0].skid, 0);
-  assert.equal(recover.leanSkid, 0, 'no skid feedback before 15 degrees');
-  run(recover, { forkUp: true }, 1.4);
-  assert.ok(recover.fk.lean.angle >= LEAN_SKID_ANGLE, 'lean reached the slip angle');
-  assert.ok(recover.stacks[0].x > 10.65, 'unsupported group skids away from the truck past 15 degrees');
-  assert.ok(recover.fk.lean.items[0].skid > 0.005 && recover.fk.lean.items[0].skid <= 0.10, 'skid is physical and capped');
-  assert.ok(recover.leanSkid > 0 && recover.stacks[0].forkLean.skidSpeed > 0, 'skid drives scrape/dust feedback');
-  assert.ok(tineGuideCandidates(recover)[0].skidSpeed > 0, 'tine guide can show skid motion');
-  const skidX = recover.stacks[0].x;
-  run(recover, { forkDown: true }, 1);
-  assert.equal(recover.fk.lean, null, 'lowering recovers');
-  assert.equal(recover.leanSkid, 0, 'skid feedback stops on recovery');
-  assert.ok(recover.stacks[0].x >= skidX && recover.stacks[0].rots[0] !== 0, 'recovery keeps the skid and settles wonky');
+  run(recover, { forkUp: true }, 0.55);
+  assert.ok(recover.fk.lean?.angle > 0 && recover.fk.lean.angle < LEAN_SKID_ANGLE && recover.stacks[0].forkLean, 'slow raise props the edge up');
+  assert.equal(recover.stacks[0].x, 10.65, 'bottom box is pinned to the tines');
+  assert.equal(recover.leanSkid, 0, 'no slip feedback before 15 degrees');
+  const heldAngle = recover.fk.lean.angle, heldHy = recover.hy;
+  run(recover, {}, 0.5);
+  assert.equal(recover.fk.lean.angle, heldAngle, 'releasing the key holds the propped angle');
+  assert.equal(recover.hy, heldHy, 'forks stay where they were released');
+  run(recover, { forkUp: true }, 0.45);
+  assert.equal(recover.fk.lean, null, 'continuous raise topples the centred short-tip box');
+  assert.ok(recover.stacks[0].x > 11, 'it fell away from the truck');
+  // Upper interfaces slip past 15 degrees; slip remains wonky on recovery.
+  const slip = mk([{ x: 10, y: 5, layers: [0, 1, 2], a: 0, offs: [{ x: 0, y: 0 }, { x: 0.45, y: 0 }, { x: 0.9, y: 0 }] }]);
+  run(slip, { forkUp: true }, 0.6);
+  assert.ok(slip.fk.lean.angle >= LEAN_SKID_ANGLE, 'lean reached the slip angle');
+  assert.equal(slip.stacks[0].x, 10, 'bottom box does not slip');
+  assert.ok(slip.stacks[0].offs[1].x > 0.45 && slip.stacks[0].offs[2].x > 0.9, 'upper boxes creep downhill');
+  assert.ok(slip.leanSkid > 0 && slip.stacks[0].forkLean.skidSpeed > 0, 'slip drives scrape/dust feedback');
+  assert.ok(tineGuideCandidates(slip)[0].skidSpeed > 0, 'tine guide can show slip motion');
+  const slipOffs = slip.stacks[0].offs.map((o) => o.x);
+  run(slip, { forkDown: true }, 1);
+  assert.equal(slip.fk.lean, null, 'lowering recovers');
+  assert.equal(slip.leanSkid, 0, 'slip feedback stops on recovery');
+  assert.ok(slip.stacks[0].offs[1].x >= slipOffs[1] && slip.stacks[0].rots[1] !== 0, 'recovery keeps the slip and settles wonky');
   const skidDouble = mk([{ x: 10, y: 4.5, layers: [0], a: 0 }, { x: 10, y: 5.5, layers: [1], a: 0 }]);
-  run(skidDouble, { forkUp: true }, 1);
-  assert.deepEqual(skidDouble.stacks.map((x) => x.y), [4.5, 5.5], 'double lean does not slip before 15 degrees');
-  run(skidDouble, { forkUp: true }, 1);
-  assert.ok(skidDouble.stacks[0].y < 4.5 && skidDouble.stacks[1].y > 5.5,
-    'one tine under each box skids both away from their tine');
+  run(skidDouble, { forkUp: true }, 0.55);
+  assert.deepEqual(skidDouble.stacks.map((x) => x.y), [4.5, 5.5], 'double lean: both bottoms pinned, no slip');
+  run(skidDouble, { forkUp: true }, 0.4);
+  assert.deepEqual(skidDouble.stacks.map((s) => Math.round(s.y)).sort(), [4, 7], 'continuous raise topples both');
   const drive = mk([{ x: 10.65, y: 5, layers: [0], a: 0 }]);
-  run(drive, { forkUp: true }, 0.8);
-  run(drive, { forkDown: true }, 0.25);
-  for (let i = 0; i < 120 && drive.fk.lean; i++) update(drive, { up: true }, 1 / 60);
-  assert.equal(drive.fk.lean, null, 'driving more tine under it recovers');
-  assert.equal(tineGuideCandidates(drive)[0].outcome, 'lift');
+  run(drive, { forkUp: true }, 0.6);
+  for (let i = 0; i < 180 && drive.fk.lean; i++) update(drive, { up: true }, 1 / 60);
+  assert.equal(drive.fk.lean, null, 'driving more tine under it rescues');
+  assert.deepEqual(drive.carried, [0], 'rescued group is carried from the propped height');
+  const pull = mk([{ x: 10.65, y: 5, layers: [0], a: 0 }]);
+  run(pull, { forkUp: true }, 0.6);
+  for (let i = 0; i < 180 && pull.fk.lean; i++) update(pull, { down: true }, 1 / 60);
+  assert.equal(pull.fk.lean, null, 'pulling out disengages');
+  assert.ok(Math.abs(pull.stacks[0].x - 10.65) < 0.15 && !pull.stacks[0].pen[0].crash, 'pulled-out box seats instead of toppling');
   // Individual layer CoG: a tall aligned stack topples at its smallest
   // layer limit (14 degrees for five high) before it can ever slip, and a
   // subgroup already past its support topples on a slow lift even when the
   // bottom box is properly tine-supported.
   const tall = tineGuideCandidates(mk([{ x: 10.65, y: 5, layers: [0, 1, 2, 3, 4], a: 0 }]))[0];
-  assert.ok(Math.abs(tall.toppleAngle - Math.atan2(0.5, 2)) < 1e-9, 'five-high individual CoG limit is 14 degrees');
-  assert.ok(tall.toppleAngle < LEAN_SKID_ANGLE, 'tall stack falls before slipping');
+  assert.ok(Math.abs(tall.critAngle - Math.atan2(0.5, 2)) < 1e-9, 'five-high individual CoG limit is 14 degrees');
+  assert.ok(tall.critAngle < LEAN_SKID_ANGLE, 'tall stack falls before slipping');
   const offsetUpper = mk([{ x: 10, y: 5, layers: [0, 1], a: 0, offs: [{ x: 0, y: 0 }, { x: 0.65, y: 0 }] }]);
   assert.equal(tineGuideCandidates(offsetUpper)[0].outcome, 'lift', 'bottom box is tine-supported');
   assert.deepEqual(tineGuideCandidates(offsetUpper)[0].unstableLayers.map((x) => x.level), [1],
     'upper box is past its individual CoG support');
-  run(offsetUpper, { forkUp: true }, 1);
+  run(offsetUpper, { forkUp: true }, 0.55);
   assert.equal(offsetUpper.carried, null, 'slow lift does not carry the unstable stack away');
   assert.ok(offsetUpper.fk.lean?.angle > 0 && offsetUpper.stacks[0].forkLean?.from === 1, 'upper subgroup leans');
   assert.equal(offsetUpper.stacks[0].offs[1].x, 0.65, 'upper subgroup does not slip before 15 degrees');
-  run(offsetUpper, { forkUp: true }, 1.5);
-  assert.deepEqual(offsetUpper.stacks.map((x) => x.layers.length).sort(), [1, 1], 'upper box toppled off alone');
-  assert.ok(offsetUpper.stacks.some((x) => x.x === 10 && x.y === 5), 'supported bottom box stayed put');
+  run(offsetUpper, { forkUp: true }, 0.5);
+  assert.deepEqual(offsetUpper.carried, [0], 'upper fell alone; continuous raise picks the supported bottom up');
+  assert.deepEqual(offsetUpper.stacks.map((x) => x.layers.length), [1], 'upper box toppled off alone');
   const easy = newGame(1, 0, false);
   flatWorld(easy);
   easy.stacks = [{ x: 10.65, y: 5, layers: [0], a: 0 }];

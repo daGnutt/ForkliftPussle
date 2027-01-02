@@ -675,11 +675,11 @@ export function dynamicMeshes(g, mode, eye, driverCamera = null, reusable = fals
   tm.append(dirtMesh(g), 0, 0, 0, 0);
   addBotMeshes(om, tm, g);
   for (const st0 of g.stacks) {
-    const st = fallView(g, st0);
+    const st = fallView(g, st0, false); // GL tilts a leaning group about its pivot
     const ghost = !g.truck.gone && st.ghost?.includes(g.truck.id);
     if (ghost) tm.alpha = 0.4;
     addStack(ghost ? tm : om, tm, st.x, st.y, st.rots || [], st.layers, stackZ(st), st.offs, st.dropFrom ?? 0,
-      dropLift(g, st), st.pen);
+      dropLift(g, st), st.pen, st.forkLean);
     tm.alpha = 1;
   }
   addRepairFilm(tm, g);

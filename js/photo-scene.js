@@ -3,7 +3,7 @@ import { zoneDone } from './game.js';
 // Only discard a stack when its entire conservative footprint is behind one
 // ordinary, full-height wall. Special and moving stacks are kept.
 function hiddenStack(g, st, eye) {
-  if (st.fall || st.fallZ || st.dropFrom != null || st.jolt || st.pen?.some((p) => p?.tip || p?.loose) || st.layers.length > 4) return false;
+  if (st.fall || st.forkLean || st.fallZ || st.dropFrom != null || st.jolt || st.pen?.some((p) => p?.tip || p?.loose) || st.layers.length > 4) return false;
   const radius = 1.6 + Math.max(0, ...(st.offs || []).map((o) => Math.hypot(o.x, o.y)));
   const corners = [-1, 1].flatMap((x) => [-1, 1].map((y) => [st.x + x * radius, st.y + y * radius]));
   return g.walls.some((w) => {

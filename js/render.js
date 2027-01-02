@@ -713,7 +713,7 @@ export function drawForkGauge(ctx, g, gx, gy) {
     ctx.translate(r.x + r.w / 2, r.y + r.h / 2);
     if (x.outcome === 'topple' || x.outcome === 'lean') {
       const lateral = -x.dx * Math.sin(g.fl.a) + x.dy * Math.cos(g.fl.a);
-      ctx.rotate(Math.sign(lateral || 1) * Math.min(0.22, 0.08 + (x.leanAngle || 0)));
+      ctx.rotate(Math.sign(lateral || 1) * Math.min(0.5, x.leanAngle || 0.08)); // actual edge-lift angle
     }
     ctx.globalAlpha = alpha;
     ctx.fillStyle = COLORS[x.color];
