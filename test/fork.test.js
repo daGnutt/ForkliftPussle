@@ -703,7 +703,7 @@ import { NONE, pts, run, faceStack, flatWorld, driveUntil } from './common.js';
   run(recover, { forkUp: true }, 0.8);
   assert.ok(recover.fk.lean?.angle > 0 && recover.stacks[0].forkLean, 'slow raise shows lean');
   assert.ok(recover.stacks[0].x > 10.65, 'unsupported group skids away from the truck while leaning');
-  assert.ok(recover.fk.lean.items[0].skid > 0.01 && recover.fk.lean.items[0].skid <= 0.14, 'skid is physical and capped');
+  assert.ok(recover.fk.lean.items[0].skid > 0.005 && recover.fk.lean.items[0].skid <= 0.10, 'skid is physical and capped');
   assert.ok(recover.leanSkid > 0 && recover.stacks[0].forkLean.skidSpeed > 0, 'skid drives scrape/dust feedback');
   assert.ok(tineGuideCandidates(recover)[0].skidSpeed > 0, 'tine guide can show skid motion');
   const skidX = recover.stacks[0].x;

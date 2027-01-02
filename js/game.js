@@ -3076,15 +3076,15 @@ function stepForkLean(g, input, dt) {
   g.leanSkid = 0;
   for (const item of lean.items) {
     const itemExcess = Math.max(0, -item.margin);
-    const speed = lowering ? 0 : Math.min(0.16,
-      Math.max(0, lean.angle - 0.035) * 0.55 + itemExcess * 0.18) * (raising ? 1 : 0.45);
-    const move = Math.min(speed * dt, Math.max(0, 0.14 - item.skid));
+    const speed = lowering ? 0 : Math.min(0.10,
+      Math.max(0, lean.angle - 0.055) * 0.35 + itemExcess * 0.12) * (raising ? 1 : 0.45);
+    const move = Math.min(speed * dt, Math.max(0, 0.10 - item.skid));
     if (move > 0) {
       shiftBoxes(item.stack, item.level, item.dx * move, item.dy * move);
       item.skid += move;
     }
     item.skidSpeed = dt > 0 ? move / dt : 0;
-    g.leanSkid = Math.max(g.leanSkid, Math.min(1, item.skidSpeed / 0.16));
+    g.leanSkid = Math.max(g.leanSkid, Math.min(1, item.skidSpeed / 0.10));
     item.stack.forkLean = { from: item.level, angle: lean.angle, dx: item.dx, dy: item.dy,
       skid: item.skid, skidSpeed: item.skidSpeed };
   }

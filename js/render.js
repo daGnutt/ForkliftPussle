@@ -765,7 +765,7 @@ export function drawForkGauge(ctx, g, gx, gy) {
       // the box is sliding, not only leaning.
       const lat = -x.dx * Math.sin(g.fl.a) + x.dy * Math.cos(g.fl.a);
       const fwd = x.dx * Math.cos(g.fl.a) + x.dy * Math.sin(g.fl.a);
-      const len = 2 + Math.min(1, x.skidSpeed / 0.16) * 4;
+      const len = 2 + Math.min(1, x.skidSpeed / 0.10) * 4;
       ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.3;
       for (const side of [-0.35, 0, 0.35]) {
         const ox = -lat * side * r.w, oy = fwd * side * r.h;

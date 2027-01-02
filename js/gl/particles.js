@@ -309,7 +309,7 @@ function step(s, g, dt) {
   for (const stack of root.stacks || []) {
     const lean = stack.forkLean;
     if (!lean?.skidSpeed) continue;
-    const intensity = Math.min(1, lean.skidSpeed / 0.16);
+    const intensity = Math.min(1, lean.skidSpeed / 0.10);
     const off = stack.offs?.[lean.from] || { x: 0, y: 0 };
     const x = stack.x + off.x, y = stack.y + off.y, z = lean.from * LEVEL_H + 0.08;
     const id = `lean-skid-${root.stacks.indexOf(stack)}-${lean.from}`;
